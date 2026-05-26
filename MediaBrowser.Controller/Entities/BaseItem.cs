@@ -1900,10 +1900,10 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
-        /// Gets the preferred image languages as an array (e.g., ["en", "de", "fr", "nolang"]).
+        /// Gets the preferred image languages.
         /// </summary>
         /// <returns>Array of preferred image languages.</returns>
-        public string[] GetPreferredImageLanguages()
+        public ImageLanguageOption[] GetPreferredImageLanguages()
         {
             var libraryOptions = LibraryManager.GetLibraryOptions(this);
             return libraryOptions.PreferredImageLanguages;
