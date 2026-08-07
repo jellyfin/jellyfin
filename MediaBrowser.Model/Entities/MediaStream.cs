@@ -725,7 +725,11 @@ namespace MediaBrowser.Model.Entities
             }
         }
 
-        internal string GetResolutionText()
+        /// <summary>
+        /// Gets a standard resolution label (e.g. 720p, 1080p, 4K) derived from the stream dimensions.
+        /// </summary>
+        /// <returns>The resolution label, or <c>null</c> if the dimensions are unknown.</returns>
+        public string GetResolutionText()
         {
             if (!Width.HasValue || !Height.HasValue)
             {
