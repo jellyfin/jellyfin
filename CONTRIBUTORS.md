@@ -256,6 +256,7 @@
  - [mysticalsoap](https://github.com/mysticalsoap)
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
  - [pcc0x](https://github.com/pcc0x)
+ - [AtakanUk](https://github.com/AtakanUk)
 
 # Emby Contributors
 
