@@ -36,10 +36,10 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <summary>
         /// The codec validation regex string.
         /// This regular expression matches strings that consist of alphanumeric characters, hyphens,
-        /// periods, underscores, commas, and vertical bars, with a length between 0 and 40 characters.
+        /// periods, underscores, commas, and vertical bars, with a length between 0 and 256 characters.
         /// This should matches all common valid codecs.
         /// </summary>
-        public const string ContainerValidationRegexStr = @"^[a-zA-Z0-9\-\._,|]{0,40}$";
+        public const string ContainerValidationRegexStr = @"^[a-zA-Z0-9\-\._,|]{0,256}$";
 
         /// <summary>
         /// The level validation regex string.
@@ -185,7 +185,7 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <summary>
         /// The codec validation regex.
         /// This regular expression matches strings that consist of alphanumeric characters, hyphens,
-        /// periods, underscores, commas, and vertical bars, with a length between 0 and 40 characters.
+        /// periods, underscores, commas, and vertical bars, with a length between 0 and 256 characters.
         /// This should matches all common valid codecs.
         /// </summary>
         [GeneratedRegex(ContainerValidationRegexStr)]
