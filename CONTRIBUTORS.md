@@ -259,6 +259,7 @@
  - [pcc0x](https://github.com/pcc0x)
  - [sfmeijer](https://github.com/sfmeijer)
  - [kris-anderson](https://github.com/kris-anderson)
+ - [twistor](https://github.com/twistor)
 
 # Emby Contributors
 
