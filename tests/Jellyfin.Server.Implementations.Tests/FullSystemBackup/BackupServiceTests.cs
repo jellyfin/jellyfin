@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -15,10 +16,13 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.SystemBackupService;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
+using static MediaBrowser.Controller.Extensions.ConfigurationExtensions;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
 
 namespace Jellyfin.Server.Implementations.Tests.FullSystemBackup;
@@ -120,7 +124,36 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Equal(validItemId, singleRow.GetProperty("ItemId").GetGuid());
     }
 
-    private BackupService CreateBackupService()
+    [Fact]
+    public async Task RestoreBackupAsync_SkipStorageCheck_SkipsCheckAndWarns()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var archivePath = Path.Combine(_testRoot, "empty.zip");
+        await using (await ZipFile.OpenAsync(archivePath, ZipArchiveMode.Create, cancellationToken).ConfigureAwait(true))
+        {
+        }
+
+        var logger = new Mock<ILogger<BackupService>>();
+        var backupService = CreateBackupService(
+            logger.Object,
+            new Dictionary<string, string?> { { SkipStorageCheckKey, bool.TrueString } });
+
+        // CachePath is not mocked, so a storage check that ran would throw ArgumentNullException first
+        await Assert.ThrowsAsync<NotSupportedException>(() => backupService.RestoreBackupAsync(archivePath)).ConfigureAwait(true);
+
+        logger.Verify(
+            x => x.Log(
+                LogLevel.Warning,
+                It.IsAny<EventId>(),
+                It.Is<It.IsAnyType>((v, _) => v.ToString()!.Contains("storage check was skipped", StringComparison.Ordinal)),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once);
+    }
+
+    private BackupService CreateBackupService(
+        ILogger<BackupService>? logger = null,
+        IEnumerable<KeyValuePair<string, string?>>? configuration = null)
     {
         var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();
         factory.Setup(f => f.CreateDbContext()).Returns(CreateDbContext);
@@ -147,13 +180,14 @@ public sealed class BackupServiceTests : IDisposable
         libraryManager.Setup(l => l.IsScanRunning).Returns(false);
 
         return new BackupService(
-            NullLogger<BackupService>.Instance,
+            logger ?? NullLogger<BackupService>.Instance,
             factory.Object,
             applicationHost.Object,
             applicationPaths.Object,
             jellyfinDatabaseProvider.Object,
             applicationLifetime.Object,
-            libraryManager.Object);
+            libraryManager.Object,
+            new ConfigurationBuilder().AddInMemoryCollection(configuration).Build());
     }
 
     private static BaseItemEntity CreateMovieEntity(Guid id, string name)
