@@ -75,6 +75,12 @@ namespace Jellyfin.Server
         public bool NoDetectNetworkChange { get; set; }
 
         /// <summary>
+        /// Gets or sets a value indicating whether the server should skip the free storage space check.
+        /// </summary>
+        [Option("nostoragecheck", Required = false, HelpText = "Skips the free storage space check at startup and before a backup restore. Running out of space can corrupt data.")]
+        public bool NoStorageCheck { get; set; }
+
+        /// <summary>
         /// Gets or sets the path to an jellyfin backup archive to restore the application to.
         /// </summary>
         [Option("restore-archive", Required = false, HelpText = "Path to a Jellyfin backup archive to restore from")]
@@ -113,6 +119,11 @@ namespace Jellyfin.Server
             if (NoDetectNetworkChange)
             {
                 config.Add(DetectNetworkChangeKey, bool.FalseString);
+            }
+
+            if (NoStorageCheck)
+            {
+                config.Add(SkipStorageCheckKey, bool.TrueString);
             }
 
             return config;

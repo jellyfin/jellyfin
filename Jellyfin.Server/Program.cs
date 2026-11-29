@@ -135,7 +135,7 @@ namespace Jellyfin.Server
             }
 
             SetupServer.ReportActivity(StartupActivity.CheckingStorage);
-            StorageHelper.TestCommonPathsForStorageCapacity(appPaths, StartupLogger.Logger.With(_loggerFactory.CreateLogger<Startup>()).BeginGroup($"Storage Check"));
+            StorageHelper.TestCommonPathsForStorageCapacity(appPaths, StartupLogger.Logger.With(_loggerFactory.CreateLogger<Startup>()).BeginGroup($"Storage Check"), startupConfig.GetSkipStorageCheck());
 
             StartupHelpers.PerformStaticInitialization();
 
