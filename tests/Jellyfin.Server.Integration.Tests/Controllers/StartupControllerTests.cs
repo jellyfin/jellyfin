@@ -1,4 +1,4 @@
-#pragma warning disable CS0618
+#pragma warning disable CS0618 // 'member' is obsolete
 
 using System;
 using System.Net;
