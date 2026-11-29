@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Jellyfin.Api.Models.UserDtos;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Users;
 using Xunit;
 using Xunit.v3.Priority;
 
@@ -162,6 +163,25 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
 
             using var response = await UpdateUserPassword(client, _testUserId, createRequest);
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("/etc/passwd")]
+        [InlineData("two words")]
+        [Priority(-2)]
+        public async Task CreateUser_InvalidUsername_Fail(string username)
+        {
+            var client = _factory.CreateClient();
+
+            var user = new CreateUserDto()
+            {
+                Username = username,
+                Password = "NewPassword"
+            };
+
+            var response = await client.PostAsJsonAsync("/Users/New2", user, _jsonOptions, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
         [Fact]
