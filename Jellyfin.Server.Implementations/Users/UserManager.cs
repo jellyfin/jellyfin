@@ -844,10 +844,9 @@ namespace Jellyfin.Server.Implementations.Users
                 }
             }
 
-            // Let the user's other sessions know, so they can apply the new settings (such as language
-            // preferences or hidden libraries) without signing in again. OnUserUpdated isn't raised: its only
-            // handler updates device access, which depends on the policy, not the configuration.
-            await _eventManager.PublishAsync(new UserUpdatedEventArgs(user)).ConfigureAwait(false);
+            var eventArgs = new UserUpdatedEventArgs(user);
+            await _eventManager.PublishAsync(eventArgs).ConfigureAwait(false);
+            OnUserUpdated?.Invoke(this, eventArgs);
         }
 
         /// <inheritdoc/>
