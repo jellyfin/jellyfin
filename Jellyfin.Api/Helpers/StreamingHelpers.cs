@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
@@ -255,7 +256,9 @@ public static class StreamingHelpers
             ? GetOutputFileExtension(state, mediaSource)
             : ("." + GetContainerFileExtension(state.OutputContainer));
 
-        state.OutputFilePath = GetOutputFilePath(state, ext, serverConfigurationManager, streamingRequest.DeviceId, streamingRequest.PlaySessionId);
+        state.OutputFilePath = Path.Combine(
+            serverConfigurationManager.GetTranscodePath(),
+            GetOutputFileName(state, ext, streamingRequest.DeviceId, streamingRequest.PlaySessionId, transcodingJobType, httpRequest.Query));
 
         return state;
     }
@@ -366,23 +369,59 @@ public static class StreamingHelpers
     }
 
     /// <summary>
-    /// Gets the output file path for transcoding.
+    /// Gets the output file name for transcoding.
     /// </summary>
     /// <param name="state">The current <see cref="StreamState"/>.</param>
     /// <param name="outputFileExtension">The file extension of the output file.</param>
-    /// <param name="serverConfigurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
     /// <param name="deviceId">The device id.</param>
     /// <param name="playSessionId">The play session id.</param>
-    /// <returns>The complete file path, including the folder, for the transcoding file.</returns>
-    private static string GetOutputFilePath(StreamState state, string outputFileExtension, IServerConfigurationManager serverConfigurationManager, string? deviceId, string? playSessionId)
+    /// <param name="transcodingJobType">The <see cref="TranscodingJobType"/>.</param>
+    /// <param name="query">The request's query parameters.</param>
+    /// <returns>The file name, without the folder, for the transcoding file.</returns>
+    internal static string GetOutputFileName(
+        StreamState state,
+        string outputFileExtension,
+        string? deviceId,
+        string? playSessionId,
+        TranscodingJobType transcodingJobType,
+        IQueryCollection query)
     {
         var data = $"{state.MediaPath}-{state.UserAgent}-{deviceId!}-{playSessionId!}";
 
+        // A progressive output file is reused by any request that maps to the same name, so the
+        // name must also cover the settings that decide what ffmpeg writes (start time, streams,
+        // codecs, bitrates...). HLS is left alone: its segment requests carry per-segment parameters
+        // but must keep using the same files.
+        if (transcodingJobType == TranscodingJobType.Progressive)
+        {
+            data += "-" + GetTranscodeSettingsKey(query);
+        }
+
         var filename = data.GetMD5().ToString("N", CultureInfo.InvariantCulture);
         var ext = outputFileExtension.ToLowerInvariant();
-        var folder = serverConfigurationManager.GetTranscodePath();
 
-        return Path.Combine(folder, filename + ext);
+        return filename + ext;
+    }
+
+    /// <summary>
+    /// Builds a canonical representation of the query parameters that affect a transcode.
+    /// Parameters are ordered and their names normalized, so the same settings always give
+    /// the same key.
+    /// </summary>
+    /// <param name="query">The request's query parameters.</param>
+    /// <returns>The settings key.</returns>
+    private static string GetTranscodeSettingsKey(IQueryCollection query)
+    {
+        var builder = new StringBuilder();
+        foreach (var (key, values) in query.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            builder.Append(Uri.EscapeDataString(key.ToUpperInvariant()))
+                .Append('=')
+                .AppendJoin(',', values.Select(v => Uri.EscapeDataString(v ?? string.Empty)))
+                .Append('&');
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>
