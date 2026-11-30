@@ -5,8 +5,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Library.Search;
+using Jellyfin.Data;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Item;
 using Jellyfin.Server.Implementations.Tests.Item;
 using MediaBrowser.Controller.Configuration;
@@ -134,6 +136,115 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
         Assert.DoesNotContain(plan, line => line.Contains("sqlite_autoindex_AncestorIds_1", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SearchAsync_VersionGroup_SameResultWithAndWithoutContentRestrictions(bool restricted)
+    {
+        _user.SetPermission(PermissionKind.EnableAllFolders, !restricted);
+        _provider.ChunkedSearchNameThreshold = -1;
+
+        RestrictUserTo(_movieLibraryId);
+        Assert.Equal([_versionId], await SearchAsync().ConfigureAwait(true));
+
+        RestrictUserTo(_movieLibraryId, _movie4KLibraryId);
+        Assert.Equal([_primaryId], await SearchAsync().ConfigureAwait(true));
+
+        RestrictUserTo(_movieLibraryId);
+        Assert.Equal([_nestedMovieId], await SearchAsync("moana", _franchiseFolderId).ConfigureAwait(true));
+        Assert.Empty(await SearchAsync("moana", _movie4KLibraryId).ConfigureAwait(true));
+    }
+
+    [Fact]
+    public async Task SearchAsync_AllowedTags_FindsVisibleItemsPastTheFirstChunk()
+    {
+        // 1500 candidates and only every 400th is tagged, so the visible ones sit in the first,
+        // second and third chunk the restricted search reads.
+        var visible = SeedTaggedMovies(1500, 400, "kids");
+        _user.SetPreference(PreferenceKind.AllowedTags, ["kids"]);
+        _provider.ChunkedSearchNameThreshold = -1;
+        RestrictUserTo(_movieLibraryId);
+
+        var hits = await SearchAsync("zeta", limit: 3).ConfigureAwait(true);
+
+        Assert.Equal(visible.Take(3), hits);
+    }
+
+    [Fact]
+    public async Task SearchAsync_AllowedTags_ReturnsFewerThanTheLimitWhenFewAreVisible()
+    {
+        var visible = SeedTaggedMovies(1500, 400, "kids");
+        _user.SetPreference(PreferenceKind.AllowedTags, ["kids"]);
+        _provider.ChunkedSearchNameThreshold = -1;
+        RestrictUserTo(_movieLibraryId);
+
+        var hits = await SearchAsync("zeta", limit: 10).ConfigureAwait(true);
+
+        Assert.Equal(visible, hits);
+    }
+
+    [Fact]
+    public async Task SearchAsync_AllowedTags_KeepsTheScoreOrder()
+    {
+        SeedTaggedMovies(1500, 400, "kids");
+        var exact = SeedMovie("Zeta", "kids");
+        _user.SetPreference(PreferenceKind.AllowedTags, ["kids"]);
+        _provider.ChunkedSearchNameThreshold = -1;
+        RestrictUserTo(_movieLibraryId);
+
+        var hits = await SearchAsync("zeta", limit: 2).ConfigureAwait(true);
+
+        Assert.Equal(exact, hits[0]);
+        Assert.Equal(2, hits.Count);
+    }
+
+    /// <summary>
+    /// Adds <paramref name="count"/> movies named "Zeta n" and tags every <paramref name="every"/>th one.
+    /// </summary>
+    /// <returns>The ids of the tagged movies, in the order the search ranks them.</returns>
+    private List<Guid> SeedTaggedMovies(int count, int every, string tag)
+    {
+        var itemTypeLookup = new ItemTypeLookup();
+        var movieTypeName = itemTypeLookup.BaseItemKindNames[BaseItemKind.Movie]!;
+        using var context = CreateDbContext();
+        var tagValue = new ItemValue { ItemValueId = Guid.NewGuid(), Type = ItemValueType.Tags, Value = tag, CleanValue = tag };
+        context.ItemValues.Add(tagValue);
+        var tagged = new List<Guid>();
+        for (var i = 0; i < count; i++)
+        {
+            var movie = CreateMovie(Guid.NewGuid(), movieTypeName, _movieLibraryId, null);
+            movie.Name = "Zeta " + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            movie.CleanName = movie.Name.ToLowerInvariant();
+            movie.SortName = movie.Name;
+            context.BaseItems.Add(movie);
+            if (i % every == every - 1)
+            {
+                context.ItemValuesMap.Add(new ItemValueMap { ItemId = movie.Id, ItemValueId = tagValue.ItemValueId, Item = null!, ItemValue = null! });
+                tagged.Add(movie.Id);
+            }
+        }
+
+        context.SaveChanges();
+
+        // Every "zeta n" scores as a word prefix, so the search ranks them by id.
+        return tagged.OrderBy(id => id.ToString("D").ToUpperInvariant(), StringComparer.Ordinal).ToList();
+    }
+
+    private Guid SeedMovie(string name, string tag)
+    {
+        var itemTypeLookup = new ItemTypeLookup();
+        using var context = CreateDbContext();
+        var movie = CreateMovie(Guid.NewGuid(), itemTypeLookup.BaseItemKindNames[BaseItemKind.Movie]!, _movieLibraryId, null);
+        movie.Name = name;
+        movie.CleanName = name.ToLowerInvariant();
+        movie.SortName = name;
+        context.BaseItems.Add(movie);
+        var tagValue = context.ItemValues.Single(v => v.Type == ItemValueType.Tags && v.CleanValue == tag);
+        context.ItemValuesMap.Add(new ItemValueMap { ItemId = movie.Id, ItemValueId = tagValue.ItemValueId, Item = null!, ItemValue = null! });
+        context.SaveChanges();
+        return movie.Id;
+    }
+
     private void RestrictUserTo(params Guid[] libraryIds)
     {
         _libraryManager
@@ -141,10 +252,10 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
             .Callback<InternalItemsQuery, User>((query, _) => query.TopParentIds = libraryIds);
     }
 
-    private async Task<List<Guid>> SearchAsync(string searchTerm = "coco", Guid? parentId = null)
+    private async Task<List<Guid>> SearchAsync(string searchTerm = "coco", Guid? parentId = null, int limit = 10)
     {
         var results = await _provider.SearchAsync(
-            new SearchProviderQuery { SearchTerm = searchTerm, UserId = _user.Id, ParentId = parentId, Limit = 10 },
+            new SearchProviderQuery { SearchTerm = searchTerm, UserId = _user.Id, ParentId = parentId, Limit = limit },
             CancellationToken.None).ConfigureAwait(false);
 
         return results.Select(r => r.ItemId).ToList();
