@@ -154,10 +154,10 @@ public class ConfigurationController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets XbmcMetadata configuration.
+    /// Gets XBMC metadata configuration.
     /// </summary>
-    /// <response code="200">XbmcMetadata configuration returned.</response>
-    /// <returns>XbmcMetadata configuration.</returns>
+    /// <response code="200">XBMC metadata configuration returned.</response>
+    /// <returns>XBMC metadata configuration.</returns>
     [HttpGet("Configuration/XbmcMetadata")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<XbmcMetadataOptionsDto> GetXbmcMetadataConfiguration()
@@ -166,10 +166,10 @@ public class ConfigurationController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Updates XbmcMetadata configuration.
+    /// Updates XBMC metadata configuration.
     /// </summary>
-    /// <param name="configuration">XbmcMetadata configuration.</param>
-    /// <response code="204">XbmcMetadata configuration updated.</response>
+    /// <param name="configuration">XBMC metadata configuration.</param>
+    /// <response code="204">XBMC metadata configuration updated.</response>
     /// <returns>Update status.</returns>
     [HttpPost("Configuration/XbmcMetadata")]
     [Authorize(Policy = Policies.RequiresElevation)]
@@ -181,10 +181,10 @@ public class ConfigurationController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets LiveTv configuration.
+    /// Gets live TV configuration.
     /// </summary>
-    /// <response code="200">LiveTv configuration returned.</response>
-    /// <returns>LiveTv configuration.</returns>
+    /// <response code="200">live TV configuration returned.</response>
+    /// <returns>live TV configuration.</returns>
     [HttpGet("Configuration/LiveTv")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<LiveTvOptionsDto> GetLiveTvConfiguration()
@@ -193,10 +193,10 @@ public class ConfigurationController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Updates LiveTv configuration.
+    /// Updates live TV configuration.
     /// </summary>
-    /// <param name="configuration">LiveTv configuration.</param>
-    /// <response code="204">LiveTv configuration updated.</response>
+    /// <param name="configuration">live TV configuration.</param>
+    /// <response code="204">live TV configuration updated.</response>
     /// <returns>Update status.</returns>
     [HttpPost("Configuration/LiveTv")]
     [Authorize(Policy = Policies.RequiresElevation)]
@@ -205,6 +205,27 @@ public class ConfigurationController : BaseJellyfinApiController
     {
         _configurationManager.SaveConfiguration("livetv", ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
+    }
+
+    /// <summary>
+    /// Gets branding configuration.
+    /// </summary>
+    /// <response code="200">Branding configuration returned.</response>
+    /// <returns>An <see cref="OkResult"/> containing the branding configuration.</returns>
+    [HttpGet("Configuration/Branding")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<BrandingOptionsDto> GetBrandingConfiguration()
+    {
+        var brandingOptions = _configurationManager.GetConfiguration<BrandingOptions>("branding");
+
+        var brandingOptionsDto = new BrandingOptionsDto
+        {
+            LoginDisclaimer = brandingOptions.LoginDisclaimer,
+            CustomCss = brandingOptions.CustomCss,
+            SplashscreenEnabled = brandingOptions.SplashscreenEnabled
+        };
+
+        return brandingOptionsDto;
     }
 
     /// <summary>

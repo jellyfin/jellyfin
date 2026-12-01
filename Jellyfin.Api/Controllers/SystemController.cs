@@ -4,13 +4,18 @@ using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
 using System.Net.Mime;
+using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
+using Jellyfin.Api.Extensions;
+using Jellyfin.Api.Models.ClientLogDtos;
 using Jellyfin.Api.Models.SystemInfoDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.ClientEvent;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Net;
 using MediaBrowser.Model.System;
@@ -26,9 +31,13 @@ namespace Jellyfin.Api.Controllers;
 /// </summary>
 public class SystemController : BaseJellyfinApiController
 {
+    private const int MaxDocumentSize = 1_000_000;
+
     private readonly ILogger<SystemController> _logger;
     private readonly IServerApplicationHost _appHost;
     private readonly IApplicationPaths _appPaths;
+    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IClientEventLogger _clientEventLogger;
     private readonly IFileSystem _fileSystem;
     private readonly INetworkManager _networkManager;
     private readonly ISystemManager _systemManager;
@@ -39,6 +48,8 @@ public class SystemController : BaseJellyfinApiController
     /// <param name="logger">Instance of <see cref="ILogger{SystemController}"/> interface.</param>
     /// <param name="appPaths">Instance of <see cref="IServerApplicationPaths"/> interface.</param>
     /// <param name="appHost">Instance of <see cref="IServerApplicationHost"/> interface.</param>
+    /// <param name="serverConfigurationManager">Instance of <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="clientEventLogger">Instance of <see cref="IClientEventLogger"/> interface.</param>
     /// <param name="fileSystem">Instance of <see cref="IFileSystem"/> interface.</param>
     /// <param name="networkManager">Instance of <see cref="INetworkManager"/> interface.</param>
     /// <param name="systemManager">Instance of <see cref="ISystemManager"/> interface.</param>
@@ -46,6 +57,8 @@ public class SystemController : BaseJellyfinApiController
         ILogger<SystemController> logger,
         IServerApplicationHost appHost,
         IServerApplicationPaths appPaths,
+        IServerConfigurationManager serverConfigurationManager,
+        IClientEventLogger clientEventLogger,
         IFileSystem fileSystem,
         INetworkManager networkManager,
         ISystemManager systemManager)
@@ -53,6 +66,8 @@ public class SystemController : BaseJellyfinApiController
         _logger = logger;
         _appHost = appHost;
         _appPaths = appPaths;
+        _serverConfigurationManager = serverConfigurationManager;
+        _clientEventLogger = clientEventLogger;
         _fileSystem = fileSystem;
         _networkManager = networkManager;
         _systemManager = systemManager;
@@ -125,7 +140,7 @@ public class SystemController : BaseJellyfinApiController
     /// Shuts down the application.
     /// </summary>
     /// <response code="204">Server shut down.</response>
-    /// <response code="403">User does not have permission to shutdown server.</response>
+    /// <response code="403">User does not have permission to shut down the server.</response>
     /// <returns>No content. Server shut down.</returns>
     [HttpPost("Shutdown")]
     [Authorize(Policy = Policies.RequiresElevation)]
@@ -177,6 +192,39 @@ public class SystemController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Upload a log file from a client or other service. Useful to allow developers to debug issues without invasive log collection.
+    /// </summary>
+    /// <response code="200">Document saved to the log directory.</response>
+    /// <response code="403">Event logging is disabled.</response>
+    /// <response code="413">Upload size too large for the provided log file.</response>
+    /// <returns>A <see cref="Task" /> that represents client log processing has started. It contains a <see cref="NoContentResult"/> to indicate success.</returns>
+    [HttpPost("Logs")]
+    [Authorize]
+    [ProducesResponseType(typeof(ClientLogDocumentResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
+    [AcceptsFile(MediaTypeNames.Text.Plain)]
+    [RequestSizeLimit(MaxDocumentSize)]
+    public async Task<ActionResult<ClientLogDocumentResponseDto>> CreateLog()
+    {
+        if (!_serverConfigurationManager.Configuration.AllowClientLogUpload)
+        {
+            return Forbid();
+        }
+
+        if (Request.ContentLength > MaxDocumentSize)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, $"payload must be less than {MaxDocumentSize:N0} bytes");
+        }
+
+        var clientName = HttpContext.User.GetClient() ?? "unknown-client-name";
+        var clientVersion = HttpContext.User.GetIsApiKey() ? "api-key" : HttpContext.User.GetVersion() ?? "unknown-client-version";
+        var fileName = await _clientEventLogger.WriteDocumentAsync(clientName, clientVersion, Request.Body).ConfigureAwait(false);
+
+        return Ok(new ClientLogDocumentResponseDto(fileName));
+    }
+
+    /// <summary>
     /// Gets information about the request endpoint.
     /// </summary>
     /// <response code="200">Information retrieved.</response>
@@ -224,5 +272,25 @@ public class SystemController : BaseJellyfinApiController
         var fileShare = file.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1) ? FileShare.Read : FileShare.ReadWrite;
         FileStream stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, fileShare, IODefaults.FileStreamBufferSize, FileOptions.Asynchronous);
         return File(stream, "text/plain; charset=utf-8");
+    }
+
+    /// <summary>
+    /// Gets the current UTC time on the server to determine connection latency.
+    /// </summary>
+    /// <response code="200">System time returned.</response>
+    /// <returns>A <see cref="SystemTimeDto"/> to sync the client and server time.</returns>
+    [HttpGet("Time")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<SystemTimeDto> GetSystemTime()
+    {
+        // important to keep the following line at the beginning
+        var receiveTime = DateTime.UtcNow;
+
+        // important to keep the following line at the end
+        var respondTime = DateTime.UtcNow;
+
+        // implementing NTP on such a high level results in this useless information being sent
+        // it has been included to enable future additions
+        return new SystemTimeDto(receiveTime, respondTime);
     }
 }
