@@ -14,7 +14,7 @@ namespace Jellyfin.Extensions
     {
         private static readonly Lazy<string> _transliteratorId = new(() =>
             Environment.GetEnvironmentVariable("JELLYFIN_TRANSLITERATOR_ID")
-            ?? "Any-Latin; Latin-Ascii; Lower; NFD; [:Nonspacing Mark:] Remove; [:Punctuation:] Remove;");
+            ?? "[:^Hangul:]; Any-Latin; Latin-Ascii; Lower; NFD; [:Nonspacing Mark:] Remove; [:Punctuation:] Remove;");
 
         private static readonly Lazy<Transliterator?> _transliterator = new(() =>
         {
