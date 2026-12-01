@@ -66,6 +66,39 @@ public class CoreResolutionIgnoreRuleTest
     }
 
     [Fact]
+    public void TestDataFolderBelowIgnoredDirectoryName()
+    {
+        var appPaths = new Mock<IServerApplicationPaths>();
+        appPaths.SetupGet(x => x.RootFolderPath).Returns("/srv/Jellyfin/Metadata/root");
+        appPaths.SetupGet(x => x.DataPath).Returns("/srv/Jellyfin/Metadata/data");
+        var rule = new CoreResolutionIgnoreRule(_namingOptions, appPaths.Object);
+
+        // The collections and playlists libraries live in the data folder and must be resolved even
+        // though the data folder sits below a directory called "Metadata" (issue #18794).
+        Assert.False(rule.ShouldIgnore(
+            MakeFileSystemMetadata("/srv/Jellyfin/Metadata/data/collections", isDirectory: true),
+            MakeParent(type: typeof(AggregateFolder))));
+
+        Assert.False(rule.ShouldIgnore(
+            MakeFileSystemMetadata("/srv/Jellyfin/Metadata/data/collections/Foo [boxset]", isDirectory: true),
+            MakeParent(type: typeof(Folder))));
+
+        Assert.False(rule.ShouldIgnore(
+            MakeFileSystemMetadata("/srv/Jellyfin/Metadata/data/playlists/Mix", isDirectory: true),
+            MakeParent(type: typeof(Folder))));
+
+        // A sibling that only shares the prefix is not the data folder.
+        Assert.True(rule.ShouldIgnore(
+            MakeFileSystemMetadata("/srv/Jellyfin/Metadata/data2/movie.mkv"),
+            MakeParent(type: typeof(Folder))));
+
+        // Media inside a real "metadata" folder is still ignored.
+        Assert.True(rule.ShouldIgnore(
+            MakeFileSystemMetadata("/media/Movies/metadata/movie.mkv"),
+            MakeParent(type: typeof(Folder))));
+    }
+
+    [Fact]
     public void TestTopLevelDirectory()
     {
         Assert.False(_rule.ShouldIgnore(

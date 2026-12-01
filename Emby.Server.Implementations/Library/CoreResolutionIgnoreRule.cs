@@ -37,6 +37,14 @@ namespace Emby.Server.Implementations.Library
                 return false;
             }
 
+            // Don't ignore the libraries the server keeps in its data folder (collections, playlists).
+            // The ignore patterns match the full path, so a data folder below a directory with an
+            // ignored name (e.g. --datadir C:\Jellyfin\Metadata) would hide them otherwise.
+            if (IsInDataPath(fileInfo.FullName))
+            {
+                return false;
+            }
+
             if (IgnorePatterns.ShouldIgnore(fileInfo.FullName))
             {
                 return true;
@@ -64,6 +72,23 @@ namespace Emby.Server.Implementations.Library
             // Don't resolve theme songs
             return Path.GetFileNameWithoutExtension(fileInfo.Name.AsSpan()).Equals(BaseItem.ThemeSongFileName, StringComparison.Ordinal)
                 && AudioFileParser.IsAudioFile(fileInfo.Name, _namingOptions);
+        }
+
+        private bool IsInDataPath(string path)
+        {
+            var dataPath = _serverApplicationPaths.DataPath;
+            if (string.IsNullOrEmpty(dataPath))
+            {
+                return false;
+            }
+
+            dataPath = Path.TrimEndingDirectorySeparator(dataPath);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+            return path.StartsWith(dataPath, comparison)
+                && (path.Length == dataPath.Length
+                    || path[dataPath.Length] == Path.DirectorySeparatorChar
+                    || path[dataPath.Length] == Path.AltDirectorySeparatorChar);
         }
     }
 }
