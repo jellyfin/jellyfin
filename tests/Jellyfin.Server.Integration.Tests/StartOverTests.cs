@@ -6,11 +6,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Serialization;
-using Jellyfin.Api.Models.StartupDtos;
+using Jellyfin.Api.Models.UserDtos;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Extensions.Json;
+using Jellyfin.Server.Implementations.Users;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Users;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -91,13 +93,20 @@ public sealed class StartOverTests : IDisposable
             using var client = factory.CreateClient();
             paths = factory.Services.GetRequiredService<IApplicationPaths>();
 
+            var policy = new UserPolicy
+            {
+                IsAdministrator = true,
+                AuthenticationProviderId = typeof(DefaultAuthenticationProvider).FullName!,
+                PasswordResetProviderId = typeof(DefaultPasswordResetProvider).FullName!
+            };
+
             using (var response = await client.GetAsync("/Startup/User", TestContext.Current.CancellationToken))
             {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }
 
-            var user = new StartupUserDto { Name = "StartOver", Password = "StartOver" };
-            using (var response = await client.PostAsJsonAsync("/Startup/User", user, _jsonOptions, TestContext.Current.CancellationToken))
+            var user = new CreateUserDto { Username = "StartOver", Password = "StartOver", Policy = policy };
+            using (var response = await client.PostAsJsonAsync("/Users/New2", user, _jsonOptions, TestContext.Current.CancellationToken))
             {
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             }

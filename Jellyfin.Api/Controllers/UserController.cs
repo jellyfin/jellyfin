@@ -259,6 +259,54 @@ public class UserController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Registers a new user account.
+    /// </summary>
+    /// <param name="createUserDto">Request body containing information for a new user account.</param>
+    /// <response code="204">Successfully registered the user account.</response>
+    /// <response code="400">Passwords are required for administrator accounts.</response>
+    /// <response code="403">An account with that username already exists.</response>
+    /// <returns>
+    /// A <see cref="Task" /> that represents asynchronous user registration. It contains a <see cref="NoContentResult"/> to indicate success.
+    /// </returns>
+    [HttpPost("New2")]
+    [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> CreateUser([FromBody, Required] CreateUserDto createUserDto)
+    {
+        var user = _userManager.GetUserByName(createUserDto.Username);
+        if (user is not null)
+        {
+            return Forbid();
+        }
+
+        if (createUserDto.Policy?.IsAdministrator == true && string.IsNullOrEmpty(createUserDto.Password))
+        {
+            return BadRequest("password is required for administrators");
+        }
+
+        user = await _userManager.CreateUserAsync(createUserDto.Username).ConfigureAwait(false);
+        if (createUserDto.Policy is not null)
+        {
+            await _userManager.UpdatePolicyAsync(user.Id, createUserDto.Policy).ConfigureAwait(false);
+        }
+
+        if (!string.IsNullOrEmpty(createUserDto.Password))
+        {
+            await _userManager.ChangePassword(user.Id, createUserDto.Password).ConfigureAwait(false);
+        }
+
+        if (!_config.Configuration.IsStartupWizardCompleted)
+        {
+            _config.Configuration.IsStartupWizardCompleted = true;
+            _config.SaveConfiguration();
+        }
+
+        return NoContent();
+    }
+
+    /// <summary>
     /// Updates a user's password.
     /// </summary>
     /// <param name="userId">The user id.</param>
@@ -517,6 +565,7 @@ public class UserController : BaseJellyfinApiController
     [HttpPost("New")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Obsolete("Use CreateUser")]
     public async Task<ActionResult<UserDto>> CreateUserByName([FromBody, Required] CreateUserByName request)
     {
         var newUser = await _userManager.CreateUserAsync(request.Name).ConfigureAwait(false);
