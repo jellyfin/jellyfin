@@ -1,27 +1,12 @@
 using System;
-using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Mime;
-using System.Reflection;
-using System.Security.Claims;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Jellyfin.Extensions.Json;
-using Jellyfin.Server.Extensions;
-using MediaBrowser.Common.Api;
-using MediaBrowser.Common.Net;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
-using MediaBrowser.Model.LiveTv;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Moq;
 using Xunit;
 
 namespace Jellyfin.Server.Integration.Tests.Controllers;
@@ -44,6 +29,19 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         using var request = new HttpRequestMessage(HttpMethod.Get, GetUrl("encoding"));
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetConfiguration_OmitsEnableObsoleteEndpoints()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        using var response = await client.GetAsync(GetUrl(string.Empty), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = Assert.IsType<JsonObject>(JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)));
+        Assert.DoesNotContain(body, property => string.Equals(property.Key, nameof(ServerConfiguration.EnableObsoleteEndpoints), StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
