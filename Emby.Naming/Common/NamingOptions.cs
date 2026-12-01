@@ -438,8 +438,8 @@ namespace Emby.Naming.Common
                     IsNamed = true
                 },
 
-                // "1-12 episode title"
-                new EpisodeExpression("([0-9]+)-([0-9]+)"),
+                // "1-12 episode title" (episode filename or episode folder name)
+                new EpisodeExpression(@"([0-9]+)-([0-9]+)[^\\/]*$"),
 
                 // "01 - blah.avi", "01-blah.avi"
                 new EpisodeExpression(@".*(\\|\/)(?<epnumber>[0-9]{1,3})(-(?<endingepnumber>[0-9]{2,3}))*\s?-\s?[^\\\/]*$")
