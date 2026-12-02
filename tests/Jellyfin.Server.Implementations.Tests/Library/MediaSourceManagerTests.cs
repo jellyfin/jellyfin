@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using AutoFixture;
 using AutoFixture.AutoMoq;
 using Castle.Components.DictionaryAdapter;
@@ -8,16 +11,27 @@ using Emby.Server.Implementations.IO;
 using Emby.Server.Implementations.Library;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Devices;
+using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.MediaSegments;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
+using MediaBrowser.Model.Session;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -350,5 +364,118 @@ namespace Jellyfin.Server.Implementations.Tests.Library
 
             return (primary, alt1, alt2);
         }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task ReplaceLivePlayback_ReleasesOlderOpenAndKeepsOtherConsumers(bool firstPlaybackStarted, bool hasOtherConsumers)
+        {
+            var (liveStream, openToken) = CreateSharedLiveStream();
+            await using var sessions = CreateSessionManager();
+            var client = await sessions.LogSessionActivity("Test Client", "1.0.0", "device-a", "Device A", "127.0.0.1", null);
+            var id = await OpenLiveStream(openToken, client.Id, "play-a");
+            Assert.Equal(id, await OpenLiveStream(openToken, client.Id, "play-b"));
+
+            var otherClient = await sessions.LogSessionActivity("Test Client", "1.0.0", "device-b", "Device B", "127.0.0.1", null);
+            if (hasOtherConsumers)
+            {
+                Assert.Equal(id, await OpenLiveStream(openToken, otherClient.Id, "other-viewer"));
+                Assert.Equal(id, await OpenLiveStream(openToken, null, null)); // Recording.
+                await sessions.OnPlaybackStart(new PlaybackStartInfo { LiveStreamId = id, SessionId = otherClient.Id, PlaySessionId = "other-viewer" });
+            }
+
+            if (firstPlaybackStarted)
+            {
+                await sessions.OnPlaybackStart(new PlaybackStartInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-a" });
+            }
+
+            var otherCount = hasOtherConsumers ? 2 : 0;
+            Assert.Equal(otherCount + 2, liveStream.Object.ConsumerCount);
+            await sessions.OnPlaybackStart(new PlaybackStartInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-b" });
+            Assert.Equal(otherCount + 1, liveStream.Object.ConsumerCount);
+
+            // A late stop, progress report, or transcode timer for A must leave B open.
+            await sessions.OnPlaybackStopped(new PlaybackStopInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-a" });
+            await sessions.OnPlaybackProgress(new PlaybackProgressInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-a" });
+            await sessions.CloseLiveStreamIfNeededAsync(id, "play-a");
+            Assert.Equal(otherCount + 1, liveStream.Object.ConsumerCount);
+            liveStream.Verify(s => s.Close(), Times.Never);
+
+            await sessions.OnPlaybackStopped(new PlaybackStopInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-b" });
+            await sessions.OnPlaybackStopped(new PlaybackStopInfo { LiveStreamId = id, SessionId = client.Id, PlaySessionId = "play-b" });
+            Assert.Equal(otherCount, liveStream.Object.ConsumerCount);
+            if (hasOtherConsumers)
+            {
+                liveStream.Verify(s => s.Close(), Times.Never);
+                await sessions.OnPlaybackStopped(new PlaybackStopInfo { LiveStreamId = id, SessionId = otherClient.Id, PlaySessionId = "other-viewer" });
+                Assert.Equal(1, liveStream.Object.ConsumerCount);
+                await _mediaSourceManager.CloseLiveStream(id); // Recording completes.
+            }
+
+            Assert.Equal(0, liveStream.Object.ConsumerCount);
+            liveStream.Verify(s => s.Close(), Times.Once);
+        }
+
+        [Fact]
+        public async Task ReplaceLivePlayback_ReusingConsumer_TransfersOwnershipWithoutOpeningAgain()
+        {
+            var (liveStream, openToken) = CreateSharedLiveStream();
+            var id = await OpenLiveStream(openToken, "device-a", "play-a");
+            Assert.True(await _mediaSourceManager.ActivateLiveStreamPlayback(id, "device-a", "play-a"));
+
+            await _mediaSourceManager.RegisterLiveStreamPlaybackReuse(id, "device-a", "fallback");
+            Assert.True(await _mediaSourceManager.ActivateLiveStreamPlayback(id, "device-a", "fallback"));
+            Assert.False(await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "play-a"));
+            Assert.Equal(1, liveStream.Object.ConsumerCount);
+
+            Assert.True(await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "fallback"));
+            Assert.Equal(0, liveStream.Object.ConsumerCount);
+            liveStream.Verify(s => s.Close(), Times.Once);
+        }
+
+        private (Mock<ILiveStream> Stream, string OpenToken) CreateSharedLiveStream()
+        {
+            var liveStream = new Mock<ILiveStream>();
+            liveStream.SetupProperty(s => s.ConsumerCount, 0);
+            liveStream.SetupProperty(s => s.MediaSource, new MediaSourceInfo { LiveStreamId = "stream", SupportsProbing = false });
+            liveStream.Setup(s => s.Close()).Returns(Task.CompletedTask);
+
+            var provider = new Mock<IMediaSourceProvider>();
+            provider
+                .Setup(p => p.OpenMediaSource(It.IsAny<string>(), It.IsAny<List<ILiveStream>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    liveStream.Object.ConsumerCount++;
+                    return liveStream.Object;
+                });
+            _mediaSourceManager.AddParts([provider.Object]);
+            var prefix = provider.Object.GetType().FullName!.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+            return (liveStream, prefix + "_channel");
+        }
+
+        private async Task<string> OpenLiveStream(string token, string? clientSessionId, string? playSessionId)
+        {
+            var request = new LiveStreamRequest { OpenToken = token, ClientSessionId = clientSessionId, PlaySessionId = playSessionId };
+            var result = await _mediaSourceManager.OpenLiveStream(request, CancellationToken.None);
+            return result.MediaSource.LiveStreamId!;
+        }
+
+        private Emby.Server.Implementations.Session.SessionManager CreateSessionManager()
+            => new(
+                NullLogger<Emby.Server.Implementations.Session.SessionManager>.Instance,
+                Mock.Of<IEventManager>(),
+                _mockUserDataManager.Object,
+                Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration()),
+                Mock.Of<ILibraryManager>(),
+                Mock.Of<IUserManager>(),
+                Mock.Of<IMusicManager>(),
+                Mock.Of<IDtoService>(),
+                Mock.Of<IImageProcessor>(),
+                Mock.Of<IServerApplicationHost>(),
+                Mock.Of<IDeviceManager>(),
+                _mediaSourceManager,
+                Mock.Of<IHostApplicationLifetime>());
     }
 }

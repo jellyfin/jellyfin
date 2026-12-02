@@ -324,6 +324,21 @@ namespace Emby.Server.Implementations.Session
         /// <inheritdoc />
         public async Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
         {
+            // Explicit playback stops supply both identities. Existing callers supply either
+            // the client session (session cleanup) or the play session (transcoding timeout).
+            var closed = await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, sessionIdOrPlaySessionId, null).ConfigureAwait(false);
+            if (closed is true
+                || await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, null, sessionIdOrPlaySessionId).ConfigureAwait(false) is not null
+                || closed is false)
+            {
+                return;
+            }
+
+            await CloseLegacyLiveStreamIfNeededAsync(liveStreamId, sessionIdOrPlaySessionId).ConfigureAwait(false);
+        }
+
+        private async Task CloseLegacyLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
+        {
             bool liveStreamNeedsToBeClosed = false;
 
             if (_activeLiveStreamSessions.TryGetValue(liveStreamId, out var activeSessionMappings))
@@ -770,6 +785,12 @@ namespace Emby.Server.Implementations.Session
 
             var session = GetSession(info.SessionId);
 
+            if (!string.IsNullOrEmpty(info.LiveStreamId)
+                && !await ActivateLiveStreamPlayback(info.LiveStreamId, session.Id, info.PlaySessionId).ConfigureAwait(false))
+            {
+                return;
+            }
+
             var libraryItem = info.ItemId.IsEmpty()
                 ? null
                 : GetNowPlayingItem(session, info.ItemId);
@@ -792,11 +813,6 @@ namespace Emby.Server.Implementations.Session
                 {
                     OnPlaybackStart(user, progressItem);
                 }
-            }
-
-            if (!string.IsNullOrEmpty(info.LiveStreamId))
-            {
-                UpdateLiveStreamActiveSessionMappings(info.LiveStreamId, info.SessionId, info.PlaySessionId);
             }
 
             var eventArgs = new PlaybackStartEventArgs
@@ -868,6 +884,18 @@ namespace Emby.Server.Implementations.Session
             return OnPlaybackProgress(info, false);
         }
 
+        private async Task<bool> ActivateLiveStreamPlayback(string liveStreamId, string sessionId, string playSessionId)
+        {
+            var handled = await _mediaSourceManager.ActivateLiveStreamPlayback(liveStreamId, sessionId, playSessionId).ConfigureAwait(false);
+            if (handled.HasValue)
+            {
+                return handled.Value;
+            }
+
+            UpdateLiveStreamActiveSessionMappings(liveStreamId, sessionId, playSessionId);
+            return true;
+        }
+
         private void UpdateLiveStreamActiveSessionMappings(string liveStreamId, string sessionId, string playSessionId)
         {
             var activeSessionMappings = _activeLiveStreamSessions.GetOrAdd(liveStreamId, _ => new ConcurrentDictionary<string, string>());
@@ -912,6 +940,12 @@ namespace Emby.Server.Implementations.Session
                 return;
             }
 
+            if (!string.IsNullOrEmpty(info.LiveStreamId)
+                && !await ActivateLiveStreamPlayback(info.LiveStreamId, session.Id, info.PlaySessionId).ConfigureAwait(false))
+            {
+                return;
+            }
+
             var libraryItem = info.ItemId.IsEmpty()
                 ? null
                 : GetNowPlayingItem(session, info.ItemId);
@@ -933,11 +967,6 @@ namespace Emby.Server.Implementations.Session
                 {
                     OnPlaybackProgress(user, progressItem, info);
                 }
-            }
-
-            if (!string.IsNullOrEmpty(info.LiveStreamId))
-            {
-                UpdateLiveStreamActiveSessionMappings(info.LiveStreamId, info.SessionId, info.PlaySessionId);
             }
 
             var eventArgs = new PlaybackProgressEventArgs
@@ -1069,15 +1098,23 @@ namespace Emby.Server.Implementations.Session
 
             var session = GetSession(info.SessionId);
 
+            var ownedStop = string.IsNullOrEmpty(info.LiveStreamId)
+                ? null
+                : await _mediaSourceManager.CloseLiveStreamPlayback(info.LiveStreamId, session.Id, info.PlaySessionId).ConfigureAwait(false);
+            if (ownedStop is false)
+            {
+                return;
+            }
+
             session.StopAutomaticProgress();
 
             if (info.PositionTicks.HasValue && info.PositionTicks.Value < 0)
             {
                 // Ensure live stream is cleaned up before throwing, to prevent tuner
                 // resource leaks when stalled clients report a negative PositionTicks.
-                if (!string.IsNullOrEmpty(info.LiveStreamId))
+                if (ownedStop is null && !string.IsNullOrEmpty(info.LiveStreamId))
                 {
-                    await CloseLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
+                    await CloseLegacyLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
                 }
 
                 throw new ArgumentOutOfRangeException(nameof(info), "The PlaybackStopInfo's PositionTicks was negative.");
@@ -1148,9 +1185,9 @@ namespace Emby.Server.Implementations.Session
                 }
             }
 
-            if (!string.IsNullOrEmpty(info.LiveStreamId))
+            if (ownedStop is null && !string.IsNullOrEmpty(info.LiveStreamId))
             {
-                await CloseLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
+                await CloseLegacyLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
             }
 
             var eventArgs = new PlaybackStopEventArgs

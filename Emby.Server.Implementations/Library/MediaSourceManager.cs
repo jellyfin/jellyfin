@@ -59,6 +59,8 @@ namespace Emby.Server.Implementations.Library
         private readonly IMediaStreamRepository _mediaStreamRepository;
         private readonly IMediaAttachmentRepository _mediaAttachmentRepository;
         private readonly ConcurrentDictionary<string, ILiveStream> _openStreams = new ConcurrentDictionary<string, ILiveStream>(StringComparer.OrdinalIgnoreCase);
+        // Entries are ordered by open time and protected by the live stream lock.
+        private readonly Dictionary<string, List<LiveStreamConsumer>> _liveStreamConsumers = new(StringComparer.OrdinalIgnoreCase);
         private readonly AsyncNonKeyedLocker _liveStreamLocker = new(1);
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
 
@@ -660,6 +662,16 @@ namespace Emby.Server.Implementations.Library
                 SetKeyProperties(provider, mediaSource);
 
                 _openStreams[mediaSource.LiveStreamId] = liveStream;
+                if (!string.IsNullOrEmpty(request.ClientSessionId))
+                {
+                    if (!_liveStreamConsumers.TryGetValue(mediaSource.LiveStreamId, out var consumers))
+                    {
+                        consumers = new List<LiveStreamConsumer>();
+                        _liveStreamConsumers.Add(mediaSource.LiveStreamId, consumers);
+                    }
+
+                    consumers.Add(new LiveStreamConsumer(request.ClientSessionId, request.PlaySessionId));
+                }
             }
 
             try
@@ -1004,22 +1016,114 @@ namespace Emby.Server.Implementations.Library
 
             using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
             {
-                if (_openStreams.TryGetValue(id, out ILiveStream liveStream))
+                await ReleaseLiveStreamConsumer(id).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task RegisterLiveStreamPlaybackReuse(string id, string clientSessionId, string playSessionId)
+        {
+            using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
+            {
+                if (_liveStreamConsumers.TryGetValue(id, out var consumers))
                 {
-                    liveStream.ConsumerCount--;
-
-                    _logger.LogInformation("Live stream {0} consumer count is now {1}", liveStream.OriginalStreamId, liveStream.ConsumerCount);
-
-                    if (liveStream.ConsumerCount <= 0)
+                    var consumer = FindCurrentConsumer(consumers, clientSessionId);
+                    if (consumer is not null && consumer.PlaySessionId != playSessionId && !consumer.ReusePlaySessionIds.Contains(playSessionId))
                     {
-                        _openStreams.TryRemove(id, out _);
-
-                        _logger.LogInformation("Closing live stream {0}", id);
-
-                        await liveStream.Close().ConfigureAwait(false);
-                        _logger.LogInformation("Live stream {0} closed successfully", id);
+                        consumer.ReusePlaySessionIds.Add(playSessionId);
                     }
                 }
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool?> ActivateLiveStreamPlayback(string id, string clientSessionId, string playSessionId)
+        {
+            using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
+            {
+                if (!_liveStreamConsumers.TryGetValue(id, out var consumers) || !consumers.Exists(c => c.ClientSessionId == clientSessionId))
+                {
+                    return null;
+                }
+
+                var consumer = string.IsNullOrEmpty(playSessionId)
+                    ? FindCurrentConsumer(consumers, clientSessionId)
+                    : consumers.FindLast(c => c.ClientSessionId == clientSessionId
+                        && (c.PlaySessionId == playSessionId || c.ReusePlaySessionIds.Contains(playSessionId)));
+
+                // Explicit opens may omit the play-session ID and supply it first at playback.
+                consumer ??= consumers.FindLast(c => c.ClientSessionId == clientSessionId && string.IsNullOrEmpty(c.PlaySessionId));
+                if (consumer is null)
+                {
+                    return false;
+                }
+
+                if (!string.IsNullOrEmpty(playSessionId) && consumer.PlaySessionId != playSessionId)
+                {
+                    consumer.PlaySessionId = playSessionId;
+                    consumer.ReusePlaySessionIds.RemoveRange(0, consumer.ReusePlaySessionIds.IndexOf(playSessionId) + 1);
+                }
+
+                consumer.IsPlaying = true;
+                for (var i = consumers.IndexOf(consumer) - 1; i >= 0; i--)
+                {
+                    if (consumers[i].ClientSessionId == clientSessionId)
+                    {
+                        consumers.RemoveAt(i);
+                        await ReleaseLiveStreamConsumer(id).ConfigureAwait(false);
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        /// <inheritdoc />
+        public async Task<bool?> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId)
+        {
+            using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
+            {
+                if (!_liveStreamConsumers.TryGetValue(id, out var consumers))
+                {
+                    return null;
+                }
+
+                var consumer = string.IsNullOrEmpty(playSessionId)
+                    ? FindCurrentConsumer(consumers, sessionId)
+                    : consumers.FindLast(c => c.PlaySessionId == playSessionId && (sessionId is null || c.ClientSessionId == sessionId));
+                if (consumer is null)
+                {
+                    return false;
+                }
+
+                consumers.Remove(consumer);
+                await ReleaseLiveStreamConsumer(id).ConfigureAwait(false);
+                return consumer.IsPlaying || !consumers.Exists(c => c.ClientSessionId == consumer.ClientSessionId && c.IsPlaying);
+            }
+        }
+
+        private static LiveStreamConsumer FindCurrentConsumer(List<LiveStreamConsumer> consumers, string clientSessionId)
+            => consumers.FindLast(c => c.ClientSessionId == clientSessionId && c.IsPlaying)
+                ?? consumers.FindLast(c => c.ClientSessionId == clientSessionId);
+
+        // The caller holds the live stream lock.
+        private async Task ReleaseLiveStreamConsumer(string id)
+        {
+            if (!_openStreams.TryGetValue(id, out var liveStream))
+            {
+                return;
+            }
+
+            liveStream.ConsumerCount--;
+            _logger.LogInformation("Live stream {0} consumer count is now {1}", liveStream.OriginalStreamId, liveStream.ConsumerCount);
+
+            if (liveStream.ConsumerCount <= 0)
+            {
+                _openStreams.TryRemove(id, out _);
+                _liveStreamConsumers.Remove(id);
+                _logger.LogInformation("Closing live stream {0}", id);
+                await liveStream.Close().ConfigureAwait(false);
+                _logger.LogInformation("Live stream {0} closed successfully", id);
             }
         }
 
@@ -1059,6 +1163,17 @@ namespace Emby.Server.Implementations.Library
 
                 _liveStreamLocker.Dispose();
             }
+        }
+
+        private sealed class LiveStreamConsumer(string clientSessionId, string playSessionId)
+        {
+            public string ClientSessionId { get; } = clientSessionId;
+
+            public string PlaySessionId { get; set; } = playSessionId;
+
+            public bool IsPlaying { get; set; }
+
+            public List<string> ReusePlaySessionIds { get; } = new();
         }
     }
 }
