@@ -336,30 +336,6 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
-        /// Marks the played status of this video and propagates it to its alternate versions.
-        /// </summary>
-        /// <param name="user">The user.</param>
-        /// <param name="datePlayed">The date played.</param>
-        /// <param name="resetPosition">if set to <c>true</c> [reset position].</param>
-        public override void MarkPlayed(User user, DateTime? datePlayed, bool resetPosition)
-        {
-            base.MarkPlayed(user, datePlayed, resetPosition);
-            PropagatePlayedState(user, true, resetPosition);
-        }
-
-        /// <summary>
-        /// Marks this video unplayed and propagates the change to its alternate versions.
-        /// </summary>
-        /// <param name="user">The user.</param>
-        public override void MarkUnplayed(User user)
-        {
-            base.MarkUnplayed(user);
-
-            // MarkUnplayed always clears the position on this video, so reset the versions too.
-            PropagatePlayedState(user, false, true);
-        }
-
-        /// <summary>
         /// Propagates the played status to every alternate version of this video.
         /// </summary>
         /// <param name="user">The user.</param>
