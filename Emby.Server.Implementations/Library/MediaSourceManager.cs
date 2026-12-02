@@ -1010,8 +1010,10 @@ namespace Emby.Server.Implementations.Library
             return [stream];
         }
 
-        public Task CloseLiveStream(string id)
-            => CloseLiveStream(id, unownedOnly: true);
+        public async Task CloseLiveStream(string id)
+        {
+            await CloseLiveStream(id, unownedOnly: true).ConfigureAwait(false);
+        }
 
         private async Task CloseLiveStream(string id, bool unownedOnly)
         {

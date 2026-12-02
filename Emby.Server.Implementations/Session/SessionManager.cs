@@ -322,10 +322,17 @@ namespace Emby.Server.Implementations.Session
         }
 
         /// <inheritdoc />
-        public Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
-            => GetSession(sessionIdOrPlaySessionId, false) is null
-                ? CloseLiveStreamIfNeededAsync(liveStreamId, null, sessionIdOrPlaySessionId)
-                : CloseLiveStreamIfNeededAsync(liveStreamId, sessionIdOrPlaySessionId, null);
+        public async Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
+        {
+            var session = GetSession(sessionIdOrPlaySessionId, throwOnMissing: false);
+            if (session is not null)
+            {
+                await CloseLiveStreamIfNeededAsync(liveStreamId, sessionId: session.Id, playSessionId: null).ConfigureAwait(false);
+                return;
+            }
+
+            await CloseLiveStreamIfNeededAsync(liveStreamId, sessionId: null, playSessionId: sessionIdOrPlaySessionId).ConfigureAwait(false);
+        }
 
         /// <inheritdoc />
         public async Task<bool> CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionId, string playSessionId)
