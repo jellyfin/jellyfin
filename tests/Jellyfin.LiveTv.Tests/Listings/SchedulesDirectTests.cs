@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -572,6 +573,151 @@ public class SchedulesDirectTests : IDisposable
     }
 
     [Fact]
+    public async Task GetChannels_ConcurrentRefreshes_LogInOnce()
+    {
+        // The login is deliberately slow so every caller reaches GetToken while the first one is
+        // still logging in. Without the re-check inside the token lock each of them logs in too,
+        // and SD counts every login towards MAX_LOGIN_ATTEMPTS.
+        var server = new FakeServer { LoginDelay = TimeSpan.FromMilliseconds(100) };
+        using var provider = CreateProvider(server);
+        var info = new ListingsProviderInfo { Username = "user", Password = "password", ListingsId = "USA-OTA-90210" };
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(
+            _ => provider.GetChannels(info, TestContext.Current.CancellationToken)));
+
+        Assert.Equal(1, server.Counts["/token"]);
+    }
+
+    [Fact]
+    public async Task Validate_ProviderSaved_KeepsTheLoginBackoff()
+    {
+        var server = new FakeServer
+        {
+            Login = new Response { Status = HttpStatusCode.Forbidden, Body = ErrorBody(4009, "TOO_MANY_LOGINS") }
+        };
+        using var provider = CreateProvider(server);
+        var info = new ListingsProviderInfo { Username = "user", Password = "password", ListingsId = "USA-OTA-90210" };
+
+        await Assert.ThrowsAnyAsync<Exception>(() => provider.GetChannels(info, TestContext.Current.CancellationToken));
+        Assert.Equal(1, server.Counts["/token"]);
+
+        // Saving the provider is how a user reacts to a guide that stopped updating. The
+        // credentials would work now, but the account is login-limited and another attempt is
+        // exactly what SD counts, so the save must not reset the back-off or send unauthenticated
+        // status requests while login is blocked.
+        server.Login = null;
+        await provider.Validate(info, false, false);
+        Assert.Equal(0, server.Counts.GetValueOrDefault("/status"));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => provider.GetChannels(info, TestContext.Current.CancellationToken));
+        Assert.Equal(1, server.Counts["/token"]);
+    }
+
+    [Fact]
+    public async Task GetChannels_LoginBackedOffAndRestart_DoesNotLogInAgain()
+    {
+        var server = new FakeServer
+        {
+            Login = new Response { Status = HttpStatusCode.Forbidden, Body = ErrorBody(4009, "TOO_MANY_LOGINS") }
+        };
+        var info = new ListingsProviderInfo { Username = "user", Password = "password", ListingsId = "USA-OTA-90210" };
+
+        using (var provider = CreateProvider(server))
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => provider.GetChannels(info, TestContext.Current.CancellationToken));
+            Assert.Equal(1, server.Counts["/token"]);
+        }
+
+        // A second provider over the same cache directory stands in for a restart.
+        // The login backoff must survive so restarting does not spend another login attempt.
+        server.Login = null;
+        using (var provider = CreateProvider(server))
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => provider.GetChannels(info, TestContext.Current.CancellationToken));
+            Assert.Equal(1, server.Counts["/token"]);
+        }
+    }
+
+    [Fact]
+    public async Task Validate_ProviderSaved_KeepsTheCachedToken()
+    {
+        var server = new FakeServer();
+        using var provider = CreateProvider(server);
+        var info = new ListingsProviderInfo { Username = "user", Password = "password", ListingsId = "USA-OTA-90210" };
+
+        await provider.GetChannels(info, TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+
+        // A save during channel mapping must not spend a login: the token is still valid.
+        await provider.Validate(info, false, false);
+
+        await provider.GetChannels(info, TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+    }
+
+    [Fact]
+    public async Task Validate_PasswordChanged_LogsInWithNewCredentials()
+    {
+        var server = new FakeServer();
+        using var provider = CreateProvider(server);
+        var info = new ListingsProviderInfo { Username = "user", Password = "old-password", ListingsId = "USA-OTA-90210" };
+
+        await provider.GetChannels(info, TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+
+        // Changing the password must miss the cache so Validate actually verifies the new credentials.
+        var updated = new ListingsProviderInfo { Username = "user", Password = "new-password", ListingsId = "USA-OTA-90210" };
+        await provider.Validate(updated, true, false);
+        Assert.Equal(2, server.Counts["/token"]);
+    }
+
+    [Fact]
+    public async Task GetProgramsAsync_ConcurrentTokenExpiry_LogsInOnce()
+    {
+        var server = new FakeServer();
+        using var provider = CreateProvider(server);
+
+        await provider.GetProgramsAsync(_info, "20454", DateTime.UtcNow, DateTime.UtcNow.AddDays(1), TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+
+        // All concurrent callers start with the same expired token. Once the first caller
+        // refreshes it, the remaining callers must not wipe out the fresh token and log in again.
+        server.RejectedToken = server.CurrentToken;
+        server.Md5Delay = TimeSpan.FromMilliseconds(50);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(
+            _ => provider.GetProgramsAsync(
+                _info,
+                "20454",
+                DateTime.UtcNow,
+                DateTime.UtcNow.AddDays(1),
+                TestContext.Current.CancellationToken)));
+
+        Assert.Equal(2, server.Counts["/token"]);
+    }
+
+    [Fact]
+    public async Task ReportImageDownloadFailure_StaleImageToken_KeepsCurrentCachedToken()
+    {
+        var server = new FakeServer();
+        using var provider = CreateProvider(server);
+        var info = new ListingsProviderInfo { Username = "user", Password = "password", ListingsId = "USA-OTA-90210" };
+
+        await provider.GetChannels(info, TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+
+        // An image url carrying an older token must not evict today's cached token.
+        var action = provider.ReportImageDownloadFailure(
+            "https://json.schedulesdirect.org/20141201/image/assets/p1_b.jpg?token=stale-token",
+            HttpStatusCode.Forbidden,
+            ErrorBody(4006, "TOKEN_EXPIRED"));
+
+        Assert.Equal(ImageDownloadFailureAction.RemoveImage, action);
+        await provider.GetChannels(info, TestContext.Current.CancellationToken);
+        Assert.Equal(1, server.Counts["/token"]);
+    }
+
+    [Fact]
     public async Task GetChannels_UnchangedModifiedDate_ServesTheLineupFromCache()
     {
         var server = new FakeServer();
@@ -724,9 +870,36 @@ public class SchedulesDirectTests : IDisposable
     /// </summary>
     private sealed class FakeServer
     {
-        public Dictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
+        private int _tokenSequence;
+
+        public ConcurrentDictionary<string, int> Counts { get; } = new(StringComparer.Ordinal);
 
         public string SystemStatus { get; set; } = "Online";
+
+        /// <summary>
+        /// Gets or sets the response to /token; null means a successful login.
+        /// </summary>
+        public Response? Login { get; set; }
+
+        /// <summary>
+        /// Gets or sets how long a login takes, so a test can make concurrent callers queue on it.
+        /// </summary>
+        public TimeSpan LoginDelay { get; set; }
+
+        /// <summary>
+        /// Gets the most recently issued token.
+        /// </summary>
+        public string? CurrentToken { get; private set; }
+
+        /// <summary>
+        /// Gets or sets a token that /schedules/md5 rejects with TOKEN_EXPIRED.
+        /// </summary>
+        public string? RejectedToken { get; set; }
+
+        /// <summary>
+        /// Gets or sets how long /schedules/md5 delays before responding with <see cref="RejectedToken"/>.
+        /// </summary>
+        public TimeSpan Md5Delay { get; set; }
 
         public int StatusCode { get; set; }
 
@@ -784,13 +957,25 @@ public class SchedulesDirectTests : IDisposable
         public async Task<HttpResponseMessage> Respond(HttpRequestMessage message, CancellationToken cancellationToken)
         {
             var path = message.RequestUri!.AbsolutePath.Replace("/20141201", string.Empty, StringComparison.Ordinal).TrimEnd('/');
-            Counts[path] = Counts.GetValueOrDefault(path) + 1;
+            Counts.AddOrUpdate(path, 1, (_, count) => count + 1);
 
             string body;
             switch (path)
             {
                 case "/token":
-                    body = "{\"code\":0,\"message\":\"OK\",\"serverID\":\"test\",\"token\":\"f3fca79989cafe7dead71beefedc812b\"}";
+                    if (LoginDelay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(LoginDelay, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    if (Login is not null)
+                    {
+                        return new HttpResponseMessage(Login.Status) { Content = new StringContent(Login.Body) };
+                    }
+
+                    var issuedToken = "f3fca79989cafe7dead71beefedc812b-" + Interlocked.Increment(ref _tokenSequence).ToString(CultureInfo.InvariantCulture);
+                    CurrentToken = issuedToken;
+                    body = "{\"code\":0,\"message\":\"OK\",\"serverID\":\"test\",\"token\":\"" + issuedToken + "\"}";
                     break;
 
                 case "/status":
@@ -800,6 +985,21 @@ public class SchedulesDirectTests : IDisposable
                     break;
 
                 case "/schedules/md5":
+                    if (RejectedToken is not null
+                        && message.Headers.TryGetValues("token", out var sentTokens)
+                        && string.Equals(sentTokens.FirstOrDefault(), RejectedToken, StringComparison.Ordinal))
+                    {
+                        if (Md5Delay > TimeSpan.Zero)
+                        {
+                            await Task.Delay(Md5Delay, cancellationToken).ConfigureAwait(false);
+                        }
+
+                        return new HttpResponseMessage(HttpStatusCode.Forbidden)
+                        {
+                            Content = new StringContent(ErrorBody(4006, "TOKEN_EXPIRED"))
+                        };
+                    }
+
                     if (Md5RejectionBody is not null)
                     {
                         var rejection = Md5RejectionBody;
