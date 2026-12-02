@@ -350,6 +350,7 @@ public class PlaystateController : BaseJellyfinApiController
     /// <param name="repeatMode">The repeat mode.</param>
     /// <param name="isPaused">Indicates if the player is paused.</param>
     /// <param name="isMuted">Indicates if the player is muted.</param>
+    /// <param name="speed">The playback speed.</param>
     /// <response code="204">Play progress recorded.</response>
     /// <returns>A <see cref="NoContentResult"/>.</returns>
     [HttpPost("PlayingItems/{itemId}/Progress")]
@@ -368,7 +369,8 @@ public class PlaystateController : BaseJellyfinApiController
         [FromQuery] string? playSessionId,
         [FromQuery] RepeatMode? repeatMode,
         [FromQuery] bool isPaused = false,
-        [FromQuery] bool isMuted = false)
+        [FromQuery] bool isMuted = false,
+        [FromQuery] double speed = 1.0)
     {
         var playbackProgressInfo = new PlaybackProgressInfo
         {
@@ -383,7 +385,8 @@ public class PlaystateController : BaseJellyfinApiController
             PlayMethod = playMethod ?? PlayMethod.Transcode,
             PlaySessionId = playSessionId,
             LiveStreamId = liveStreamId,
-            RepeatMode = repeatMode ?? RepeatMode.RepeatNone
+            RepeatMode = repeatMode ?? RepeatMode.RepeatNone,
+            Speed = speed
         };
 
         playbackProgressInfo.PlayMethod = ValidatePlayMethod(playbackProgressInfo.PlayMethod, playbackProgressInfo.PlaySessionId);

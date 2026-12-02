@@ -456,6 +456,7 @@ namespace Emby.Server.Implementations.Session
             session.PlayState.PlayMethod = info.PlayMethod;
             session.PlayState.RepeatMode = info.RepeatMode;
             session.PlayState.PlaybackOrder = info.PlaybackOrder;
+            session.PlayState.Speed = Math.Clamp(info.Speed, 0.1, 10.0);
             session.PlaylistItemId = info.PlaylistItemId;
         }
 

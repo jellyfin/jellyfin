@@ -96,6 +96,12 @@ namespace MediaBrowser.Model.Session
         public string LiveStreamId { get; set; }
 
         /// <summary>
+        /// Gets or sets the playback speed.
+        /// </summary>
+        /// <value>The playback speed.</value>
+        public double Speed { get; set; } = 1.0;
+
+        /// <summary>
         /// Gets or sets the play session identifier.
         /// </summary>
         /// <value>The play session identifier.</value>
