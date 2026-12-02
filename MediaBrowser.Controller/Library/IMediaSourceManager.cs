@@ -156,8 +156,8 @@ namespace MediaBrowser.Controller.Library
         /// <param name="id">The live stream identifier.</param>
         /// <param name="sessionId">The client session, if known.</param>
         /// <param name="playSessionId">The playback session, if known.</param>
-        /// <returns>True for a matching consumer, false for an unmatched consumer, and null for legacy streams.</returns>
-        Task<bool?> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId);
+        /// <returns>The outcome of closing the playback reservation.</returns>
+        Task<LiveStreamCloseResult> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId);
 
         Task<MediaSourceInfo> GetLiveStreamMediaInfo(string id, CancellationToken cancellationToken);
 

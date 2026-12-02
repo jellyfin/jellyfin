@@ -418,6 +418,43 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             liveStream.Verify(s => s.Close(), Times.Once);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task StopMappedPlayback_SharingTrackedStream_ReleasesOnlyMappedConsumer(bool transcodeTimeout)
+        {
+            var (liveStream, openToken) = CreateSharedLiveStream();
+            await using var sessions = CreateSessionManager();
+            var tracked = await sessions.LogSessionActivity("Test Client", "1.0.0", "tracked", "Tracked device", "127.0.0.1", null);
+            var mapped = await sessions.LogSessionActivity("Test Client", "1.0.0", "mapped", "Mapped device", "127.0.0.1", null);
+            var id = await OpenLiveStream(openToken, tracked.Id, "tracked-play");
+            Assert.Equal(id, await OpenLiveStream(openToken, null, null));
+
+            await sessions.OnPlaybackStart(new PlaybackStartInfo { LiveStreamId = id, SessionId = tracked.Id, PlaySessionId = "tracked-play" });
+            await sessions.OnPlaybackStart(new PlaybackStartInfo { LiveStreamId = id, SessionId = mapped.Id, PlaySessionId = "mapped-play" });
+            Assert.Equal(2, liveStream.Object.ConsumerCount);
+
+            var mappedStop = new PlaybackStopInfo { LiveStreamId = id, SessionId = mapped.Id, PlaySessionId = "mapped-play" };
+            if (transcodeTimeout)
+            {
+                await sessions.CloseLiveStreamIfNeededAsync(id, null, "mapped-play");
+            }
+            else
+            {
+                await sessions.OnPlaybackStopped(mappedStop);
+            }
+
+            Assert.Equal(1, liveStream.Object.ConsumerCount);
+            await sessions.OnPlaybackStopped(mappedStop);
+            await _mediaSourceManager.CloseLiveStream(id);
+            Assert.Equal(1, liveStream.Object.ConsumerCount);
+            liveStream.Verify(s => s.Close(), Times.Never);
+
+            await sessions.OnPlaybackStopped(new PlaybackStopInfo { LiveStreamId = id, SessionId = tracked.Id, PlaySessionId = "tracked-play" });
+            Assert.Equal(0, liveStream.Object.ConsumerCount);
+            liveStream.Verify(s => s.Close(), Times.Once);
+        }
+
         [Fact]
         public async Task ReplaceLivePlayback_ReusingConsumer_TransfersOwnershipWithoutOpeningAgain()
         {
@@ -427,10 +464,10 @@ namespace Jellyfin.Server.Implementations.Tests.Library
 
             await _mediaSourceManager.RegisterLiveStreamPlaybackReuse(id, "device-a", "fallback");
             Assert.True(await _mediaSourceManager.ActivateLiveStreamPlayback(id, "device-a", "fallback"));
-            Assert.False(await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "play-a"));
+            Assert.Equal(LiveStreamCloseResult.NoMatchingPlayback, await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "play-a"));
             Assert.Equal(1, liveStream.Object.ConsumerCount);
 
-            Assert.True(await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "fallback"));
+            Assert.Equal(LiveStreamCloseResult.ReleasedPlayback, await _mediaSourceManager.CloseLiveStreamPlayback(id, "device-a", "fallback"));
             Assert.Equal(0, liveStream.Object.ConsumerCount);
             liveStream.Verify(s => s.Close(), Times.Once);
         }

@@ -314,7 +314,7 @@ namespace Emby.Server.Implementations.Session
                 _activeConnections.TryRemove(key, out _);
                 if (!string.IsNullOrEmpty(session.PlayState?.LiveStreamId))
                 {
-                    await CloseLiveStreamIfNeededAsync(session.PlayState.LiveStreamId, session.Id).ConfigureAwait(false);
+                    await CloseLiveStreamIfNeededAsync(session.PlayState.LiveStreamId, session.Id, null).ConfigureAwait(false);
                 }
 
                 await OnSessionEnded(session).ConfigureAwait(false);
@@ -322,58 +322,62 @@ namespace Emby.Server.Implementations.Session
         }
 
         /// <inheritdoc />
-        public async Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
-        {
-            // Explicit playback stops supply both identities. Existing callers supply either
-            // the client session (session cleanup) or the play session (transcoding timeout).
-            var closed = await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, sessionIdOrPlaySessionId, null).ConfigureAwait(false);
-            if (closed is true
-                || await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, null, sessionIdOrPlaySessionId).ConfigureAwait(false) is not null
-                || closed is false)
-            {
-                return;
-            }
+        public Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
+            => GetSession(sessionIdOrPlaySessionId, false) is null
+                ? CloseLiveStreamIfNeededAsync(liveStreamId, null, sessionIdOrPlaySessionId)
+                : CloseLiveStreamIfNeededAsync(liveStreamId, sessionIdOrPlaySessionId, null);
 
-            await CloseLegacyLiveStreamIfNeededAsync(liveStreamId, sessionIdOrPlaySessionId).ConfigureAwait(false);
+        /// <inheritdoc />
+        public async Task<bool> CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionId, string playSessionId)
+        {
+            try
+            {
+                var result = await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, sessionId, playSessionId).ConfigureAwait(false);
+                return result switch
+                {
+                    LiveStreamCloseResult.ReleasedPlayback => true,
+                    LiveStreamCloseResult.ReleasedPendingPlayback => false,
+                    _ => await CloseMappedLiveStreamAsync(liveStreamId, sessionId, playSessionId, result == LiveStreamCloseResult.Untracked).ConfigureAwait(false)
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error closing live stream");
+                return true;
+            }
         }
 
-        private async Task CloseLegacyLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId)
+        private async Task<bool> CloseMappedLiveStreamAsync(string liveStreamId, string sessionId, string playSessionId, bool allowUnmappedClose)
         {
-            bool liveStreamNeedsToBeClosed = false;
-
-            if (_activeLiveStreamSessions.TryGetValue(liveStreamId, out var activeSessionMappings))
+            if (_activeLiveStreamSessions.TryGetValue(liveStreamId, out var mappings))
             {
-                if (activeSessionMappings.TryRemove(sessionIdOrPlaySessionId, out var correspondingId))
+                var key = sessionId ?? playSessionId;
+                if (string.IsNullOrEmpty(key)
+                    || !mappings.TryGetValue(key, out var correspondingId)
+                    || (sessionId is not null && !string.IsNullOrEmpty(playSessionId)
+                        && !string.IsNullOrEmpty(correspondingId) && correspondingId != playSessionId)
+                    || !mappings.TryRemove(new KeyValuePair<string, string>(key, correspondingId)))
                 {
-                    if (!string.IsNullOrEmpty(correspondingId))
-                    {
-                        activeSessionMappings.TryRemove(correspondingId, out _);
-                    }
-
-                    liveStreamNeedsToBeClosed = true;
+                    return false;
                 }
 
-                if (activeSessionMappings.IsEmpty)
+                if (!string.IsNullOrEmpty(correspondingId))
                 {
-                    _activeLiveStreamSessions.TryRemove(liveStreamId, out _);
+                    mappings.TryRemove(new KeyValuePair<string, string>(correspondingId, key));
+                }
+
+                if (mappings.IsEmpty)
+                {
+                    _activeLiveStreamSessions.TryRemove(new KeyValuePair<string, ConcurrentDictionary<string, string>>(liveStreamId, mappings));
                 }
             }
-            else
+            else if (!allowUnmappedClose)
             {
-                liveStreamNeedsToBeClosed = true;
+                return false;
             }
 
-            if (liveStreamNeedsToBeClosed)
-            {
-                try
-                {
-                    await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error closing live stream");
-                }
-            }
+            await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
+            return true;
         }
 
         /// <inheritdoc />
@@ -1098,10 +1102,8 @@ namespace Emby.Server.Implementations.Session
 
             var session = GetSession(info.SessionId);
 
-            var ownedStop = string.IsNullOrEmpty(info.LiveStreamId)
-                ? null
-                : await _mediaSourceManager.CloseLiveStreamPlayback(info.LiveStreamId, session.Id, info.PlaySessionId).ConfigureAwait(false);
-            if (ownedStop is false)
+            if (!string.IsNullOrEmpty(info.LiveStreamId)
+                && !await CloseLiveStreamIfNeededAsync(info.LiveStreamId, session.Id, info.PlaySessionId).ConfigureAwait(false))
             {
                 return;
             }
@@ -1110,13 +1112,6 @@ namespace Emby.Server.Implementations.Session
 
             if (info.PositionTicks.HasValue && info.PositionTicks.Value < 0)
             {
-                // Ensure live stream is cleaned up before throwing, to prevent tuner
-                // resource leaks when stalled clients report a negative PositionTicks.
-                if (ownedStop is null && !string.IsNullOrEmpty(info.LiveStreamId))
-                {
-                    await CloseLegacyLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
-                }
-
                 throw new ArgumentOutOfRangeException(nameof(info), "The PlaybackStopInfo's PositionTicks was negative.");
             }
 
@@ -1183,11 +1178,6 @@ namespace Emby.Server.Implementations.Session
                 {
                     playedToCompletion = OnPlaybackStopped(user, progressItem, info.PositionTicks, info.Failed);
                 }
-            }
-
-            if (ownedStop is null && !string.IsNullOrEmpty(info.LiveStreamId))
-            {
-                await CloseLegacyLiveStreamIfNeededAsync(info.LiveStreamId, session.Id).ConfigureAwait(false);
             }
 
             var eventArgs = new PlaybackStopEventArgs

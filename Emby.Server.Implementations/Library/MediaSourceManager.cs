@@ -1010,12 +1010,24 @@ namespace Emby.Server.Implementations.Library
             return [stream];
         }
 
-        public async Task CloseLiveStream(string id)
+        public Task CloseLiveStream(string id)
+            => CloseLiveStream(id, unownedOnly: true);
+
+        private async Task CloseLiveStream(string id, bool unownedOnly)
         {
             ArgumentException.ThrowIfNullOrEmpty(id);
 
             using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
             {
+                // An ID-only close belongs to an untracked consumer, such as a recording.
+                if (unownedOnly
+                    && _liveStreamConsumers.TryGetValue(id, out var consumers)
+                    && _openStreams.TryGetValue(id, out var stream)
+                    && stream.ConsumerCount <= consumers.Count)
+                {
+                    return;
+                }
+
                 await ReleaseLiveStreamConsumer(id).ConfigureAwait(false);
             }
         }
@@ -1079,13 +1091,13 @@ namespace Emby.Server.Implementations.Library
         }
 
         /// <inheritdoc />
-        public async Task<bool?> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId)
+        public async Task<LiveStreamCloseResult> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId)
         {
             using (await _liveStreamLocker.LockAsync().ConfigureAwait(false))
             {
                 if (!_liveStreamConsumers.TryGetValue(id, out var consumers))
                 {
-                    return null;
+                    return LiveStreamCloseResult.Untracked;
                 }
 
                 var consumer = string.IsNullOrEmpty(playSessionId)
@@ -1093,12 +1105,14 @@ namespace Emby.Server.Implementations.Library
                     : consumers.FindLast(c => c.PlaySessionId == playSessionId && (sessionId is null || c.ClientSessionId == sessionId));
                 if (consumer is null)
                 {
-                    return false;
+                    return LiveStreamCloseResult.NoMatchingPlayback;
                 }
 
                 consumers.Remove(consumer);
                 await ReleaseLiveStreamConsumer(id).ConfigureAwait(false);
-                return consumer.IsPlaying || !consumers.Exists(c => c.ClientSessionId == consumer.ClientSessionId && c.IsPlaying);
+                return consumer.IsPlaying || !consumers.Exists(c => c.ClientSessionId == consumer.ClientSessionId && c.IsPlaying)
+                    ? LiveStreamCloseResult.ReleasedPlayback
+                    : LiveStreamCloseResult.ReleasedPendingPlayback;
             }
         }
 
@@ -1158,7 +1172,7 @@ namespace Emby.Server.Implementations.Library
             {
                 foreach (var key in _openStreams.Keys.ToList())
                 {
-                    CloseLiveStream(key).GetAwaiter().GetResult();
+                    CloseLiveStream(key, unownedOnly: false).GetAwaiter().GetResult();
                 }
 
                 _liveStreamLocker.Dispose();

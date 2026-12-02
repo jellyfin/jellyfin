@@ -326,7 +326,7 @@ public class MediaInfoController : BaseJellyfinApiController
     public async Task<ActionResult> CloseLiveStream([FromQuery, Required] string liveStreamId)
     {
         var clientSessionId = await _mediaInfoHelper.GetLiveStreamClientSessionId(HttpContext).ConfigureAwait(false);
-        if (await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, clientSessionId, null).ConfigureAwait(false) is null)
+        if (await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, clientSessionId, null).ConfigureAwait(false) == LiveStreamCloseResult.Untracked)
         {
             await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
         }
