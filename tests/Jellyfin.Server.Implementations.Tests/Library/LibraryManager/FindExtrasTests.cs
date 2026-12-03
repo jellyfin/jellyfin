@@ -98,6 +98,39 @@ public class FindExtrasTests
         Assert.Equal(ExtraType.Sample, extras[2].ExtraType);
     }
 
+    [Theory]
+    [InlineData("Other")]
+    [InlineData("Extras")]
+    [InlineData("extra")]
+    public void FindExtras_OwnerInExtrasNamedFolder_DoesNotReturnOwnerAsItsOwnExtra(string folderName)
+    {
+        var owner = new Video { Name = "clip", Path = $"/home videos/{folderName}/clip.mp4" };
+        var files = new List<FileSystemMetadata>
+        {
+            new() { FullName = owner.Path, IsDirectory = false }
+        };
+
+        var extras = _libraryManager.FindExtras(owner, files, new DirectoryService(_fileSystemMock.Object)).ToList();
+
+        Assert.Empty(extras);
+    }
+
+    [Fact]
+    public void FindExtras_OwnerInExtrasNamedFolder_StillReturnsItsRealExtras()
+    {
+        var owner = new Video { Name = "clip", Path = "/home videos/Other/clip.mp4" };
+        var files = new List<FileSystemMetadata>
+        {
+            new() { FullName = owner.Path, IsDirectory = false },
+            new() { FullName = "/home videos/Other/clip-trailer.mp4", IsDirectory = false }
+        };
+
+        var extras = _libraryManager.FindExtras(owner, files, new DirectoryService(_fileSystemMock.Object)).ToList();
+
+        var extra = Assert.Single(extras);
+        Assert.Equal("/home videos/Other/clip-trailer.mp4", extra.Path);
+    }
+
     [Fact]
     public void FindExtras_SeparateMovieFolder_CleanExtraNames()
     {
