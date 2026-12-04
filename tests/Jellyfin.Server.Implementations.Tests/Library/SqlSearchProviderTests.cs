@@ -66,6 +66,7 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
             nestedMovie.Name = "Moana";
             nestedMovie.CleanName = "moana";
             nestedMovie.SortName = "Moana";
+            nestedMovie.OriginalTitle = "Vaiana";
             nestedMovie.ParentId = _franchiseFolderId;
             context.BaseItems.Add(nestedMovie);
             context.AncestorIds.Add(new AncestorId { ItemId = _nestedMovieId, ParentItemId = _franchiseFolderId, Item = null!, ParentItem = null! });
@@ -117,6 +118,16 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
         Assert.Equal([_nestedMovieId], await SearchAsync("moana", _movieLibraryId).ConfigureAwait(true));
         Assert.Equal([_nestedMovieId], await SearchAsync("moana", _franchiseFolderId).ConfigureAwait(true));
         Assert.Empty(await SearchAsync("moana", _movie4KLibraryId).ConfigureAwait(true));
+    }
+
+    [Theory]
+    [InlineData("vaiana")]
+    [InlineData("VAIANA")]
+    public async Task SearchAsync_OriginalTitle_IgnoresCase(string searchTerm)
+    {
+        RestrictUserTo(_movieLibraryId);
+
+        Assert.Equal([_nestedMovieId], await SearchAsync(searchTerm).ConfigureAwait(true));
     }
 
     [Fact]
