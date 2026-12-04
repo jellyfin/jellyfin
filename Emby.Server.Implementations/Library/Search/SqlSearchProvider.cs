@@ -124,14 +124,14 @@ public class SqlSearchProvider : IInternalSearchProvider
             {
                 dbQuery = dbQuery
                     .Where(e => e.CleanName!.Contains(cleanSearchTerm)
-                        || (e.OriginalTitle != null && EF.Functions.Like(e.OriginalTitle, likeOriginal)));
+                        || (e.OriginalTitle != null && JellyfinDbFunctions.ILike(e.OriginalTitle, likeOriginal)));
             }
             else
             {
                 dbQuery = dbQuery
                     .Where(e => e.CleanName!.Contains(cleanSearchTerm)
-                        || (e.OriginalTitle != null && EF.Functions.Like(e.OriginalTitle, likeOriginal))
-                        || (e.SortName != null && EF.Functions.Like(e.SortName, likeSortName)));
+                        || (e.OriginalTitle != null && JellyfinDbFunctions.ILike(e.OriginalTitle, likeOriginal))
+                        || (e.SortName != null && JellyfinDbFunctions.ILike(e.SortName, likeSortName)));
             }
 
             dbQuery = ApplyTypeFilter(dbQuery, query.IncludeItemTypes, query.ExcludeItemTypes);

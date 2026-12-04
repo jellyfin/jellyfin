@@ -326,6 +326,7 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         jellyfinDatabaseProvider.OnModelCreating(modelBuilder);
+        JellyfinDbFunctions.ApplyDefaultTranslations(modelBuilder);
         base.OnModelCreating(modelBuilder);
 
         // Configuration for each entity is in its own class inside 'ModelConfiguration'.
