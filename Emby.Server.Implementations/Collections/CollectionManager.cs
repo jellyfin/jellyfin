@@ -268,7 +268,10 @@ namespace Emby.Server.Implementations.Collections
                 }
 
                 collection.LinkedChildren = newChildren;
-                collection.UpdateRatingToItems(linkedChildrenList);
+                if (!collection.IsLocked && !collection.LockedFields.Contains(MetadataField.OfficialRating))
+                {
+                    collection.UpdateRatingToItems(linkedChildrenList);
+                }
 
                 await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).ConfigureAwait(false);
 
