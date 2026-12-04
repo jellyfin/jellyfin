@@ -26,6 +26,7 @@ public class CoreResolutionIgnoreRuleTest
 
         _appPathsMock = new Mock<IServerApplicationPaths>();
         _appPathsMock.SetupGet(x => x.RootFolderPath).Returns("/server/root");
+        _appPathsMock.SetupGet(x => x.DataPath).Returns("/server/metadata/data");
 
         _rule = new CoreResolutionIgnoreRule(_namingOptions, _appPathsMock.Object);
     }
@@ -75,6 +76,26 @@ public class CoreResolutionIgnoreRuleTest
         Assert.False(_rule.ShouldIgnore(
             MakeFileSystemMetadata("Series/Extras/Extras", true),
             MakeParent(isTopParent: true)));
+    }
+
+    [Fact]
+    public void TestDataPath()
+    {
+        // Folders below the server data path (collections, playlists) must
+        // never be dropped by the ignore patterns, even when the data
+        // directory itself is named "metadata" (see #18794).
+        Assert.False(_rule.ShouldIgnore(
+            MakeFileSystemMetadata("/server/Metadata/data/collections", isDirectory: true),
+            MakeParent(type: typeof(AggregateFolder))));
+
+        Assert.False(_rule.ShouldIgnore(
+            MakeFileSystemMetadata("/server/Metadata/data/playlists", isDirectory: true),
+            null));
+
+        // ...but a sibling directory merely sharing the prefix is not exempt.
+        Assert.True(_rule.ShouldIgnore(
+            MakeFileSystemMetadata("/server/Metadata/data2/metadata/collections", isDirectory: true),
+            MakeParent()));
     }
 
     [Fact]

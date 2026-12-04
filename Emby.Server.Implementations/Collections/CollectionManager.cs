@@ -99,6 +99,17 @@ namespace Emby.Server.Implementations.Collections
                 return null;
             }
 
+            // A library may already point at this folder even though it is
+            // not resolving (for example it was filtered out of the root
+            // folder's children). Registering another library for the same
+            // folder would only create a duplicate "Collections2",
+            // "Collections3", ... entry on every attempt, so stop here.
+            if (LibraryExists(path))
+            {
+                _logger.LogError("A library already exists for the folder {Path}, but it could not be resolved, so the collection cannot be created", path);
+                return null;
+            }
+
             Directory.CreateDirectory(path);
 
             var libraryOptions = new LibraryOptions
@@ -115,7 +126,20 @@ namespace Emby.Server.Implementations.Collections
 
             _libraryManager.RootFolder.Children = null;
 
-            return FindFolders(path).FirstOrDefault();
+            var folder = FindFolders(path).FirstOrDefault();
+            if (folder is null)
+            {
+                _logger.LogError("Unable to resolve the library folder at {Path} after adding it", path);
+            }
+
+            return folder;
+        }
+
+        private bool LibraryExists(string path)
+        {
+            return _libraryManager.GetVirtualFolders()
+                .SelectMany(folder => folder.Locations)
+                .Any(location => _fileSystem.AreEqual(location, path) || _fileSystem.ContainsSubPath(location, path));
         }
 
         internal string GetCollectionsFolderPath()
