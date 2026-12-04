@@ -6363,10 +6363,12 @@ namespace MediaBrowser.Controller.MediaEncoding
                     const int MaxFrameGapSeconds = 10;
                     const string Gap = "(PTS-PREV_INPTS)"; // gap since the previous input frame, in time base units
                     var isRealGap = $"gt({Gap}\\,0)*lte({Gap}*TB\\,{MaxFrameGapSeconds})";
-                    var nominalGap = string.Create(CultureInfo.InvariantCulture, $"1/({videoStream.ReferenceFrameRate.Value:F3}*TB)");
+                    var nominalGap = string.Create(CultureInfo.InvariantCulture, $"round(1/({videoStream.ReferenceFrameRate.Value:F3}*TB))");
 
                     // Keep real gaps, replace missing, backwards or implausibly long ones with one nominal frame.
-                    mainFilters.Insert(0, $"setpts=if(N\\,PREV_OUTPTS+if({isRealGap}\\,{Gap}\\,{nominalGap})\\,0)");
+                    // setpts truncates to whole ticks, so use a microsecond time base and a rounded nominal gap
+                    // to keep coarse input time bases from drifting or stalling the timeline.
+                    mainFilters.Insert(0, $"settb=AVTB,setpts=if(N\\,PREV_OUTPTS+if({isRealGap}\\,{Gap}\\,{nominalGap})\\,0)");
                 }
             }
 
