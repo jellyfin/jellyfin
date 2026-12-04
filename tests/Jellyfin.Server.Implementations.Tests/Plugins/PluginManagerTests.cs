@@ -243,6 +243,9 @@ namespace Jellyfin.Server.Implementations.Tests.Plugins
         [InlineData(PluginStatus.Active)]
         [InlineData(PluginStatus.Disabled)]
         [InlineData(PluginStatus.Superseded)]
+        [InlineData(PluginStatus.Deleted)]
+        [InlineData(PluginStatus.NotSupported)]
+        [InlineData(PluginStatus.Malfunctioned)]
         public async Task PopulateManifest_CatalogRefresh_PreservesPersistedStatus(PluginStatus status)
         {
             var packageInfo = GenerateTestPackage();
