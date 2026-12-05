@@ -1,8 +1,11 @@
 using System;
 using System.Globalization;
+using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Api.Constants;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Common.Net;
@@ -13,6 +16,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.AspNetCore.Http;
@@ -29,7 +33,8 @@ namespace Jellyfin.Api.Tests.Helpers
         private static MediaInfoHelper CreateHelper(
             IMediaSourceManager? mediaSourceManager = null,
             IServerApplicationHost? appHost = null,
-            string baseUrl = "")
+            string baseUrl = "",
+            ISessionManager? sessionManager = null)
         {
             var serverConfigurationManager = new Mock<IServerConfigurationManager>();
             serverConfigurationManager
@@ -45,7 +50,8 @@ namespace Jellyfin.Api.Tests.Helpers
                 Mock.Of<ILogger<MediaInfoHelper>>(),
                 Mock.Of<INetworkManager>(),
                 Mock.Of<IDeviceManager>(),
-                appHost ?? Mock.Of<IServerApplicationHost>());
+                appHost ?? Mock.Of<IServerApplicationHost>(),
+                sessionManager ?? Mock.Of<ISessionManager>());
         }
 
         private static MediaSourceInfo CreateSource(Guid itemId, int bitrate, bool supportsDirectPlay = true)
@@ -144,6 +150,36 @@ namespace Jellyfin.Api.Tests.Helpers
 
             // The shared instance handed back by GetLiveStream must remain untouched; only the clone in the response may be rewritten.
             Assert.Equal(LocalPath, sharedLiveSource.Path);
+        }
+
+        [Fact]
+        public async Task OpenMediaSource_UsesClientSessionFromRequest()
+        {
+            var mediaSources = new Mock<IMediaSourceManager>();
+            mediaSources.Setup(m => m.OpenLiveStream(It.IsAny<LiveStreamRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new LiveStreamResponse(new MediaSourceInfo { LiveStreamId = "live", Container = "ts" }));
+            var sessions = new Mock<ISessionManager>();
+            await using var session = new SessionInfo(sessions.Object, Mock.Of<ILogger>()) { Id = "authenticated-client" };
+            sessions.Setup(m => m.LogSessionActivity("Test Client", "1.0", "device", "Test Device", "127.0.0.1", null!))
+                .ReturnsAsync(session);
+            Claim[] claims =
+            [
+                new Claim(InternalClaimTypes.Client, "Test Client"),
+                new Claim(InternalClaimTypes.Version, "1.0"),
+                new Claim(InternalClaimTypes.DeviceId, "device"),
+                new Claim(InternalClaimTypes.Device, "Test Device")
+            ];
+            var context = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) };
+            context.Connection.RemoteIpAddress = IPAddress.Loopback;
+            var helper = CreateHelper(mediaSourceManager: mediaSources.Object, sessionManager: sessions.Object);
+
+            await helper.OpenMediaSource(context, new LiveStreamRequest { PlaySessionId = "play" });
+
+            mediaSources.Verify(
+                m => m.OpenLiveStream(
+                    It.Is<LiveStreamRequest>(request => request.ClientSessionId == "authenticated-client" && request.PlaySessionId == "play"),
+                    It.IsAny<CancellationToken>()),
+                Times.Once);
         }
 
         [Fact]

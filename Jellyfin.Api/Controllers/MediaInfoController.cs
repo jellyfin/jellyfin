@@ -246,6 +246,15 @@ public class MediaInfoController : BaseJellyfinApiController
             }
         }
 
+        if (!string.IsNullOrEmpty(liveStreamId) && !string.IsNullOrEmpty(info.PlaySessionId))
+        {
+            var clientSessionId = await _mediaInfoHelper.GetLiveStreamClientSessionId(HttpContext).ConfigureAwait(false);
+            if (clientSessionId is not null)
+            {
+                await _mediaSourceManager.RegisterLiveStreamPlaybackReuse(liveStreamId, clientSessionId, info.PlaySessionId).ConfigureAwait(false);
+            }
+        }
+
         return info;
     }
 
@@ -316,7 +325,12 @@ public class MediaInfoController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<ActionResult> CloseLiveStream([FromQuery, Required] string liveStreamId)
     {
-        await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
+        var clientSessionId = await _mediaInfoHelper.GetLiveStreamClientSessionId(HttpContext).ConfigureAwait(false);
+        if (await _mediaSourceManager.CloseLiveStreamPlayback(liveStreamId, clientSessionId, null).ConfigureAwait(false) == LiveStreamCloseResult.Untracked)
+        {
+            await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
+        }
+
         return NoContent();
     }
 

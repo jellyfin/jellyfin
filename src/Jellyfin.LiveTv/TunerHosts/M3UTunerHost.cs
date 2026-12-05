@@ -82,10 +82,13 @@ namespace Jellyfin.LiveTv.TunerHosts
 
             if (tunerCount > 0)
             {
-                var tunerHostId = tunerHost.Id;
-                var liveStreams = currentLiveStreams.Where(i => string.Equals(i.TunerHostId, tunerHostId, StringComparison.OrdinalIgnoreCase));
+                var activeStreams = currentLiveStreams.Count(i => string.Equals(i.TunerHostId, tunerHost.Id, StringComparison.OrdinalIgnoreCase));
+                if (activeStreams == tunerCount)
+                {
+                    throw new M3UTunerLimitException([tunerHost.Id]);
+                }
 
-                if (liveStreams.Count() >= tunerCount)
+                if (activeStreams > tunerCount)
                 {
                     throw new LiveTvConflictException("M3U simultaneous stream limit has been reached.");
                 }

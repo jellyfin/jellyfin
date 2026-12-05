@@ -21,6 +21,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -46,6 +47,7 @@ public class MediaInfoHelper
     private readonly INetworkManager _networkManager;
     private readonly IDeviceManager _deviceManager;
     private readonly IServerApplicationHost _appHost;
+    private readonly ISessionManager _sessionManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaInfoHelper"/> class.
@@ -59,6 +61,7 @@ public class MediaInfoHelper
     /// <param name="networkManager">Instance of the <see cref="INetworkManager"/> interface.</param>
     /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
     /// <param name="appHost">Instance of the <see cref="IServerApplicationHost"/> interface.</param>
+    /// <param name="sessionManager">The session manager.</param>
     public MediaInfoHelper(
         IUserManager userManager,
         ILibraryManager libraryManager,
@@ -68,7 +71,8 @@ public class MediaInfoHelper
         ILogger<MediaInfoHelper> logger,
         INetworkManager networkManager,
         IDeviceManager deviceManager,
-        IServerApplicationHost appHost)
+        IServerApplicationHost appHost,
+        ISessionManager sessionManager)
     {
         _userManager = userManager;
         _libraryManager = libraryManager;
@@ -79,6 +83,7 @@ public class MediaInfoHelper
         _networkManager = networkManager;
         _deviceManager = deviceManager;
         _appHost = appHost;
+        _sessionManager = sessionManager;
     }
 
     /// <summary>
@@ -425,6 +430,7 @@ public class MediaInfoHelper
     /// <returns>A <see cref="Task"/> containing the <see cref="LiveStreamResponse"/>.</returns>
     public async Task<LiveStreamResponse> OpenMediaSource(HttpContext httpContext, LiveStreamRequest request)
     {
+        request.ClientSessionId = await GetLiveStreamClientSessionId(httpContext).ConfigureAwait(false);
         var result = await _mediaSourceManager.OpenLiveStream(request, CancellationToken.None).ConfigureAwait(false);
 
         RewritePublishedLiveStreamPath(result.MediaSource, httpContext.Request);
@@ -477,6 +483,16 @@ public class MediaInfoHelper
         NormalizeMediaSourceContainer(result.MediaSource, profile!, DlnaProfileType.Video);
 
         return result;
+    }
+
+    internal async Task<string?> GetLiveStreamClientSessionId(HttpContext httpContext)
+    {
+        if (string.IsNullOrEmpty(httpContext.User.GetDeviceId()) || string.IsNullOrEmpty(httpContext.User.GetClient()))
+        {
+            return null;
+        }
+
+        return await RequestHelpers.GetSessionId(_sessionManager, _userManager, httpContext).ConfigureAwait(false);
     }
 
     /// <summary>

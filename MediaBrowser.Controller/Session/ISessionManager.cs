@@ -356,6 +356,15 @@ namespace MediaBrowser.Controller.Session
         Task CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionIdOrPlaySessionId);
 
         /// <summary>
+        /// Releases the Live TV reservation matching the supplied client or playback identity.
+        /// </summary>
+        /// <param name="liveStreamId">The live stream identifier.</param>
+        /// <param name="sessionId">The client session, if known.</param>
+        /// <param name="playSessionId">The playback session, if known.</param>
+        /// <returns>Whether the caller can finish stopping playback.</returns>
+        Task<bool> CloseLiveStreamIfNeededAsync(string liveStreamId, string sessionId, string playSessionId);
+
+        /// <summary>
         /// Gets the dto for session info.
         /// </summary>
         /// <param name="sessionInfo">The session info.</param>
