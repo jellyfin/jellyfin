@@ -65,6 +65,7 @@ namespace Emby.Server.Implementations.Library
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
 
         private IMediaSourceProvider[] _providers;
+        private long _liveStreamOpenOrder;
 
         public MediaSourceManager(
             IServerApplicationHost appHost,
@@ -647,9 +648,20 @@ namespace Emby.Server.Implementations.Library
             {
                 var (provider, keyId) = GetProvider(request.OpenToken);
 
-                var currentLiveStreams = _openStreams.Values.ToList();
+                try
+                {
+                    liveStream = await provider.OpenMediaSource(keyId, _openStreams.Values.ToList(), cancellationToken).ConfigureAwait(false);
+                }
+                catch (M3UTunerLimitException ex) when (!string.IsNullOrEmpty(request.ClientSessionId) && request.ItemId != Guid.Empty)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!await ReleasePendingLiveStreamForSwitch(request, ex.TunerHostIds).ConfigureAwait(false))
+                    {
+                        throw;
+                    }
 
-                liveStream = await provider.OpenMediaSource(keyId, currentLiveStreams, cancellationToken).ConfigureAwait(false);
+                    liveStream = await provider.OpenMediaSource(keyId, _openStreams.Values.ToList(), cancellationToken).ConfigureAwait(false);
+                }
 
                 mediaSource = liveStream.MediaSource;
 
@@ -670,7 +682,7 @@ namespace Emby.Server.Implementations.Library
                         _liveStreamConsumers.Add(mediaSource.LiveStreamId, consumers);
                     }
 
-                    consumers.Add(new LiveStreamConsumer(request.ClientSessionId, request.PlaySessionId));
+                    consumers.Add(new LiveStreamConsumer(request.ClientSessionId, request.PlaySessionId, request.ItemId, ++_liveStreamOpenOrder));
                 }
             }
 
@@ -1123,6 +1135,46 @@ namespace Emby.Server.Implementations.Library
                 ?? consumers.FindLast(c => c.ClientSessionId == clientSessionId);
 
         // The caller holds the live stream lock.
+        private async Task<bool> ReleasePendingLiveStreamForSwitch(LiveStreamRequest request, IReadOnlyList<string> tunerHostIds)
+        {
+            string oldestStreamId = null;
+            var oldestOpenOrder = long.MaxValue;
+            var consumerCount = 0;
+            foreach (var (id, stream) in _openStreams)
+            {
+                if (!tunerHostIds.Contains(stream.TunerHostId, StringComparer.OrdinalIgnoreCase)
+                    || !_liveStreamConsumers.TryGetValue(id, out var consumers)
+                    || consumers.Count == 0
+                    || stream.ConsumerCount != consumers.Count
+                    || consumers[0].OpenOrder >= oldestOpenOrder
+                    || consumers.Exists(c => c.IsPlaying
+                        || c.ClientSessionId != request.ClientSessionId
+                        || c.ItemId == Guid.Empty
+                        || c.ItemId == request.ItemId))
+                {
+                    continue;
+                }
+
+                oldestStreamId = id;
+                oldestOpenOrder = consumers[0].OpenOrder;
+                consumerCount = consumers.Count;
+            }
+
+            if (oldestStreamId is null)
+            {
+                return false;
+            }
+
+            _logger.LogInformation("Releasing pending live stream {LiveStreamId} to free a tuner slot", oldestStreamId);
+            for (var i = 0; i < consumerCount; i++)
+            {
+                await ReleaseLiveStreamConsumer(oldestStreamId).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+
+        // The caller holds the live stream lock.
         private async Task ReleaseLiveStreamConsumer(string id)
         {
             if (!_openStreams.TryGetValue(id, out var liveStream))
@@ -1181,9 +1233,13 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
-        private sealed class LiveStreamConsumer(string clientSessionId, string playSessionId)
+        private sealed class LiveStreamConsumer(string clientSessionId, string playSessionId, Guid itemId, long openOrder)
         {
             public string ClientSessionId { get; } = clientSessionId;
+
+            public Guid ItemId { get; } = itemId;
+
+            public long OpenOrder { get; } = openOrder;
 
             public string PlaySessionId { get; set; } = playSessionId;
 

@@ -472,6 +472,90 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             liveStream.Verify(s => s.Close(), Times.Once);
         }
 
+        [Theory]
+        [InlineData("pending", true)]
+        [InlineData("playing", false)]
+        [InlineData("other-client", false)]
+        [InlineData("shared-with-viewer", false)]
+        [InlineData("shared-with-recording", false)]
+        [InlineData("same-channel", false)]
+        [InlineData("different-tuner", false)]
+        public async Task OpenLiveStream_AtM3UTunerLimit_ReleasesOnlyExclusivePendingStream(string existingPlayback, bool canSwitch)
+        {
+            var firstChannel = Guid.NewGuid();
+            var nextChannel = existingPlayback == "same-channel" ? firstChannel : Guid.NewGuid();
+            var first = new Mock<ILiveStream>();
+            first.SetupGet(s => s.TunerHostId).Returns("tuner-a");
+            first.SetupProperty(s => s.ConsumerCount, 0);
+            first.SetupProperty(s => s.MediaSource, new MediaSourceInfo { LiveStreamId = "first", SupportsProbing = false });
+            var closed = false;
+            first.Setup(s => s.Close()).Callback(() => closed = true).Returns(Task.CompletedTask);
+
+            var next = new Mock<ILiveStream>();
+            next.SetupProperty(s => s.ConsumerCount, 1);
+            next.SetupProperty(s => s.MediaSource, new MediaSourceInfo { LiveStreamId = "next", SupportsProbing = false });
+            var provider = new Mock<IMediaSourceProvider>();
+            provider.Setup(p => p.OpenMediaSource("first", It.IsAny<List<ILiveStream>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    first.Object.ConsumerCount++;
+                    return first.Object;
+                });
+            var requestedTuner = existingPlayback == "different-tuner" ? "tuner-b" : "tuner-a";
+            provider.Setup(p => p.OpenMediaSource("next", It.IsAny<List<ILiveStream>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, List<ILiveStream> streams, CancellationToken _) =>
+                {
+                    if (streams.Contains(first.Object))
+                    {
+                        throw new M3UTunerLimitException([requestedTuner]);
+                    }
+
+                    Assert.True(closed);
+                    return next.Object;
+                });
+
+            _mediaSourceManager.AddParts([provider.Object]);
+            var prefix = provider.Object.GetType().FullName!.GetMD5().ToString("N", CultureInfo.InvariantCulture);
+            var owner = existingPlayback == "other-client" ? "device-b" : "device-a";
+            var firstId = await OpenLiveStream(prefix + "_first", owner, "first-play", firstChannel);
+            if (existingPlayback == "playing")
+            {
+                Assert.True(await _mediaSourceManager.ActivateLiveStreamPlayback(firstId, owner, "first-play"));
+            }
+            else if (existingPlayback == "shared-with-viewer")
+            {
+                Assert.Equal(firstId, await OpenLiveStream(prefix + "_first", "device-b", "viewer", firstChannel));
+            }
+            else if (existingPlayback == "shared-with-recording")
+            {
+                Assert.Equal(firstId, await OpenLiveStream(prefix + "_first", null, null, firstChannel));
+            }
+
+            if (canSwitch)
+            {
+                // More than one pending reservation can share the sole tuner slot.
+                Assert.Equal(firstId, await OpenLiveStream(prefix + "_first", owner, "second-pending-play", firstChannel));
+                var nextId = await OpenLiveStream(prefix + "_next", "device-a", "next-play", nextChannel);
+                Assert.NotEqual(firstId, nextId);
+                Assert.Equal(0, first.Object.ConsumerCount);
+                first.Verify(s => s.Close(), Times.Once);
+                Assert.Equal(LiveStreamCloseResult.Untracked, await _mediaSourceManager.CloseLiveStreamPlayback(firstId, owner, "first-play"));
+                Assert.Equal(1, next.Object.ConsumerCount);
+            }
+            else
+            {
+                var count = first.Object.ConsumerCount;
+                await Assert.ThrowsAsync<M3UTunerLimitException>(
+                    () => OpenLiveStream(prefix + "_next", "device-a", "next-play", nextChannel));
+                Assert.Equal(count, first.Object.ConsumerCount);
+                first.Verify(s => s.Close(), Times.Never);
+            }
+
+            provider.Verify(
+                p => p.OpenMediaSource("next", It.IsAny<List<ILiveStream>>(), It.IsAny<CancellationToken>()),
+                canSwitch ? Times.Exactly(2) : Times.Once());
+        }
+
         private (Mock<ILiveStream> Stream, string OpenToken) CreateSharedLiveStream()
         {
             var liveStream = new Mock<ILiveStream>();
@@ -492,9 +576,9 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             return (liveStream, prefix + "_channel");
         }
 
-        private async Task<string> OpenLiveStream(string token, string? clientSessionId, string? playSessionId)
+        private async Task<string> OpenLiveStream(string token, string? clientSessionId, string? playSessionId, Guid itemId = default)
         {
-            var request = new LiveStreamRequest { OpenToken = token, ClientSessionId = clientSessionId, PlaySessionId = playSessionId };
+            var request = new LiveStreamRequest { OpenToken = token, ClientSessionId = clientSessionId, PlaySessionId = playSessionId, ItemId = itemId };
             var result = await _mediaSourceManager.OpenLiveStream(request, CancellationToken.None);
             return result.MediaSource.LiveStreamId!;
         }
