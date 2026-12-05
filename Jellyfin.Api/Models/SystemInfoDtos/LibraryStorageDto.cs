@@ -21,7 +21,7 @@ public record LibraryStorageDto
     public required string Name { get; set; }
 
     /// <summary>
-    /// Gets or sets the storage informations about the folders used in a library.
+    /// Gets or sets the storage information about the folders used in a library.
     /// </summary>
     public required IReadOnlyCollection<FolderStorageDto> Folders { get; set; }
 
