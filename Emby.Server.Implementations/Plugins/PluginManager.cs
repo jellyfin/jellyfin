@@ -328,7 +328,7 @@ namespace Emby.Server.Implementations.Plugins
 
             if (ChangePluginState(plugin, PluginStatus.Active))
             {
-                // See if there is another version, and if so, supercede it.
+                // See if there is another version, and if so, supersede it.
                 ProcessAlternative(plugin);
             }
         }
