@@ -4,10 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
-using Jellyfin.Extensions;
-using Jellyfin.Server.Migrations;
 using MediaBrowser.Common.Plugins;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Net.WebSocketMessages;
 using MediaBrowser.Model.ApiClient;
@@ -202,16 +199,6 @@ namespace Jellyfin.Server.Filters
             context.SchemaRepository.Schemas[nameof(GroupUpdate<object>)] = groupUpdateSchema;
 
             context.SchemaGenerator.GenerateSchema(typeof(ServerDiscoveryInfo), context.SchemaRepository);
-
-            foreach (var configuration in _serverConfigurationManager.GetConfigurationStores())
-            {
-                if (_ignoredConfigurations.IndexOf(configuration.ConfigurationType) != -1)
-                {
-                    continue;
-                }
-
-                context.SchemaGenerator.GenerateSchema(configuration.ConfigurationType, context.SchemaRepository);
-            }
         }
     }
 }
