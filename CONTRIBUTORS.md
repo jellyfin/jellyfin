@@ -254,6 +254,7 @@
  - [p27ZuH6CNAdzr](https://github.com/p27ZuH6CNAdzr)
  - [mysticalsoap](https://github.com/mysticalsoap)
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
+ - [shirushit](https://github.com/shirushit)
 
 # Emby Contributors
 
@@ -317,4 +318,3 @@
  - [tikuf](https://github.com/tikuf/)
  - [Tim Hobbs](https://github.com/timhobbs)
  - [SvenVandenbrande](https://github.com/SvenVandenbrande)
- - [shirushit](https://github.com/shirushit)
