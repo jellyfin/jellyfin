@@ -254,6 +254,7 @@
  - [p27ZuH6CNAdzr](https://github.com/p27ZuH6CNAdzr)
  - [mysticalsoap](https://github.com/mysticalsoap)
  - [SwadheenMishra](https://github.com/SwadheenMishra)
+ - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
 
 # Emby Contributors
 
