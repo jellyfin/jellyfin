@@ -229,7 +229,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             long pageCount;
-            var extension = Path.GetExtension(item.Path)?.ToLowerInvariant();
+            var extension = Path.GetExtension(item.Path);
 
             if (_namingOptions.ComicFileExtensions.Contains(extension, StringComparison.OrdinalIgnoreCase))
             {
