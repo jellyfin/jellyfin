@@ -1173,12 +1173,9 @@ namespace Jellyfin.LiveTv.Listings
                 return;
             }
 
-            foreach (var (key, entry) in _tokens)
+            foreach (var (key, entry) in _tokens.Where(kvp => string.Equals(kvp.Value.Token, failedToken, StringComparison.Ordinal)))
             {
-                if (string.Equals(entry.Token, failedToken, StringComparison.Ordinal))
-                {
-                    _tokens.TryRemove(new KeyValuePair<string, TokenCacheEntry>(key, entry));
-                }
+                _tokens.TryRemove(new KeyValuePair<string, TokenCacheEntry>(key, entry));
             }
         }
 
@@ -1195,15 +1192,11 @@ namespace Jellyfin.LiveTv.Listings
                 return null;
             }
 
-            foreach (var part in imageUrl[(queryIndex + 1)..].Split('&'))
-            {
-                if (part.StartsWith("token=", StringComparison.OrdinalIgnoreCase))
-                {
-                    return part[6..];
-                }
-            }
+            var tokenPart = imageUrl[(queryIndex + 1)..]
+                .Split('&')
+                .FirstOrDefault(part => part.StartsWith("token=", StringComparison.OrdinalIgnoreCase));
 
-            return null;
+            return tokenPart?[6..];
         }
 
         private async Task<bool> IsSystemOnline(ListingsProviderInfo info, CancellationToken cancellationToken)
