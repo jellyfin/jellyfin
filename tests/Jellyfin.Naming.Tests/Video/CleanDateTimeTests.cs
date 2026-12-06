@@ -52,6 +52,8 @@ namespace Jellyfin.Naming.Tests.Video
         [InlineData("My Movie 2013-12-09", "My Movie 2013-12-09", null)]
         [InlineData("My Movie 20131209", "My Movie 20131209", null)]
         [InlineData("My Movie 2013-12-09 2013", "My Movie 2013-12-09", 2013)]
+        [InlineData("Series.Name.2030.S01E02.1080p.AMZN.WEB-DL.H.264.mkv", "Series.Name.2030.S01E02.1080p.AMZN.WEB-DL.H.264.mkv", null)]
+        [InlineData("Series Name 2030 - S01E02 - Episode Two.mkv", "Series Name 2030 - S01E02 - Episode Two.mkv", null)]
         [InlineData("", "", null)]
         public void CleanDateTimeTest(string input, string? expectedName, int? expectedYear)
         {
