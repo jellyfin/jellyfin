@@ -7304,6 +7304,12 @@ namespace MediaBrowser.Controller.MediaEncoding
                 {
                     state.OutputVideoCodec = "copy";
                 }
+                else if (state.VideoStream is not null && IsCopyCodec(state.OutputVideoCodec))
+                {
+                    // The codec was requested or inferred as copy (e.g. no VideoCodec on an HLS request),
+                    // but the stream can't be copied, for example because subtitles are burned in.
+                    state.OutputVideoCodec = "h264";
+                }
             }
 
             var preventHlsAudioCopy = state.TranscodingType is TranscodingJobType.Hls
