@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Net;
@@ -29,6 +30,19 @@ namespace MediaBrowser.Controller.QuickConnect
         /// <param name="secret">Unique secret identifier of the request.</param>
         /// <returns>Quick connect result.</returns>
         QuickConnectResult CheckRequestStatus(string secret);
+
+        /// <summary>
+        /// Gets all active, unauthenticated quick connect requests.
+        /// </summary>
+        /// <returns>A read-only list of pending requests ordered newest first.</returns>
+        IReadOnlyList<QuickConnectPendingRequest> GetPendingRequests();
+
+        /// <summary>
+        /// Cancels a pending unauthenticated quick connect request.
+        /// </summary>
+        /// <param name="code">Identifying code for the request.</param>
+        /// <returns><c>true</c> if a pending request was cancelled; otherwise <c>false</c>.</returns>
+        bool CancelRequest(string code);
 
         /// <summary>
         /// Authorizes a quick connect request to connect as the calling user.

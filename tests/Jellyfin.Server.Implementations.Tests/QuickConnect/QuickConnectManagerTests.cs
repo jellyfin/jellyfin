@@ -135,5 +135,83 @@ namespace Jellyfin.Server.Implementations.Tests.QuickConnect
             var res = _quickConnectManager.TryConnect(_quickConnectAuthInfo);
             Assert.True(await _quickConnectManager.AuthorizeRequest(Guid.Empty, res.Code));
         }
+
+        [Fact]
+        public void GetPendingRequests_QuickConnectUnavailable_ThrowsAuthenticationException()
+        {
+            _config.QuickConnectAvailable = false;
+            Assert.Throws<AuthenticationException>(() => _quickConnectManager.GetPendingRequests());
+        }
+
+        [Fact]
+        public async Task GetPendingRequests_ReturnsUnauthenticatedRequestsNewestFirst()
+        {
+            _config.QuickConnectAvailable = true;
+            var older = _quickConnectManager.TryConnect(new AuthorizationInfo
+            {
+                Device = "Living Room TV",
+                DeviceId = "tv-1",
+                Client = "Swiftfin",
+                Version = "1.3.0"
+            });
+            older.DateAdded = DateTime.UtcNow.AddSeconds(-30);
+
+            var authorized = _quickConnectManager.TryConnect(new AuthorizationInfo
+            {
+                Device = "Tablet",
+                DeviceId = "tab-1",
+                Client = "Jellyfin",
+                Version = "2.0.0"
+            });
+            await _quickConnectManager.AuthorizeRequest(Guid.Empty, authorized.Code);
+
+            var newer = _quickConnectManager.TryConnect(new AuthorizationInfo
+            {
+                Device = "Bedroom TV",
+                DeviceId = "tv-2",
+                Client = "Swiftfin",
+                Version = "1.3.0"
+            });
+            newer.DateAdded = DateTime.UtcNow.AddSeconds(-5);
+
+            var pending = _quickConnectManager.GetPendingRequests();
+
+            Assert.Equal(2, pending.Count);
+            Assert.Equal(newer.Code, pending[0].Code);
+            Assert.Equal("Bedroom TV", pending[0].DeviceName);
+            Assert.Equal("Swiftfin", pending[0].AppName);
+            Assert.Equal("1.3.0", pending[0].AppVersion);
+            Assert.Equal(older.Code, pending[1].Code);
+            Assert.DoesNotContain(pending, x => x.Code == authorized.Code);
+        }
+
+        [Fact]
+        public void CancelRequest_QuickConnectUnavailable_ThrowsAuthenticationException()
+        {
+            _config.QuickConnectAvailable = false;
+            Assert.Throws<AuthenticationException>(() => _quickConnectManager.CancelRequest("123456"));
+        }
+
+        [Fact]
+        public async Task CancelRequest_HandlesPendingUnknownAndAuthorizedRequests()
+        {
+            _config.QuickConnectAvailable = true;
+            var pending = _quickConnectManager.TryConnect(_quickConnectAuthInfo);
+            var authorized = _quickConnectManager.TryConnect(new AuthorizationInfo
+            {
+                Device = "Other Device",
+                DeviceId = "other-id",
+                Client = "Client",
+                Version = "1.0.0"
+            });
+            await _quickConnectManager.AuthorizeRequest(Guid.Empty, authorized.Code);
+
+            Assert.True(_quickConnectManager.CancelRequest($" {pending.Code} "));
+            Assert.False(_quickConnectManager.CancelRequest(pending.Code));
+            Assert.False(_quickConnectManager.CancelRequest("999999"));
+            Assert.False(_quickConnectManager.CancelRequest(string.Empty));
+            Assert.False(_quickConnectManager.CancelRequest(authorized.Code));
+            Assert.Empty(_quickConnectManager.GetPendingRequests());
+        }
     }
 }
