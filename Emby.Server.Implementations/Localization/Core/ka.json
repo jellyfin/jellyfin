@@ -110,5 +110,16 @@
     "LyricDownloadFailureFromForItem": "{1}-ისთვის {0}-დან ლირიკის გადმოწერა ჩავარდა",
     "Original": "ორიგინალი",
     "NameExtraBehindTheScenes": "სცენების მიღმა",
-    "NameExtraClip": "კლიპი"
+    "NameExtraClip": "კლიპი",
+    "NameExtraDeletedScene": "წაშლილი სცენა",
+    "NameExtraFeaturette": "მოკლე ვიდეომასალა",
+    "NameExtraInterview": "ინტერვიუ",
+    "NameExtraNumbered": "{0}{1}",
+    "NameExtraSample": "ნიმუში",
+    "NameExtraScene": "სცენა",
+    "NameExtraShort": "მოკლე",
+    "NameExtraThemeSong": "თემატური სიმღერა",
+    "NameExtraThemeVideo": "თემატური ვიდეო",
+    "NameExtraTrailer": "ტრეილერი",
+    "NameExtraUnknown": "ექსტრა"
 }
