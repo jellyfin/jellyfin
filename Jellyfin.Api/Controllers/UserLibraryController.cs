@@ -686,16 +686,7 @@ public class UserLibraryController : BaseJellyfinApiController
     /// <param name="isFavorite">if set to <c>true</c> [is favorite].</param>
     private UserItemDataDto MarkFavorite(User user, BaseItem item, bool isFavorite)
     {
-        // Get the user data for this item
-        var data = _userDataRepository.GetUserData(user, item);
-
-        if (data is not null)
-        {
-            // Set favorite status
-            data.IsFavorite = isFavorite;
-
-            _userDataRepository.SaveUserData(user, item, data, UserDataSaveReason.UpdateUserRating, CancellationToken.None);
-        }
+        _userDataRepository.SaveUserData(user, item, new UpdateUserItemDataDto { IsFavorite = isFavorite }, UserDataSaveReason.UpdateUserRating);
 
         return _userDataRepository.GetUserDataDto(item, user)!;
     }

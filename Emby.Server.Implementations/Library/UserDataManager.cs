@@ -55,6 +55,31 @@ namespace Emby.Server.Implementations.Library
 
             cancellationToken.ThrowIfCancellationRequested();
 
+            if (reason is UserDataSaveReason.PlaybackStart or UserDataSaveReason.PlaybackProgress or UserDataSaveReason.PlaybackFinished)
+            {
+                SaveUserDataFields(user, item, reason, row =>
+                {
+                    row.Played = userData.Played;
+                    row.LastPlayedDate = userData.LastPlayedDate;
+                    if (reason is UserDataSaveReason.PlaybackStart or UserDataSaveReason.PlaybackFinished)
+                    {
+                        row.PlayCount = userData.PlayCount;
+                    }
+
+                    if (reason is UserDataSaveReason.PlaybackProgress or UserDataSaveReason.PlaybackFinished)
+                    {
+                        row.PlaybackPositionTicks = userData.PlaybackPositionTicks;
+                    }
+
+                    if (reason == UserDataSaveReason.PlaybackProgress)
+                    {
+                        row.AudioStreamIndex = userData.AudioStreamIndex;
+                        row.SubtitleStreamIndex = userData.SubtitleStreamIndex;
+                    }
+                });
+                return;
+            }
+
             var keys = item.GetUserDataKeys();
 
             using var dbContext = _repository.CreateDbContext();
@@ -93,10 +118,13 @@ namespace Emby.Server.Implementations.Library
 
             transaction.Commit();
 
-            var userId = user.InternalId;
-            var cacheKey = GetCacheKey(userId, item.Id);
-            _cache.AddOrUpdate(cacheKey, userData);
             item.UserData = dbContext.UserData.Where(e => e.ItemId == item.Id).AsNoTracking().ToArray(); // rehydrate the cached userdata
+            OnUserDataSaved(user, item, keys, userData, reason);
+        }
+
+        private void OnUserDataSaved(User user, BaseItem item, List<string> keys, UserItemData userData, UserDataSaveReason reason)
+        {
+            _cache.AddOrUpdate(GetCacheKey(user.InternalId, item.Id), userData);
 
             UserDataSaved?.Invoke(this, new UserDataSaveEventArgs
             {
@@ -115,44 +143,61 @@ namespace Emby.Server.Implementations.Library
             ArgumentNullException.ThrowIfNull(item);
             ArgumentNullException.ThrowIfNull(userDataDto);
 
-            var userData = GetUserData(user, item) ?? throw new InvalidOperationException("UserData should not be null.");
-
-            if (userDataDto.PlaybackPositionTicks.HasValue)
+            SaveUserDataFields(user, item, reason, row =>
             {
-                userData.PlaybackPositionTicks = userDataDto.PlaybackPositionTicks.Value;
+                row.PlaybackPositionTicks = userDataDto.PlaybackPositionTicks ?? row.PlaybackPositionTicks;
+                row.PlayCount = userDataDto.PlayCount ?? row.PlayCount;
+                row.IsFavorite = userDataDto.IsFavorite ?? row.IsFavorite;
+                row.Played = userDataDto.Played ?? row.Played;
+                row.LastPlayedDate = userDataDto.LastPlayedDate ?? row.LastPlayedDate;
+                if (userDataDto.Likes.HasValue || userDataDto.Rating.HasValue)
+                {
+                    var rating = Map(row);
+                    if (userDataDto.Likes.HasValue)
+                    {
+                        rating.Likes = userDataDto.Likes.Value;
+                    }
+
+                    rating.Rating = userDataDto.Rating ?? rating.Rating;
+                    row.Rating = rating.Rating;
+                    row.Likes = rating.Likes;
+                }
+            });
+        }
+
+        private void SaveUserDataFields(User user, BaseItem item, UserDataSaveReason reason, Action<UserData> update)
+        {
+            var keys = item.GetUserDataKeys();
+            using var dbContext = _repository.CreateDbContext();
+            using var transaction = dbContext.Database.BeginTransaction();
+
+            // Change tracked rows so EF only writes fields assigned by this operation.
+            var rows = dbContext.UserData.Where(row => row.ItemId == item.Id && row.UserId == user.Id).ToList();
+            var previousRow = ResolveUserDataRow(item, rows);
+            var previousData = previousRow is null ? new UserItemData { Key = keys[0] } : Map(previousRow);
+            var existingKeys = rows.Select(row => row.CustomDataKey).ToHashSet(StringComparer.Ordinal);
+            foreach (var key in keys)
+            {
+                if (existingKeys.Add(key))
+                {
+                    previousData.Key = key;
+                    var row = Map(previousData, user.Id, item.Id);
+                    row.Likes = previousRow?.Likes;
+                    dbContext.UserData.Add(row);
+                    rows.Add(row);
+                }
             }
 
-            if (userDataDto.PlayCount.HasValue)
+            foreach (var row in rows)
             {
-                userData.PlayCount = userDataDto.PlayCount.Value;
+                update(row);
             }
 
-            if (userDataDto.IsFavorite.HasValue)
-            {
-                userData.IsFavorite = userDataDto.IsFavorite.Value;
-            }
+            dbContext.SaveChanges();
+            transaction.Commit();
 
-            if (userDataDto.Likes.HasValue)
-            {
-                userData.Likes = userDataDto.Likes.Value;
-            }
-
-            if (userDataDto.Played.HasValue)
-            {
-                userData.Played = userDataDto.Played.Value;
-            }
-
-            if (userDataDto.LastPlayedDate.HasValue)
-            {
-                userData.LastPlayedDate = userDataDto.LastPlayedDate.Value;
-            }
-
-            if (userDataDto.Rating.HasValue)
-            {
-                userData.Rating = userDataDto.Rating.Value;
-            }
-
-            SaveUserData(user, item, userData, reason, CancellationToken.None);
+            item.UserData = dbContext.UserData.Where(row => row.ItemId == item.Id).AsNoTracking().ToArray();
+            OnUserDataSaved(user, item, keys, GetUserData(user, item)!, reason);
         }
 
         private UserData Map(UserItemData dto, Guid userId, Guid itemId)
