@@ -309,6 +309,41 @@ namespace Jellyfin.MediaEncoding.Subtitles.Tests
             }
         }
 
+        [Fact]
+        public async Task TailingFileStream_WaitsForExtractionBeforeReturningEndOfStream()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var path = Path.GetTempFileName();
+            try
+            {
+                await using var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.Asynchronous);
+                await using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.Asynchronous);
+                var extraction = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                await using var stream = new SubtitleEncoder.TailingFileStream(reader, extraction.Task);
+                var buffer = new byte[4];
+
+                var firstRead = stream.ReadAsync(buffer, cancellationToken).AsTask();
+                await Task.Delay(100, cancellationToken);
+                Assert.False(firstRead.IsCompleted);
+
+                await writer.WriteAsync("test"u8.ToArray(), cancellationToken);
+                await writer.FlushAsync(cancellationToken);
+                Assert.Equal(4, await firstRead.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
+                Assert.Equal("test"u8.ToArray(), buffer);
+
+                var finalRead = stream.ReadAsync(buffer, cancellationToken).AsTask();
+                await Task.Delay(100, cancellationToken);
+                Assert.False(finalRead.IsCompleted);
+
+                extraction.SetResult(true);
+                Assert.Equal(0, await finalRead.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         private static SubtitleEncoder CreateEncoder()
         {
             var fixture = new Fixture().Customize(new AutoMoqCustomization { ConfigureMembers = true });

@@ -1217,7 +1217,6 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         internal sealed class TailingFileStream : Stream
         {
             private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(50);
-            private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
             private readonly FileStream _inner;
             private readonly Task _extractionTask;
 
@@ -1243,7 +1242,6 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
             public override int Read(byte[] buffer, int offset, int count)
             {
-                var sw = Stopwatch.StartNew();
                 while (true)
                 {
                     var read = _inner.Read(buffer, offset, count);
@@ -1258,18 +1256,12 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                         return _inner.Read(buffer, offset, count);
                     }
 
-                    if (sw.Elapsed > MaxWait)
-                    {
-                        return 0;
-                    }
-
                     Thread.Sleep(PollInterval);
                 }
             }
 
             public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
             {
-                var sw = Stopwatch.StartNew();
                 while (true)
                 {
                     var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
@@ -1281,11 +1273,6 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                     if (_extractionTask.IsCompleted)
                     {
                         return await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    if (sw.Elapsed > MaxWait)
-                    {
-                        return 0;
                     }
 
                     await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
