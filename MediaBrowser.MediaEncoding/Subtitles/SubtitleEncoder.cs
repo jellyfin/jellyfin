@@ -1022,9 +1022,11 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         /// </summary>
         private async Task<Task?> TryReturnEarly(MediaSourceInfo mediaSource, string outputPath)
         {
+            var initialFileState = GetFileState(outputPath);
+
             // Use CancellationToken.None so extraction continues even if this HTTP request completes
             var extractionTask = ExtractAllExtractableSubtitles(mediaSource, CancellationToken.None);
-            var fileReadyTask = WaitForFileDataAsync(outputPath, TimeSpan.FromSeconds(30));
+            var fileReadyTask = WaitForFileDataAsync(outputPath, initialFileState, TimeSpan.FromSeconds(30));
 
             var completedTask = await Task.WhenAny(extractionTask, fileReadyTask).ConfigureAwait(false);
 
@@ -1069,34 +1071,42 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         }
 
         /// <summary>
-        /// Polls for a file to exist with non-zero size. Returns true when data is available, false on timeout.
+        /// Polls for a file to have newly written data. Returns true when data is available, false on timeout.
         /// Used with -flush_packets 1 which causes ffmpeg to write subtitle data to disk within ~1 second.
         /// </summary>
-        private static async Task<bool> WaitForFileDataAsync(string path, TimeSpan timeout)
+        private static async Task<bool> WaitForFileDataAsync(
+            string path,
+            (long Length, DateTime LastWriteTimeUtc)? initialState,
+            TimeSpan timeout)
         {
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed < timeout)
             {
-                try
+                var currentState = GetFileState(path);
+                if (currentState is { Length: > 0 }
+                    && (initialState is null || currentState != initialState))
                 {
-                    if (File.Exists(path))
-                    {
-                        var info = new FileInfo(path);
-                        if (info.Length > 0)
-                        {
-                            return true;
-                        }
-                    }
-                }
-                catch (IOException)
-                {
-                    // File may be in the process of being created, retry
+                    return true;
                 }
 
                 await Task.Delay(100).ConfigureAwait(false);
             }
 
             return false;
+        }
+
+        private static (long Length, DateTime LastWriteTimeUtc)? GetFileState(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
+            }
+            catch (IOException)
+            {
+                // File may be in the process of being replaced; retry while polling.
+                return null;
+            }
         }
 
         private string? GetSubtitleCachePath(MediaSourceInfo mediaSource, int subtitleStreamIndex, string outputSubtitleExtension)
