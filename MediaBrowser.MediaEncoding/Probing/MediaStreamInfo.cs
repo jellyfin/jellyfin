@@ -39,9 +39,9 @@ namespace MediaBrowser.MediaEncoding.Probing
         /// <summary>
         /// Gets or sets the codec_type.
         /// </summary>
-        /// <value>The codec_type.</value>
+        /// <value>The codec_type, or <c>null</c> when ffprobe does not report one.</value>
         [JsonPropertyName("codec_type")]
-        public CodecType CodecType { get; set; }
+        public CodecType? CodecType { get; set; }
 
         /// <summary>
         /// Gets or sets the sample_rate.
