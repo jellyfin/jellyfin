@@ -646,6 +646,7 @@ public class NetworkManager : INetworkManager, IDisposable
         ArgumentNullException.ThrowIfNull(configuration);
 
         var config = (NetworkConfiguration)configuration;
+        HappyEyeballs.HttpClientExtension.UseIPv6 = config.EnableIPv6;
 
         InitializeLan(config);
         InitializeRemote(config);
