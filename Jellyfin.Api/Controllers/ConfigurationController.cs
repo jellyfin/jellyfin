@@ -183,8 +183,8 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <summary>
     /// Gets live TV configuration.
     /// </summary>
-    /// <response code="200">live TV configuration returned.</response>
-    /// <returns>live TV configuration.</returns>
+    /// <response code="200">Live TV configuration returned.</response>
+    /// <returns>Live TV configuration.</returns>
     [HttpGet("Configuration/LiveTv")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<LiveTvOptionsDto> GetLiveTvConfiguration()
@@ -195,8 +195,8 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <summary>
     /// Updates live TV configuration.
     /// </summary>
-    /// <param name="configuration">live TV configuration.</param>
-    /// <response code="204">live TV configuration updated.</response>
+    /// <param name="configuration">Live TV configuration.</param>
+    /// <response code="204">Live TV configuration updated.</response>
     /// <returns>Update status.</returns>
     [HttpPost("Configuration/LiveTv")]
     [Authorize(Policy = Policies.RequiresElevation)]
