@@ -11,6 +11,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Server.Implementations.Item;
@@ -59,8 +60,8 @@ public static class OrderMapper
             (ItemSortBy.IsPlayed, _) => e => e.UserData!.Where(f => f.UserId.Equals(query.User!.Id)).OrderBy(f => f.CustomDataKey).FirstOrDefault()!.Played,
             (ItemSortBy.IsUnplayed, _) => e => !e.UserData!.Where(f => f.UserId.Equals(query.User!.Id)).OrderBy(f => f.CustomDataKey).FirstOrDefault()!.Played,
             (ItemSortBy.DateLastContentAdded, _) => e => e.DateLastMediaAdded,
-            (ItemSortBy.Artist, _) => e => e.ItemValues!.Where(f => f.ItemValue.Type == ItemValueType.Artist).OrderBy(f => f.ItemValue.CleanValue).Select(f => f.ItemValue.CleanValue).FirstOrDefault(),
-            (ItemSortBy.AlbumArtist, _) => e => e.ItemValues!.Where(f => f.ItemValue.Type == ItemValueType.AlbumArtist).OrderBy(f => f.ItemValue.CleanValue).Select(f => f.ItemValue.CleanValue).FirstOrDefault(),
+            (ItemSortBy.Artist, _) => MapArtistSortName(ItemValueType.Artist, jellyfinDbContext),
+            (ItemSortBy.AlbumArtist, _) => MapArtistSortName(ItemValueType.AlbumArtist, jellyfinDbContext),
             (ItemSortBy.Studio, _) => e => e.ItemValues!.Where(f => f.ItemValue.Type == ItemValueType.Studios).OrderBy(f => f.ItemValue.CleanValue).Select(f => f.ItemValue.CleanValue).FirstOrDefault(),
             (ItemSortBy.OfficialRating, _) => e => e.InheritedParentalRatingValue,
             (ItemSortBy.SeriesSortName, _) => e => e.SeriesName,
@@ -109,6 +110,26 @@ public static class OrderMapper
             (e.CleanName!.StartsWith(searchPrefix) || (e.OriginalTitle != null && e.OriginalTitle.ToLower().StartsWith(originalSearchPrefix))) ? 1 :
             // Prefix match
             (e.CleanName!.StartsWith(cleanSearchTerm) || (e.OriginalTitle != null && e.OriginalTitle.ToLower().StartsWith(originalSearchLower))) ? 2 : 3;
+    }
+
+    /// <summary>
+    /// Creates an expression that sorts items by their credited artists, using the sort name of the matching
+    /// <see cref="MusicArtist"/> so the order agrees with the artist list.
+    /// </summary>
+    /// <param name="artistType">Which artist credit to sort by.</param>
+    /// <param name="jellyfinDbContext">Context.</param>
+    /// <returns>Expression to be executed later for sorting query.</returns>
+    private static Expression<Func<BaseItemEntity, object?>> MapArtistSortName(ItemValueType artistType, JellyfinDbContext jellyfinDbContext)
+    {
+        var musicArtistType = typeof(MusicArtist).FullName;
+        var artists = jellyfinDbContext.BaseItems.Where(b => b.Type == musicArtistType);
+
+        // A credit without a MusicArtist item yet falls back to its plain name.
+        return e => e.ItemValues!
+            .Where(f => f.ItemValue.Type == artistType)
+            .Select(f => artists.Where(b => b.CleanName == f.ItemValue.CleanValue).Select(b => b.SortName).FirstOrDefault() ?? f.ItemValue.CleanValue)
+            .OrderBy(s => s)
+            .FirstOrDefault();
     }
 
     private static string GetCleanValue(string value)
