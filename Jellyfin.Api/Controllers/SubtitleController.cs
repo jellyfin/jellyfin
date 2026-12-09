@@ -16,6 +16,7 @@ using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.SubtitleDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -151,6 +152,8 @@ public class SubtitleController : BaseJellyfinApiController
     [Authorize(Policy = Policies.SubtitleManagement)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult> DownloadRemoteSubtitles(
         [FromRoute, Required] Guid itemId,
         [FromRoute, Required] string subtitleId)
@@ -168,9 +171,15 @@ public class SubtitleController : BaseJellyfinApiController
 
             _providerManager.QueueRefresh(item.Id, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), RefreshPriority.High);
         }
+        catch (RateLimitExceededException ex)
+        {
+            _logger.LogWarning(ex, "Subtitle provider download limit reached");
+            return StatusCode(StatusCodes.Status429TooManyRequests, ex.Message);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error downloading subtitles");
+            return StatusCode(StatusCodes.Status500InternalServerError, "Error downloading subtitles.");
         }
 
         return NoContent();
