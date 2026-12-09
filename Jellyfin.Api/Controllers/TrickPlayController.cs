@@ -16,47 +16,47 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Api.Controllers;
 
 /// <summary>
-/// Trickplay controller.
+/// Trick play controller.
 /// </summary>
 [Route("")]
 [Authorize]
 [Tags("TrickPlay")]
-public class TrickplayController : BaseJellyfinApiController
+public class TrickPlayController : BaseJellyfinApiController
 {
     private readonly ILibraryManager _libraryManager;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="TrickplayController"/> class.
+    /// Initializes a new instance of the <see cref="TrickPlayController"/> class.
     /// </summary>
     /// <param name="libraryManager">Instance of <see cref="ILibraryManager"/>.</param>
-    /// <param name="trickplayManager">Instance of <see cref="ITrickplayManager"/>.</param>
-    public TrickplayController(
+    /// <param name="trickPlayManager">Instance of <see cref="ITrickplayManager"/>.</param>
+    public TrickPlayController(
         ILibraryManager libraryManager,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickPlayManager)
     {
         _libraryManager = libraryManager;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
     }
 
     /// <summary>
-    /// Gets an image tiles playlist for trickplay.
+    /// Gets an image tiles playlist for trick play.
     /// </summary>
     /// <param name="itemId">The item id.</param>
     /// <param name="width">The width of a single tile.</param>
     /// <param name="mediaSourceId">The media version id, if using an alternate version.</param>
     /// <response code="200">Tiles playlist returned.</response>
-    /// <returns>A <see cref="FileResult"/> containing the trickplay playlist file.</returns>
-    [HttpGet("Videos/{itemId}/Trickplay/{width}/tiles.m3u8")]
+    /// <returns>A <see cref="FileResult"/> containing the trick play playlist file.</returns>
+    [HttpGet("Videos/{itemId}/TrickPlay/{width}/tiles.m3u8")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesPlaylistFile]
-    public async Task<ActionResult> GetTrickplayHlsPlaylist(
+    public async Task<ActionResult> GetTrickPlayHlsPlaylist(
         [FromRoute, Required] Guid itemId,
         [FromRoute, Required] int width,
         [FromQuery] Guid? mediaSourceId)
     {
-        string? playlist = await _trickplayManager.GetHlsPlaylist(mediaSourceId ?? itemId, width, User.GetToken()).ConfigureAwait(false);
+        string? playlist = await _trickPlayManager.GetHlsPlaylist(mediaSourceId ?? itemId, width, User.GetToken()).ConfigureAwait(false);
 
         if (string.IsNullOrEmpty(playlist))
         {
@@ -67,7 +67,7 @@ public class TrickplayController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets a trickplay tile image.
+    /// Gets a trick play tile image.
     /// </summary>
     /// <param name="itemId">The item id.</param>
     /// <param name="width">The width of a single tile.</param>
@@ -75,12 +75,12 @@ public class TrickplayController : BaseJellyfinApiController
     /// <param name="mediaSourceId">The media version id, if using an alternate version.</param>
     /// <response code="200">Tile image returned.</response>
     /// <response code="200">Tile image not found at specified index.</response>
-    /// <returns>A <see cref="FileResult"/> containing the trickplay tiles image.</returns>
-    [HttpGet("Videos/{itemId}/Trickplay/{width}/{index}.jpg")]
+    /// <returns>A <see cref="FileResult"/> containing the trick play tiles image.</returns>
+    [HttpGet("Videos/{itemId}/TrickPlay/{width}/{index}.jpg")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesImageFile]
-    public async Task<ActionResult> GetTrickplayTileImage(
+    public async Task<ActionResult> GetTrickPlayTileImage(
         [FromRoute, Required] Guid itemId,
         [FromRoute, Required] int width,
         [FromRoute, Required] int index,
@@ -93,7 +93,7 @@ public class TrickplayController : BaseJellyfinApiController
         }
 
         var saveWithMedia = _libraryManager.GetLibraryOptions(item).SaveTrickplayWithMedia;
-        var path = await _trickplayManager.GetTrickplayTilePathAsync(item, width, index, saveWithMedia).ConfigureAwait(false);
+        var path = await _trickPlayManager.GetTrickplayTilePathAsync(item, width, index, saveWithMedia).ConfigureAwait(false);
         if (!string.IsNullOrEmpty(path) && System.IO.File.Exists(path))
         {
             Response.Headers.ContentDisposition = "attachment";
