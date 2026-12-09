@@ -258,6 +258,7 @@
  - [tiagonleal](https://github.com/tiagonleal)
  - [pcc0x](https://github.com/pcc0x)
  - [sfmeijer](https://github.com/sfmeijer)
+ - [evanbenschoten](https://github.com/evanbenschoten)
 
 # Emby Contributors
 
