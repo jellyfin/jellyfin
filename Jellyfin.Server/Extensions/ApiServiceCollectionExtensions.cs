@@ -117,6 +117,7 @@ namespace Jellyfin.Server.Extensions
             IMvcBuilder mvcBuilder = serviceCollection
                 .AddCors()
                 .AddTransient<ICorsPolicyProvider, CorsPolicyProvider>()
+                .AddSingleton<QuickConnectWebhookNotifier>()
                 .Configure<ForwardedHeadersOptions>(options =>
                 {
                     ConfigureForwardHeaders(config, options);
