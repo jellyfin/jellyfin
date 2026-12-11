@@ -23,6 +23,7 @@ using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.MediaEncoding.Dvd;
 using MediaBrowser.MediaEncoding.Probing;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dlna;
@@ -1309,6 +1310,52 @@ namespace MediaBrowser.MediaEncoding.Encoder
             => _blurayExaminer.GetDiscInfo(path).Files;
 
         /// <inheritdoc />
+        public IReadOnlyList<string> GetPrimaryPlaylistDvdInputs(string path)
+        {
+            var inputs = new List<string>();
+            var titles = GetPrimaryPlaylistVobFiles(path, null)
+                .Select(_fileSystem.GetFileInfo)
+                .GroupBy(vob => DvdTitleReader.GetTitlePath(vob.FullName));
+            foreach (var title in titles)
+            {
+                var vobs = title.Select(vob => (vob.FullName, vob.Length)).ToList();
+                var titleInputs = DvdTitleReader.GetInputs(vobs, ReadDvdVobRanges(title.Key));
+
+                // The concat protocol has no way to escape its separator
+                if (titleInputs.Count == 0 || vobs.Any(vob => vob.FullName.Contains('|', StringComparison.Ordinal)))
+                {
+                    inputs.AddRange(vobs.Select(vob => vob.FullName));
+                }
+                else
+                {
+                    inputs.AddRange(titleInputs);
+                }
+            }
+
+            return inputs;
+        }
+
+        private IReadOnlyList<(long Start, long End)> ReadDvdVobRanges(string titlePath)
+        {
+            var name = Path.GetFileName(titlePath) + "_0.IFO";
+            try
+            {
+                var ifo = _fileSystem.GetFiles(Path.GetDirectoryName(titlePath))
+                    .FirstOrDefault(file => string.Equals(file.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (ifo is not null)
+                {
+                    return DvdTitleReader.ReadVobRanges(File.ReadAllBytes(ifo.FullName));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not read {Name} in {Path}.", name, Path.GetDirectoryName(titlePath));
+            }
+
+            return [];
+        }
+
+        /// <inheritdoc />
         public string GetInputPathArgument(EncodingJobInfo state)
             => GetInputPathArgument(state.MediaPath, state.MediaSource);
 
@@ -1331,7 +1378,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             var videoType = source.VideoType;
             if (videoType == VideoType.Dvd)
             {
-                files = GetPrimaryPlaylistVobFiles(source.Path, null);
+                files = GetPrimaryPlaylistDvdInputs(source.Path);
             }
             else if (videoType == VideoType.BluRay)
             {
@@ -1355,18 +1402,22 @@ namespace MediaBrowser.MediaEncoding.Encoder
                         {
                             Path = path,
                             Protocol = MediaProtocol.File,
-                            VideoType = videoType
+                            VideoType = videoType,
+
+                            // A DVD can have dozens of inputs and only the duration is needed
+                            AnalyzeDurationMs = videoType == VideoType.Dvd ? 5000 : null
                         }
                     },
                     CancellationToken.None).GetAwaiter().GetResult();
-
-                var duration = TimeSpan.FromTicks(mediaInfoResult.RunTimeTicks.Value).TotalSeconds;
 
                 // Add file path stanza to concat configuration
                 sw.WriteLine("file '{0}'", path.Replace("'", @"'\''", StringComparison.Ordinal));
 
                 // Add duration stanza to concat configuration
-                sw.WriteLine("duration {0}", duration);
+                if (mediaInfoResult.RunTimeTicks.HasValue)
+                {
+                    sw.WriteLine("duration {0}", TimeSpan.FromTicks(mediaInfoResult.RunTimeTicks.Value).TotalSeconds);
+                }
             }
         }
 
