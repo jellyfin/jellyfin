@@ -215,6 +215,11 @@ namespace MediaBrowser.Providers.Manager
                 catch (FileNotFoundException)
                 {
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The new image is already saved and set on the item, so a failure to remove the old one must not fail the request.
+                    _logger.LogWarning(ex, "Unable to delete previous image {Path}", currentPath);
+                }
                 finally
                 {
                     _libraryMonitor.ReportFileSystemChangeComplete(currentPath, false);
