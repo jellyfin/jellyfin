@@ -10,6 +10,7 @@ using Jellyfin.Database.Providers.Sqlite;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -252,5 +253,76 @@ public sealed class UserDataManagerTests : IDisposable
     {
         var item = CreateAudioBook();
         Assert.Throws<ArgumentNullException>(() => _userDataManager.GetUserData(null!, item));
+    }
+
+    [Theory]
+    [InlineData(UserDataSaveReason.PlaybackStart, true)]
+    [InlineData(UserDataSaveReason.PlaybackProgress, true)]
+    [InlineData(UserDataSaveReason.PlaybackFinished, false)]
+    public void SavePlaybackData_PreservesFavoriteChangedAfterPlaybackRead(UserDataSaveReason reason, bool isFavorite)
+    {
+        var item = CreateAudioBook();
+        var favoriteItem = CreateAudioBook();
+        favoriteItem.Id = item.Id;
+        const string RetiredKey = "Author-Old Album-0001Old File Name";
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            var row = CreateUserDataRow(item, RetiredKey, 111);
+            row.IsFavorite = !isFavorite;
+            row.Likes = true;
+            ctx.UserData.Add(row);
+            ctx.SaveChanges();
+            item.UserData = [row];
+        }
+
+        var playback = _userDataManager.GetUserData(_user, item)!;
+        playback.Played = true;
+        playback.PlaybackPositionTicks = 222;
+        _userDataManager.SaveUserData(_user, favoriteItem, new UpdateUserItemDataDto { IsFavorite = isFavorite }, UserDataSaveReason.UpdateUserRating);
+        _userDataManager.SaveUserData(_user, item, playback, reason, CancellationToken.None);
+
+        using var verification = CreateDbContext();
+        var rows = verification.UserData.Where(row => row.ItemId.Equals(item.Id)).ToList();
+        Assert.Equal(item.GetUserDataKeys().Count + 1, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(isFavorite, row.IsFavorite);
+            Assert.True(row.Likes);
+            Assert.True(row.Played);
+            Assert.Equal(reason == UserDataSaveReason.PlaybackStart ? 111 : 222, row.PlaybackPositionTicks);
+        });
+        Assert.Equal(isFavorite, _userDataManager.GetUserData(_user, item)!.IsFavorite);
+    }
+
+    [Fact]
+    public void SaveFavorite_PreservesProgressWrittenAfterItemWasLoaded()
+    {
+        var item = CreateAudioBook();
+        var playbackItem = CreateAudioBook();
+        playbackItem.Id = item.Id;
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            var row = CreateUserDataRow(item, item.GetUserDataKeys()[0], 111);
+            ctx.UserData.Add(row);
+            ctx.SaveChanges();
+            item.UserData = [row];
+            playbackItem.UserData = [row];
+        }
+
+        var playback = _userDataManager.GetUserData(_user, playbackItem)!;
+        playback.PlaybackPositionTicks = 222;
+        _userDataManager.SaveUserData(_user, playbackItem, playback, UserDataSaveReason.PlaybackProgress, CancellationToken.None);
+        _userDataManager.SaveUserData(_user, playbackItem, new UpdateUserItemDataDto { Likes = true }, UserDataSaveReason.UpdateUserRating);
+        _userDataManager.SaveUserData(_user, item, new UpdateUserItemDataDto { IsFavorite = true }, UserDataSaveReason.UpdateUserRating);
+
+        var saved = _userDataManager.GetUserData(_user, item)!;
+        Assert.True(saved.IsFavorite);
+        Assert.Equal(222, saved.PlaybackPositionTicks);
+        Assert.True(saved.Likes);
+        Assert.Equal(10, saved.Rating);
     }
 }
