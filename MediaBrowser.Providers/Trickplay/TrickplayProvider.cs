@@ -12,7 +12,7 @@ using MediaBrowser.Model.Configuration;
 namespace MediaBrowser.Providers.Trickplay;
 
 /// <summary>
-/// Class TrickplayProvider. Provides images and metadata for trickplay
+/// Class TrickplayProvider. Provides images and metadata for trick play
 /// scrubbing previews.
 /// </summary>
 public class TrickplayProvider : ICustomMetadataProvider<Episode>,
@@ -25,22 +25,22 @@ public class TrickplayProvider : ICustomMetadataProvider<Episode>,
     IForcedProvider
 {
     private readonly IServerConfigurationManager _config;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
     private readonly ILibraryManager _libraryManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayProvider"/> class.
     /// </summary>
     /// <param name="config">The configuration manager.</param>
-    /// <param name="trickplayManager">The trickplay manager.</param>
+    /// <param name="trickPlayManager">The trick play manager.</param>
     /// <param name="libraryManager">The library manager.</param>
     public TrickplayProvider(
         IServerConfigurationManager config,
-        ITrickplayManager trickplayManager,
+        ITrickplayManager trickPlayManager,
         ILibraryManager libraryManager)
     {
         _config = config;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
         _libraryManager = libraryManager;
     }
 
@@ -108,11 +108,11 @@ public class TrickplayProvider : ICustomMetadataProvider<Episode>,
 
         if (_config.Configuration.TrickplayOptions.ScanBehavior == TrickplayScanBehavior.Blocking)
         {
-            await _trickplayManager.RefreshTrickplayDataAsync(video, replace, libraryOptions, cancellationToken).ConfigureAwait(false);
+            await _trickPlayManager.RefreshTrickplayDataAsync(video, replace, libraryOptions, cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            _ = _trickplayManager.RefreshTrickplayDataAsync(video, replace, libraryOptions, cancellationToken).ConfigureAwait(false);
+            _ = _trickPlayManager.RefreshTrickplayDataAsync(video, replace, libraryOptions, cancellationToken).ConfigureAwait(false);
         }
 
         // The core doesn't need to trigger any save operations over this

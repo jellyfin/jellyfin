@@ -878,7 +878,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             if (imageStream.Width is not null && imageStream.Height is not null && !string.IsNullOrEmpty(imageStream.AspectRatio))
             {
-                // For hardware trickplay encoders, we need to re-calculate the size because they used fixed scale dimensions
+                // For hardware trick play encoders, we need to re-calculate the size because they used fixed scale dimensions
                 var darParts = imageStream.AspectRatio.Split(':');
                 var (wa, ha) = (double.Parse(darParts[0], CultureInfo.InvariantCulture), double.Parse(darParts[1], CultureInfo.InvariantCulture));
                 // When dimension / DAR does not equal to 1:1, then the frames are most likely stored stretched.
@@ -918,7 +918,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             if (options.HardwareAccelerationType == HardwareAccelerationType.videotoolbox && _isLowPriorityHwDecodeSupported)
             {
-                // VideoToolbox supports low priority decoding, which is useful for trickplay
+                // VideoToolbox supports low priority decoding, which is useful for trick play
                 inputArg = "-hwaccel_flags +low_priority " + inputArg;
             }
 
@@ -974,7 +974,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     throw;
                 }
 
-                _logger.LogWarning(ex, "I-frame trickplay extraction failed, will attempt standard way. Input: {InputFile}", inputFile);
+                _logger.LogWarning(ex, "I-frame trick play extraction failed, will attempt standard way. Input: {InputFile}", inputFile);
             }
 
             return await ExtractVideoImagesOnIntervalInternal(inputArg, filterParam, vidEncoder, threads, qualityScale, priority, cancellationToken).ConfigureAwait(false);
@@ -1114,7 +1114,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                             _logger.LogInformation("Trickplay process unresponsive.");
                         }
 
-                        _logger.LogInformation("Stopping trickplay extraction.");
+                        _logger.LogInformation("Stopping trick play extraction.");
                         StopProcess(processWrapper, 1000);
                     }
                 }

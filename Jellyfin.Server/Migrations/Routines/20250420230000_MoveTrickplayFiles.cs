@@ -16,12 +16,12 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Server.Migrations.Routines;
 
 /// <summary>
-/// Migration to move trickplay files to the new directory.
+/// Migration to move trick play files to the new directory.
 /// </summary>
 [JellyfinMigration("2025-04-20T23:00:00", nameof(MoveTrickplayFiles), RunMigrationOnSetup = true)]
 public class MoveTrickplayFiles : IAsyncMigrationRoutine
 {
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
     private readonly IFileSystem _fileSystem;
     private readonly ILibraryManager _libraryManager;
     private readonly IStartupLogger _logger;
@@ -29,17 +29,17 @@ public class MoveTrickplayFiles : IAsyncMigrationRoutine
     /// <summary>
     /// Initializes a new instance of the <see cref="MoveTrickplayFiles"/> class.
     /// </summary>
-    /// <param name="trickplayManager">Instance of the <see cref="ITrickplayManager"/> interface.</param>
+    /// <param name="trickPlayManager">Instance of the <see cref="ITrickplayManager"/> interface.</param>
     /// <param name="fileSystem">Instance of the <see cref="IFileSystem"/> interface.</param>
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="logger">The logger.</param>
     public MoveTrickplayFiles(
-        ITrickplayManager trickplayManager,
+        ITrickplayManager trickPlayManager,
         IFileSystem fileSystem,
         ILibraryManager libraryManager,
         IStartupLogger<MoveTrickplayFiles> logger)
     {
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
         _fileSystem = fileSystem;
         _libraryManager = libraryManager;
         _logger = logger;
@@ -52,7 +52,7 @@ public class MoveTrickplayFiles : IAsyncMigrationRoutine
         int itemCount = 0, offset = 0, previousCount;
 
         var sw = Stopwatch.StartNew();
-        var trickplayQuery = new InternalItemsQuery
+        var trickPlayQuery = new InternalItemsQuery
         {
             MediaTypes = [MediaType.Video],
             SourceTypes = [SourceType.Library],
@@ -63,27 +63,27 @@ public class MoveTrickplayFiles : IAsyncMigrationRoutine
 
         do
         {
-            var trickplayInfos = _trickplayManager.GetTrickplayItemsAsync(Limit, offset).GetAwaiter().GetResult();
-            trickplayQuery.ItemIds = trickplayInfos.Select(i => i.ItemId).Distinct().ToArray();
-            var items = _libraryManager.GetItemList(trickplayQuery);
-            foreach (var trickplayInfo in trickplayInfos)
+            var trickPlayInfos = _trickPlayManager.GetTrickplayItemsAsync(Limit, offset).GetAwaiter().GetResult();
+            trickPlayQuery.ItemIds = trickPlayInfos.Select(i => i.ItemId).Distinct().ToArray();
+            var items = _libraryManager.GetItemList(trickPlayQuery);
+            foreach (var trickPlayInfo in trickPlayInfos)
             {
-                var item = items.OfType<Video>().FirstOrDefault(i => i.Id.Equals(trickplayInfo.ItemId));
+                var item = items.OfType<Video>().FirstOrDefault(i => i.Id.Equals(trickPlayInfo.ItemId));
                 if (item is null)
                 {
                     continue;
                 }
 
                 var moved = false;
-                var oldPath = GetOldTrickplayDirectory(item, trickplayInfo.Width);
-                var newPath = _trickplayManager.GetTrickplayDirectory(item, trickplayInfo.TileWidth, trickplayInfo.TileHeight, trickplayInfo.Width, false);
+                var oldPath = GetOldTrickplayDirectory(item, trickPlayInfo.Width);
+                var newPath = _trickPlayManager.GetTrickplayDirectory(item, trickPlayInfo.TileWidth, trickPlayInfo.TileHeight, trickPlayInfo.Width, false);
                 if (_fileSystem.DirectoryExists(oldPath))
                 {
                     _fileSystem.MoveDirectory(oldPath, newPath);
                     moved = true;
                 }
 
-                oldPath = GetNewOldTrickplayDirectory(item, trickplayInfo.TileWidth, trickplayInfo.TileHeight, trickplayInfo.Width, false);
+                oldPath = GetNewOldTrickplayDirectory(item, trickPlayInfo.TileWidth, trickPlayInfo.TileHeight, trickPlayInfo.Width, false);
                 if (_fileSystem.DirectoryExists(oldPath))
                 {
                     _fileSystem.MoveDirectory(oldPath, newPath);
@@ -97,7 +97,7 @@ public class MoveTrickplayFiles : IAsyncMigrationRoutine
             }
 
             offset += Limit;
-            previousCount = trickplayInfos.Count;
+            previousCount = trickPlayInfos.Count;
 
             _logger.LogInformation("Checked: {Checked} - Moved: {Count} - Time: {Time}", offset, itemCount, sw.Elapsed);
         } while (previousCount == Limit);

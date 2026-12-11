@@ -5,7 +5,7 @@ using Jellyfin.Database.Implementations.Enums;
 namespace Jellyfin.Database.Implementations.Entities;
 
 /// <summary>
-/// An entity representing the metadata for a group of trickplay tiles.
+/// An entity representing the metadata for a group of trick play tiles.
 /// </summary>
 public class MediaSegment
 {

@@ -45,7 +45,7 @@ public class DynamicHlsHelper
     private readonly ILogger<DynamicHlsHelper> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly EncodingHelper _encodingHelper;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DynamicHlsHelper"/> class.
@@ -60,7 +60,7 @@ public class DynamicHlsHelper
     /// <param name="logger">Instance of the <see cref="ILogger{DynamicHlsHelper}"/> interface.</param>
     /// <param name="httpContextAccessor">Instance of the <see cref="IHttpContextAccessor"/> interface.</param>
     /// <param name="encodingHelper">Instance of <see cref="EncodingHelper"/>.</param>
-    /// <param name="trickplayManager">Instance of <see cref="ITrickplayManager"/>.</param>
+    /// <param name="trickPlayManager">Instance of <see cref="ITrickplayManager"/>.</param>
     public DynamicHlsHelper(
         ILibraryManager libraryManager,
         IUserManager userManager,
@@ -72,7 +72,7 @@ public class DynamicHlsHelper
         ILogger<DynamicHlsHelper> logger,
         IHttpContextAccessor httpContextAccessor,
         EncodingHelper encodingHelper,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickPlayManager)
     {
         _libraryManager = libraryManager;
         _userManager = userManager;
@@ -84,7 +84,7 @@ public class DynamicHlsHelper
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
         _encodingHelper = encodingHelper;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
     }
 
     /// <summary>
@@ -335,8 +335,8 @@ public class DynamicHlsHelper
         if (!isLiveStream && (state.VideoRequest?.EnableTrickplay ?? false))
         {
             var sourceId = Guid.Parse(state.Request.MediaSourceId);
-            var trickplayResolutions = await _trickplayManager.GetTrickplayResolutions(sourceId).ConfigureAwait(false);
-            AddTrickplay(state, trickplayResolutions, builder, _httpContextAccessor.HttpContext.User);
+            var trickPlayResolutions = await _trickPlayManager.GetTrickplayResolutions(sourceId).ConfigureAwait(false);
+            AddTrickplay(state, trickPlayResolutions, builder, _httpContextAccessor.HttpContext.User);
         }
 
         return new FileContentResult(Encoding.UTF8.GetBytes(builder.ToString()), MimeTypes.GetMimeType("playlist.m3u8"));
@@ -726,20 +726,20 @@ public class DynamicHlsHelper
     }
 
     /// <summary>
-    /// Appends EXT-X-IMAGE-STREAM-INF playlists for each available trickplay resolution.
+    /// Appends EXT-X-IMAGE-STREAM-INF playlists for each available trick play resolution.
     /// </summary>
     /// <param name="state">StreamState of the current stream.</param>
-    /// <param name="trickplayResolutions">Dictionary of widths to corresponding tiles info.</param>
+    /// <param name="trickPlayResolutions">Dictionary of widths to corresponding tiles info.</param>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="user">Http user context.</param>
-    private void AddTrickplay(StreamState state, Dictionary<int, TrickplayInfo> trickplayResolutions, StringBuilder builder, ClaimsPrincipal user)
+    private void AddTrickplay(StreamState state, Dictionary<int, TrickplayInfo> trickPlayResolutions, StringBuilder builder, ClaimsPrincipal user)
     {
         const string playlistFormat = "#EXT-X-IMAGE-STREAM-INF:BANDWIDTH={0},RESOLUTION={1}x{2},CODECS=\"jpeg\",URI=\"{3}\"";
 
-        foreach (var resolution in trickplayResolutions)
+        foreach (var resolution in trickPlayResolutions)
         {
             var width = resolution.Key;
-            var trickplayInfo = resolution.Value;
+            var trickPlayInfo = resolution.Value;
 
             var url = string.Format(
                 CultureInfo.InvariantCulture,
@@ -751,9 +751,9 @@ public class DynamicHlsHelper
             builder.AppendFormat(
                 CultureInfo.InvariantCulture,
                 playlistFormat,
-                trickplayInfo.Bandwidth.ToString(CultureInfo.InvariantCulture),
-                trickplayInfo.Width.ToString(CultureInfo.InvariantCulture),
-                trickplayInfo.Height.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Bandwidth.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Width.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Height.ToString(CultureInfo.InvariantCulture),
                 url);
 
             builder.AppendLine();
