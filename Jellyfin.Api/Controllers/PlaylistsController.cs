@@ -80,7 +80,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] IReadOnlyList<Guid> ids,
         [FromQuery, ParameterObsolete] Guid? userId,
         [FromQuery, ParameterObsolete] MediaType? mediaType,
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreatePlaylistDto? createPlaylistRequest)
+        [FromOptionalJsonBody] CreatePlaylistDto? createPlaylistRequest)
     {
         if (ids.Count == 0)
         {
@@ -358,10 +358,15 @@ public class PlaylistsController : BaseJellyfinApiController
     /// <summary>
     /// Adds items to a playlist.
     /// </summary>
+    /// <remarks>
+    /// For backwards compatibility parameters can be sent via Query or Body, with Query having higher precedence.
+    /// Query parameters are obsolete.
+    /// </remarks>
     /// <param name="playlistId">The playlist id.</param>
     /// <param name="ids">Item id, comma delimited.</param>
     /// <param name="position">Optional. 0-based index where to place the items or at the end if <c>null</c>.</param>
     /// <param name="userId">The userId.</param>
+    /// <param name="addPlaylistItemsRequest">The add playlist items payload.</param>
     /// <response code="204">Items added to playlist.</response>
     /// <response code="403">Access forbidden.</response>
     /// <response code="404">Playlist not found.</response>
@@ -372,10 +377,18 @@ public class PlaylistsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> AddItemToPlaylist(
         [FromRoute, Required] Guid playlistId,
-        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] ids,
-        [FromQuery] int? position,
-        [FromQuery] Guid? userId)
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] IReadOnlyList<Guid> ids,
+        [FromQuery, ParameterObsolete] int? position,
+        [FromQuery, ParameterObsolete] Guid? userId,
+        [FromOptionalJsonBody] AddPlaylistItemsDto? addPlaylistItemsRequest)
     {
+        if (ids.Count == 0)
+        {
+            ids = addPlaylistItemsRequest?.Ids ?? Array.Empty<Guid>();
+        }
+
+        position ??= addPlaylistItemsRequest?.Position;
+        userId ??= addPlaylistItemsRequest?.UserId;
         userId = RequestHelpers.GetUserId(User, userId);
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, userId.Value);
         if (playlist is null)
@@ -437,8 +450,13 @@ public class PlaylistsController : BaseJellyfinApiController
     /// <summary>
     /// Removes items from a playlist.
     /// </summary>
+    /// <remarks>
+    /// For backwards compatibility parameters can be sent via Query or Body, with Query having higher precedence.
+    /// Query parameters are obsolete.
+    /// </remarks>
     /// <param name="playlistId">The playlist id.</param>
     /// <param name="entryIds">The item ids, comma delimited.</param>
+    /// <param name="removePlaylistItemsRequest">The remove playlist items payload.</param>
     /// <response code="204">Items removed.</response>
     /// <response code="403">Access forbidden.</response>
     /// <response code="404">Playlist not found.</response>
@@ -449,8 +467,14 @@ public class PlaylistsController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> RemoveItemFromPlaylist(
         [FromRoute, Required] string playlistId,
-        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] string[] entryIds)
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] IReadOnlyList<string> entryIds,
+        [FromOptionalJsonBody] RemovePlaylistItemsDto? removePlaylistItemsRequest)
     {
+        if (entryIds.Count == 0)
+        {
+            entryIds = removePlaylistItemsRequest?.EntryIds ?? Array.Empty<string>();
+        }
+
         var callingUserId = User.GetUserId();
 
         if (!callingUserId.IsEmpty())
