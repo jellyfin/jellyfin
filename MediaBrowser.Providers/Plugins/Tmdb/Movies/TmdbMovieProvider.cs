@@ -15,7 +15,6 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Providers;
 using TMDbLib.Objects.Find;
-using TMDbLib.Objects.General;
 using TMDbLib.Objects.Search;
 using ReleaseDatesContainer = TMDbLib.Objects.Movies.ReleaseDatesContainer;
 using ReleaseDateType = TMDbLib.Objects.Movies.ReleaseDateType;

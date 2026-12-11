@@ -93,7 +93,7 @@ public sealed class HlsHelpersTests : IDisposable
         // DELETE access without FILE_FLAG_DELETE_ON_CLOSE models FFmpeg's retained rename handle.
         const uint DeleteAccess = 0x00010000;
         const uint OpenExisting = 3;
-        var handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        var handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete, nint.Zero, OpenExisting, 0, nint.Zero);
         Assert.False(handle.IsInvalid, new Win32Exception(Marshal.GetLastPInvokeError()).Message);
         return handle;
     }
@@ -104,8 +104,8 @@ public sealed class HlsHelpersTests : IDisposable
         string fileName,
         uint desiredAccess,
         FileShare shareMode,
-        IntPtr securityAttributes,
+        nint securityAttributes,
         uint creationDisposition,
         uint flagsAndAttributes,
-        IntPtr templateFile);
+        nint templateFile);
 }
