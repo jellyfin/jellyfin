@@ -67,6 +67,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             path = path.EscapeProcessArgument();
 
+            if (path.StartsWith("concat:", StringComparison.Ordinal))
+            {
+                return string.Format(CultureInfo.InvariantCulture, "\"{0}\"", path);
+            }
+
             return string.Format(CultureInfo.InvariantCulture, "{1}:\"{0}\"", path, inputPrefix);
         }
     }

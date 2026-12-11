@@ -254,6 +254,13 @@ namespace MediaBrowser.Controller.MediaEncoding
         IReadOnlyList<string> GetPrimaryPlaylistVobFiles(string path, uint? titleNumber);
 
         /// <summary>
+        /// Gets the FFmpeg inputs of the primary playlist of a DVD folder. Each input has continuous timestamps if the disc information is available.
+        /// </summary>
+        /// <param name="path">The path to the DVD folder.</param>
+        /// <returns>A playlist.</returns>
+        IReadOnlyList<string> GetPrimaryPlaylistDvdInputs(string path);
+
+        /// <summary>
         /// Gets the primary playlist of .m2ts files.
         /// </summary>
         /// <param name="path">The to the .m2ts files.</param>
