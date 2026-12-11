@@ -242,7 +242,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
         if (closeLiveStream && !string.IsNullOrWhiteSpace(job.LiveStreamId))
         {
-            await _sessionManager.CloseLiveStreamIfNeededAsync(job.LiveStreamId, job.PlaySessionId).ConfigureAwait(false);
+            await _sessionManager.CloseLiveStreamIfNeededAsync(job.LiveStreamId, null, job.PlaySessionId).ConfigureAwait(false);
         }
     }
 
