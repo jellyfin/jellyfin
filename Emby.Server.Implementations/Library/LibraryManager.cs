@@ -3517,6 +3517,13 @@ namespace Emby.Server.Implementations.Library
 
             void AddCandidate(FileSystemMetadata file, ExtraType extraType, ExtraRule extraRule, bool isInMixedFolder)
             {
+                // The owner is listed with its siblings, and when it sits in a folder named like an
+                // extras folder it would otherwise be picked up as an extra of itself.
+                if (string.Equals(file.FullName, owner.Path, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
                 var extra = ResolvePath(_fileSystem.GetFileInfo(file.FullName), directoryService, _extraResolver.GetResolversForExtraType(extraType));
                 if (extra is Video or Audio)
                 {
