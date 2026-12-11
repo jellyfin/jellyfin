@@ -137,6 +137,12 @@ namespace Jellyfin.Naming.Tests.Video
                     name: "Rain Man",
                     year: 1988));
 
+            data.Add(
+                new VideoFileInfo(
+                    path: "/data/movies/Series.Name.2030.S01.1080p.AMZN.WEB-DL.H.264/Series.Name.2030.S01E02.1080p.AMZN.WEB-DL.H.264.mkv",
+                    container: "mkv",
+                    name: "Series.Name.2030.S01E02"));
+
             return data;
         }
 
