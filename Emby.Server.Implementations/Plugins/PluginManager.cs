@@ -415,7 +415,7 @@ namespace Emby.Server.Implementations.Plugins
                 TargetAbi = versionInfo.TargetAbi ?? string.Empty,
                 Timestamp = string.IsNullOrEmpty(versionInfo.Timestamp) ? DateTime.MinValue : DateTime.Parse(versionInfo.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
                 Version = versionInfo.Version,
-                Status = status is PluginStatus.Disabled or PluginStatus.Superseded ? status : PluginStatus.Active, // Keep disabled and superseded states.
+                Status = status is PluginStatus.Disabled or PluginStatus.Superseded or PluginStatus.Deleted or PluginStatus.NotSupported or PluginStatus.Malfunctioned ? status : PluginStatus.Active, // Keep non-active states.
                 AutoUpdate = true,
                 ImagePath = imagePath
             };
