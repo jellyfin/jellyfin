@@ -269,12 +269,12 @@ public sealed partial class BaseItemRepository
             {
                 cleanedSearchTerm = $"%{cleanedSearchTerm.Trim('%')}%";
                 var likeSearchTerm = $"%{originalSearchTerm.Trim('%')}%";
-                baseQuery = baseQuery.Where(e => EF.Functions.Like(e.CleanName!, cleanedSearchTerm) || (e.OriginalTitle != null && EF.Functions.Like(e.OriginalTitle, likeSearchTerm)));
+                baseQuery = baseQuery.Where(e => JellyfinDbFunctions.ILike(e.CleanName!, cleanedSearchTerm) || (e.OriginalTitle != null && JellyfinDbFunctions.ILike(e.OriginalTitle, likeSearchTerm)));
             }
             else
             {
                 var likeSearchTerm = $"%{originalSearchTerm}%";
-                baseQuery = baseQuery.Where(e => e.CleanName!.Contains(cleanedSearchTerm) || (e.OriginalTitle != null && EF.Functions.Like(e.OriginalTitle, likeSearchTerm)));
+                baseQuery = baseQuery.Where(e => e.CleanName!.Contains(cleanedSearchTerm) || (e.OriginalTitle != null && JellyfinDbFunctions.ILike(e.OriginalTitle, likeSearchTerm)));
             }
         }
 
@@ -490,14 +490,14 @@ public sealed partial class BaseItemRepository
             if (SearchWildcardTerms.Any(f => nameContains.Contains(f)))
             {
                 nameContains = $"%{nameContains.Trim('%')}%";
-                baseQuery = baseQuery.Where(e => EF.Functions.Like(e.CleanName, nameContains) || EF.Functions.Like(e.OriginalTitle, nameContains));
+                baseQuery = baseQuery.Where(e => JellyfinDbFunctions.ILike(e.CleanName, nameContains) || JellyfinDbFunctions.ILike(e.OriginalTitle, nameContains));
             }
             else
             {
                 var likeNameContains = $"%{nameContains}%";
                 baseQuery = baseQuery.Where(e =>
                                     e.CleanName!.Contains(nameContains)
-                                    || EF.Functions.Like(e.OriginalTitle, likeNameContains));
+                                    || JellyfinDbFunctions.ILike(e.OriginalTitle, likeNameContains));
             }
         }
 
