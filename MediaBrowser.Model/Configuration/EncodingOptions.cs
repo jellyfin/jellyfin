@@ -60,6 +60,7 @@ public class EncodingOptions
         AllowAv1Encoding = false;
         EnableSubtitleExtraction = true;
         SubtitleExtractionTimeoutMinutes = 30;
+        ProbeTimeoutMinutes = 30;
         AllowOnDemandMetadataBasedKeyframeExtractionForExtensions = ["mkv"];
         HardwareDecodingCodecs = ["h264", "vc1"];
         HlsAudioSeekStrategy = HlsAudioSeekStrategy.TrimCopiedAudio;
@@ -294,6 +295,11 @@ public class EncodingOptions
     /// Gets or sets the timeout for subtitle extraction in minutes.
     /// </summary>
     public int SubtitleExtractionTimeoutMinutes { get; set; }
+
+    /// <summary>
+    /// Gets or sets the timeout for probing a file with ffprobe in minutes. 0 disables it.
+    /// </summary>
+    public int ProbeTimeoutMinutes { get; set; }
 
     /// <summary>
     /// Gets or sets the codecs hardware encoding is used for.
