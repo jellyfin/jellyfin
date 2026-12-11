@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Server.Migrations.Routines;
 
 /// <summary>
-/// Removes on-disk external item data (attachments, subtitles, trickplay tiles, chapter images) for items that
+/// Removes on-disk external item data (attachments, subtitles, trick play tiles, chapter images) for items that
 /// no longer exist in the <c>BaseItems</c> table. The database side is cleaned up synchronously by
 /// <c>IItemPersistenceService.DeleteItem</c>, so the leftover orphans live on the filesystem.
 /// </summary>

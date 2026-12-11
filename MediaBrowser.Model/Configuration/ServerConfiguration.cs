@@ -279,9 +279,9 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public CastReceiverApplication[] CastReceiverApplications { get; set; } = Array.Empty<CastReceiverApplication>();
 
     /// <summary>
-    /// Gets or sets the trickplay options.
+    /// Gets or sets the trick play options.
     /// </summary>
-    /// <value>The trickplay options.</value>
+    /// <value>The trick play options.</value>
     public TrickplayOptions TrickplayOptions { get; set; } = new TrickplayOptions();
 
     /// <summary>

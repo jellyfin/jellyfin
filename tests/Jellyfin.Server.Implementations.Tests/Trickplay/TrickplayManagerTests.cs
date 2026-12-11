@@ -27,8 +27,8 @@ public sealed class TrickplayManagerTests : SqliteDbTestFixture
                 return context;
             });
 
-        // Only the database context factory is used when deleting trickplay data.
-        var trickplayManager = new TrickplayManager(
+        // Only the database context factory is used when deleting trick play data.
+        var trickPlayManager = new TrickplayManager(
             NullLogger<TrickplayManager>.Instance,
             null!,
             null!,
@@ -39,7 +39,7 @@ public sealed class TrickplayManagerTests : SqliteDbTestFixture
             null!,
             null!);
 
-        await trickplayManager.DeleteTrickplayDataAsync(Guid.NewGuid(), CancellationToken.None);
+        await trickPlayManager.DeleteTrickplayDataAsync(Guid.NewGuid(), CancellationToken.None);
 
         var context = Assert.Single(contexts);
         Assert.Throws<ObjectDisposedException>(() => context.Model);
