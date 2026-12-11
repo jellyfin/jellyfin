@@ -174,6 +174,8 @@ public class DynamicHlsHelper
             playlistQuery.TryAdd("TranscodeReasons", state.Request.TranscodeReasons);
         }
 
+        var averageBitrate = (long)totalBitrate;
+
         // Video rotation metadata is only supported in fMP4 remuxing
         if (state.VideoStream is not null
             && state.VideoRequest is not null
@@ -184,6 +186,16 @@ public class DynamicHlsHelper
         {
             playlistQuery["AllowVideoStreamCopy"] = "false";
         }
+        else if (EncodingHelper.IsCopyCodec(state.OutputVideoCodec) && state.VideoStream?.BitRate is > 0 and int videoBitrate)
+        {
+            // Stream copy keeps the source bitrate instead of using the transcode target.
+            var audioBitrate = EncodingHelper.IsCopyCodec(state.OutputAudioCodec) && state.AudioStream?.BitRate is > 0 and int sourceAudioBitrate
+                ? sourceAudioBitrate
+                : state.OutputAudioBitrate ?? 0;
+            averageBitrate = (long)videoBitrate + audioBitrate;
+        }
+
+        var mainPeakBitrate = Math.Max(totalBitrate, averageBitrate);
 
         // Main stream
         var baseUrl = isLiveStream ? "live.m3u8" : "main.m3u8";
@@ -225,10 +237,10 @@ public class DynamicHlsHelper
             && state.GetRequestedRangeTypes(state.VideoStream.Codec)
                 .Contains(VideoRangeType.DOVI.ToString(), StringComparison.OrdinalIgnoreCase))
         {
-            AppendDoviPlaylist(builder, state, playlistUrl, totalBitrate, subtitleGroup);
+            AppendDoviPlaylist(builder, state, playlistUrl, mainPeakBitrate, subtitleGroup, averageBitrate);
         }
 
-        var basicPlaylist = AppendPlaylist(builder, state, playlistUrl, totalBitrate, subtitleGroup);
+        var basicPlaylist = AppendPlaylist(builder, state, playlistUrl, mainPeakBitrate, subtitleGroup, averageBitrate);
 
         if (state.VideoStream is not null && state.VideoRequest is not null)
         {
@@ -342,13 +354,13 @@ public class DynamicHlsHelper
         return new FileContentResult(Encoding.UTF8.GetBytes(builder.ToString()), MimeTypes.GetMimeType("playlist.m3u8"));
     }
 
-    private StringBuilder AppendPlaylist(StringBuilder builder, StreamState state, string url, int bitrate, string? subtitleGroup)
+    private StringBuilder AppendPlaylist(StringBuilder builder, StreamState state, string url, long bitrate, string? subtitleGroup, long? averageBitrate = null)
     {
         var playlistBuilder = new StringBuilder();
         playlistBuilder.Append("#EXT-X-STREAM-INF:BANDWIDTH=")
             .Append(bitrate.ToString(CultureInfo.InvariantCulture))
             .Append(",AVERAGE-BANDWIDTH=")
-            .Append(bitrate.ToString(CultureInfo.InvariantCulture));
+            .Append((averageBitrate ?? bitrate).ToString(CultureInfo.InvariantCulture));
 
         AppendPlaylistVideoRangeField(playlistBuilder, state);
 
@@ -384,7 +396,8 @@ public class DynamicHlsHelper
     /// <param name="url">Playlist URL for this variant.</param>
     /// <param name="bitrate">Bitrate for the BANDWIDTH field.</param>
     /// <param name="subtitleGroup">Subtitle group identifier, or null.</param>
-    private void AppendDoviPlaylist(StringBuilder builder, StreamState state, string url, int bitrate, string? subtitleGroup)
+    /// <param name="averageBitrate">Bitrate for the AVERAGE-BANDWIDTH field.</param>
+    private void AppendDoviPlaylist(StringBuilder builder, StreamState state, string url, long bitrate, string? subtitleGroup, long averageBitrate)
     {
         var dvProfile = state.VideoStream.DvProfile;
         var dvLevel = state.VideoStream.DvLevel;
@@ -397,7 +410,7 @@ public class DynamicHlsHelper
         playlistBuilder.Append("#EXT-X-STREAM-INF:BANDWIDTH=")
             .Append(bitrate.ToString(CultureInfo.InvariantCulture))
             .Append(",AVERAGE-BANDWIDTH=")
-            .Append(bitrate.ToString(CultureInfo.InvariantCulture));
+            .Append(averageBitrate.ToString(CultureInfo.InvariantCulture));
 
         playlistBuilder.Append(",VIDEO-RANGE=PQ");
 
@@ -436,7 +449,7 @@ public class DynamicHlsHelper
     /// <summary>
     /// Appends a VIDEO-RANGE field containing the range of the output video stream.
     /// </summary>
-    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, int, string)"/>
+    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, long, string, long?)"/>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="state">StreamState of the current stream.</param>
     private void AppendPlaylistVideoRangeField(StringBuilder builder, StreamState state)
@@ -479,7 +492,7 @@ public class DynamicHlsHelper
     /// Appends a CODECS field containing formatted strings of
     /// the active streams output video and audio codecs.
     /// </summary>
-    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, int, string)"/>
+    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, long, string, long?)"/>
     /// <seealso cref="GetPlaylistVideoCodecs(StreamState, string, int)"/>
     /// <seealso cref="GetPlaylistAudioCodecs(StreamState)"/>
     /// <param name="builder">StringBuilder to append the field to.</param>
@@ -524,7 +537,7 @@ public class DynamicHlsHelper
     /// Appends a SUPPLEMENTAL-CODECS field containing formatted strings of
     /// the active streams output Dolby Vision Videos.
     /// </summary>
-    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, int, string)"/>
+    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, long, string, long?)"/>
     /// <seealso cref="GetPlaylistVideoCodecs(StreamState, string, int)"/>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="state">StreamState of the current stream.</param>
@@ -596,7 +609,7 @@ public class DynamicHlsHelper
     /// <summary>
     /// Appends a RESOLUTION field containing the resolution of the output stream.
     /// </summary>
-    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, int, string)"/>
+    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, long, string, long?)"/>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="state">StreamState of the current stream.</param>
     private void AppendPlaylistResolutionField(StringBuilder builder, StreamState state)
@@ -613,7 +626,7 @@ public class DynamicHlsHelper
     /// <summary>
     /// Appends a FRAME-RATE field containing the framerate of the output stream.
     /// </summary>
-    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, int, string)"/>
+    /// <seealso cref="AppendPlaylist(StringBuilder, StreamState, string, long, string, long?)"/>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="state">StreamState of the current stream.</param>
     private void AppendPlaylistFramerateField(StringBuilder builder, StreamState state)
