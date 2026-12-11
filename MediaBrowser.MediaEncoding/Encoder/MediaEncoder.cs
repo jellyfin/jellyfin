@@ -1286,22 +1286,32 @@ namespace MediaBrowser.MediaEncoding.Encoder
             // Check for multiple big titles (> 900 MB)
             var titles = allVobs
                 .Where(vob => vob.Length >= 900 * 1024 * 1024)
-                .Select(vob => _fileSystem.GetFileNameWithoutExtension(vob).AsSpan().RightPart('_').ToString())
+                .Select(vob => GetVobTitle(vob))
                 .Distinct()
                 .ToList();
 
             // Fall back to first title if no big title is found
             if (titles.Count == 0)
             {
-                titles.Add(_fileSystem.GetFileNameWithoutExtension(allVobs[0]).AsSpan().RightPart('_').ToString());
+                titles.Add(GetVobTitle(allVobs[0]));
             }
 
             // Aggregate all .vob files of the titles
             return allVobs
-                .Where(vob => titles.Contains(_fileSystem.GetFileNameWithoutExtension(vob).AsSpan().RightPart('_').ToString()))
+                .Where(vob => titles.Contains(GetVobTitle(vob)))
                 .Select(i => i.FullName)
                 .Order()
                 .ToList();
+        }
+
+        /// <summary>
+        /// Gets the title set a .vob file belongs to, e.g. VTS_01 for VTS_01_2.VOB.
+        /// </summary>
+        private string GetVobTitle(FileSystemMetadata vob)
+        {
+            var name = _fileSystem.GetFileNameWithoutExtension(vob);
+            var separator = name.LastIndexOf('_');
+            return separator == -1 ? name : name[..separator];
         }
 
         /// <inheritdoc />
