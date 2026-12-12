@@ -87,7 +87,7 @@ namespace Jellyfin.LiveTv.TunerHosts
 
                 if (liveStreams.Count() >= tunerCount)
                 {
-                    throw new TunerCapacityReachedException();
+                    throw new TunerCapacityReachedException("M3U simultaneous stream limit has been reached.");
                 }
             }
 

@@ -393,7 +393,7 @@ namespace Jellyfin.LiveTv.TunerHosts.HdHomerun
 
                 if (liveStreams.Count() >= tunerCount)
                 {
-                    throw new TunerCapacityReachedException();
+                    throw new TunerCapacityReachedException("HDHomeRun simultaneous stream limit has been reached.");
                 }
             }
 
