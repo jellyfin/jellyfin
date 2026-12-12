@@ -82,6 +82,69 @@ public sealed class ItemPersistenceDeleteItemTests : SqliteDbTestFixture
         Assert.Empty(assertContext.BaseItems.Where(e => e.Id.Equals(_owner) || e.Id.Equals(_extra)));
     }
 
+    [Fact]
+    public void DeleteItem_StaleOwnerIdOnAlternateReassignedToSurvivingPrimary_PreservesAlternateAndUpdatesOwnerId()
+    {
+        var oldPrimaryId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000010");
+        var survivingPrimaryId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000011");
+        var alternateId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000012");
+        var boxSetId = Guid.Parse("aaaaaaaa-0000-0000-0000-000000000013");
+
+        using (var context = CreateDbContext())
+        {
+            context.BaseItems.AddRange(
+                new BaseItemEntity { Id = oldPrimaryId, Type = "MediaBrowser.Controller.Entities.Movies.Movie" },
+                new BaseItemEntity { Id = survivingPrimaryId, Type = "MediaBrowser.Controller.Entities.Movies.Movie" },
+                new BaseItemEntity { Id = boxSetId, Type = "MediaBrowser.Controller.Entities.Movies.BoxSet", IsFolder = true });
+            context.SaveChanges();
+
+            context.BaseItems.Add(new BaseItemEntity
+            {
+                Id = alternateId,
+                Type = "MediaBrowser.Controller.Entities.Movies.Movie",
+                OwnerId = oldPrimaryId,
+                PrimaryVersionId = survivingPrimaryId
+            });
+            context.SaveChanges();
+
+            context.LinkedChildren.AddRange(
+                new LinkedChildEntity
+                {
+                    ParentId = oldPrimaryId,
+                    ChildId = alternateId,
+                    ChildType = LinkedChildType.LocalAlternateVersion,
+                    SortOrder = 0
+                },
+                new LinkedChildEntity
+                {
+                    ParentId = survivingPrimaryId,
+                    ChildId = alternateId,
+                    ChildType = LinkedChildType.LocalAlternateVersion,
+                    SortOrder = 0
+                },
+                new LinkedChildEntity
+                {
+                    ParentId = boxSetId,
+                    ChildId = oldPrimaryId,
+                    ChildType = LinkedChildType.Manual,
+                    SortOrder = 0
+                });
+            context.SaveChanges();
+        }
+
+        _service.DeleteItem([oldPrimaryId]);
+
+        using var assertContext = CreateDbContext();
+        Assert.False(assertContext.BaseItems.Any(e => e.Id.Equals(oldPrimaryId)));
+        Assert.Empty(assertContext.LinkedChildren.Where(e => e.ParentId.Equals(oldPrimaryId) || e.ChildId.Equals(oldPrimaryId)));
+
+        var survivingAlternate = assertContext.BaseItems.Single(e => e.Id.Equals(alternateId));
+        Assert.Equal(survivingPrimaryId, survivingAlternate.PrimaryVersionId);
+        Assert.Equal(survivingPrimaryId, survivingAlternate.OwnerId);
+        Assert.True(assertContext.BaseItems.Any(e => e.Id.Equals(survivingPrimaryId)));
+        Assert.True(assertContext.BaseItems.Any(e => e.Id.Equals(boxSetId)));
+    }
+
     private void Seed(params (Guid Id, Guid? OwnerId, Guid? ParentId)[] items)
     {
         using var context = CreateDbContext();

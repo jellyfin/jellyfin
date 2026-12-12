@@ -759,6 +759,124 @@ public class BaseItemTests
         Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
     }
 
+    [Fact]
+    public async Task ValidateChildren_ReplacedPrimaryWithEmptyLocalAlternateVersions_DefersDeletionUsingLinkedLocalAlternates()
+    {
+        var previousLibrary = BaseItem.LibraryManager;
+        var previousRepository = BaseItem.ItemRepository;
+        var previousLogger = BaseItem.Logger;
+        var previousMediaSourceManager = BaseItem.MediaSourceManager;
+        var previousUserDataManager = BaseItem.UserDataManager;
+        var previousRecordingsManager = Video.RecordingsManager;
+        var previousConfigurationManager = BaseItem.ConfigurationManager;
+
+        const string oldPrimaryPath = "/media/movies/Movie/Movie - 1080p.mkv";
+        const string newPrimaryPath = "/media/movies/Movie/Movie - 2160p.mkv";
+        const string alternatePath = "/media/movies/Movie/Movie - 720p.mkv";
+
+        var oldPrimary = new Movie
+        {
+            Id = Guid.NewGuid(),
+            Name = "Movie",
+            Path = oldPrimaryPath
+        };
+        var alternate = new Movie
+        {
+            Id = Guid.NewGuid(),
+            Name = "Movie - 720p",
+            Path = alternatePath,
+            OwnerId = oldPrimary.Id
+        };
+        alternate.SetPrimaryVersionId(oldPrimary.Id);
+
+        var newPrimary = new Movie
+        {
+            Id = Guid.NewGuid(),
+            Name = "Movie",
+            Path = newPrimaryPath,
+            LocalAlternateVersions = [alternatePath]
+        };
+
+        var folder = new TestValidateChildrenFolder([newPrimary])
+        {
+            Id = Guid.NewGuid(),
+            Path = "/media/movies/Movie"
+        };
+
+        var callOrder = new List<string>();
+        var library = new Mock<ILibraryManager>();
+        library.Setup(l => l.GetLocalAlternateVersionIds(oldPrimary)).Returns([alternate.Id]);
+        library.Setup(l => l.GetLinkedAlternateVersions(oldPrimary)).Returns([]);
+        library.Setup(l => l.GetItemById(alternate.Id)).Returns(alternate);
+        library.Setup(l => l.CreateItems(It.IsAny<IReadOnlyList<BaseItem>>(), folder, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("CreateItems"));
+        library.Setup(l => l.RerouteLinkedChildReferencesAsync(oldPrimary.Id, newPrimary.Id))
+            .Callback(() => callOrder.Add("Reroute"))
+            .Returns(Task.CompletedTask);
+        library.Setup(l => l.UpdateItemAsync(alternate, It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>(), It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("UpdateAlternate"))
+            .Returns(Task.CompletedTask);
+        library.Setup(l => l.DeleteItem(oldPrimary, It.IsAny<DeleteOptions>(), folder, false))
+            .Callback(() => callOrder.Add("DeleteOldPrimary"));
+
+        var repository = new Mock<MediaBrowser.Controller.Persistence.IItemRepository>();
+        repository.Setup(r => r.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([oldPrimary]);
+
+        var directory = new Mock<IDirectoryService>();
+        directory.Setup(d => d.IsAccessible(It.IsAny<string>())).Returns(true);
+
+        var mediaSourceManager = new Mock<IMediaSourceManager>();
+        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
+
+        var userDataManager = new Mock<IUserDataManager>();
+        var recordingsManager = new Mock<IRecordingsManager>();
+        var configurationManager = new Mock<IServerConfigurationManager>();
+        configurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
+
+        try
+        {
+            BaseItem.LibraryManager = library.Object;
+            BaseItem.ItemRepository = repository.Object;
+            BaseItem.Logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<BaseItem>.Instance;
+            BaseItem.MediaSourceManager = mediaSourceManager.Object;
+            BaseItem.UserDataManager = userDataManager.Object;
+            Video.RecordingsManager = recordingsManager.Object;
+            BaseItem.ConfigurationManager = configurationManager.Object;
+
+            await folder.ValidateChildrenWithoutRefreshAsync(
+                new Progress<double>(),
+                new MetadataRefreshOptions(directory.Object),
+                TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+            Assert.Equal(["CreateItems", "Reroute", "UpdateAlternate", "DeleteOldPrimary"], callOrder);
+            Assert.Equal(newPrimary.Id, alternate.PrimaryVersionId);
+            Assert.Equal(newPrimary.Id, alternate.OwnerId);
+        }
+        finally
+        {
+            BaseItem.LibraryManager = previousLibrary;
+            BaseItem.ItemRepository = previousRepository;
+            BaseItem.Logger = previousLogger;
+            BaseItem.MediaSourceManager = previousMediaSourceManager;
+            BaseItem.UserDataManager = previousUserDataManager;
+            Video.RecordingsManager = previousRecordingsManager;
+            BaseItem.ConfigurationManager = previousConfigurationManager;
+        }
+    }
+
+    private sealed class TestValidateChildrenFolder(IReadOnlyList<BaseItem> resolvedChildren) : Folder
+    {
+        public override string GetClientTypeName() => nameof(Folder);
+
+        public Task ValidateChildrenWithoutRefreshAsync(
+            IProgress<double> progress,
+            MetadataRefreshOptions refreshOptions,
+            CancellationToken cancellationToken)
+            => ValidateChildrenInternal(progress, recursive: false, refreshChildMetadata: false, allowRemoveRoot: false, refreshOptions, refreshOptions.DirectoryService, cancellationToken);
+
+        protected override IEnumerable<BaseItem> GetNonCachedChildren(IDirectoryService directoryService) => resolvedChildren;
+    }
+
     private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
     {
         public bool EnumerationAttempted { get; private set; }
