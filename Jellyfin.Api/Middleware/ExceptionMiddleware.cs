@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Mime;
 using System.Net.Sockets;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -63,6 +65,16 @@ public class ExceptionMiddleware
             }
 
             ex = GetActualException(ex);
+
+            if (ex is TunerCapacityReachedException)
+            {
+                await TypedResults.Problem(
+                    title: "All eligible live TV tuner slots are in use.",
+                    statusCode: StatusCodes.Status409Conflict,
+                    extensions: new Dictionary<string, object?> { ["code"] = "TunerCapacityReached" })
+                    .ExecuteAsync(context).ConfigureAwait(false);
+                return;
+            }
 
             bool ignoreStackTrace =
                 ex is SocketException
