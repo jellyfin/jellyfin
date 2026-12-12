@@ -130,6 +130,8 @@ public class VideosController : BaseJellyfinApiController
             HttpContext.Items[OfflineDownloadContext.SessionKey] = sessionId;
         }
 
+        HttpContext.Items[OfflineDownloadContext.ItemKey] = item;
+
         // Resolve "source default" consistently with OfflineDownloadsController.Create.
         audioStreamIndex ??= item.GetMediaStreams()
             .Where(stream => stream.Type == MediaStreamType.Audio)
@@ -206,6 +208,7 @@ public class VideosController : BaseJellyfinApiController
         finally
         {
             Request.QueryString = originalQuery;
+            HttpContext.Items.Remove(OfflineDownloadContext.ItemKey);
             if (!hadSessionKey)
             {
                 HttpContext.Items.Remove(OfflineDownloadContext.SessionKey);
@@ -733,7 +736,7 @@ public class VideosController : BaseJellyfinApiController
 
         // Need to start ffmpeg (because media can't be returned directly)
         var encodingOptions = _serverConfigurationManager.GetEncodingOptions();
-        var ffmpegCommandLineArguments = ApplyOfflineOutputLimit(_encodingHelper.GetProgressiveVideoFullCommandLine(state, encodingOptions, EncoderPreset.superfast));
+        var ffmpegCommandLineArguments = ApplyOfflineOptions(_encodingHelper.GetProgressiveVideoFullCommandLine(state, encodingOptions, EncoderPreset.superfast));
 
         return await FileStreamResponseHelpers.GetTranscodedFile(
             state,
@@ -800,7 +803,7 @@ public class VideosController : BaseJellyfinApiController
             ? CancellationTokenSource.CreateLinkedTokenSource(token)
             : new CancellationTokenSource();
 
-    private string ApplyOfflineOutputLimit(string ffmpegCommandLineArguments)
+    private string ApplyOfflineOptions(string ffmpegCommandLineArguments)
     {
         if (!HttpContext.Items.ContainsKey(OfflineDownloadContext.SessionKey))
         {
@@ -813,7 +816,13 @@ public class VideosController : BaseJellyfinApiController
             throw new InvalidOperationException("Cannot safely bound the offline encoder output.");
         }
 
-        return ffmpegCommandLineArguments.Insert(outputMarker, " -fs " + OfflineDownloadJobs.EncoderFileLimit.ToString(CultureInfo.InvariantCulture));
+        var offlineArguments = " -fs " + OfflineDownloadJobs.EncoderFileLimit.ToString(CultureInfo.InvariantCulture);
+        if (HttpContext.Items.TryGetValue(OfflineDownloadContext.ItemKey, out var itemObj) && itemObj is BaseItem item)
+        {
+            offlineArguments += OfflineDownloadMetadata.BuildFfmpegMetadataArguments(item);
+        }
+
+        return ffmpegCommandLineArguments.Insert(outputMarker, offlineArguments);
     }
 
     /// <summary>

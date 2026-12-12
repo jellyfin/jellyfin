@@ -8,4 +8,7 @@ public static class OfflineDownloadContext
 
     /// <summary>A job-scoped cancellation token, separate from the initiating client's connection.</summary>
     public const string CancellationKey = "OfflineDownload.Cancellation";
+
+    /// <summary>The library item being exported, used to embed MP4 metadata tags during offline transcoding.</summary>
+    public const string ItemKey = "OfflineDownload.Item";
 }
