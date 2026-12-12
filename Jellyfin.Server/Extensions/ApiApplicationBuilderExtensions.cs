@@ -37,6 +37,8 @@ namespace Jellyfin.Server.Extensions
                 {
                     // Custom path requires {documentName}, SwaggerDoc documentName is 'api-docs'
                     c.RouteTemplate = "{documentName}/openapi.json";
+                    c.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
+
                     c.PreSerializeFilters.Add((swagger, httpReq) =>
                     {
                         swagger.Servers = new List<OpenApiServer> { new OpenApiServer { Url = $"{httpReq.Scheme}://{httpReq.Host.Value}{apiDocBaseUrl}" } };
