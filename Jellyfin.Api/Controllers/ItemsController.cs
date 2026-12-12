@@ -290,9 +290,9 @@ public class ItemsController : BaseJellyfinApiController
 
         includeItemTypes ??= [];
         if (includeItemTypes.Length == 1
-            && (includeItemTypes[0] == BaseItemKind.BoxSet || includeItemTypes[0] == BaseItemKind.Playlist)
             && item is not BoxSet
-            && item is not Playlist)
+            && item is not Playlist
+            && (includeItemTypes[0] == BaseItemKind.Playlist || (includeItemTypes[0] == BaseItemKind.BoxSet && item is not ICollectionFolder { CollectionType: CollectionType.boxsets })))
         {
             var itemCollectionType = item is IHasCollectionType hct ? hct.CollectionType : null;
             var targetCollectionType = includeItemTypes[0] == BaseItemKind.BoxSet
