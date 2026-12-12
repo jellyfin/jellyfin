@@ -1691,7 +1691,8 @@ public class ImageController : BaseJellyfinApiController
         {
             Image = new ItemImageInfo
             {
-                Path = splashscreenPath
+                Path = splashscreenPath,
+                DateModified = _fileSystem.GetLastWriteTimeUtc(splashscreenPath)
             },
             Height = null,
             MaxHeight = null,
@@ -2025,7 +2026,6 @@ public class ImageController : BaseJellyfinApiController
         }
 
         Response.ContentType = imageContentType ?? MediaTypeNames.Text.Plain;
-        Response.Headers.Append(HeaderNames.Age, Convert.ToInt64((DateTime.UtcNow - dateImageModified).TotalSeconds).ToString(CultureInfo.InvariantCulture));
         Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
 
         Response.Headers.ContentDisposition = "attachment";
