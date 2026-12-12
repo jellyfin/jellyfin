@@ -115,8 +115,6 @@ public sealed class UserDataManagerTests : IDisposable
         };
     }
 
-    #region UpdatePlayState Tests
-
     [Theory]
     [InlineData(0, false)] // not started
     [InlineData(5, false)] // skipped, not played
@@ -140,7 +138,6 @@ public sealed class UserDataManagerTests : IDisposable
     [Fact]
     public void UpdatePlayState_Audio_FullyPlayed_ClearsPartiallyPlayed()
     {
-
         var manager = CreateManager();
         var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
         var data = new UserItemData { Key = string.Empty, PartiallyPlayed = true };
@@ -154,7 +151,6 @@ public sealed class UserDataManagerTests : IDisposable
     [Fact]
     public void UpdatePlayState_AudioBook_PartiallyPlayedIsNeverSet()
     {
-
         var manager = CreateManager(minAudioResumePct: 80, maxAudioResumePct: 95);
 
         const long sixtyMinuteTicks = 60L * 60 * TimeSpan.TicksPerSecond;
@@ -230,10 +226,6 @@ public sealed class UserDataManagerTests : IDisposable
         Assert.Equal(thirtyMinuteTicks, data.PlaybackPositionTicks);
         Assert.Equal(0, data.SkipCount);
     }
-
-    #endregion
-
-    #region GetUserData Tests
 
     [Fact]
     public void GetUserData_RowsUnderCurrentAndRetiredKeys_PrefersCurrentKeyRow()
@@ -350,7 +342,6 @@ public sealed class UserDataManagerTests : IDisposable
         Assert.Equal(222, result[fossilItem.Id].PlaybackPositionTicks);
         Assert.Equal(333, result[retiredItem.Id].PlaybackPositionTicks);
     }
-}
 
     [Fact]
     public void SaveUserData_RowUnderRetiredKey_IsKeptInAgreement()

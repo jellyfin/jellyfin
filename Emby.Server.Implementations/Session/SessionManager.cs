@@ -1210,21 +1210,7 @@ namespace Emby.Server.Implementations.Session
             // For Audio: PlayCount/Date and SkipCount/Date are managed here at stop time rather than at start time.
             if (item is Audio and not AudioBook && positionTicks.HasValue)
             {
-                var runtimeTicks = item.GetRunTimeTicksForPlayState();
-                if (playedToCompletion)
-                {
-                    data.PlayCount++;
-                    data.LastPlayedDate = DateTime.UtcNow;
-                }
-                else if (runtimeTicks > 0)
-                {
-                    var pctIn = decimal.Divide(positionTicks.Value, runtimeTicks) * 100;
-                    if (pctIn < _config.Configuration.MinAudioResumePct)
-                    {
-                        data.SkipCount++;
-                        data.LastSkippedDate = DateTime.UtcNow;
-                    }
-                }
+                UpdateAudioPlayAndSkipData(item, data, positionTicks.Value, playedToCompletion);
             }
 
             _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackFinished, CancellationToken.None);
@@ -1238,6 +1224,36 @@ namespace Emby.Server.Implementations.Session
             }
 
             return playedToCompletion;
+        }
+
+        /// <summary>
+        /// Counts a completed song as a play, or a song stopped before the minimum resume percentage as a skip.
+        /// </summary>
+        /// <param name="item">The audio item.</param>
+        /// <param name="data">The user data to update.</param>
+        /// <param name="positionTicks">The position where playback stopped.</param>
+        /// <param name="playedToCompletion">Whether the song was played to completion.</param>
+        private void UpdateAudioPlayAndSkipData(BaseItem item, UserItemData data, long positionTicks, bool playedToCompletion)
+        {
+            if (playedToCompletion)
+            {
+                data.PlayCount++;
+                data.LastPlayedDate = DateTime.UtcNow;
+                return;
+            }
+
+            var runtimeTicks = item.GetRunTimeTicksForPlayState();
+            if (runtimeTicks <= 0)
+            {
+                return;
+            }
+
+            var pctIn = decimal.Divide(positionTicks, runtimeTicks) * 100;
+            if (pctIn < _config.Configuration.MinAudioResumePct)
+            {
+                data.SkipCount++;
+                data.LastSkippedDate = DateTime.UtcNow;
+            }
         }
 
         /// <summary>
