@@ -39,6 +39,8 @@ using MediaBrowser.Model.SyncPlay;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Audio = MediaBrowser.Controller.Entities.Audio.Audio;
+using AudioBook = MediaBrowser.Controller.Entities.AudioBook;
 using Episode = MediaBrowser.Controller.Entities.TV.Episode;
 
 namespace Emby.Server.Implementations.Session
@@ -845,18 +847,23 @@ namespace Emby.Server.Implementations.Session
         {
             var data = _userDataManager.GetUserData(user, item);
 
-            data.PlayCount++;
-
-            // Re-watching a played item only counts once a progress or stop report gets past the resume threshold,
-            // otherwise rewatch Next Up moves on from an episode that was barely started
-            if (!data.Played || !item.SupportsPositionTicksResume)
+            // For Audio items (excluding AudioBooks), PlayCount and LastPlayedDate are managed
+            // at stop time in OnPlaybackStopped, based on how much of the song was played.
+            if (item is not Audio || item is AudioBook)
             {
-                data.LastPlayedDate = DateTime.UtcNow;
-            }
+                data.PlayCount++;
 
-            if (item.SupportsPlayedStatus && !item.SupportsPositionTicksResume)
-            {
-                data.Played = true;
+                // Re-watching a played item only counts once a progress or stop report gets past the resume threshold,
+                // otherwise rewatch Next Up moves on from an episode that was barely started
+                if (!data.Played || !item.SupportsPositionTicksResume)
+                {
+                    data.LastPlayedDate = DateTime.UtcNow;
+                }
+
+                if (item.SupportsPlayedStatus && !item.SupportsPositionTicksResume)
+                {
+                    data.Played = true;
+                }
             }
 
             _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackStart, CancellationToken.None);
@@ -1200,6 +1207,12 @@ namespace Emby.Server.Implementations.Session
                 playedToCompletion = true;
             }
 
+            // For Audio: PlayCount/Date and SkipCount/Date are managed here at stop time rather than at start time.
+            if (item is Audio and not AudioBook && positionTicks.HasValue)
+            {
+                UpdateAudioPlayAndSkipData(item, data, positionTicks.Value, playedToCompletion);
+            }
+
             _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackFinished, CancellationToken.None);
 
             // A completed version marks every alternate version played and clears their resume points, so the
@@ -1211,6 +1224,36 @@ namespace Emby.Server.Implementations.Session
             }
 
             return playedToCompletion;
+        }
+
+        /// <summary>
+        /// Counts a completed song as a play, or a song stopped before the minimum resume percentage as a skip.
+        /// </summary>
+        /// <param name="item">The audio item.</param>
+        /// <param name="data">The user data to update.</param>
+        /// <param name="positionTicks">The position where playback stopped.</param>
+        /// <param name="playedToCompletion">Whether the song was played to completion.</param>
+        private void UpdateAudioPlayAndSkipData(BaseItem item, UserItemData data, long positionTicks, bool playedToCompletion)
+        {
+            if (playedToCompletion)
+            {
+                data.PlayCount++;
+                data.LastPlayedDate = DateTime.UtcNow;
+                return;
+            }
+
+            var runtimeTicks = item.GetRunTimeTicksForPlayState();
+            if (runtimeTicks <= 0)
+            {
+                return;
+            }
+
+            var pctIn = decimal.Divide(positionTicks, runtimeTicks) * 100;
+            if (pctIn < _config.Configuration.MinAudioResumePct)
+            {
+                data.SkipCount++;
+                data.LastSkippedDate = DateTime.UtcNow;
+            }
         }
 
         /// <summary>
