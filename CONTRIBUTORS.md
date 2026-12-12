@@ -75,6 +75,7 @@
  - [JPVenson](https://github.com/JPVenson)
  - [JPUC1143](https://github.com/Jpuc1143/)
  - [KerryRJ](https://github.com/KerryRJ)
+ - [KevinLin297](https://github.com/KevinLin297)
  - [Larvitar](https://github.com/Larvitar)
  - [lbenini](https://github.com/lbenini)
  - [LeoVerto](https://github.com/LeoVerto)
