@@ -503,37 +503,69 @@ namespace Emby.Server.Implementations.Library
 
                 if (alternateVersions.Count > 0)
                 {
-                    _logger.LogInformation(
-                        "Clearing PrimaryVersionId from {Count} alternate versions of {Name}",
-                        alternateVersions.Count,
-                        item.Name ?? "Unknown name");
-
-                    // Promote the first alternate version to be the new primary
-                    var newPrimary = alternateVersions[0];
-                    newPrimary.SetPrimaryVersionId(null);
-                    newPrimary.OwnerId = Guid.Empty;
-
-                    // Transfer alternate version arrays from old primary to new primary
-                    // so UpdateToRepositoryAsync creates correct LinkedChildren entries
-                    newPrimary.LocalAlternateVersions = video.LocalAlternateVersions
-                        .Where(p => !string.Equals(p, newPrimary.Path, StringComparison.OrdinalIgnoreCase))
-                        .ToArray();
-                    newPrimary.LinkedAlternateVersions = video.LinkedAlternateVersions
-                        .Where(lc => !lc.ItemId.HasValue || !lc.ItemId.Value.Equals(newPrimary.Id))
-                        .ToArray();
-
-                    newPrimary.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).GetAwaiter().GetResult();
-
-                    // Re-route playlist/collection references from deleted primary to new primary
-                    RerouteLinkedChildReferencesAsync(video.Id, newPrimary.Id).GetAwaiter().GetResult();
-
-                    // Update remaining alternates to point to new primary
-                    foreach (var alternate in alternateVersions.Skip(1))
+                    var reassignedAlternates = new List<Video>();
+                    var ownedAlternates = new List<Video>();
+                    foreach (var alt in alternateVersions)
                     {
-                        alternate.SetPrimaryVersionId(newPrimary.Id);
-                        // Only set OwnerId for local alternates; linked alternates are independent items
-                        alternate.OwnerId = localAlternateIds.Contains(alternate.Id) ? newPrimary.Id : Guid.Empty;
-                        alternate.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).GetAwaiter().GetResult();
+                        if (alt.PrimaryVersionId.HasValue
+                            && !alt.PrimaryVersionId.Value.Equals(video.Id)
+                            && GetItemById(alt.PrimaryVersionId.Value) is Video)
+                        {
+                            reassignedAlternates.Add(alt);
+                        }
+                        else
+                        {
+                            ownedAlternates.Add(alt);
+                        }
+                    }
+
+                    foreach (var reassigned in reassignedAlternates.Where(r =>
+                        localAlternateIds.Contains(r.Id)
+                        && r.PrimaryVersionId.HasValue
+                        && !r.OwnerId.Equals(r.PrimaryVersionId.Value)))
+                    {
+                        reassigned.OwnerId = reassigned.PrimaryVersionId.GetValueOrDefault();
+                        reassigned.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).GetAwaiter().GetResult();
+                    }
+
+                    if (ownedAlternates.Count > 0)
+                    {
+                        _logger.LogInformation(
+                            "Clearing PrimaryVersionId from {Count} alternate versions of {Name}",
+                            ownedAlternates.Count,
+                            item.Name ?? "Unknown name");
+
+                        // Promote the first alternate version to be the new primary
+                        var newPrimary = ownedAlternates[0];
+                        newPrimary.SetPrimaryVersionId(null);
+                        newPrimary.OwnerId = Guid.Empty;
+
+                        // Transfer alternate version arrays from old primary to new primary
+                        // so UpdateToRepositoryAsync creates correct LinkedChildren entries
+                        newPrimary.LocalAlternateVersions = video.LocalAlternateVersions
+                            .Where(p => !string.Equals(p, newPrimary.Path, StringComparison.OrdinalIgnoreCase))
+                            .ToArray();
+                        newPrimary.LinkedAlternateVersions = video.LinkedAlternateVersions
+                            .Where(lc => !lc.ItemId.HasValue || !lc.ItemId.Value.Equals(newPrimary.Id))
+                            .ToArray();
+
+                        newPrimary.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).GetAwaiter().GetResult();
+
+                        // Re-route playlist/collection references from deleted primary to new primary
+                        RerouteLinkedChildReferencesAsync(video.Id, newPrimary.Id).GetAwaiter().GetResult();
+
+                        // Update remaining alternates to point to new primary
+                        foreach (var alternate in ownedAlternates.Skip(1))
+                        {
+                            alternate.SetPrimaryVersionId(newPrimary.Id);
+                            // Only set OwnerId for local alternates; linked alternates are independent items
+                            alternate.OwnerId = localAlternateIds.Contains(alternate.Id) ? newPrimary.Id : Guid.Empty;
+                            alternate.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).GetAwaiter().GetResult();
+                        }
+                    }
+                    else if (reassignedAlternates[0].PrimaryVersionId is Guid targetPrimaryId)
+                    {
+                        RerouteLinkedChildReferencesAsync(video.Id, targetPrimaryId).GetAwaiter().GetResult();
                     }
                 }
             }
