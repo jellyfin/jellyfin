@@ -1886,6 +1886,9 @@ namespace MediaBrowser.Controller.MediaEncoding
                     EncoderPreset.medium => " -prio_speed 0",
                     _ => " -prio_speed 1"
                 };
+
+                // The hardware encoder on some Intel Macs rejects small frame sizes.
+                param += " -allow_sw 1";
             }
 
             return param;
