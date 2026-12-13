@@ -1,4 +1,5 @@
 using System;
+using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Configuration;
 
 namespace MediaBrowser.Controller.Extensions
@@ -75,6 +76,12 @@ namespace MediaBrowser.Controller.Extensions
         public const string DetectNetworkChangeKey = "DetectNetworkChange";
 
         /// <summary>
+        /// The key for a setting that overrides <see cref="ServerConfiguration.EnableMetrics"/>,
+        /// e.g. via the <c>JELLYFIN_EnableMetrics</c> environment variable.
+        /// </summary>
+        public const string EnableMetricsKey = "EnableMetrics";
+
+        /// <summary>
         /// Gets a value indicating whether the application should host static web content from the <see cref="IConfiguration"/>.
         /// </summary>
         /// <param name="configuration">The configuration to retrieve the value from.</param>
@@ -146,5 +153,20 @@ namespace MediaBrowser.Controller.Extensions
         /// <returns>The sqlite cache size.</returns>
         public static int? GetSqliteCacheSize(this IConfiguration configuration)
             => configuration.GetValue<int?>(SqliteCacheSizeKey);
+
+        /// <summary>
+        /// Gets a value indicating whether prometheus metrics are enabled.
+        /// A value set in the <see cref="IConfiguration" /> (environment variable or command line)
+        /// takes precedence over <see cref="ServerConfiguration.EnableMetrics"/>.
+        /// </summary>
+        /// <param name="configuration">The startup configuration to read the override from.</param>
+        /// <param name="serverConfiguration">The server configuration to fall back to.</param>
+        /// <returns><c>true</c> if metrics are enabled, otherwise <c>false</c>.</returns>
+        public static bool IsMetricsEnabled(this IConfiguration configuration, ServerConfiguration serverConfiguration)
+        {
+            ArgumentNullException.ThrowIfNull(serverConfiguration);
+
+            return configuration.GetValue<bool?>(EnableMetricsKey) ?? serverConfiguration.EnableMetrics;
+        }
     }
 }
