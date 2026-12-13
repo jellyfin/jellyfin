@@ -174,6 +174,7 @@ namespace Jellyfin.Server
 
             // Wrap rest of configuration so everything only listens on BaseUrl.
             var config = _serverConfigurationManager.GetNetworkConfiguration();
+            var metricsEnabled = appConfig.IsMetricsEnabled(_serverConfigurationManager.Configuration);
             app.Map(config.BaseUrl, mainApp =>
             {
                 if (env.IsDevelopment())
@@ -239,7 +240,7 @@ namespace Jellyfin.Server
                 mainApp.UseWebSocketHandler();
                 mainApp.UseServerStartupMessage();
 
-                if (_serverConfigurationManager.Configuration.EnableMetrics)
+                if (metricsEnabled)
                 {
                     // Must be registered after any middleware that could change HTTP response codes or the data will be bad
                     mainApp.UseHttpMetrics();
@@ -248,7 +249,7 @@ namespace Jellyfin.Server
                 mainApp.UseEndpoints(endpoints =>
                 {
                     endpoints.MapControllers();
-                    if (_serverConfigurationManager.Configuration.EnableMetrics)
+                    if (metricsEnabled)
                     {
                         endpoints.MapMetrics();
                     }
