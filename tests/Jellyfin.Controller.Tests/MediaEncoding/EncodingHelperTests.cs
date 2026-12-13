@@ -321,6 +321,26 @@ public class EncodingHelperTests
         Assert.Contains("pan=stereo", args, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("h264_videotoolbox")]
+    [InlineData("hevc_videotoolbox")]
+    public void GetVideoQualityParam_VideoToolboxEncoder_AllowsSoftwareFallback(string videoEncoder)
+    {
+        var state = BuildState(subtitle: null, deliveryMethod: null);
+        var args = CreateHelper().GetVideoQualityParam(state, videoEncoder, new EncodingOptions(), EncoderPreset.veryfast);
+
+        Assert.Contains("-allow_sw 1", args, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GetVideoQualityParam_SoftwareEncoder_OmitsAllowSw()
+    {
+        var state = BuildState(subtitle: null, deliveryMethod: null);
+        var args = CreateHelper().GetVideoQualityParam(state, "libx264", new EncodingOptions(), EncoderPreset.veryfast);
+
+        Assert.DoesNotContain("-allow_sw", args, StringComparison.Ordinal);
+    }
+
     private static EncodingJobInfo BuildAudioState(string audioCodec, int requestedSampleRate, string? outputContainer = null)
     {
         var audio = new MediaStream { Index = 0, Type = MediaStreamType.Audio, Codec = "flac", SampleRate = 96000 };
