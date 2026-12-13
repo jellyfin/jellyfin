@@ -1887,7 +1887,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                     _ => " -prio_speed 1"
                 };
 
-                // The hardware encoder on some Intel Macs rejects small frame sizes.
+                // The hardware encoder has a minimum frame size (640 wide or 480 high on Intel HD Graphics 6000)
+                // and ffmpeg fails instead of using the software encoder unless this is set.
                 param += " -allow_sw 1";
             }
 
