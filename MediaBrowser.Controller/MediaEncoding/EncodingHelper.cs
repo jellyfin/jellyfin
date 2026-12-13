@@ -1886,6 +1886,10 @@ namespace MediaBrowser.Controller.MediaEncoding
                     EncoderPreset.medium => " -prio_speed 0",
                     _ => " -prio_speed 1"
                 };
+
+                // The hardware encoder has a minimum frame size (640 wide or 480 high on Intel HD Graphics 6000)
+                // and ffmpeg fails instead of using the software encoder unless this is set.
+                param += " -allow_sw 1";
             }
 
             return param;
