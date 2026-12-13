@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Xml;
+using System.Xml.XPath;
 using Jellyfin.Data.Attributes;
 using Microsoft.OpenApi;
 using Swashbuckle.AspNetCore.SwaggerGen;
@@ -11,6 +13,31 @@ namespace Jellyfin.Server.Filters;
 /// </summary>
 public class EnumOneOfSchemaFilter : ISchemaFilter
 {
+    private readonly Dictionary<string, string> _summaries = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="EnumOneOfSchemaFilter"/> class.
+    /// </summary>
+    /// <param name="xmlFiles">The XML documentation files used for enum value descriptions.</param>
+    public EnumOneOfSchemaFilter(IEnumerable<string> xmlFiles)
+    {
+        foreach (var xmlFile in xmlFiles)
+        {
+            using var reader = XmlReader.Create(xmlFile);
+            var members = new XPathDocument(reader).CreateNavigator().Select("/doc/members/member[starts-with(@name, 'F:')]");
+
+            foreach (XPathNavigator member in members)
+            {
+                var summary = member.SelectSingleNode("summary")?.InnerXml;
+
+                if (!string.IsNullOrWhiteSpace(summary))
+                {
+                    _summaries[member.GetAttribute("name", string.Empty)] = XmlCommentsTextHelper.Humanize(summary);
+                }
+            }
+        }
+    }
+
     /// <inheritdoc />
     public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
     {
@@ -37,12 +64,10 @@ public class EnumOneOfSchemaFilter : ISchemaFilter
             oneOf.Add(new OpenApiSchema
             {
                 Const = enumName,
+                Description = _summaries.GetValueOrDefault(XmlCommentsNodeNameHelper.GetMemberNameForFieldOrProperty(member)),
                 Deprecated = member.IsDefined(typeof(ObsoleteAttribute), false)
             });
         }
-
-        // TODO removing the type cleans up the SwaggerUI schema view but Redoc will no longer display the const values as strings
-        // concreteSchema.Type = null;
 
         concreteSchema.Enum = null;
         concreteSchema.OneOf = oneOf;

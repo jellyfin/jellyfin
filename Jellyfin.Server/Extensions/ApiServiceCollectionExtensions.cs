@@ -265,14 +265,15 @@ namespace Jellyfin.Server.Extensions
                 // TODO - remove when all types are supported in System.Text.Json
                 c.AddSwaggerTypeMappings();
 
-                c.SchemaFilter<IgnoreEnumSchemaFilter>();
-                c.SchemaFilter<EnumOneOfSchemaFilter>();
-                c.SchemaFilter<FlagsEnumSchemaFilter>();
+                c.SchemaFilter<EnumFlagSchemaFilter>();
+                c.SchemaFilter<EnumIgnoreSchemaFilter>();
+                c.SchemaFilter<EnumOneOfSchemaFilter>(xmlFiles);
+                c.SchemaFilter<NullOneOfSchemaFilter>();
                 c.OperationFilter<RetryOnTemporarilyUnavailableFilter>();
                 c.OperationFilter<SecurityRequirementsOperationFilter>();
                 c.OperationFilter<FileResponseFilter>();
                 c.OperationFilter<FileRequestFilter>();
-                c.OperationFilter<ParameterObsoleteFilter>();
+                c.OperationFilter<ObsoleteParameterFilter>();
                 c.DocumentFilter<AdditionalModelFilter>();
                 c.DocumentFilter<SecuritySchemeReferenceFixupFilter>();
             })
