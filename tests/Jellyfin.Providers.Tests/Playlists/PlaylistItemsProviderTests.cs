@@ -3,8 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Playlists;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Providers.Playlists;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -33,6 +39,18 @@ public sealed class PlaylistItemsProviderTests : IDisposable
         File.WriteAllText(Path.Combine(mediaFolder, AsciiSong), string.Empty);
 
         var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(m => m.GetUserRootFolder())
+            .Returns(new UserRootFolder
+            {
+                Children =
+                [
+                    new CollectionFolder
+                    {
+                        CollectionType = CollectionType.music,
+                        PhysicalLocationsList = [_libraryRoot]
+                    }
+                ]
+            });
         libraryManager.Setup(m => m.FindByPath(It.IsAny<string>(), It.IsAny<bool?>()))
             .Returns((string path, bool? _) => new Audio { Id = Guid.NewGuid(), Path = path });
 
@@ -80,6 +98,59 @@ public sealed class PlaylistItemsProviderTests : IDisposable
     [Fact]
     public void GetM3uItems_MissingFile_ResolvesNothing()
         => AssertResolved(Encoding.UTF8, [$"{AccentedFolder}/Does not exist.mp3"], 0);
+
+    /// <summary>
+    /// A header-only playlist file is a valid empty playlist: it must report metadata
+    /// with no children so a refresh clears the previously stored items instead of
+    /// retaining the last track.
+    /// </summary>
+    [Fact]
+    public async Task GetMetadata_HeaderOnlyPlaylist_ReportsEmptyMetadata()
+    {
+        var playlistPath = Path.Combine(_libraryRoot, "empty.m3u8");
+        File.WriteAllText(playlistPath, "#EXTM3U\n");
+
+        var result = await _sut.GetMetadata(
+            new ItemInfo(new Playlist { Path = playlistPath }),
+            new Mock<IDirectoryService>().Object,
+            CancellationToken.None);
+
+        Assert.True(result.HasMetadata);
+        Assert.Empty(result.Item.LinkedChildren);
+    }
+
+    /// <summary>
+    /// Entries that exist but cannot be resolved yet must not be treated as an empty
+    /// playlist, otherwise a refresh would wipe the stored items.
+    /// </summary>
+    [Fact]
+    public async Task GetMetadata_UnresolvedEntries_ReportsNoMetadata()
+    {
+        var playlistPath = Path.Combine(_libraryRoot, "unresolved.m3u8");
+        File.WriteAllText(playlistPath, $"#EXTM3U\n#EXTINF:1,Title\n{AccentedFolder}/Does not exist.mp3\n");
+
+        var result = await _sut.GetMetadata(
+            new ItemInfo(new Playlist { Path = playlistPath }),
+            new Mock<IDirectoryService>().Object,
+            CancellationToken.None);
+
+        Assert.False(result.HasMetadata);
+    }
+
+    [Fact]
+    public async Task GetMetadata_ResolvableEntry_ReportsMetadataWithChild()
+    {
+        var playlistPath = Path.Combine(_libraryRoot, "one.m3u8");
+        File.WriteAllText(playlistPath, $"#EXTM3U\n#EXTINF:1,Title\n{AccentedFolder}/{AsciiSong}\n");
+
+        var result = await _sut.GetMetadata(
+            new ItemInfo(new Playlist { Path = playlistPath }),
+            new Mock<IDirectoryService>().Object,
+            CancellationToken.None);
+
+        Assert.True(result.HasMetadata);
+        Assert.Single(result.Item.LinkedChildren);
+    }
 
     public void Dispose()
     {

@@ -90,8 +90,13 @@ public class PlaylistItemsProvider : ILocalMetadataProvider<Playlist>,
             return;
         }
 
-        var items = GetItems(path, extension).ToArray();
-        if (items.Length > 0)
+        var (items, entryCount) = GetItems(path, extension);
+
+        // A playlist file that parses to zero entries is authoritative: report it as
+        // metadata with no children so a refresh clears the previously stored items
+        // instead of retaining the last track. Entries that exist but do not resolve
+        // (for example files that have not been indexed yet) must not clear anything.
+        if (items.Length > 0 || entryCount == 0)
         {
             result.HasMetadata = true;
             item.LinkedChildren = items;
@@ -100,7 +105,7 @@ public class PlaylistItemsProvider : ILocalMetadataProvider<Playlist>,
         return;
     }
 
-    private IEnumerable<LinkedChild> GetItems(string path, string extension)
+    private (LinkedChild[] Items, int EntryCount) GetItems(string path, string extension)
     {
         var libraryRoots = _libraryManager.GetUserRootFolder().Children
                             .OfType<CollectionFolder>()
@@ -123,12 +128,12 @@ public class PlaylistItemsProvider : ILocalMetadataProvider<Playlist>,
 
             if (string.Equals(".m3u", extension, StringComparison.OrdinalIgnoreCase))
             {
-                return GetM3uItems(stream, path, libraryRoots);
+                return GetM3uItemsWithEntryCount(stream, path, libraryRoots);
             }
 
             if (string.Equals(".m3u8", extension, StringComparison.OrdinalIgnoreCase))
             {
-                return GetM3uItems(stream, path, libraryRoots);
+                return GetM3uItemsWithEntryCount(stream, path, libraryRoots);
             }
 
             if (string.Equals(".pls", extension, StringComparison.OrdinalIgnoreCase))
@@ -137,27 +142,36 @@ public class PlaylistItemsProvider : ILocalMetadataProvider<Playlist>,
             }
         }
 
-        return Enumerable.Empty<LinkedChild>();
+        return (Array.Empty<LinkedChild>(), 0);
     }
 
-    private IEnumerable<LinkedChild> GetPlsItems(Stream stream, string playlistPath, List<string> libraryRoots)
+    private (LinkedChild[] Items, int EntryCount) GetPlsItems(Stream stream, string playlistPath, List<string> libraryRoots)
     {
         var content = new PlsContent();
         var playlist = content.GetFromStream(stream, DetectEncoding(stream, playlistPath));
 
-        return playlist.PlaylistEntries
-                .Select(i => GetLinkedChild(i.Path, playlistPath, libraryRoots))
-                .Where(i => i is not null);
+        return ResolveEntries(playlist.PlaylistEntries.Select(i => i.Path), playlistPath, libraryRoots);
     }
 
     internal IEnumerable<LinkedChild> GetM3uItems(Stream stream, string playlistPath, List<string> libraryRoots)
+        => GetM3uItemsWithEntryCount(stream, playlistPath, libraryRoots).Items;
+
+    private (LinkedChild[] Items, int EntryCount) GetM3uItemsWithEntryCount(Stream stream, string playlistPath, List<string> libraryRoots)
     {
         var content = new M3uContent();
         var playlist = content.GetFromStream(stream, DetectEncoding(stream, playlistPath));
 
-        return playlist.PlaylistEntries
-                .Select(i => GetLinkedChild(i.Path, playlistPath, libraryRoots))
-                .Where(i => i is not null);
+        return ResolveEntries(playlist.PlaylistEntries.Select(i => i.Path), playlistPath, libraryRoots);
+    }
+
+    private (LinkedChild[] Items, int EntryCount) ResolveEntries(IEnumerable<string> entryPaths, string playlistPath, List<string> libraryRoots)
+    {
+        var paths = entryPaths.ToList();
+        var items = paths
+                .Select(i => GetLinkedChild(i, playlistPath, libraryRoots))
+                .Where(i => i is not null)
+                .ToArray();
+        return (items, paths.Count);
     }
 
     private Encoding DetectEncoding(Stream stream, string playlistPath)
@@ -175,24 +189,20 @@ public class PlaylistItemsProvider : ILocalMetadataProvider<Playlist>,
         return detected.Encoding;
     }
 
-    private IEnumerable<LinkedChild> GetZplItems(Stream stream, string playlistPath, List<string> libraryRoots)
+    private (LinkedChild[] Items, int EntryCount) GetZplItems(Stream stream, string playlistPath, List<string> libraryRoots)
     {
         var content = new ZplContent();
         var playlist = content.GetFromStream(stream);
 
-        return playlist.PlaylistEntries
-                .Select(i => GetLinkedChild(i.Path, playlistPath, libraryRoots))
-                .Where(i => i is not null);
+        return ResolveEntries(playlist.PlaylistEntries.Select(i => i.Path), playlistPath, libraryRoots);
     }
 
-    private IEnumerable<LinkedChild> GetWplItems(Stream stream, string playlistPath, List<string> libraryRoots)
+    private (LinkedChild[] Items, int EntryCount) GetWplItems(Stream stream, string playlistPath, List<string> libraryRoots)
     {
         var content = new WplContent();
         var playlist = content.GetFromStream(stream);
 
-        return playlist.PlaylistEntries
-                .Select(i => GetLinkedChild(i.Path, playlistPath, libraryRoots))
-                .Where(i => i is not null);
+        return ResolveEntries(playlist.PlaylistEntries.Select(i => i.Path), playlistPath, libraryRoots);
     }
 
     private LinkedChild GetLinkedChild(string itemPath, string playlistPath, List<string> libraryRoots)
