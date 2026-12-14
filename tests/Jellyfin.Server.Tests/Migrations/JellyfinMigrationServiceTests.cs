@@ -157,7 +157,7 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
 
     private JellyfinMigrationService CreateService()
     {
-        var configurationManager = new ServerConfigurationManager(_paths, NullLoggerFactory.Instance, new MyXmlSerializer(), new ConfigurationBuilder().Build());
+        var configurationManager = new ServerConfigurationManager(_paths, NullLoggerFactory.Instance, new MyXmlSerializer());
         configurationManager.AddParts([new DatabaseConfigurationFactory()]);
         var serviceProvider = new ServiceCollection()
             .AddLogging()
