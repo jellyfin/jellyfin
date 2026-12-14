@@ -84,11 +84,19 @@ namespace MediaBrowser.Controller.Entities.TV
 
                 // The first user data key is a stable cross-folder identity.
                 // Fall back to TMDb provider id if available, otherwise to the (normalized) series name.
-                var groupingKey = userdatakeys.Count > 1
-                    ? userdatakeys[0]
-                    : this.TryGetProviderId(MetadataProvider.Tmdb, out var tmdbId)
-                        ? tmdbId
-                        : GetNameBasedGroupingKey();
+                string groupingKey;
+                if (userdatakeys.Count > 1)
+                {
+                    groupingKey = userdatakeys[0];
+                }
+                else if (this.TryGetProviderId(MetadataProvider.Tmdb, out var tmdbId))
+                {
+                    groupingKey = tmdbId;
+                }
+                else
+                {
+                    groupingKey = GetNameBasedGroupingKey();
+                }
 
                 if (!string.IsNullOrEmpty(groupingKey))
                 {
