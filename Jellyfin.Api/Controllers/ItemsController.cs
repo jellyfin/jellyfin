@@ -518,10 +518,12 @@ public class ItemsController : BaseJellyfinApiController
             query.MinParentalRating = _localization.GetRatingScore(minOfficialRating);
         }
 
-        // Max official rating
+        // Max official rating (never relax or clear the user's configured parental rating limit)
         if (!string.IsNullOrWhiteSpace(maxOfficialRating))
         {
-            query.MaxParentalRating = _localization.GetRatingScore(maxOfficialRating);
+            query.MaxParentalRating = GetStricterMaxParentalRating(
+                query.MaxParentalRating,
+                _localization.GetRatingScore(maxOfficialRating));
         }
 
         // Artists
@@ -1176,4 +1178,24 @@ public class ItemsController : BaseJellyfinApiController
         [FromRoute, Required] Guid itemId,
         [FromBody, Required] UpdateUserItemDataDto userDataDto)
         => UpdateItemUserData(userId, itemId, userDataDto);
+
+    private static ParentalRatingScore? GetStricterMaxParentalRating(ParentalRatingScore? current, ParentalRatingScore? requested)
+    {
+        if (current is null)
+        {
+            return requested;
+        }
+
+        if (requested is null)
+        {
+            return current;
+        }
+
+        if (requested.Score != current.Score)
+        {
+            return requested.Score < current.Score ? requested : current;
+        }
+
+        return (requested.SubScore ?? 0) < (current.SubScore ?? 0) ? requested : current;
+    }
 }
