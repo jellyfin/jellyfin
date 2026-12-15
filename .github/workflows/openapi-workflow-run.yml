@@ -53,7 +53,7 @@ jobs:
     - name: Check Result
       id: check_file
       run: |
-        if grep -q "No differences. Specifications are equivalent" ${{ steps.download_report.outputs.download-path }}/openapi-report.md; then
+        if grep -q "No changes detected" ${{ steps.download_report.outputs.download-path }}/openapi-report.md; then
           echo "comment=false" >> $GITHUB_ENV
         else
           echo "comment=true" >> $GITHUB_ENV
