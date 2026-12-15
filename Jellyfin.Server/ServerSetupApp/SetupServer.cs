@@ -124,6 +124,7 @@ public sealed class SetupServer : IDisposable
                                         config.InternalHttpPort,
                                         null,
                                         null,
+                                        default,
                                         _startupConfiguration,
                                         _applicationPaths,
                                         _loggerFactory.CreateLogger<SetupServer>(),
