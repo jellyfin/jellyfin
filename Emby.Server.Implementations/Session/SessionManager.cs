@@ -1792,7 +1792,7 @@ namespace Emby.Server.Implementations.Session
 
             // Serialize token issuance per user and device, so that parallel logins from one
             // client see the token that the first of them created.
-            using (await _tokenIssueLock.LockAsync(user.Id.ToString("N", CultureInfo.InvariantCulture) + "|" + deviceId).ConfigureAwait(false))
+            using (await _tokenIssueLock.LockAsync(user.Id.ToString("N", CultureInfo.InvariantCulture) + "|" + deviceId, CancellationToken.None).ConfigureAwait(false))
             {
                 var existing = _deviceManager.GetDevices(
                     new DeviceQuery
