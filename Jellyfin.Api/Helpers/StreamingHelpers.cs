@@ -187,7 +187,10 @@ public static class StreamingHelpers
             playbackHelper?.VerifySource(httpContext, streamingRequest, null, isVideoOutput);
             var liveStreamInfo = await mediaSourceManager.GetLiveStreamWithDirectStreamProvider(streamingRequest.LiveStreamId, cancellationToken).ConfigureAwait(false);
             mediaSource = liveStreamInfo.Item1;
+
+#pragma warning disable CS0618
             state.DirectStreamProvider = liveStreamInfo.Item2;
+#pragma warning restore CS0618
 
             // The requested live stream is no longer open. This commonly happens when a client keeps
             // polling the HLS playlist (e.g. live.m3u8) after the stream was disposed because its

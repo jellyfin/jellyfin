@@ -17,6 +17,7 @@ using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
@@ -151,6 +152,34 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
 
         using var stillDenied = await second.GetAsync(GetStaticPath(movie.Id, competing.PlaySessionId!), TestContext.Current.CancellationToken).ConfigureAwait(true);
         await AssertLimitReachedAsync(stillDenied).ConfigureAwait(true);
+        _factory.VerifyNoEncoderChanges();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AudioStream_WhenVideoQuotaIsFull_DoesNotRequireVideoAdmission(bool audiobook)
+    {
+        var clients = await CreatePlaybackClientsAsync().ConfigureAwait(true);
+        using var first = clients.First;
+        using var second = clients.Second;
+        var movie = _factory.CreateMovie();
+        var original = await RegisterAsync(first, movie.Id, "player-a").ConfigureAwait(true);
+        await AssertRangeAsync(first, movie.Id, original.PlaySessionId!).ConfigureAwait(true);
+
+        var audio = _factory.CreateAudio(audiobook);
+        var audioPlayback = await RegisterAsync(second, audio.Id, "audio-player").ConfigureAwait(true);
+        Assert.Null(audioPlayback.PlaybackInstanceId);
+        using var response = await second.GetAsync(
+            $"Audio/{audio.Id}/stream?static=true&playSessionId={audioPlayback.PlaySessionId}",
+            TestContext.Current.CancellationToken).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(PlaybackFactory.MediaBytes, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken).ConfigureAwait(true));
+
+        var competing = await RegisterAsync(second, movie.Id, "player-b").ConfigureAwait(true);
+        using var denied = await second.GetAsync(GetStaticPath(movie.Id, competing.PlaySessionId!), TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await AssertLimitReachedAsync(denied).ConfigureAwait(true);
+        await AssertRangeAsync(first, movie.Id, original.PlaySessionId!).ConfigureAwait(true);
         _factory.VerifyNoEncoderChanges();
     }
 
@@ -433,15 +462,12 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
         private readonly ConcurrentBag<string> _cachedPaths = new();
 
         public Movie CreateMovie()
-        {
-            Directory.CreateDirectory(_mediaPath);
-            var id = Guid.NewGuid();
-            var path = Path.Combine(_mediaPath, $"{id:N}.mp4");
-            File.WriteAllBytes(path, MediaBytes);
-            var movie = new Movie { Id = id, Name = "Video playback quota test", Path = path };
-            Services.GetRequiredService<ILibraryManager>().CreateItem(movie, null);
-            return movie;
-        }
+            => CreateMediaItem(new Movie { Name = "Video playback quota test" }, "mp4");
+
+        public Audio CreateAudio(bool audiobook)
+            => audiobook
+                ? CreateMediaItem(new AudioBook { Name = "Audiobook playback quota test" }, "m4b")
+                : CreateMediaItem(new Audio { Name = "Music playback quota test" }, "m4a");
 
         public void VerifyNoEncoderChanges()
         {
@@ -553,24 +579,41 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
             }
         }
 
+        private T CreateMediaItem<T>(T item, string extension)
+            where T : BaseItem
+        {
+            Directory.CreateDirectory(_mediaPath);
+            item.Id = Guid.NewGuid();
+            item.Path = Path.Combine(_mediaPath, $"{item.Id:N}.{extension}");
+            File.WriteAllBytes(item.Path, MediaBytes);
+            Services.GetRequiredService<ILibraryManager>().CreateItem(item, null);
+            return item;
+        }
+
         private static MediaSourceInfo CreateSource(BaseItem item)
-            => new()
+        {
+            var audioOnly = item is Audio;
+            var audioStream = new MediaStream { Index = audioOnly ? 0 : 1, Type = MediaStreamType.Audio, Codec = "aac", SampleRate = 48_000, Channels = 2, BitRate = 128_000 };
+            return new MediaSourceInfo
             {
                 Id = item.Id.ToString("N", CultureInfo.InvariantCulture),
                 Path = item.Path,
-                Container = "mp4",
+                Container = Path.GetExtension(item.Path)?.TrimStart('.'),
                 Protocol = MediaProtocol.File,
-                VideoType = VideoType.VideoFile,
+                VideoType = audioOnly ? null : VideoType.VideoFile,
                 RunTimeTicks = TimeSpan.FromMinutes(1).Ticks,
                 SupportsDirectPlay = true,
                 SupportsDirectStream = true,
                 SupportsTranscoding = true,
-                DefaultAudioStreamIndex = 1,
-                MediaStreams =
-                [
-                    new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264", Width = 16, Height = 16, BitRate = 100_000, RealFrameRate = 24 },
-                    new MediaStream { Index = 1, Type = MediaStreamType.Audio, Codec = "aac", SampleRate = 48_000, Channels = 2, BitRate = 128_000 }
-                ]
+                DefaultAudioStreamIndex = audioStream.Index,
+                MediaStreams = audioOnly
+                    ? [audioStream]
+                    :
+                    [
+                        new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264", Width = 16, Height = 16, BitRate = 100_000, RealFrameRate = 24 },
+                        audioStream
+                    ]
             };
+        }
     }
 }

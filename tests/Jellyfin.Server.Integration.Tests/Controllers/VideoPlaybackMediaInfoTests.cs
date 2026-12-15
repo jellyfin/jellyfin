@@ -228,10 +228,13 @@ public sealed class VideoPlaybackMediaInfoTests : IClassFixture<VideoPlaybackMed
         var requestId = schemas.GetProperty("PlaybackInfoDto").GetProperty("properties").GetProperty("PlaybackInstanceId");
         var responseId = schemas.GetProperty("PlaybackInfoResponse").GetProperty("properties").GetProperty("PlaybackInstanceId");
 
-        Assert.Equal("string", requestId.GetProperty("type").GetString());
+        var requestIdTypes = requestId.GetProperty("type").EnumerateArray().Select(value => value.GetString());
+        Assert.Equal(new[] { "null", "string" }, requestIdTypes.Order(StringComparer.Ordinal));
         Assert.Equal(128, requestId.GetProperty("maxLength").GetInt32());
         Assert.Equal(128, responseId.GetProperty("maxLength").GetInt32());
-        Assert.Contains(nameof(PlaybackErrorCode.MaxActiveVideoStreamsReached), schemas.GetProperty("PlaybackErrorCode").GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
+        var playbackErrorCodes = schemas.GetProperty("PlaybackErrorCode").GetProperty("oneOf").EnumerateArray()
+            .Select(value => value.GetProperty("const").GetString());
+        Assert.Contains(nameof(PlaybackErrorCode.MaxActiveVideoStreamsReached), playbackErrorCodes);
     }
 
     private async Task<HttpClient> CreateClientAsync()
