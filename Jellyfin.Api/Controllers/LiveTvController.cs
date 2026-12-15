@@ -1112,7 +1112,7 @@ public class LiveTvController : BaseJellyfinApiController
     /// <returns>An <see cref="OkResult"/> containing the tuners.</returns>
     [HttpGet("Tuners/Discvover")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    [ProducesResponseType(StatusCodes.Status308PermanentRedirect)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     [Obsolete("Use DiscoverTuners")]
     public IAsyncEnumerable<TunerHostInfo> DiscvoverTuners([FromQuery] bool newDevicesOnly = false)
         => DiscoverTuners(newDevicesOnly);
