@@ -30,7 +30,14 @@ public static class ConfigurationJsonTypeInfoModifier
         }
         else if (typeInfo.Type == typeof(NetworkConfigurationDto))
         {
-            typeInfo.CreateObject = static () => ConfigurationMapper.MapToDto(new NetworkConfiguration());
+            typeInfo.CreateObject = static () =>
+            {
+                var dto = ConfigurationMapper.MapToDto(new NetworkConfiguration());
+
+                // A client that doesn't know this setting must not reset it, so a missing value stays null.
+                dto.MinimumTlsVersion = null;
+                return dto;
+            };
         }
         else if (typeInfo.Type == typeof(MetadataConfigurationDto))
         {

@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Jellyfin.Server.Helpers;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Model.Net;
 using Microsoft.AspNetCore.Hosting;
@@ -44,6 +46,7 @@ public static class WebHostBuilderExtensions
                     appHost.HttpPort,
                     appHost.ListenWithHttps ? appHost.HttpsPort : null,
                     appHost.Certificate,
+                    appHost.ConfigurationManager.GetNetworkConfiguration().MinimumTlsVersion,
                     startupConfig,
                     appPaths,
                     logger,
@@ -54,12 +57,26 @@ public static class WebHostBuilderExtensions
     }
 
     /// <summary>
+    /// Gets the TLS protocols to allow for a minimum TLS version.
+    /// </summary>
+    /// <param name="minimumTlsVersion">The minimum TLS version.</param>
+    /// <returns>The protocols to allow, or <see cref="SslProtocols.None"/> to use the defaults of the operating system.</returns>
+    public static SslProtocols GetSslProtocols(TlsVersion minimumTlsVersion)
+        => minimumTlsVersion switch
+        {
+            TlsVersion.Tls12 => SslProtocols.Tls12 | SslProtocols.Tls13,
+            TlsVersion.Tls13 => SslProtocols.Tls13,
+            _ => SslProtocols.None
+        };
+
+    /// <summary>
     /// Configures a Kestrel type webServer to bind to the specific arguments.
     /// </summary>
     /// <param name="addresses">The IP addresses that should be listend to.</param>
     /// <param name="httpPort">The http port.</param>
     /// <param name="httpsPort">If set the https port. If set you must also set the certificate.</param>
     /// <param name="certificate">The certificate used for https port.</param>
+    /// <param name="minimumTlsVersion">The lowest TLS protocol version the https port accepts.</param>
     /// <param name="startupConfig">The startup config.</param>
     /// <param name="appPaths">The app paths.</param>
     /// <param name="logger">A logger.</param>
@@ -71,6 +88,7 @@ public static class WebHostBuilderExtensions
         int httpPort,
         int? httpsPort,
         X509Certificate2? certificate,
+        TlsVersion minimumTlsVersion,
         IConfiguration startupConfig,
         IApplicationPaths appPaths,
         ILogger logger,
@@ -113,7 +131,9 @@ public static class WebHostBuilderExtensions
                     options.Listen(
                         address,
                         httpsPort.Value,
-                        listenOptions => listenOptions.UseHttps(certificate));
+                        listenOptions => listenOptions.UseHttps(
+                            certificate,
+                            httpsOptions => httpsOptions.SslProtocols = GetSslProtocols(minimumTlsVersion)));
                 }
             }
         }

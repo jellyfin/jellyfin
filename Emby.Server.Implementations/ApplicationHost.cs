@@ -271,6 +271,8 @@ namespace Emby.Server.Implementations
 
         private string CertificatePath { get; set; }
 
+        private TlsVersion MinimumTlsVersion { get; set; }
+
         public X509Certificate2 Certificate { get; private set; }
 
         /// <inheritdoc/>
@@ -486,6 +488,7 @@ namespace Emby.Server.Implementations
 
             CertificatePath = networkConfiguration.CertificatePath;
             Certificate = GetCertificate(CertificatePath, networkConfiguration.CertificatePassword);
+            MinimumTlsVersion = networkConfiguration.MinimumTlsVersion;
 
             RegisterServices(serviceCollection);
 
@@ -818,6 +821,11 @@ namespace Emby.Server.Implementations
             }
 
             if (ValidateSslCertificate(networkConfiguration))
+            {
+                requiresRestart = true;
+            }
+
+            if (networkConfiguration.MinimumTlsVersion != MinimumTlsVersion)
             {
                 requiresRestart = true;
             }
