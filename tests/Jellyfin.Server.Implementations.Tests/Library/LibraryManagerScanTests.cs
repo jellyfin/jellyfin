@@ -20,13 +20,13 @@ public class LibraryManagerScanTests
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, false)]
-    public void CanRemoveMissingItem_RequiresEnumerableLibraryRoot(bool canEnumerate, bool expected)
+    public void CanRemoveMissingItem_RequiresNonemptyLibraryRoot(bool hasEntries, bool expected)
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
         var fileSystem = fixture.Freeze<Mock<IFileSystem>>();
         fileSystem.Setup(fs => fs.ContainsSubPath("/media", "/media/deleted.mkv")).Returns(true);
-        fileSystem.Setup(fs => fs.CanEnumerateDirectory("/media")).Returns(canEnumerate);
+        fileSystem.Setup(fs => fs.HasDirectoryEntries("/media")).Returns(hasEntries);
         var manager = fixture.Create<ServerLibraryManager>();
 
         Assert.Equal(expected, manager.CanRemoveMissingItem("/media/deleted.mkv", "/media"));

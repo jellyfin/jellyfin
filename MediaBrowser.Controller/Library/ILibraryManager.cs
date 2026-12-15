@@ -54,7 +54,7 @@ namespace MediaBrowser.Controller.Library
         bool IsScanRunning { get; }
 
         /// <summary>
-        /// Determines whether a missing item belongs to an enumerable library root.
+        /// Determines whether a missing item belongs to a populated library root.
         /// </summary>
         /// <param name="path">The missing item's path.</param>
         /// <param name="libraryRoot">The containing library root.</param>
@@ -62,7 +62,7 @@ namespace MediaBrowser.Controller.Library
         bool CanRemoveMissingItem(string? path, string? libraryRoot);
 
         /// <summary>
-        /// Determines whether a library root can be enumerated, including an empty root.
+        /// Determines whether a library root has at least one accessible entry.
         /// </summary>
         /// <param name="libraryRoot">The library root.</param>
         /// <returns>Whether the root is available.</returns>

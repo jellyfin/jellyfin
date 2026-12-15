@@ -283,7 +283,7 @@ namespace Emby.Server.Implementations.Library
         /// <inheritdoc />
         public bool IsLibraryRootAvailable(string? libraryRoot)
         {
-            return !string.IsNullOrEmpty(libraryRoot) && _fileSystem.CanEnumerateDirectory(libraryRoot);
+            return !string.IsNullOrEmpty(libraryRoot) && _fileSystem.HasDirectoryEntries(libraryRoot);
         }
 
         /// <summary>

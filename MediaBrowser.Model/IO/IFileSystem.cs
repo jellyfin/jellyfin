@@ -122,11 +122,11 @@ namespace MediaBrowser.Model.IO
         bool ContainsSubPath(string parentPath, string path);
 
         /// <summary>
-        /// Determines whether a directory can be enumerated, including when it is empty.
+        /// Determines whether a directory has at least one accessible entry.
         /// </summary>
         /// <param name="path">The directory path.</param>
-        /// <returns>Whether enumeration succeeds.</returns>
-        bool CanEnumerateDirectory(string path);
+        /// <returns>Whether enumeration yielded an entry.</returns>
+        bool HasDirectoryEntries(string path);
 
         /// <summary>
         /// Gets the file name without extension.

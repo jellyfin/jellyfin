@@ -444,11 +444,10 @@ namespace MediaBrowser.Controller.Entities
                 return true;
             }
 
-            // An empty library root is available: its missing children must be collected.
-            // Skip only when the root cannot be enumerated.
-            if (item.IsTopParent && !FileSystem.CanEnumerateDirectory(item.ContainingFolderPath))
+            // For top parents i.e. Library folders, skip the validation if it's empty or inaccessible
+            if (item.IsTopParent && !directoryService.IsAccessible(item.ContainingFolderPath))
             {
-                Logger.LogWarning("Library folder {LibraryFolderPath} is inaccessible, skipping", item.ContainingFolderPath);
+                Logger.LogWarning("Library folder {LibraryFolderPath} is inaccessible or empty, skipping", item.ContainingFolderPath);
                 return false;
             }
 
