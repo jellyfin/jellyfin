@@ -32,6 +32,10 @@ namespace Jellyfin.Server.Implementations.Trickplay;
 /// </summary>
 public partial class TrickplayManager : ITrickplayManager
 {
+    private const string TrickplayMarkerFileName = ".jellyfin-trickplay";
+    private static readonly AsyncNonKeyedLocker _resourcePool = new(1);
+    private static readonly string[] _trickPlayImgExtensions = [".jpg"];
+
     private readonly ILogger<TrickplayManager> _logger;
     private readonly IMediaEncoder _mediaEncoder;
     private readonly IFileSystem _fileSystem;
@@ -41,9 +45,6 @@ public partial class TrickplayManager : ITrickplayManager
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IApplicationPaths _appPaths;
     private readonly IPathManager _pathManager;
-
-    private static readonly AsyncNonKeyedLocker _resourcePool = new(1);
-    private static readonly string[] _trickPlayImgExtensions = [".jpg"];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayManager"/> class.
@@ -390,6 +391,7 @@ public partial class TrickplayManager : ITrickplayManager
         CancellationToken cancellationToken)
     {
         var imgTempDir = string.Empty;
+        DirectoryInfo? outputDir = null;
 
         using (await _resourcePool.LockAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -432,12 +434,18 @@ public partial class TrickplayManager : ITrickplayManager
 
                 var tileWidth = options.TileWidth;
                 var tileHeight = options.TileHeight;
-                var outputDir = new DirectoryInfo(GetTrickplayDirectory(video, tileWidth, tileHeight, actualWidth, saveWithMedia));
+                outputDir = new DirectoryInfo(GetTrickplayDirectory(video, tileWidth, tileHeight, actualWidth, saveWithMedia));
 
                 // Import existing trick play tiles
                 if (!replace && outputDir.Exists)
                 {
-                    var existingFiles = outputDir.GetFiles();
+                    // The write-permission marker is not a tile: an aborted run leaves it in an
+                    // otherwise empty directory, and counting it makes every later refresh treat
+                    // that directory as completed tiles and never regenerate (#18948).
+                    var existingFiles = outputDir
+                        .GetFiles()
+                        .Where(f => !string.Equals(f.Name, TrickplayMarkerFileName, StringComparison.Ordinal))
+                        .ToArray();
                     if (existingFiles.Length > 0)
                     {
                         var hasTrickplayResolution = await HasTrickplayResolutionAsync(video.Id, actualWidth).ConfigureAwait(false);
@@ -484,7 +492,7 @@ public partial class TrickplayManager : ITrickplayManager
                 {
                     _logger.LogDebug("Verifying write permission in media directory {OutputDir}", outputDir);
                     Directory.CreateDirectory(outputDir.FullName);
-                    FileHelper.CreateEmpty(Path.Combine(outputDir.FullName, ".jellyfin-trickplay"));
+                    FileHelper.CreateEmpty(Path.Combine(outputDir.FullName, TrickplayMarkerFileName));
                 }
 
                 _logger.LogInformation("Creating trick play files at {Width} width, for {Path} [ID: {ItemId}]", actualWidth, mediaPath, video.Id);
@@ -566,6 +574,22 @@ public partial class TrickplayManager : ITrickplayManager
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error creating trick play images.");
+
+                // The write-permission check may have created the output directory before
+                // generation ran. A directory without tiles (e.g. when the scheduled task is
+                // stopped mid-run) is treated as completed tiles by later refreshes, so the
+                // item would never get trickplay images. Remove it instead of leaving it.
+                if (outputDir is not null && outputDir.Exists && !HasTrickplayTiles(outputDir.FullName))
+                {
+                    try
+                    {
+                        outputDir.Delete(true);
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        _logger.LogWarning(cleanupEx, "Unable to remove incomplete trickplay directory: {Directory}", outputDir.FullName);
+                    }
+                }
             }
             finally
             {
