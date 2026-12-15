@@ -466,7 +466,6 @@ namespace MediaBrowser.LocalMetadata.Images
                 return false;
             }
 
-            // Check if this image file has already been added to prevent duplicates
             if (images.Any(i => string.Equals(i.FileInfo.FullName, image.FullName, StringComparison.OrdinalIgnoreCase)))
             {
                 return false;

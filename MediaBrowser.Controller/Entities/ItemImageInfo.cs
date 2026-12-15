@@ -37,9 +37,8 @@ namespace MediaBrowser.Controller.Entities
         public string? BlurHash { get; set; }
 
         /// <summary>
-        /// Gets or sets the sort order for the image.
+        /// Gets or sets the zero-based sort order of the image within its item and image type.
         /// </summary>
-        /// <value>The sort order.</value>
         public int SortOrder { get; set; }
 
         [JsonIgnore]

@@ -111,10 +111,6 @@ public sealed class PopulateImageSortOrderTests : IDisposable
     [Fact]
     public void MigrationOrder_RoutineRunsAfterSortOrderSchemaMigration()
     {
-        // Regression guard: JellyfinMigrationService applies pending migrations ordered by ordinal key,
-        // mixing EF migration ids ("20260801054140_AddSortOrderToBaseItemImageInfo") with routine keys
-        // ("yyyyMMddHHmmsss" + "_" + name). This routine queries the SortOrder column, so its key must
-        // sort strictly after the EF migration that creates the column, or upgrades fail at boot.
         var routineAttribute = typeof(PopulateImageSortOrder).GetCustomAttribute<JellyfinMigrationAttribute>();
         Assert.NotNull(routineAttribute);
 

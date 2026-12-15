@@ -30,7 +30,7 @@ public class BaseItemImageInfo
     public ImageInfoImageType ImageType { get; set; }
 
     /// <summary>
-    /// Gets or Sets the sort order of the image.
+    /// Gets or sets the zero-based sort order of the image within its item and image type.
     /// </summary>
     public int SortOrder { get; set; }
 

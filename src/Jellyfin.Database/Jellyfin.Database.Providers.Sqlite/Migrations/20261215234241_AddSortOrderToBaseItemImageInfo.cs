@@ -21,10 +21,6 @@ namespace Jellyfin.Database.Providers.Sqlite.Migrations
                 nullable: false,
                 defaultValue: 0);
 
-            // Populate SortOrder using a window function to order within each (ItemId, ImageType) group.
-            // NOTE: This uses DateModified/Path ordering as a reasonable initial approximation.
-            // The PopulateImageSortOrder startup migration (which runs after this) improves the ordering
-            // by applying filename-based priority rules (e.g., {mediaName}-fanart before backdrop).
             migrationBuilder.Sql(
                 @"WITH ImageInfos AS
 (

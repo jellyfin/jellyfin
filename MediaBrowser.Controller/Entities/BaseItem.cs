@@ -2457,15 +2457,6 @@ namespace MediaBrowser.Controller.Entities
             }
         }
 
-        /// <summary>
-        /// Adds the given image to this item.
-        /// </summary>
-        /// <param name="image">The image to add.</param>
-        /// <remarks>
-        /// For image types allowing multiple images, a <see cref="ItemImageInfo.SortOrder"/> of 0 is treated
-        /// as "unset" and reassigned to the next position (current maximum + 1), so callers cannot use
-        /// this method to explicitly insert an image at position 0.
-        /// </remarks>
         public void AddImage(ItemImageInfo image)
         {
             if (image.SortOrder == 0 && AllowsMultipleImages(image.Type))
@@ -2745,13 +2736,11 @@ namespace MediaBrowser.Controller.Entities
                 return Task.CompletedTask;
             }
 
-            // Backdrops use SortOrder-based swapping (no physical file swap needed)
             if (type == ImageType.Backdrop)
             {
                 return SwapBackdropSortOrderAsync(type, index1, index2);
             }
 
-            // Other multi-image types (e.g. Chapter) use physical file swapping
             return SwapFileImagesAsync(info1, info2);
         }
 

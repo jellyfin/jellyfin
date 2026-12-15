@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace MediaBrowser.Controller.Utilities;
 
 /// <summary>
-/// Utility methods for natural image ordering helpers (numeric suffix parsing, etc.).
+/// Provides helpers for ordering item images by filename priority and numeric index.
 /// </summary>
 public static class ImageOrderingUtilities
 {
@@ -13,9 +13,6 @@ public static class ImageOrderingUtilities
     /// </summary>
     public const int UnknownImagePriority = 999;
 
-    // Matches the trailing run of digits at the end of the filename, e.g. extracting 10 from fanart10.
-    // With no nested quantifiers this completes in a single linear scan over realistic filenames,
-    // so the one-second timeout exists only to satisfy the analyzer rule on regex timeouts.
     private static readonly Regex _trailingDigits = new(
         @"\d+$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
@@ -46,11 +43,11 @@ public static class ImageOrderingUtilities
 
     /// <summary>
     /// Determines the ordering priority for an image based on its filename and media context.
-    /// Lower values indicate higher priority (e.g., media-specific fanart = 0, backdrop = 6).
+    /// Lower values indicate higher priority.
     /// </summary>
     /// <param name="path">The full path to the image file.</param>
     /// <param name="mediaFileName">The media filename prefix (without extension) for media-specific matching.</param>
-    /// <returns>Priority value from 0 (highest) to <see cref="UnknownImagePriority"/> (lowest).</returns>
+    /// <returns>A priority value. Lower values sort earlier.</returns>
     public static int GetImageOrderPriority(string? path, string? mediaFileName)
     {
         if (string.IsNullOrEmpty(path))
