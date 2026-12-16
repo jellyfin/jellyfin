@@ -153,8 +153,9 @@ internal sealed class TranscodeTestStressController
 
         _slowRun = null;
         var running = streams.Where(s => s.IsRunning).ToList();
+        // The recorded start time identifies the process. Even a small change starts a new cohort.
         var changed = _physicalChanged || running.Count != _cohort.Count
-            || running.Any(s => !_cohort.TryGetValue(s.Id, out var startedAt) || startedAt != s.ProcessStartedAt);
+            || running.Any(s => !_cohort.TryGetValue(s.Id, out var startedAt) || !Nullable.Equals(startedAt, s.ProcessStartedAt));
         if (changed)
         {
             // On first observation use the known start times. A replacement or a missing peer begins a new,

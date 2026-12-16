@@ -997,7 +997,7 @@ internal sealed partial class TranscodeTestStream
             }
         }
 
-        if (IsErrorLine(level, line))
+        if (!string.IsNullOrWhiteSpace(line) && IsErrorLine(level, line))
         {
             var error = line.Trim();
             lock (_lock)
