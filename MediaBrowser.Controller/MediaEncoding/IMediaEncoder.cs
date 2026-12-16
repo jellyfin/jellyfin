@@ -154,10 +154,10 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <param name="videoStream">Media stream information.</param>
         /// <param name="threedFormat">Video 3D format.</param>
         /// <param name="offset">Time offset.</param>
-        /// <param name="allowHwAccel">Whether to attempt hardware decoding.</param>
+        /// <param name="encodingHelper">The encoding helper for hardware decoding, or null for software decoding.</param>
         /// <param name="cancellationToken">CancellationToken to use for operation.</param>
         /// <returns>Location of video image.</returns>
-        Task<string> ExtractVideoImage(string inputFile, string container, MediaSourceInfo mediaSource, MediaStream videoStream, Video3DFormat? threedFormat, TimeSpan? offset, bool allowHwAccel, CancellationToken cancellationToken)
+        Task<string> ExtractVideoImage(string inputFile, string container, MediaSourceInfo mediaSource, MediaStream videoStream, Video3DFormat? threedFormat, TimeSpan? offset, EncodingHelper encodingHelper, CancellationToken cancellationToken)
             => ExtractVideoImage(inputFile, container, mediaSource, videoStream, threedFormat, offset, cancellationToken);
 
         /// <summary>

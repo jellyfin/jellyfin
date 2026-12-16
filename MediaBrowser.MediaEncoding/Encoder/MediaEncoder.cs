@@ -617,18 +617,17 @@ namespace MediaBrowser.MediaEncoding.Encoder
             MediaStream videoStream,
             Video3DFormat? threedFormat,
             TimeSpan? offset,
-            bool allowHwAccel,
+            EncodingHelper encodingHelper,
             CancellationToken cancellationToken)
         {
-            if (allowHwAccel
-                && OperatingSystem.IsLinux()
+            if (encodingHelper is not null
                 && mediaSource.VideoType == VideoType.VideoFile
                 && mediaSource.Protocol == MediaProtocol.File
                 && videoStream is not null
                 && !_config.GetFFmpegImgExtractPerfTradeoff()
                 && !string.Equals(container, "mpegts", StringComparison.OrdinalIgnoreCase))
             {
-                var decoder = GetImageDecoderArguments(videoStream, _configurationManager.GetEncodingOptions());
+                var decoder = encodingHelper.GetImageDecoderArguments(mediaSource, videoStream, _configurationManager.GetEncodingOptions());
                 if (decoder.Length > 0)
                 {
                     var input = GetInputPathArgument(inputFile, mediaSource);
@@ -646,49 +645,6 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             return await ExtractVideoImage(inputFile, container, mediaSource, videoStream, threedFormat, offset, cancellationToken).ConfigureAwait(false);
         }
-
-        internal string GetImageDecoderArguments(MediaStream stream, EncodingOptions options)
-        {
-            var isQsv = options.HardwareAccelerationType == HardwareAccelerationType.qsv;
-            if ((!isQsv && options.HardwareAccelerationType != HardwareAccelerationType.vaapi)
-                || !options.HardwareDecodingCodecs.Contains(stream.Codec, StringComparer.OrdinalIgnoreCase))
-            {
-                return string.Empty;
-            }
-
-            // Return software frames for the existing thumbnail, 3D and HDR filters.
-            var codec = stream.Codec?.ToLowerInvariant();
-            var format = (codec, stream.PixelFormat) switch
-            {
-                ("h264" or "hevc", "yuv420p") => "nv12",
-                ("hevc", "yuv420p10le") when options.EnableDecodingColorDepth10Hevc => "p010le",
-                _ => null
-            };
-
-            var device = isQsv ? options.QsvDevice : options.VaapiDevice;
-            if (format is null || (!string.IsNullOrEmpty(device) && !RenderNodeRegex().IsMatch(device)))
-            {
-                return string.Empty;
-            }
-
-            if (isQsv && !options.PreferSystemNativeHwDecoder)
-            {
-                if (!SupportsHwaccel("qsv") || !SupportsDecoder(codec + "_qsv"))
-                {
-                    return string.Empty;
-                }
-
-                var qsvDevice = string.IsNullOrEmpty(device) ? string.Empty : $"-qsv_device {device} ";
-                return $"{qsvDevice}-hwaccel qsv -hwaccel_output_format {format} -c:v {codec}_qsv";
-            }
-
-            // Quick Sync's native decoder on Linux uses VA-API on the configured Intel device.
-            var vaapiDevice = string.IsNullOrEmpty(device) ? string.Empty : $" -hwaccel_device {device}";
-            return SupportsHwaccel("vaapi") ? $"-hwaccel vaapi{vaapiDevice} -hwaccel_output_format {format}" : string.Empty;
-        }
-
-        [GeneratedRegex(@"\A/dev/dri/renderD[0-9]+\z", RegexOptions.CultureInvariant)]
-        private static partial Regex RenderNodeRegex();
 
         /// <inheritdoc />
         public Task<string> ExtractVideoImage(string inputFile, string container, MediaSourceInfo mediaSource, MediaStream imageStream, int? imageStreamIndex, ImageFormat? targetFormat, CancellationToken cancellationToken)

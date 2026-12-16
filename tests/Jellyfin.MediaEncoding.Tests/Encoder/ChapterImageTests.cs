@@ -1,14 +1,14 @@
-using MediaBrowser.Controller.Configuration;
-using MediaBrowser.MediaEncoding.Encoder;
+using System;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.IO;
+using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.Globalization;
-using MediaBrowser.Model.IO;
-using MediaBrowser.Model.MediaInfo;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
+
+using IConfiguration = Microsoft.Extensions.Configuration.IConfiguration;
 
 namespace Jellyfin.MediaEncoding.Tests.Encoder;
 
@@ -21,62 +21,160 @@ public class ChapterImageTests
     }
 
     [Theory]
-    [InlineData(HardwareAccelerationType.qsv, true, "hevc", "yuv420p10le", "-hwaccel vaapi -hwaccel_device /dev/dri/renderD129 -hwaccel_output_format p010le")]
-    [InlineData(HardwareAccelerationType.qsv, false, "hevc", "yuv420p10le", "-qsv_device /dev/dri/renderD129 -hwaccel qsv -hwaccel_output_format p010le -c:v hevc_qsv")]
-    [InlineData(HardwareAccelerationType.vaapi, true, "h264", "yuv420p", "-hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format nv12")]
-    [InlineData(HardwareAccelerationType.none, true, "h264", "yuv420p", "")]
-    [InlineData(HardwareAccelerationType.qsv, false, "h264", "yuv420p10le", "")]
-    [InlineData(HardwareAccelerationType.qsv, true, "hevc", "yuv444p10le", "")]
-    [InlineData(HardwareAccelerationType.qsv, true, "vp9", "yuv420p", "")]
-    public void ImageDecoder_RespectsDeviceAndFormat(HardwareAccelerationType type, bool native, string codec, string pixelFormat, string expected)
+    [InlineData(HardwareAccelerationType.qsv, true)]
+    [InlineData(HardwareAccelerationType.qsv, false)]
+    [InlineData(HardwareAccelerationType.vaapi, true)]
+    [InlineData(HardwareAccelerationType.nvenc, true)]
+    [InlineData(HardwareAccelerationType.amf, true)]
+    [InlineData(HardwareAccelerationType.videotoolbox, true)]
+    [InlineData(HardwareAccelerationType.rkmpp, true)]
+    [InlineData(HardwareAccelerationType.none, true)]
+    public void ImageDecoder_UsesConfiguredBackendWithSoftwareFrames(HardwareAccelerationType type, bool native)
     {
-        using var encoder = CreateEncoder();
         var options = new EncodingOptions
         {
             HardwareAccelerationType = type,
-            HardwareDecodingCodecs = ["h264", "hevc"],
+            HardwareDecodingCodecs = ["h264"],
+            EnableHardwareEncoding = false,
             PreferSystemNativeHwDecoder = native,
-            QsvDevice = "/dev/dri/renderD129"
+            EnableEnhancedNvdecDecoder = true
+        };
+        var stream = new MediaStream { Codec = "h264", PixelFormat = "yuv420p", Width = 1920, Height = 1080, Rotation = 90 };
+        var args = CreateHelper().GetImageDecoderArguments(new MediaSourceInfo(), stream, options);
+        var expected = type switch
+        {
+            HardwareAccelerationType.qsv when OperatingSystem.IsLinux() => native ? "vaapi" : "qsv",
+            HardwareAccelerationType.qsv when OperatingSystem.IsWindows() => native ? "d3d11va" : "qsv",
+            HardwareAccelerationType.vaapi when OperatingSystem.IsLinux() => "vaapi",
+            HardwareAccelerationType.nvenc when OperatingSystem.IsLinux() || OperatingSystem.IsWindows() => "cuda",
+            HardwareAccelerationType.amf when OperatingSystem.IsWindows() => "d3d11va",
+            HardwareAccelerationType.videotoolbox when OperatingSystem.IsMacOS() => "videotoolbox",
+            HardwareAccelerationType.rkmpp when OperatingSystem.IsLinux() => "rkmpp",
+            _ => null
         };
 
-        var stream = new MediaStream { Codec = codec, PixelFormat = pixelFormat };
-        Assert.Equal(expected, encoder.GetImageDecoderArguments(stream, options));
+        if (expected is null)
+        {
+            Assert.Empty(args);
+            return;
+        }
+
+        Assert.Contains("-hwaccel " + expected, args, StringComparison.Ordinal);
+        Assert.EndsWith("-hwaccel_output_format nv12", args, StringComparison.Ordinal);
+        Assert.Equal(2, args.Split("-hwaccel_output_format", StringSplitOptions.None).Length);
+        Assert.DoesNotContain("-noautorotate", args, StringComparison.Ordinal);
+        Assert.DoesNotContain("+unsafe_output", args, StringComparison.Ordinal);
+        Assert.DoesNotContain("-afbc", args, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("hevc", true)]
+    [InlineData("hevc", false)]
+    [InlineData("vp9", true)]
+    public void ImageDecoder_UsesConfiguredDeviceAndTenBitFrames(string codec, bool native)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var options = new EncodingOptions
+        {
+            HardwareAccelerationType = HardwareAccelerationType.qsv,
+            HardwareDecodingCodecs = [codec],
+            PreferSystemNativeHwDecoder = native,
+            QsvDevice = OperatingSystem.IsLinux() ? "/dev/null" : "0"
+        };
+        var stream = new MediaStream { Codec = codec, PixelFormat = "yuv420p10le" };
+        var args = CreateHelper().GetImageDecoderArguments(new MediaSourceInfo(), stream, options);
+        Assert.EndsWith("-hwaccel_output_format p010le", args, StringComparison.Ordinal);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.Contains(options.QsvDevice, args, StringComparison.Ordinal);
+        }
+
+        if (!native)
+        {
+            Assert.Contains("-c:v " + codec + "_qsv", args, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("hevc", "yuv420p10le", false, true)]
+    [InlineData("hevc", "yuv420p10le", true, false)]
+    [InlineData("h264", "yuv420p10le", true, true)]
+    [InlineData("hevc", "yuv444p10le", true, true)]
+    [InlineData("vp9", "yuv420p", true, true)]
+    public void ImageDecoder_SkipsDisabledOrUnavailableDecoders(string codec, string format, bool tenBit, bool available)
+    {
+        var stream = new MediaStream { Codec = codec, PixelFormat = format };
+        var options = new EncodingOptions
+        {
+            HardwareAccelerationType = HardwareAccelerationType.qsv,
+            HardwareDecodingCodecs = ["h264", "hevc"],
+            EnableDecodingColorDepth10Hevc = tenBit
+        };
+        Assert.Empty(CreateHelper(available).GetImageDecoderArguments(new MediaSourceInfo(), stream, options));
     }
 
     [Fact]
-    public void ImageDecoder_SkipsDisabledOrUnavailableDecoders()
+    public void ImageDecoder_DoesNotChangePlaybackSurfaces()
     {
-        using var encoder = CreateEncoder();
-        var stream = new MediaStream { Codec = "hevc", PixelFormat = "yuv420p10le" };
-        var options = new EncodingOptions { HardwareAccelerationType = HardwareAccelerationType.qsv };
-        Assert.Empty(encoder.GetImageDecoderArguments(stream, options));
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            return;
+        }
 
-        options.HardwareDecodingCodecs = ["hevc"];
-        options.EnableDecodingColorDepth10Hevc = false;
-        Assert.Empty(encoder.GetImageDecoderArguments(stream, options));
+        var helper = CreateHelper();
+        var options = new EncodingOptions
+        {
+            HardwareAccelerationType = HardwareAccelerationType.nvenc,
+            HardwareDecodingCodecs = ["h264"],
+            EnableEnhancedNvdecDecoder = true
+        };
+        var source = new MediaSourceInfo { VideoType = VideoType.VideoFile };
+        var stream = new MediaStream { Codec = "h264", PixelFormat = "yuv420p" };
+        var playback = new EncodingJobInfo(TranscodingJobType.Progressive)
+        {
+            MediaSource = source,
+            VideoType = VideoType.VideoFile,
+            VideoStream = stream,
+            IsVideoRequest = true,
+            BaseRequest = new BaseEncodingJobOptions(),
+            OutputVideoCodec = "h264"
+        };
 
-        options.EnableDecodingColorDepth10Hevc = true;
-        options.PreferSystemNativeHwDecoder = false;
-        encoder.SetAvailableDecoders([]);
-        Assert.Empty(encoder.GetImageDecoderArguments(stream, options));
-
-        options.PreferSystemNativeHwDecoder = true;
-        encoder.SetAvailableHwaccels([]);
-        Assert.Empty(encoder.GetImageDecoderArguments(stream, options));
+        Assert.Contains("-hwaccel_output_format nv12", helper.GetImageDecoderArguments(source, stream, options), StringComparison.Ordinal);
+        Assert.Contains("-hwaccel_output_format cuda", helper.GetInputVideoHwaccelArgs(playback, options), StringComparison.Ordinal);
     }
 
-    private static MediaEncoder CreateEncoder()
+    [Fact]
+    public void ImageDecoder_SkipsRockchipTenBitFramesThatCannotBeDownloaded()
     {
-        var encoder = new MediaEncoder(
-            Mock.Of<ILogger<MediaEncoder>>(),
-            Mock.Of<IServerConfigurationManager>(),
-            Mock.Of<IFileSystem>(),
-            Mock.Of<IBlurayExaminer>(),
-            Mock.Of<ILocalizationManager>(),
-            new ConfigurationBuilder().Build(),
-            Mock.Of<IServerConfigurationManager>());
-        encoder.SetAvailableHwaccels(["vaapi", "qsv"]);
-        encoder.SetAvailableDecoders(["hevc_qsv", "h264_qsv"]);
-        return encoder;
+        var options = new EncodingOptions
+        {
+            HardwareAccelerationType = HardwareAccelerationType.rkmpp,
+            HardwareDecodingCodecs = ["hevc"]
+        };
+        var stream = new MediaStream { Codec = "hevc", PixelFormat = "yuv420p10le", Width = 1920, Height = 1080 };
+        Assert.Empty(CreateHelper().GetImageDecoderArguments(new MediaSourceInfo(), stream, options));
+    }
+
+    private static EncodingHelper CreateHelper(bool available = true)
+    {
+        var encoder = new Mock<IMediaEncoder>();
+        encoder.Setup(e => e.SupportsHwaccel(It.IsAny<string>())).Returns(available);
+        encoder.Setup(e => e.SupportsDecoder(It.IsAny<string>())).Returns(available);
+        encoder.Setup(e => e.SupportsFilter(It.IsAny<string>())).Returns(available);
+        encoder.Setup(e => e.SupportsFilterWithOption(It.IsAny<FilterOptionType>())).Returns(available);
+        encoder.SetupGet(e => e.IsVaapiDeviceInteliHD).Returns(available);
+        encoder.SetupGet(e => e.EncoderVersion).Returns(new Version(7, 1, 1));
+        return new EncodingHelper(
+            Mock.Of<IApplicationPaths>(),
+            encoder.Object,
+            Mock.Of<ISubtitleEncoder>(),
+            Mock.Of<IConfiguration>(),
+            Mock.Of<IConfigurationManager>(),
+            Mock.Of<IPathManager>());
     }
 }

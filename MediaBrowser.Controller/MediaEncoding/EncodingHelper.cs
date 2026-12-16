@@ -1009,6 +1009,42 @@ namespace MediaBrowser.Controller.MediaEncoding
         }
 
         /// <summary>
+        /// Selects the configured decoder and requests CPU-readable frames for the image filters.
+        /// </summary>
+        /// <param name="source">The video source.</param>
+        /// <param name="stream">The video stream.</param>
+        /// <param name="options">The server encoding settings.</param>
+        /// <returns>FFmpeg input arguments, or an empty string for software decoding.</returns>
+        public string GetImageDecoderArguments(MediaSourceInfo source, MediaStream stream, EncodingOptions options)
+        {
+            var format = stream.PixelFormat switch
+            {
+                "yuv420p" or "yuvj420p" => "nv12",
+                "yuv420p10le" => "p010le",
+                _ => null
+            };
+
+            if (format is null || options.HardwareAccelerationType == HardwareAccelerationType.none)
+            {
+                return string.Empty;
+            }
+
+            var state = new EncodingJobInfo(TranscodingJobType.Progressive)
+            {
+                MediaSource = source,
+                VideoType = source.VideoType ?? VideoType.VideoFile,
+                VideoStream = stream,
+                IsVideoRequest = true,
+                BaseRequest = new BaseEncodingJobOptions(),
+                OutputVideoCodec = "mjpeg",
+                RequireSoftwareFrames = true
+            };
+
+            var args = GetInputVideoHwaccelArgs(state, options);
+            return string.IsNullOrEmpty(args) ? string.Empty : $"{args} -hwaccel_output_format {format}";
+        }
+
+        /// <summary>
         /// Gets the input video hwaccel argument.
         /// </summary>
         /// <param name="state">Encoding state.</param>
@@ -1021,7 +1057,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 return string.Empty;
             }
 
-            var vidEncoder = GetVideoEncoder(state, options) ?? string.Empty;
+            var vidEncoder = state.RequireSoftwareFrames ? string.Empty : GetVideoEncoder(state, options) ?? string.Empty;
             if (IsCopyCodec(vidEncoder))
             {
                 return string.Empty;
@@ -1033,7 +1069,12 @@ namespace MediaBrowser.Controller.MediaEncoding
             var isMacOS = OperatingSystem.IsMacOS();
             var optHwaccelType = options.HardwareAccelerationType;
             var vidDecoder = GetHardwareVideoDecoder(state, options) ?? string.Empty;
-            var isHwTonemapAvailable = IsHwTonemapAvailable(state, options);
+            if (state.RequireSoftwareFrames && string.IsNullOrEmpty(vidDecoder))
+            {
+                return string.Empty;
+            }
+
+            var isHwTonemapAvailable = !state.RequireSoftwareFrames && IsHwTonemapAvailable(state, options);
 
             if (optHwaccelType == HardwareAccelerationType.vaapi)
             {
@@ -1077,7 +1118,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                     // Disable AMD EFC feature since it's still unstable in upstream Mesa.
                     Environment.SetEnvironmentVariable("AMD_DEBUG", "noefc");
 
-                    if (IsVulkanFullSupported()
+                    if (!state.RequireSoftwareFrames
+                        && IsVulkanFullSupported()
                         && _mediaEncoder.IsVaapiDeviceSupportVulkanDrmInterop
                         && Environment.OSVersion.Version >= _minKernelVersionAmdVkFmtModifier)
                     {
@@ -1180,7 +1222,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 // no dxva video processor hw filter.
                 args.Append(GetD3d11vaDeviceArgs(0, "0x1002", D3d11vaAlias));
                 var filterDevArgs = string.Empty;
-                if (IsOpenclFullSupported())
+                if (!state.RequireSoftwareFrames && IsOpenclFullSupported())
                 {
                     args.Append(GetOpenclDeviceArgs(0, null, D3d11vaAlias, OpenclAlias));
                     filterDevArgs = GetFilterHwDeviceArgs(OpenclAlias);
@@ -6692,7 +6734,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                 && string.Equals(state.VideoStream?.Profile, "baseline", StringComparison.OrdinalIgnoreCase);
 
             // Disable the extra internal copy in nvdec. We already handle it in filter chain.
-            var nvdecNoInternalCopy = ffmpegVersion >= _minFFmpegHwaUnsafeOutput;
+            var nvdecNoInternalCopy = !state.RequireSoftwareFrames && ffmpegVersion >= _minFFmpegHwaUnsafeOutput;
+            outputHwSurface = outputHwSurface && !state.RequireSoftwareFrames;
 
             // Strip the display rotation side data from the transposed fmp4 output stream.
             var stripRotationData = (state.VideoStream?.Rotation ?? 0) != 0
@@ -6806,7 +6849,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 && isVideotoolboxSupported
                 && isCodecAvailable)
             {
-                return " -hwaccel videotoolbox" + (outputHwSurface ? " -hwaccel_output_format videotoolbox_vld" : string.Empty) + " -noautorotate" + stripRotationDataArgs;
+                return " -hwaccel videotoolbox" + (outputHwSurface ? " -hwaccel_output_format videotoolbox_vld" : string.Empty) + (state.RequireSoftwareFrames ? string.Empty : " -noautorotate" + stripRotationDataArgs);
             }
 
             // Rockchip rkmpp
@@ -7194,7 +7237,7 @@ namespace MediaBrowser.Controller.MediaEncoding
             }
 
             var isRkmppOclSupported = IsRkmppFullSupported() && IsOpenclFullSupported();
-            var hwSurface = isRkmppOclSupported
+            var hwSurface = !state.RequireSoftwareFrames && isRkmppOclSupported
                 && _mediaEncoder.SupportsFilter("alphasrc");
 
             // rkrga RGA3 supports range from 1/8 to 8
