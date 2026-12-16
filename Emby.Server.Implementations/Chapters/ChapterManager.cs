@@ -180,7 +180,7 @@ public class ChapterManager : IChapterManager
                         };
 
                         _logger.LogDebug("Extracting chapter image for {Name} at {Time}", video.Name, time);
-                        var tempFile = await _encoder.ExtractVideoImage(inputPath, container, mediaSource, video.GetDefaultVideoStream(), video.Video3DFormat, time, cancellationToken).ConfigureAwait(false);
+                        var tempFile = await _encoder.ExtractVideoImage(inputPath, container, mediaSource, video.GetDefaultVideoStream(), video.Video3DFormat, time, libraryOptions?.EnableChapterImageHardwareAcceleration == true, cancellationToken).ConfigureAwait(false);
                         File.Copy(tempFile, path, true);
 
                         try
