@@ -77,10 +77,15 @@ internal static class TranscodeTestClipCache
         }
         finally
         {
-            foreach (var temporary in temporaries)
-            {
-                File.Delete(temporary);
-            }
+            DeleteTemporaries(temporaries);
+        }
+    }
+
+    private static void DeleteTemporaries(List<string> temporaries)
+    {
+        foreach (var temporary in temporaries)
+        {
+            File.Delete(temporary);
         }
     }
 
