@@ -1313,10 +1313,20 @@ namespace MediaBrowser.Controller.MediaEncoding
                 }
 
                 // Also seek the external subtitles stream.
+                // Use -seek_timestamp 1 so -ss is treated as an absolute timestamp rather than being
+                // offset by the subtitle file's start_time (its first cue timestamp in .sup/.mks files).
+                // For graphical burn-in, also pass -noaccurate_seek because FFmpeg's filtergraph
+                // input trim ignores -seek_timestamp and otherwise drops frames in [T, T + start_time)
+                // when -copyts is active without -start_at_zero.
                 var seekSubParam = GetFastSeekCommandLineParameter(state, options, segmentContainer);
                 if (!string.IsNullOrEmpty(seekSubParam))
                 {
-                    arg.Append(' ').Append(seekSubParam);
+                    arg.Append(" -seek_timestamp 1 ").Append(seekSubParam);
+
+                    if (isGraphicalBurnIn && !seekSubParam.Contains("-noaccurate_seek", StringComparison.Ordinal))
+                    {
+                        arg.Append(" -noaccurate_seek");
+                    }
                 }
 
                 if (isGraphicalBurnIn && !string.IsNullOrEmpty(canvasArgs))

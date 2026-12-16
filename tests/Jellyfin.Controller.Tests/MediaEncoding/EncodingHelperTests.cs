@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Configuration;
@@ -205,6 +206,170 @@ public class EncodingHelperTests
     }
 
     [Theory]
+    [InlineData("pgssub", "/media/movie.en.sup", TranscodingJobType.Hls, SubtitleDeliveryMethod.Encode, false)]
+    [InlineData("dvdsub", "/media/movie.en.idx", TranscodingJobType.Hls, SubtitleDeliveryMethod.Encode, false)]
+    [InlineData("pgssub", "/media/movie.mks", TranscodingJobType.Progressive, SubtitleDeliveryMethod.Encode, false)]
+    [InlineData("pgssub", "/media/movie.en.sup", TranscodingJobType.Hls, SubtitleDeliveryMethod.External, true)]
+    public void GetInputArgument_ExternalGraphicalSubtitleWithSeek_EmitsSeekTimestampAndNoAccurateSeek(
+        string codec,
+        string subtitlePath,
+        TranscodingJobType jobType,
+        SubtitleDeliveryMethod deliveryMethod,
+        bool alwaysBurnIn)
+    {
+        var sub = new MediaStream
+        {
+            Index = 2,
+            Type = MediaStreamType.Subtitle,
+            Codec = codec,
+            IsExternal = true,
+            SupportsExternalStream = true,
+            Path = subtitlePath
+        };
+        var state = BuildState(sub, deliveryMethod, jobType);
+        state.OutputVideoCodec = "libx264";
+        state.RunTimeTicks = TimeSpan.FromHours(1).Ticks;
+        state.BaseRequest.StartTimeTicks = TimeSpan.FromMilliseconds(489_489).Ticks;
+        state.BaseRequest.AlwaysBurnInSubtitleWhenTranscoding = alwaysBurnIn;
+
+        var inputArgs = CreateHelper().GetInputArgument(state, new EncodingOptions(), "mp4");
+
+        var expectedSubInput = "-seek_timestamp 1 -ss 00:08:09.489 -noaccurate_seek -i file:\"" + subtitlePath + "\"";
+        Assert.Contains(expectedSubInput, inputArgs, StringComparison.Ordinal);
+        Assert.DoesNotContain("-seek_timestamp 1  -ss", inputArgs, StringComparison.Ordinal);
+        Assert.True(
+            inputArgs.IndexOf("-seek_timestamp 1", StringComparison.Ordinal)
+            > inputArgs.IndexOf("-i file:\"/media/movie.mkv\"", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0L)]
+    public void GetInputArgument_ExternalGraphicalSubtitleWithoutSeek_OmitsSeekTimestampAndNoAccurateSeek(long? startTimeTicks)
+    {
+        var sub = new MediaStream
+        {
+            Index = 2,
+            Type = MediaStreamType.Subtitle,
+            Codec = "pgssub",
+            IsExternal = true,
+            SupportsExternalStream = true,
+            Path = "/media/movie.en.sup"
+        };
+        var state = BuildState(sub, SubtitleDeliveryMethod.Encode, TranscodingJobType.Hls);
+        state.OutputVideoCodec = "libx264";
+        state.RunTimeTicks = TimeSpan.FromHours(1).Ticks;
+        state.BaseRequest.StartTimeTicks = startTimeTicks;
+
+        var inputArgs = CreateHelper().GetInputArgument(state, new EncodingOptions(), "mp4");
+
+        Assert.DoesNotContain("-seek_timestamp", inputArgs, StringComparison.Ordinal);
+        Assert.DoesNotContain("-ss", inputArgs, StringComparison.Ordinal);
+        Assert.DoesNotContain("-noaccurate_seek", inputArgs, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("srt", "/media/movie.en.srt")]
+    [InlineData("ass", "/media/movie.en.ass")]
+    [InlineData("pgssub", "/media/movie.en.sup")]
+    public void GetInputArgument_ExternalSubtitleEmbedWithSeek_EmitsSeekTimestampWithoutNoAccurateSeek(
+        string codec,
+        string subtitlePath)
+    {
+        var sub = new MediaStream
+        {
+            Index = 2,
+            Type = MediaStreamType.Subtitle,
+            Codec = codec,
+            IsExternal = true,
+            SupportsExternalStream = true,
+            Path = subtitlePath
+        };
+        var state = BuildState(sub, SubtitleDeliveryMethod.Embed);
+        state.OutputVideoCodec = "libx264";
+        state.RunTimeTicks = TimeSpan.FromHours(1).Ticks;
+        state.BaseRequest.StartTimeTicks = TimeSpan.FromMilliseconds(489_489).Ticks;
+
+        var inputArgs = CreateHelper().GetInputArgument(state, new EncodingOptions(), null);
+
+        Assert.Contains(
+            "-seek_timestamp 1 -ss 00:08:09.489 -i file:\"" + subtitlePath + "\"",
+            inputArgs,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("-noaccurate_seek", inputArgs, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(SubtitleDeliveryMethod.Embed)]
+    [InlineData(SubtitleDeliveryMethod.Encode)]
+    public void GetInputArgument_ExternalSubtitleWhenFastSeekIncludesNoAccurateSeek_DoesNotDuplicateFlag(
+        SubtitleDeliveryMethod deliveryMethod)
+    {
+        var sub = new MediaStream
+        {
+            Index = 2,
+            Type = MediaStreamType.Subtitle,
+            Codec = "pgssub",
+            IsExternal = true,
+            SupportsExternalStream = true,
+            Path = "/media/movie.en.sup"
+        };
+        var state = BuildState(sub, deliveryMethod, TranscodingJobType.Hls);
+        state.InputContainer = "mkv";
+        state.OutputVideoCodec = "copy";
+        state.OutputAudioCodec = "aac";
+        state.RunTimeTicks = TimeSpan.FromHours(1).Ticks;
+        state.BaseRequest.StartTimeTicks = TimeSpan.FromMilliseconds(489_489).Ticks;
+
+        var inputArgs = CreateHelper().GetInputArgument(state, new EncodingOptions(), "mp4");
+
+        Assert.Contains(
+            "-seek_timestamp 1 -ss 00:08:09.989 -noaccurate_seek -i file:\"/media/movie.en.sup\"",
+            inputArgs,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            inputArgs.IndexOf("-noaccurate_seek", StringComparison.Ordinal),
+            inputArgs.LastIndexOf("-noaccurate_seek", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GetInputArgument_ExternalSubtitleAndExternalAudioWithSeek_OnlyAppliesSeekTimestampToSubtitle()
+    {
+        var sub = new MediaStream
+        {
+            Index = 2,
+            Type = MediaStreamType.Subtitle,
+            Codec = "pgssub",
+            IsExternal = true,
+            SupportsExternalStream = true,
+            Path = "/media/movie.en.sup"
+        };
+        var state = BuildState(sub, SubtitleDeliveryMethod.Encode, TranscodingJobType.Hls);
+        state.AudioStream.IsExternal = true;
+        state.AudioStream.Path = "/media/movie.en.mka";
+        state.OutputVideoCodec = "libx264";
+        state.RunTimeTicks = TimeSpan.FromHours(1).Ticks;
+        state.BaseRequest.StartTimeTicks = TimeSpan.FromSeconds(120).Ticks;
+
+        var helper = CreateHelper();
+        var inputModifier = helper.GetInputModifier(state, new EncodingOptions(), "mp4");
+        var inputArgs = helper.GetInputArgument(state, new EncodingOptions(), "mp4");
+
+        Assert.DoesNotContain("-seek_timestamp", inputModifier, StringComparison.Ordinal);
+        Assert.Contains(
+            "-seek_timestamp 1 -ss 00:02:00.000 -noaccurate_seek -i file:\"/media/movie.en.sup\"",
+            inputArgs,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            " -ss 00:02:00.000 -i \"/media/movie.en.mka\"",
+            inputArgs,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            inputArgs.IndexOf("-seek_timestamp", StringComparison.Ordinal),
+            inputArgs.LastIndexOf("-seek_timestamp", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("aac", 44100, 44100)] // non-opus: requested rate must be preserved (issue #17026)
     [InlineData("aac", 48000, 48000)]
     [InlineData("mp3", 22050, 22050)]
@@ -350,6 +515,7 @@ public class EncodingHelperTests
     private static EncodingJobInfo BuildState(
         MediaStream? subtitle,
         SubtitleDeliveryMethod? deliveryMethod,
+        TranscodingJobType transcodingType = TranscodingJobType.Progressive,
         MediaStream[]? additionalStreams = null)
     {
         var video = new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264" };
@@ -365,7 +531,7 @@ public class EncodingHelperTests
             streams.Add(subtitle);
         }
 
-        return new EncodingJobInfo(TranscodingJobType.Progressive)
+        return new EncodingJobInfo(transcodingType)
         {
             MediaSource = new MediaSourceInfo
             {
@@ -386,6 +552,11 @@ public class EncodingHelperTests
     {
         var appPaths = Mock.Of<IApplicationPaths>();
         var mediaEncoder = new Mock<IMediaEncoder>();
+        mediaEncoder.Setup(e => e.GetTimeParameter(It.IsAny<long>()))
+            .Returns((long ticks) => TimeSpan.FromTicks(ticks).ToString(@"hh\:mm\:ss\.fff", CultureInfo.InvariantCulture));
+        mediaEncoder.Setup(e => e.GetInputPathArgument(It.IsAny<EncodingJobInfo>()))
+            .Returns("file:\"/media/movie.mkv\"");
+        mediaEncoder.SetupGet(e => e.EncoderVersion).Returns(new Version(8, 1, 3));
         var subtitleEncoder = new Mock<ISubtitleEncoder>();
         var config = new Mock<IConfiguration>();
         var configurationManager = new Mock<IConfigurationManager>();
