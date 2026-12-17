@@ -386,7 +386,7 @@ namespace Emby.Server.Implementations.Session
         /// Updates the now playing item id.
         /// </summary>
         /// <returns>Task.</returns>
-        private async Task UpdateNowPlayingItem(SessionInfo session, PlaybackProgressInfo info, BaseItem libraryItem, bool updateLastCheckInTime)
+        private async Task UpdateNowPlayingItem(SessionInfo session, PlaybackProgressInfo info, BaseItem libraryItem)
         {
             if (session is null)
             {
@@ -429,11 +429,6 @@ namespace Emby.Server.Implementations.Session
 
             session.NowPlayingItem = info.Item;
             session.LastActivityDate = DateTime.UtcNow;
-
-            if (updateLastCheckInTime)
-            {
-                session.LastPlaybackCheckIn = DateTime.UtcNow;
-            }
 
             if (info.IsPaused && session.LastPausedDate is null)
             {
@@ -652,14 +647,16 @@ namespace Emby.Server.Implementations.Session
 
                     try
                     {
-                        await OnPlaybackStopped(new PlaybackStopInfo
+                        var stopInfo = new PlaybackStopInfo
                         {
                             Item = session.NowPlayingItem,
                             ItemId = session.NowPlayingItem is null ? Guid.Empty : session.NowPlayingItem.Id,
                             SessionId = session.Id,
                             MediaSourceId = session.PlayState?.MediaSourceId,
                             PositionTicks = session.LastPlaybackCheckInPositionTicks
-                        }).ConfigureAwait(false);
+                        };
+
+                        await OnPlaybackStopped(stopInfo, isIdle: true).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -774,7 +771,7 @@ namespace Emby.Server.Implementations.Session
                 ? null
                 : GetNowPlayingItem(session, info.ItemId);
 
-            await UpdateNowPlayingItem(session, info, libraryItem, true).ConfigureAwait(false);
+            await UpdateNowPlayingItem(session, info, libraryItem).ConfigureAwait(false);
 
             if (!string.IsNullOrEmpty(session.DeviceId) && info.PlayMethod != PlayMethod.Transcode)
             {
@@ -793,6 +790,8 @@ namespace Emby.Server.Implementations.Session
                     OnPlaybackStart(user, progressItem);
                 }
             }
+
+            session.LastPlaybackCheckIn = DateTime.UtcNow;
 
             if (!string.IsNullOrEmpty(info.LiveStreamId))
             {
@@ -916,7 +915,7 @@ namespace Emby.Server.Implementations.Session
                 ? null
                 : GetNowPlayingItem(session, info.ItemId);
 
-            await UpdateNowPlayingItem(session, info, libraryItem, !isAutomated).ConfigureAwait(false);
+            await UpdateNowPlayingItem(session, info, libraryItem).ConfigureAwait(false);
 
             if (!string.IsNullOrEmpty(session.DeviceId) && info.PlayMethod != PlayMethod.Transcode)
             {
@@ -933,6 +932,11 @@ namespace Emby.Server.Implementations.Session
                 {
                     OnPlaybackProgress(user, progressItem, info);
                 }
+            }
+
+            if (!isAutomated)
+            {
+                session.LastPlaybackCheckIn = DateTime.UtcNow;
             }
 
             if (!string.IsNullOrEmpty(info.LiveStreamId))
@@ -1061,7 +1065,12 @@ namespace Emby.Server.Implementations.Session
         /// <returns>Task.</returns>
         /// <exception cref="ArgumentNullException"><c>info</c> is <c>null</c>.</exception>
         /// <exception cref="ArgumentOutOfRangeException"><c>info.PositionTicks</c> is <c>null</c> or negative.</exception>
-        public async Task OnPlaybackStopped(PlaybackStopInfo info)
+        public Task OnPlaybackStopped(PlaybackStopInfo info)
+        {
+            return OnPlaybackStopped(info, false);
+        }
+
+        private async Task OnPlaybackStopped(PlaybackStopInfo info, bool isIdle)
         {
             CheckDisposed();
 
@@ -1144,6 +1153,11 @@ namespace Emby.Server.Implementations.Session
                 var progressItem = GetProgressItem(libraryItem, info.MediaSourceId);
                 foreach (var user in users)
                 {
+                    if (isIdle && HasPlayedSinceCheckIn(user, progressItem, session.LastPlaybackCheckIn))
+                    {
+                        continue;
+                    }
+
                     playedToCompletion = OnPlaybackStopped(user, progressItem, info.PositionTicks, info.Failed);
                 }
             }
@@ -1171,6 +1185,13 @@ namespace Emby.Server.Implementations.Session
             await _eventManager.PublishAsync(eventArgs).ConfigureAwait(false);
 
             EventHelper.QueueEventIfNotNull(PlaybackStopped, this, eventArgs, _logger);
+        }
+
+        private bool HasPlayedSinceCheckIn(User user, BaseItem item, DateTime checkIn)
+        {
+            var lastPlayedDate = _userDataManager.GetUserData(user, item).LastPlayedDate;
+
+            return lastPlayedDate > checkIn;
         }
 
         private bool OnPlaybackStopped(User user, BaseItem item, long? positionTicks, bool playbackFailed)
