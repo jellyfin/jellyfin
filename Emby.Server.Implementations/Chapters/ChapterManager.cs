@@ -145,7 +145,9 @@ public class ChapterManager : IChapterManager
 
         var runtimeTicks = video.RunTimeTicks ?? 0;
 
-        var encodingHelper = libraryOptions?.EnableChapterImageHardwareAcceleration == true ? _encodingHelper : null;
+        var extraction = extractImages && libraryOptions?.EnableChapterImageHardwareAcceleration == true
+            ? new ChapterImageExtractionState(_encodingHelper)
+            : null;
         var currentImages = GetSavedChapterImages(video, directoryService);
 
         foreach (var chapter in chapters)
@@ -185,7 +187,7 @@ public class ChapterManager : IChapterManager
                         };
 
                         _logger.LogDebug("Extracting chapter image for {Name} at {Time}", video.Name, time);
-                        var tempFile = await _encoder.ExtractVideoImage(inputPath, container, mediaSource, video.GetDefaultVideoStream(), video.Video3DFormat, time, encodingHelper, cancellationToken).ConfigureAwait(false);
+                        var tempFile = await _encoder.ExtractVideoImage(inputPath, container, mediaSource, video.GetDefaultVideoStream(), video.Video3DFormat, time, extraction, cancellationToken).ConfigureAwait(false);
                         File.Copy(tempFile, path, true);
 
                         try
@@ -201,6 +203,10 @@ public class ChapterManager : IChapterManager
                         chapter.ImageDateModified = _fileSystem.GetLastWriteTimeUtc(path);
                         changesMade = true;
                         extractedCount++;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {

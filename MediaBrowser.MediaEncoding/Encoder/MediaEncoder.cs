@@ -617,17 +617,20 @@ namespace MediaBrowser.MediaEncoding.Encoder
             MediaStream videoStream,
             Video3DFormat? threedFormat,
             TimeSpan? offset,
-            EncodingHelper encodingHelper,
+            ChapterImageExtractionState extraction,
             CancellationToken cancellationToken)
         {
-            if (encodingHelper is not null
+            cancellationToken.ThrowIfCancellationRequested();
+            if (extraction is not null
                 && mediaSource.VideoType == VideoType.VideoFile
                 && mediaSource.Protocol == MediaProtocol.File
                 && videoStream is not null
                 && !_config.GetFFmpegImgExtractPerfTradeoff()
                 && !string.Equals(container, "mpegts", StringComparison.OrdinalIgnoreCase))
             {
-                var decoder = encodingHelper.GetImageDecoderArguments(mediaSource, videoStream, _configurationManager.GetEncodingOptions());
+                var decoder = extraction.HardwareFailed
+                    ? string.Empty
+                    : extraction.EncodingHelper.GetImageDecoderArguments(mediaSource, videoStream, _configurationManager.GetEncodingOptions());
                 if (decoder.Length > 0)
                 {
                     var input = GetInputPathArgument(inputFile, mediaSource);
@@ -638,9 +641,14 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     catch (FfmpegException ex)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        _logger.LogWarning(ex, "Hardware chapter image decoding failed, retrying in software");
-                        return await ExtractImage(inputFile, container, videoStream, videoStream.Index, mediaSource, false, threedFormat, offset, ImageFormat.Jpg, cancellationToken).ConfigureAwait(false);
+                        extraction.HardwareFailed = true;
+                        _logger.LogWarning(ex, "Hardware chapter image decoding failed, using software for the rest of this video");
                     }
+                }
+
+                if (extraction.HardwareFailed)
+                {
+                    return await ExtractImage(inputFile, container, videoStream, videoStream.Index, mediaSource, false, threedFormat, offset, ImageFormat.Jpg, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -679,6 +687,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
                 catch (Exception ex)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     _logger.LogWarning(ex, "I-frame image extraction failed, will attempt standard way. Input: {Arguments}", inputArgument);
                 }
             }
@@ -709,7 +718,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             return imageResolutionParameter;
         }
 
-        private async Task<string> ExtractImageInternal(
+        private Task<string> ExtractImageInternal(
             string inputPath,
             string container,
             MediaStream videoStream,
@@ -824,6 +833,11 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 args = decoder + " " + args;
             }
 
+            return RunImageExtraction(inputPath, tempExtractPath, args, enableHdrExtraction, cancellationToken);
+        }
+
+        internal virtual async Task<string> RunImageExtraction(string inputPath, string tempExtractPath, string args, bool enableHdrExtraction, CancellationToken cancellationToken)
+        {
             var process = new Process
             {
                 StartInfo = new ProcessStartInfo

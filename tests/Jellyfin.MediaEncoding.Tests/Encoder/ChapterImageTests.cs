@@ -1,11 +1,22 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.MediaEncoding.Encoder;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.IO;
+using MediaBrowser.Model.MediaInfo;
+using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
 
@@ -201,6 +212,75 @@ public class ChapterImageTests
         Assert.Empty(CreateHelper().GetImageDecoderArguments(new MediaSourceInfo(), stream, options));
     }
 
+    [Fact]
+    public async Task ChapterExtraction_RetriesOnSameTrackAndLimitsFailuresToOnePerVideo()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var encoder = new TestEncoder();
+        var state = new ChapterImageExtractionState(CreateHelper());
+        var token = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 3; i++)
+        {
+            await encoder.ExtractChapter(state, token);
+        }
+
+        Assert.True(state.HardwareFailed);
+        Assert.Equal(4, encoder.Calls.Count);
+        Assert.Contains("-c:1 h264_qsv", encoder.Calls[0], StringComparison.Ordinal);
+        Assert.All(encoder.Calls, args => Assert.Contains("-map 0:1 ", args, StringComparison.Ordinal));
+        Assert.All(encoder.Calls.GetRange(1, 3), args => Assert.DoesNotContain("-hwaccel", args, StringComparison.Ordinal));
+
+        await encoder.ExtractChapter(new ChapterImageExtractionState(state.EncodingHelper), token);
+        Assert.Equal(6, encoder.Calls.Count);
+        Assert.Contains("-c:1 h264_qsv", encoder.Calls[4], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ChapterExtraction_CancellationStopsBeforeSoftwareRetry()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var encoder = new TestEncoder { OnHardwareAttempt = cancellation.Cancel };
+        var state = new ChapterImageExtractionState(CreateHelper());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => encoder.ExtractChapter(state, cancellation.Token));
+        Assert.False(state.HardwareFailed);
+        Assert.Single(encoder.Calls);
+    }
+
+    [Fact]
+    public async Task ChapterExtraction_SoftwareFailurePropagatesAfterBothMappedRetries()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var encoder = new TestEncoder { FailSoftware = true };
+        var state = new ChapterImageExtractionState(CreateHelper());
+        var error = await Assert.ThrowsAsync<FfmpegException>(() => encoder.ExtractChapter(state, TestContext.Current.CancellationToken));
+        Assert.Equal("Software failed", error.Message);
+        Assert.Equal(3, encoder.Calls.Count);
+        Assert.All(encoder.Calls, args => Assert.Contains("-map 0:1 ", args, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ChapterExtraction_SkippedDecoderIsNotAFailure()
+    {
+        using var encoder = new TestEncoder();
+        var state = new ChapterImageExtractionState(CreateHelper(false));
+        await encoder.ExtractChapter(state, TestContext.Current.CancellationToken);
+        Assert.False(state.HardwareFailed);
+        Assert.DoesNotContain("-hwaccel", Assert.Single(encoder.Calls), StringComparison.Ordinal);
+    }
+
     private static EncodingHelper CreateHelper(bool available = true)
     {
         var encoder = new Mock<IMediaEncoder>();
@@ -217,5 +297,51 @@ public class ChapterImageTests
             Mock.Of<IConfiguration>(),
             Mock.Of<IConfigurationManager>(),
             Mock.Of<IPathManager>());
+    }
+
+    private sealed class TestEncoder : MediaEncoder
+    {
+        public TestEncoder()
+            : this(new Mock<IServerConfigurationManager>())
+        {
+        }
+
+        private TestEncoder(Mock<IServerConfigurationManager> config)
+            : base(Mock.Of<ILogger<MediaEncoder>>(), config.Object, Mock.Of<IFileSystem>(), Mock.Of<IBlurayExaminer>(), Mock.Of<ILocalizationManager>(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), config.Object)
+        {
+            config.SetupGet(c => c.Configuration).Returns(new ServerConfiguration());
+            config.SetupGet(c => c.ApplicationPaths.TempDirectory).Returns(Path.GetTempPath());
+            config.Setup(c => c.GetConfiguration("encoding")).Returns(new EncodingOptions
+            {
+                HardwareAccelerationType = HardwareAccelerationType.qsv,
+                HardwareDecodingCodecs = ["h264"],
+                PreferSystemNativeHwDecoder = false
+            });
+        }
+
+        public List<string> Calls { get; } = new();
+
+        public Action? OnHardwareAttempt { get; init; }
+
+        public bool FailSoftware { get; init; }
+
+        public Task<string> ExtractChapter(ChapterImageExtractionState state, CancellationToken token)
+        {
+            var source = new MediaSourceInfo { VideoType = VideoType.VideoFile, Protocol = MediaProtocol.File };
+            var stream = new MediaStream { Index = 1, Type = MediaStreamType.Video, Codec = "h264", PixelFormat = "yuv420p" };
+            return ExtractVideoImage("video.mkv", "mkv", source, stream, null, TimeSpan.FromSeconds(15), state, token);
+        }
+
+        internal override Task<string> RunImageExtraction(string inputPath, string tempExtractPath, string args, bool enableHdrExtraction, CancellationToken cancellationToken)
+        {
+            Calls.Add(args);
+            if (args.Contains("-hwaccel", StringComparison.Ordinal))
+            {
+                OnHardwareAttempt?.Invoke();
+                throw new FfmpegException("Hardware failed");
+            }
+
+            return FailSoftware ? throw new FfmpegException("Software failed") : Task.FromResult(tempExtractPath);
+        }
     }
 }
