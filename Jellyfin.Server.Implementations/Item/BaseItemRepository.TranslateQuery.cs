@@ -710,56 +710,27 @@ public sealed partial class BaseItemRepository
             maxParentalRatingFilter = BuildMaxParentalRatingFilter(context, filter.MaxParentalRating);
         }
 
-        if (filter.HasParentalRating ?? false)
+        if (filter.HasParentalRating.HasValue)
         {
-            if (minParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(minParentalRatingFilter);
-            }
-
-            if (maxParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(maxParentalRatingFilter);
-            }
+            baseQuery = filter.HasParentalRating.Value
+                ? baseQuery.Where(e => e.InheritedParentalRatingValue != null)
+                : baseQuery.Where(e => e.InheritedParentalRatingValue == null);
         }
-        else if (filter.BlockUnratedItems.Length > 0)
+
+        if (filter.BlockUnratedItems.Length > 0)
         {
             var unratedItemTypes = filter.BlockUnratedItems.Select(f => f.ToString()).ToArray();
-            Expression<Func<BaseItemEntity, bool>> unratedItemFilter = e => e.InheritedParentalRatingValue != null || !unratedItemTypes.Contains(e.UnratedType);
-
-            if (minParentalRatingFilter != null && maxParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(unratedItemFilter.And(minParentalRatingFilter.And(maxParentalRatingFilter)));
-            }
-            else if (minParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(unratedItemFilter.And(minParentalRatingFilter));
-            }
-            else if (maxParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(unratedItemFilter.And(maxParentalRatingFilter));
-            }
-            else
-            {
-                baseQuery = baseQuery.Where(unratedItemFilter);
-            }
+            baseQuery = baseQuery.Where(e => e.InheritedParentalRatingValue != null || !unratedItemTypes.Contains(e.UnratedType));
         }
-        else if (minParentalRatingFilter != null || maxParentalRatingFilter != null)
-        {
-            if (minParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(minParentalRatingFilter);
-            }
 
-            if (maxParentalRatingFilter != null)
-            {
-                baseQuery = baseQuery.Where(maxParentalRatingFilter);
-            }
-        }
-        else if (!filter.HasParentalRating ?? false)
+        if (minParentalRatingFilter != null)
         {
-            baseQuery = baseQuery
-                .Where(e => e.InheritedParentalRatingValue == null);
+            baseQuery = baseQuery.Where(minParentalRatingFilter);
+        }
+
+        if (maxParentalRatingFilter != null)
+        {
+            baseQuery = baseQuery.Where(maxParentalRatingFilter);
         }
 
         if (filter.HasOfficialRating.HasValue)
