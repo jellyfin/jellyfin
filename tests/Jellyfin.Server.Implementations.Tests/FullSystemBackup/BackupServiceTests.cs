@@ -17,7 +17,6 @@ using MediaBrowser.Controller.SystemBackupService;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -174,8 +173,6 @@ public sealed class BackupServiceTests : IDisposable
         jellyfinDatabaseProvider.Setup(p => p.RunScheduledOptimisation(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         jellyfinDatabaseProvider.Setup(p => p.PurgeDatabase(It.IsAny<JellyfinDbContext>(), It.IsAny<System.Collections.Generic.IEnumerable<string>>())).Returns(Task.CompletedTask);
 
-        var applicationLifetime = new Mock<IHostApplicationLifetime>();
-
         var libraryManager = new Mock<ILibraryManager>();
         libraryManager.Setup(l => l.IsScanRunning).Returns(false);
 
@@ -185,7 +182,6 @@ public sealed class BackupServiceTests : IDisposable
             applicationHost.Object,
             applicationPaths.Object,
             jellyfinDatabaseProvider.Object,
-            applicationLifetime.Object,
             libraryManager.Object,
             new ConfigurationBuilder().AddInMemoryCollection(configuration).Build());
     }

@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -35,7 +36,6 @@ public class BackupService : IBackupService
     private readonly IServerApplicationHost _applicationHost;
     private readonly IServerApplicationPaths _applicationPaths;
     private readonly IJellyfinDatabaseProvider _jellyfinDatabaseProvider;
-    private readonly IHostApplicationLifetime _hostApplicationLifetime;
     private readonly ILibraryManager _libraryManager;
     private readonly IConfiguration _configuration;
     private static readonly JsonSerializerOptions _serializerSettings = new JsonSerializerOptions(JsonSerializerDefaults.General)
@@ -54,7 +54,6 @@ public class BackupService : IBackupService
     /// <param name="applicationHost">The Application host.</param>
     /// <param name="applicationPaths">The application paths.</param>
     /// <param name="jellyfinDatabaseProvider">The Jellyfin database Provider in use.</param>
-    /// <param name="applicationLifetime">The SystemManager.</param>
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="configuration">The application configuration.</param>
     public BackupService(
@@ -63,7 +62,6 @@ public class BackupService : IBackupService
         IServerApplicationHost applicationHost,
         IServerApplicationPaths applicationPaths,
         IJellyfinDatabaseProvider jellyfinDatabaseProvider,
-        IHostApplicationLifetime applicationLifetime,
         ILibraryManager libraryManager,
         IConfiguration configuration)
     {
@@ -72,7 +70,6 @@ public class BackupService : IBackupService
         _applicationHost = applicationHost;
         _applicationPaths = applicationPaths;
         _jellyfinDatabaseProvider = jellyfinDatabaseProvider;
-        _hostApplicationLifetime = applicationLifetime;
         _libraryManager = libraryManager;
         _configuration = configuration;
     }
@@ -86,7 +83,7 @@ public class BackupService : IBackupService
         _ = Task.Run(async () =>
         {
             await Task.Delay(500).ConfigureAwait(false);
-            _hostApplicationLifetime.StopApplication();
+            _applicationHost.ServiceProvider!.GetRequiredService<IHostApplicationLifetime>().StopApplication();
         });
     }
 
