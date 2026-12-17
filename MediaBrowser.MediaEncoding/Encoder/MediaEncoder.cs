@@ -633,12 +633,13 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     var input = GetInputPathArgument(inputFile, mediaSource);
                     try
                     {
-                        return await ExtractImageInternal(input, container, videoStream, null, threedFormat, offset, true, ImageFormat.Jpg, false, cancellationToken, decoder).ConfigureAwait(false);
+                        return await ExtractImageInternal(input, container, videoStream, videoStream.Index, threedFormat, offset, true, ImageFormat.Jpg, false, cancellationToken, decoder).ConfigureAwait(false);
                     }
                     catch (FfmpegException ex)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         _logger.LogWarning(ex, "Hardware chapter image decoding failed, retrying in software");
+                        return await ExtractImage(inputFile, container, videoStream, videoStream.Index, mediaSource, false, threedFormat, offset, ImageFormat.Jpg, cancellationToken).ConfigureAwait(false);
                     }
                 }
             }

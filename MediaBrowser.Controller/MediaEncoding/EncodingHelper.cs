@@ -1024,7 +1024,10 @@ namespace MediaBrowser.Controller.MediaEncoding
                 _ => null
             };
 
-            if (format is null || options.HardwareAccelerationType == HardwareAccelerationType.none)
+            // Dolby Vision without a compatible base layer needs the RPU metadata for tonemapx.
+            // Explicit hardware decoders can discard it even when extraction succeeds.
+            if (format is null || stream.Index < 0 || stream.VideoRangeType == VideoRangeType.DOVI
+                || options.HardwareAccelerationType == HardwareAccelerationType.none)
             {
                 return string.Empty;
             }
@@ -1277,6 +1280,13 @@ namespace MediaBrowser.Controller.MediaEncoding
 
             if (!string.IsNullOrEmpty(vidDecoder))
             {
+                if (state.RequireSoftwareFrames)
+                {
+                    // A decoder selected for one input track must not be forced on the other video tracks.
+                    var index = state.VideoStream.Index.ToString(CultureInfo.InvariantCulture);
+                    vidDecoder = vidDecoder.Replace("-c:v ", $"-c:{index} ", StringComparison.Ordinal);
+                }
+
                 args.Append(vidDecoder);
             }
 

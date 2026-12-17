@@ -1,4 +1,5 @@
 using System;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.MediaEncoding;
@@ -68,6 +69,46 @@ public class ChapterImageTests
     }
 
     [Theory]
+    [InlineData(HardwareAccelerationType.qsv, "hevc_qsv")]
+    [InlineData(HardwareAccelerationType.nvenc, "hevc_cuvid")]
+    public void ImageDecoder_PreservesDolbyVisionMetadata(HardwareAccelerationType type, string decoder)
+    {
+        var options = new EncodingOptions
+        {
+            HardwareAccelerationType = type,
+            HardwareDecodingCodecs = ["hevc"],
+            PreferSystemNativeHwDecoder = false,
+            EnableEnhancedNvdecDecoder = false
+        };
+        var stream = new MediaStream
+        {
+            Type = MediaStreamType.Video,
+            Index = 1,
+            Codec = "hevc",
+            PixelFormat = "yuv420p10le",
+            DvProfile = 5,
+            RpuPresentFlag = 1,
+            BlPresentFlag = 1,
+            DvBlSignalCompatibilityId = 0
+        };
+        var helper = CreateHelper();
+        var source = new MediaSourceInfo();
+        Assert.Equal(VideoRangeType.DOVI, stream.VideoRangeType);
+        Assert.Empty(helper.GetImageDecoderArguments(source, stream, options));
+
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows())
+        {
+            stream.DvProfile = 8;
+            stream.DvBlSignalCompatibilityId = 1;
+            stream.ColorTransfer = "smpte2084";
+            stream.ColorSpace = "bt2020nc";
+            stream.ColorPrimaries = "bt2020";
+            Assert.Equal(VideoRangeType.DOVIWithHDR10, stream.VideoRangeType);
+            Assert.Contains("-c:1 " + decoder, helper.GetImageDecoderArguments(source, stream, options), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
     [InlineData("hevc", true)]
     [InlineData("hevc", false)]
     [InlineData("vp9", true)]
@@ -95,7 +136,7 @@ public class ChapterImageTests
 
         if (!native)
         {
-            Assert.Contains("-c:v " + codec + "_qsv", args, StringComparison.Ordinal);
+            Assert.Contains("-c:0 " + codec + "_qsv", args, StringComparison.Ordinal);
         }
     }
 
