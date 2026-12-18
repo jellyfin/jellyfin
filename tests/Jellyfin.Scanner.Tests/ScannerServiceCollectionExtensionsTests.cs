@@ -31,8 +31,7 @@ public class ScannerServiceCollectionExtensionsTests
     {
         var services = new ServiceCollection().AddScanner([typeof(PluginClassifier), typeof(PluginClassifier), typeof(string)]);
 
-        var descriptor = Assert.Single(services, d => d.ServiceType == typeof(IFileClassificationProvider));
-        Assert.Equal(typeof(PluginClassifier), descriptor.ImplementationType);
+        Assert.Single(services, d => d.ServiceType == typeof(IFileClassificationProvider) && d.ImplementationType == typeof(PluginClassifier));
     }
 
     [Fact]

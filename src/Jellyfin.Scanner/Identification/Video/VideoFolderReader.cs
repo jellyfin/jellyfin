@@ -1,0 +1,226 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Emby.Naming.Common;
+using Emby.Naming.Video;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Tv;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
+
+namespace Jellyfin.Scanner.Identification.Video;
+
+/// <summary>
+/// Groups the video files of a folder into videos: stacked parts, versions of the same video and discs.
+/// </summary>
+internal sealed partial class VideoFolderReader
+{
+    private readonly FolderCache<VideoFolder> _cache = new();
+    private readonly NamingOptions _namingOptions;
+    private readonly VideoListResolver _videoListResolver;
+    private readonly FolderReader _folders;
+    private readonly EpisodeNameParser _episodeNames;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="VideoFolderReader"/> class.
+    /// </summary>
+    /// <param name="namingOptions">The naming options.</param>
+    /// <param name="videoListResolver">The video list resolver.</param>
+    /// <param name="folders">The folder reader.</param>
+    /// <param name="episodeNames">The episode name parser.</param>
+    public VideoFolderReader(NamingOptions namingOptions, VideoListResolver videoListResolver, FolderReader folders, EpisodeNameParser episodeNames)
+    {
+        _namingOptions = namingOptions;
+        _videoListResolver = videoListResolver;
+        _folders = folders;
+        _episodeNames = episodeNames;
+    }
+
+    /// <summary>
+    /// Gets what the videos of a library are, going by its content type.
+    /// </summary>
+    /// <param name="context">The scan context.</param>
+    /// <param name="folders">The folders the video lies in.</param>
+    /// <returns>The kind, or <c>null</c> if the library has no videos.</returns>
+    public static MediaKind? GetKind(ScanContext context, IReadOnlyList<LibraryFolder> folders)
+        => context.CollectionType switch
+        {
+            CollectionType.tvshows => MediaKind.Episode,
+            CollectionType.movies => MediaKind.Movie,
+            CollectionType.musicvideos => MediaKind.MusicVideo,
+            CollectionType.homevideos or CollectionType.photos => MediaKind.Video,
+            null => folders.Any(f => f.Kind == ContainerKind.Series) ? MediaKind.Episode : MediaKind.Movie,
+            _ => null
+        };
+
+    /// <summary>
+    /// Checks whether the scan found a file as a video: a video file, a stub, or a disc folder.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <returns><c>true</c> if it is a video.</returns>
+    public bool IsVideo(ScannedFile file)
+        => file.IsDirectory
+            || VideoResolver.IsVideoFile(file.Path, _namingOptions)
+            || VideoResolver.IsStubFile(file.Path, _namingOptions);
+
+    /// <summary>
+    /// Finds the video that a scanned file stands for.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <param name="kind">The kind of the videos in the folder.</param>
+    /// <param name="folders">The folders the file lies in.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns>The video and its kind, or <c>null</c> if the file belongs to another video, or is a sample.</returns>
+    public (VideoItem Item, MediaKind Kind)? Find(ScannedFile file, MediaKind kind, IReadOnlyList<LibraryFolder> folders, ScanContext context)
+    {
+        var folder = Read(Path.GetDirectoryName(file.Path)!, kind, folders, context);
+        var item = folder.Find(file.Path);
+        if (item is null && file.IsDirectory && !folder.IsAdditionalPart(file.Path))
+        {
+            item = CreateDisc(file.Path, Path.GetFileName(file.Path));
+        }
+
+        return item is null ? null : (item, folder.Kind);
+    }
+
+    /// <summary>
+    /// Groups the videos of a folder.
+    /// </summary>
+    /// <param name="path">The path of the folder.</param>
+    /// <param name="kind">The kind of the videos in it.</param>
+    /// <param name="folders">The folders above the videos, which can include the folder itself.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns>The videos.</returns>
+    public VideoFolder Read(string path, MediaKind kind, IReadOnlyList<LibraryFolder> folders, ScanContext context)
+    {
+        var isInSeries = folders.Any(f => f.Kind == ContainerKind.Series);
+        return _cache.GetOrCreate(context, $"{kind}:{isInSeries}:{path}", () => Create(_folders.Read(path, context), kind, isInSeries, context));
+    }
+
+    private VideoFolder Create(FolderListing folder, MediaKind kind, bool isInSeries, ScanContext context)
+    {
+        var isMixedLibrary = context.CollectionType is null;
+        if (kind == MediaKind.Movie && isMixedLibrary && folder.HasFile("season.nfo"))
+        {
+            // Not a movie, but there is no series for it to belong to either.
+            kind = MediaKind.Video;
+        }
+
+        var parseName = kind is MediaKind.Movie or MediaKind.Episode;
+        var videos = folder.Files
+            .Where(f => !SampleRegex().IsMatch(f.Name))
+            .Select(f => VideoResolver.Resolve(f.FullName, false, _namingOptions, parseName, folder.Path))
+            .OfType<VideoFileInfo>()
+            .ToList();
+
+        if (!FolderReader.IsRoot(folder.Path, context) && kind != MediaKind.Episode)
+        {
+            var subfolders = folder.Subfolders.Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)).Select(f => f.FullName).ToList();
+            var items = Group(videos, kind, true, context);
+            if (items.Count == 0)
+            {
+                return new VideoFolder(kind, FindMultiDiscVideo(subfolders, context) is { } multiDisc ? [multiDisc] : []);
+            }
+
+            if (items.Count == 1 && subfolders.Count == 0 && kind is MediaKind.Movie or MediaKind.MusicVideo)
+            {
+                return new VideoFolder(
+                    kind,
+                    [items[0] with { HasOwnFolder = true, Name = kind == MediaKind.Movie ? folder.Name : items[0].Name }]);
+            }
+        }
+
+        if (kind == MediaKind.Episode && !isInSeries)
+        {
+            // Versions of an episode are found by its number alone, but here every file can be from another series.
+            return new VideoFolder(
+                kind,
+                videos
+                    .GroupBy(v => _episodeNames.GetSeriesName(_episodeNames.Parse(v.Path, false)?.SeriesName), StringComparer.OrdinalIgnoreCase)
+                    .SelectMany(g => Group(g.ToList(), kind, true, context))
+                    .ToList());
+        }
+
+        var supportMultiVersion = kind is MediaKind.Episode or MediaKind.MusicVideo || (kind == MediaKind.Movie && !isMixedLibrary);
+        return new VideoFolder(kind, Group(videos, kind, supportMultiVersion, context));
+    }
+
+    private List<VideoItem> Group(List<VideoFileInfo> videos, MediaKind kind, bool supportMultiVersion, ScanContext context)
+    {
+        var parseName = kind is MediaKind.Movie or MediaKind.Episode;
+        var collectionType = kind == MediaKind.Episode ? CollectionType.tvshows : context.CollectionType;
+        var items = new List<VideoItem>();
+        if (videos.Count == 0)
+        {
+            return items;
+        }
+
+        var folderPath = Path.GetDirectoryName(videos[0].Path);
+        foreach (var video in _videoListResolver.Resolve(videos, supportMultiVersion, parseName, folderPath, collectionType).Where(v => v.ExtraType is null))
+        {
+            var first = video.Files[0];
+            items.Add(new VideoItem(first.Path, (parseName ? video.Name : null) ?? first.Name)
+            {
+                Year = video.Year,
+                StubType = first.IsStub ? first.StubType : null,
+                Video3DFormat = GetVideo3DFormat(first.Is3D, first.Format3D),
+                AdditionalParts = video.Files.Skip(1).Select(f => f.Path).ToArray(),
+                AlternateVersions = video.AlternateVersions.Select(v => v.Files[0].Path).ToArray()
+            });
+        }
+
+        return items;
+    }
+
+    // A movie on several discs, each in a folder of its own.
+    private VideoItem? FindMultiDiscVideo(List<string> subfolders, ScanContext context)
+    {
+        var discs = subfolders
+            .Select(p => (Path: p, Kind: _folders.GetDiscKind(_folders.ReadNeighbour(p, context), context)))
+            .Where(d => d.Kind is not null)
+            .OrderBy(d => d.Path, StringComparer.Ordinal)
+            .ToList();
+
+        if (discs.Select(d => d.Kind).Distinct().Count() != 1)
+        {
+            return null;
+        }
+
+        var stacks = StackResolver.ResolveDirectories(discs.Select(d => d.Path), _namingOptions).ToList();
+        return stacks.Count == 1
+            ? CreateDisc(discs[0].Path, stacks[0].Name) with { AdditionalParts = discs.Skip(1).Select(d => d.Path).ToArray() }
+            : null;
+    }
+
+    private VideoItem CreateDisc(string path, string name)
+    {
+        var format3D = Format3DParser.Parse(path, _namingOptions);
+        return new VideoItem(path, name)
+        {
+            IsDirectory = true,
+            HasOwnFolder = true,
+            Year = VideoResolver.CleanDateTime(name, _namingOptions).Year,
+            Video3DFormat = GetVideo3DFormat(format3D.Is3D, format3D.Format3D)
+        };
+    }
+
+    private static Video3DFormat? GetVideo3DFormat(bool is3D, string? format)
+        => !is3D
+            ? null
+            : format?.ToUpperInvariant() switch
+            {
+                "FSBS" => Video3DFormat.FullSideBySide,
+                "FTAB" => Video3DFormat.FullTopAndBottom,
+                "HSBS" or "SBS" or "SBS3D" => Video3DFormat.HalfSideBySide,
+                "HTAB" or "TAB" => Video3DFormat.HalfTopAndBottom,
+                "MVC" => Video3DFormat.MVC,
+                _ => null
+            };
+
+    [GeneratedRegex(@"\bsample\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SampleRegex();
+}

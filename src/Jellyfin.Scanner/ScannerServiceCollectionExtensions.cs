@@ -6,6 +6,15 @@ using System.Runtime.CompilerServices;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Hosting;
+using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Identification.Book;
+using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Music;
+using Jellyfin.Scanner.Identification.Photo;
+using Jellyfin.Scanner.Identification.Sidecars;
+using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Identification.Tv;
+using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Placeholders;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
@@ -100,6 +109,7 @@ public static class ScannerServiceCollectionExtensions
 
         services.AddSingleton<ScanIgnoreRuleSet>();
         services.AddSingleton<ChangeDetector>();
+        AddIdentification(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
@@ -123,6 +133,27 @@ public static class ScannerServiceCollectionExtensions
         }
 
         return real.Count == 1 ? real[0] : implementations.FirstOrDefault();
+    }
+
+    private static void AddIdentification(IServiceCollection services)
+    {
+        services.AddSingleton<ClassificationRunner>();
+        services.AddSingleton<FolderReader>();
+        services.AddSingleton<FolderChainReader>();
+        services.AddSingleton<VideoFolderReader>();
+        services.AddSingleton<BookFolderReader>();
+        services.AddSingleton<EpisodeNameParser>();
+        services.AddSingleton<TvContainers>();
+        services.AddSingleton<PhotoRules>();
+        services.AddSingleton<SidecarHintReader>();
+        services.AddSingleton<AudioTagReader>();
+
+        services.AddSingleton<IFolderRule, TvFolderRule>();
+        services.AddSingleton<IFolderRule, MusicFolderRule>();
+        services.AddSingleton<IFolderRule, PhotoFolderRule>();
+        services.AddSingleton<IFolderRule, BookFolderRule>();
+        services.AddSingleton<IFolderRule, VideoFolderRule>();
+        services.AddSingleton<IFolderRule, BoxSetFolderRule>();
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

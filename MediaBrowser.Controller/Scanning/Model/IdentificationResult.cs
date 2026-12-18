@@ -15,9 +15,15 @@ public sealed record IdentificationResult
     public required ScannedFile File { get; init; }
 
     /// <summary>
-    /// Gets the candidates. There is more than one when the structure on disk is ambiguous.
+    /// Gets the candidates. There is more than one when the structure on disk is ambiguous, and none when the file was
+    /// recognised but is not an item of its own, such as the second part of a stacked movie.
     /// </summary>
     public required IReadOnlyList<IdentificationCandidate> Candidates { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the result is final, so that no further classifier is asked about the file.
+    /// </summary>
+    public bool IsConclusive { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether more than one candidate remains.
@@ -30,4 +36,12 @@ public sealed record IdentificationResult
     public IdentificationCandidate Best => Candidates.Count == 0
         ? throw new InvalidOperationException("The identification result has no candidates.")
         : Candidates.MaxBy(c => c.Confidence)!;
+
+    /// <summary>
+    /// Creates the result for a file that belongs to another item, or to none, and must not become an item itself.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <returns>A conclusive result without candidates.</returns>
+    public static IdentificationResult NotAnItem(ScannedFile file)
+        => new() { File = file, Candidates = [], IsConclusive = true };
 }

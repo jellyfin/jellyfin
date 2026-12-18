@@ -29,7 +29,7 @@ public sealed record ScannedFile
     public long Size { get; init; }
 
     /// <summary>
-    /// Gets the last modification time, in UTC.
+    /// Gets the last modification time, in UTC. Not meaningful for folders.
     /// </summary>
     public DateTime LastModifiedUtc { get; init; }
 
@@ -47,4 +47,10 @@ public sealed record ScannedFile
     /// Gets the sidecar files that belong to this file (<c>.nfo</c>, <c>.xml</c>, images, subtitles, lyrics).
     /// </summary>
     public IReadOnlyList<string> SidecarPaths { get; init; } = [];
+
+    /// <summary>
+    /// Gets the metadata files of the folders this file lies in, such as <c>tvshow.nfo</c> or <c>artist.nfo</c>, nearest
+    /// folder first. They describe the containers of the file. Nothing in the library root itself is included.
+    /// </summary>
+    public IReadOnlyList<string> ContainerMetadataPaths { get; init; } = [];
 }

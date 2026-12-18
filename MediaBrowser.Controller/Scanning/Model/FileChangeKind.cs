@@ -11,12 +11,14 @@ public enum FileChangeKind
     New = 0,
 
     /// <summary>
-    /// The database has an item for this path but its size or modification time differs.
+    /// The database has an item for this path, but the file was modified, or an external subtitle or lyrics file was
+    /// added or deleted.
     /// </summary>
     Changed = 1,
 
     /// <summary>
-    /// The database has an item for this path with the same size and modification time.
+    /// The database has an item for this path, and the file did not change. Its NFO and image files may have changed;
+    /// Stage 3 tracks those.
     /// </summary>
     Unchanged = 2,
 

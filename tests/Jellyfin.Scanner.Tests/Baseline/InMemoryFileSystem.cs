@@ -184,8 +184,10 @@ internal sealed class InMemoryFileSystem : IFileSystem
             IsDirectory = isDirectory,
             Exists = exists,
             Length = length,
-            CreationTimeUtc = _timestamp,
-            LastWriteTimeUtc = _timestamp
+
+            // The server's file system does not report dates for directories.
+            CreationTimeUtc = isDirectory ? default : _timestamp,
+            LastWriteTimeUtc = isDirectory ? default : _timestamp
         };
 
     private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path));

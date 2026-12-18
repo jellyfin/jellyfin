@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
 
@@ -21,7 +22,7 @@ internal sealed class FolderContent
     private readonly List<MediaEntry> _photos = [];
     private readonly Dictionary<string, List<MediaEntry>> _mediaByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<MediaEntry>>.AlternateLookup<ReadOnlySpan<char>> _mediaByNameSpan;
-    private readonly List<string> _folderSidecars = [];
+    private readonly List<FileSystemMetadata> _folderSidecars = [];
     private readonly bool _hasOwnSidecars;
 
     /// <summary>
@@ -40,6 +41,16 @@ internal sealed class FolderContent
     /// Gets the subfolders that still have to be walked.
     /// </summary>
     public List<FileSystemMetadata> Subfolders { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether there is neither media in the folder nor a subfolder that could hold any.
+    /// </summary>
+    public bool IsEmpty => _media.Count == 0 && _photos.Count == 0 && Subfolders.Count == 0;
+
+    /// <summary>
+    /// Gets the metadata files that describe the folder as a series, season, artist, album or box set.
+    /// </summary>
+    public List<string> ContainerMetadata { get; } = [];
 
     /// <summary>
     /// Adds a media file, or a folder that represents one media item. Add all media before any sidecar.
@@ -81,7 +92,7 @@ internal sealed class FolderContent
 
         foreach (var owner in owners)
         {
-            owner.Sidecars.Add(file.FullName);
+            owner.Sidecars.Add(file);
         }
 
         return true;
@@ -95,7 +106,7 @@ internal sealed class FolderContent
     {
         if (_hasOwnSidecars)
         {
-            _folderSidecars.Add(file.FullName);
+            _folderSidecars.Add(file);
         }
     }
 
@@ -103,18 +114,19 @@ internal sealed class FolderContent
     /// Creates the scan result for this folder.
     /// </summary>
     /// <param name="libraryId">The library ID.</param>
+    /// <param name="containerMetadata">The metadata files of this folder and the folders above it.</param>
     /// <returns>The media files and photos.</returns>
-    public IEnumerable<ScannedFile> CreateScannedFiles(Guid libraryId)
+    public IEnumerable<ScannedFile> CreateScannedFiles(Guid libraryId, IReadOnlyList<string> containerMetadata)
     {
         foreach (var media in _media)
         {
             var isNamedAfterOther = FindByPrefix(media.Name, media.Name.Length - 1) is not null;
-            yield return media.ToScannedFile(libraryId, isNamedAfterOther ? media.Sidecars : [.. media.Sidecars, .. _folderSidecars]);
+            yield return media.ToScannedFile(libraryId, isNamedAfterOther ? media.Sidecars : [.. media.Sidecars, .. _folderSidecars], containerMetadata);
         }
 
         foreach (var photo in _photos)
         {
-            yield return photo.ToScannedFile(libraryId, []);
+            yield return photo.ToScannedFile(libraryId, [], containerMetadata);
         }
     }
 
@@ -136,9 +148,9 @@ internal sealed class FolderContent
 
     private sealed record MediaEntry(FileSystemMetadata Entry, string Name)
     {
-        public List<string> Sidecars { get; } = [];
+        public List<FileSystemMetadata> Sidecars { get; } = [];
 
-        public ScannedFile ToScannedFile(Guid libraryId, IReadOnlyList<string> sidecars)
+        public ScannedFile ToScannedFile(Guid libraryId, IReadOnlyList<FileSystemMetadata> sidecars, IReadOnlyList<string> containerMetadata)
             => new()
             {
                 Path = Entry.FullName,
@@ -146,7 +158,8 @@ internal sealed class FolderContent
                 IsDirectory = Entry.IsDirectory,
                 Size = Entry.IsDirectory ? 0 : Entry.Length,
                 LastModifiedUtc = Entry.LastWriteTimeUtc,
-                SidecarPaths = sidecars
+                SidecarPaths = sidecars.Select(s => s.FullName).ToArray(),
+                ContainerMetadataPaths = containerMetadata
             };
     }
 }

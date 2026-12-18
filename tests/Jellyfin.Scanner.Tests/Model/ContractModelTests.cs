@@ -47,6 +47,17 @@ public class ContractModelTests
     }
 
     [Fact]
+    public void ContainerKey_FromParent_KeepsCaseOfParentOnly()
+    {
+        var parent = ContainerKey.FromPath(ContainerKind.Series, "/media/tv/Show");
+
+        Assert.Equal(ContainerKey.FromParent(ContainerKind.Season, parent, "one"), ContainerKey.FromParent(ContainerKind.Season, parent, " ONE"));
+        Assert.NotEqual(
+            ContainerKey.FromParent(ContainerKind.Season, parent, "1"),
+            ContainerKey.FromParent(ContainerKind.Season, ContainerKey.FromPath(ContainerKind.Series, "/media/tv/show"), "1"));
+    }
+
+    [Fact]
     public void IdentificationResult_Best_PicksHighestConfidenceAndFirstOnTie()
     {
         var file = new ScannedFile { Path = "/a.mkv", LibraryId = Guid.NewGuid() };

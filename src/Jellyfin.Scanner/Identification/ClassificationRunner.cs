@@ -1,0 +1,168 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Scanner.Identification;
+
+/// <summary>
+/// Runs a file through all classifiers and puts their answers together.
+/// </summary>
+internal sealed class ClassificationRunner
+{
+    private readonly IReadOnlyList<IFileClassificationProvider> _classifiers;
+    private readonly ILogger<ClassificationRunner> _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ClassificationRunner"/> class.
+    /// </summary>
+    /// <param name="classifiers">The classifiers.</param>
+    /// <param name="logger">The logger.</param>
+    public ClassificationRunner(IEnumerable<IFileClassificationProvider> classifiers, ILogger<ClassificationRunner> logger)
+    {
+        _classifiers = classifiers.OrderBy(c => c.Order).ToList();
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Identifies a file.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <param name="context">The scan context.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// The result, with the best candidate first. It has no candidates if the file belongs to another item.
+    /// <c>null</c> if nothing is known about the file: no classifier recognised it, it could not be read, or it was
+    /// removed. Then whatever the database has for it must be left alone.
+    /// </returns>
+    public async ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (file.ChangeKind == FileChangeKind.Removed)
+        {
+            return null;
+        }
+
+        var candidates = new List<IdentificationCandidate>();
+        foreach (var classifier in _classifiers)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            IdentificationResult? result;
+            try
+            {
+                result = classifier.CanClassify(file, context)
+                    ? await classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false)
+                    : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The next classifier would decide without knowing what this one could not read, and could be wrong.
+                _logger.LogError(ex, "Unable to identify {Path}, leaving it as it is", file.Path);
+                return null;
+            }
+#pragma warning disable CA1031 // A broken plugin must not stop the scan.
+            catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+            {
+                _logger.LogError(ex, "Classifier {Classifier} failed for {Path}", classifier.Name, file.Path);
+                continue;
+            }
+
+            if (result is null)
+            {
+                continue;
+            }
+
+            if (result.IsConclusive && result.Candidates.Count == 0)
+            {
+                return result;
+            }
+
+            foreach (var candidate in result.Candidates)
+            {
+                Add(candidates, candidate with { ProviderName = candidate.ProviderName ?? classifier.Name });
+            }
+
+            if (result.IsConclusive)
+            {
+                break;
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            _logger.LogDebug("Not recognised: {Path}", file.Path);
+            return null;
+        }
+
+        return new IdentificationResult
+        {
+            File = file,
+            Candidates = candidates.OrderByDescending(c => c.Confidence).Select(c => EnsureName(c, file)).ToList()
+        };
+    }
+
+    private static void Add(List<IdentificationCandidate> candidates, IdentificationCandidate candidate)
+    {
+        var index = candidates.FindIndex(c => c.Kind == candidate.Kind);
+        if (index < 0)
+        {
+            candidates.Add(candidate);
+        }
+        else
+        {
+            candidates[index] = candidates[index] with
+            {
+                Confidence = Math.Max(candidates[index].Confidence, candidate.Confidence),
+                Info = Merge(candidates[index].Info, candidate.Info),
+                Containers = candidates[index].Containers.Count > 0 ? candidates[index].Containers : candidate.Containers
+            };
+        }
+    }
+
+    private static ParsedMediaInfo Merge(ParsedMediaInfo first, ParsedMediaInfo second)
+    {
+        var providerIds = new Dictionary<string, string>(first.ProviderIds, StringComparer.OrdinalIgnoreCase);
+        foreach (var (provider, id) in second.ProviderIds)
+        {
+            providerIds[provider] = id;
+        }
+
+        return new ParsedMediaInfo
+        {
+            Name = string.IsNullOrEmpty(second.Name) ? first.Name : second.Name,
+            Year = second.Year ?? first.Year,
+            PremiereDate = second.PremiereDate ?? first.PremiereDate,
+            IndexNumber = second.IndexNumber ?? first.IndexNumber,
+            IndexNumberEnd = second.IndexNumberEnd ?? first.IndexNumberEnd,
+            ParentIndexNumber = second.ParentIndexNumber ?? first.ParentIndexNumber,
+            SeriesName = second.SeriesName ?? first.SeriesName,
+            Album = second.Album ?? first.Album,
+            AlbumArtists = second.AlbumArtists.Count > 0 ? second.AlbumArtists : first.AlbumArtists,
+            Artists = second.Artists.Count > 0 ? second.Artists : first.Artists,
+            ExtraType = second.ExtraType ?? first.ExtraType,
+            Video3DFormat = second.Video3DFormat ?? first.Video3DFormat,
+            StubType = second.StubType ?? first.StubType,
+            AdditionalParts = second.AdditionalParts.Count > 0 ? second.AdditionalParts : first.AdditionalParts,
+            AlternateVersions = second.AlternateVersions.Count > 0 ? second.AlternateVersions : first.AlternateVersions,
+            ProviderIds = providerIds
+        };
+    }
+
+    // An extra without a name is called after its type later.
+    private static IdentificationCandidate EnsureName(IdentificationCandidate candidate, ScannedFile file)
+        => candidate.Kind == MediaKind.Extra || !string.IsNullOrEmpty(candidate.Info.Name)
+            ? candidate
+            : candidate with
+            {
+                Info = candidate.Info with { Name = file.IsDirectory ? Path.GetFileName(file.Path) : Path.GetFileNameWithoutExtension(file.Path) }
+            };
+}

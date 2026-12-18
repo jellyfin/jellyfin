@@ -16,7 +16,7 @@ public sealed record ParsedMediaInfo
     public static ParsedMediaInfo Empty { get; } = new();
 
     /// <summary>
-    /// Gets the name or title.
+    /// Gets the name or title. Empty for an extra that is named after its owner, because it is then called after its type.
     /// </summary>
     public string? Name { get; init; }
 
@@ -46,7 +46,7 @@ public sealed record ParsedMediaInfo
     public int? ParentIndexNumber { get; init; }
 
     /// <summary>
-    /// Gets the series name, for episodes.
+    /// Gets the series name, for episodes and books.
     /// </summary>
     public string? SeriesName { get; init; }
 

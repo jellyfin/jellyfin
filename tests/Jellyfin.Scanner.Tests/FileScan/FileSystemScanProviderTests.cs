@@ -246,6 +246,35 @@ public class FileSystemScanProviderTests
         Assert.Equal(fileSystem.GetLastWriteTimeUtc(path), file.LastModifiedUtc);
         Assert.Equal(context.Root.LibraryId, file.LibraryId);
         Assert.False(file.IsDirectory);
+        Assert.Empty(file.ContainerMetadataPaths);
+    }
+
+    [Fact]
+    public async Task ScanAsync_ContainerMetadata_IsCarriedToFilesBelow()
+    {
+        var fileSystem = CreateFileSystem(
+            _root,
+            [
+                "Show/tvshow.nfo",
+                "Show/Season 1/season.nfo",
+                "Show/Season 1/Show S01E01.mkv",
+                "Show/Season 1/Show S01E01.nfo",
+                "Show/Season 2/Show S02E01.mkv",
+                "Other/Other.mkv",
+                "tvshow.nfo"
+            ]);
+
+        var files = await ScanAsync(fileSystem, ScanContextFactory.Create(fileSystem, _root));
+
+        Assert.Equal(
+            [
+                "Other.mkv:",
+                "Show S01E01.mkv: Show/Season 1/season.nfo, Show/tvshow.nfo",
+                "Show S02E01.mkv: Show/tvshow.nfo"
+            ],
+            files
+                .Select(f => $"{Path.GetFileName(f.Path)}: {string.Join(", ", f.ContainerMetadataPaths.Select(p => Path.GetRelativePath(_root, p).Replace(Path.DirectorySeparatorChar, '/')))}".TrimEnd())
+                .Order(StringComparer.Ordinal));
     }
 
     [Fact]

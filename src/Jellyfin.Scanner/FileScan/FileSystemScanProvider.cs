@@ -26,12 +26,9 @@ namespace Jellyfin.Scanner.FileScan;
 /// </remarks>
 internal sealed class FileSystemScanProvider : IFileScanProvider
 {
-    private const string DvdFolderName = "VIDEO_TS";
-    private const string DvdIndexFileName = "VIDEO_TS.IFO";
-    private const string BluRayFolderName = "BDMV";
-
     private static readonly string[] _dvdFileExtensions = [".ifo", ".vob", ".bup"];
     private static readonly string[] _metadataExtensions = [".nfo", ".xml", ".opf"];
+    private static readonly string[] _containerMetadataFiles = ["tvshow.nfo", "season.nfo", "artist.nfo", "album.nfo", "collection.xml"];
 
     private readonly IFileSystem _fileSystem;
     private readonly ScanIgnoreRuleSet _ignoreRules;
@@ -102,12 +99,14 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
     private IEnumerable<ScannedFile> Scan(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
     {
-        var pending = new Stack<FileSystemMetadata>();
-        pending.Push(_fileSystem.GetDirectoryInfo(root.Path));
+        var pending = new Stack<(FileSystemMetadata Folder, IReadOnlyList<string> ContainerMetadata)>();
+        pending.Push((_fileSystem.GetDirectoryInfo(root.Path), []));
 
-        while (pending.TryPop(out var folder))
+        while (pending.TryPop(out var current))
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            var (folder, containerMetadata) = current;
 
             FolderContent content;
             try
@@ -122,12 +121,17 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
                 continue;
             }
 
-            foreach (var subfolder in content.Subfolders)
+            if (content.ContainerMetadata.Count > 0)
             {
-                pending.Push(subfolder);
+                containerMetadata = [.. content.ContainerMetadata, .. containerMetadata];
             }
 
-            foreach (var file in content.CreateScannedFiles(root.LibraryId))
+            foreach (var subfolder in content.Subfolders)
+            {
+                pending.Push((subfolder, containerMetadata));
+            }
+
+            foreach (var file in content.CreateScannedFiles(root.LibraryId, containerMetadata))
             {
                 yield return file;
             }
@@ -150,6 +154,9 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         var content = new FolderContent(subfolders, hasOwnSidecars: !isRoot);
         if (!isRoot)
         {
+            content.ContainerMetadata.AddRange(files
+                .Where(f => _containerMetadataFiles.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
+                .Select(f => f.FullName));
             ReadDisc(folder, files, content);
         }
 
@@ -176,6 +183,11 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             }
         }
 
+        if (!isRoot && content.IsEmpty && PlaylistFolder.IsPlaylist(folder.Name, files))
+        {
+            content.AddMedia(folder);
+        }
+
         return content;
     }
 
@@ -185,14 +197,14 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         var isDisc = false;
         foreach (var subfolder in content.Subfolders.ToArray())
         {
-            var isDvd = HasName(subfolder, DvdFolderName);
-            if (!isDvd && !HasName(subfolder, BluRayFolderName))
+            var isDvd = HasName(subfolder, DiscFolder.DvdFolderName);
+            if (!isDvd && !HasName(subfolder, DiscFolder.BluRayFolderName))
             {
                 continue;
             }
 
             var discFiles = _fileSystem.GetFiles(subfolder.FullName).ToList();
-            if (isDvd && !discFiles.Any(f => HasExtension(f, [".vob"])))
+            if (isDvd && !discFiles.Any(f => HasExtension(f, [DiscFolder.DvdVideoExtension])))
             {
                 continue;
             }
@@ -205,7 +217,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             }
         }
 
-        if (files.Any(f => HasName(f, DvdIndexFileName)))
+        if (files.Any(f => HasName(f, DiscFolder.DvdIndexFileName)))
         {
             isDisc = true;
             files.RemoveAll(f => HasExtension(f, _dvdFileExtensions));

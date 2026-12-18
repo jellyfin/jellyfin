@@ -18,6 +18,7 @@
     <PackageReference Include="DotNet.Glob" />
     <PackageReference Include="Ignore" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+    <PackageReference Include="z440.atl.core" />
   </ItemGroup>
 
   <!--

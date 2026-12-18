@@ -16,8 +16,10 @@ namespace MediaBrowser.Controller.Scanning;
 /// <para>
 /// A classifier may read files and may use <see cref="ScanContext.Scope"/>. It must not access the
 /// database, must not start its own parallel work, and must be thread safe: the orchestrator calls it for
-/// many files at once. The runner asks classifiers in <see cref="IHasOrder.Order"/> order and keeps every
-/// candidate when more than one classifier answers.
+/// many files at once. The runner asks classifiers in <see cref="IHasOrder.Order"/> order until one gives a
+/// <see cref="IdentificationResult.IsConclusive"/> result. It keeps every candidate when more than one classifier
+/// answers, but merges candidates of the same <see cref="MediaKind"/>: a value from a later classifier then replaces
+/// that of an earlier one.
 /// </para>
 /// </remarks>
 public interface IFileClassificationProvider : IHasOrder

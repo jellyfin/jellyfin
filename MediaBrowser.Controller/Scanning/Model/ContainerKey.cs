@@ -8,7 +8,7 @@ namespace MediaBrowser.Controller.Scanning.Model;
 /// </summary>
 /// <remarks>
 /// Two keys are equal when their <see cref="Kind"/> and <see cref="Key"/> are equal (ordinal comparison).
-/// Create keys through <see cref="FromPath"/> or <see cref="FromNames"/> so that the key is normalized
+/// Create keys through <see cref="FromPath"/>, <see cref="FromNames"/> or <see cref="FromParent"/> so that the key is normalized
 /// the same way by every classifier.
 /// </remarks>
 public sealed record ContainerKey
@@ -60,6 +60,21 @@ public sealed record ContainerKey
         }
 
         return new ContainerKey(kind, string.Join(NameSeparator, parts.Select(p => (p ?? string.Empty).Trim().ToUpperInvariant())));
+    }
+
+    /// <summary>
+    /// Creates a key for a container that has no folder of its own, such as a season of a series whose episodes all lie
+    /// in the series folder. The name is trimmed and upper-cased with the invariant culture, the parent key is kept as it is.
+    /// </summary>
+    /// <param name="kind">The container kind.</param>
+    /// <param name="parent">The key of the container it belongs to.</param>
+    /// <param name="name">The name, which can be empty for an unknown one.</param>
+    /// <returns>The key.</returns>
+    public static ContainerKey FromParent(ContainerKind kind, ContainerKey parent, string name)
+    {
+        ArgumentNullException.ThrowIfNull(parent);
+        ArgumentNullException.ThrowIfNull(name);
+        return new ContainerKey(kind, parent.Key + NameSeparator + name.Trim().ToUpperInvariant());
     }
 
     /// <inheritdoc />

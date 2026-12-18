@@ -5,6 +5,10 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Naming.Audio;
+using Emby.Naming.Common;
+using Emby.Naming.Video;
+using Jellyfin.Extensions;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
@@ -23,8 +27,11 @@ internal sealed class ChangeDetector
     // File systems and the database store times with different precision. The legacy scanner allows the same difference.
     private static readonly TimeSpan _timeTolerance = TimeSpan.FromSeconds(1);
 
+    private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     private readonly IKnownFileIndex _knownFiles;
     private readonly IFileSystem _fileSystem;
+    private readonly NamingOptions _namingOptions;
     private readonly ILogger<ChangeDetector> _logger;
 
     /// <summary>
@@ -32,11 +39,13 @@ internal sealed class ChangeDetector
     /// </summary>
     /// <param name="knownFiles">The files the database knows.</param>
     /// <param name="fileSystem">The file system.</param>
+    /// <param name="namingOptions">The naming options.</param>
     /// <param name="logger">The logger.</param>
-    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, ILogger<ChangeDetector> logger)
+    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, NamingOptions namingOptions, ILogger<ChangeDetector> logger)
     {
         _knownFiles = knownFiles;
         _fileSystem = fileSystem;
+        _namingOptions = namingOptions;
         _logger = logger;
     }
 
@@ -53,7 +62,7 @@ internal sealed class ChangeDetector
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // A library can have several roots, each scanned on its own. Only files below this one can be missing here.
-        var knownFiles = new Dictionary<string, KnownFile>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var knownFiles = new Dictionary<string, KnownFile>(_pathComparer);
         await foreach (var knownFile in _knownFiles.GetKnownFilesAsync(context.Root.LibraryId, cancellationToken).ConfigureAwait(false))
         {
             if (_fileSystem.ContainsSubPath(context.Root.Path, knownFile.Path))
@@ -73,7 +82,7 @@ internal sealed class ChangeDetector
 
             seen.Add(knownFile.ItemId);
 
-            var isChanged = context.Request.Mode == ScanMode.Full || HasChanged(file, knownFile);
+            var isChanged = context.Request.Mode == ScanMode.Full || HasFileChanged(file, knownFile) || HaveExternalFilesChanged(file, knownFile);
             yield return file with
             {
                 ChangeKind = isChanged ? FileChangeKind.Changed : FileChangeKind.Unchanged,
@@ -95,11 +104,54 @@ internal sealed class ChangeDetector
         }
     }
 
-    private static bool HasChanged(ScannedFile file, KnownFile knownFile)
+    private static bool HasFileChanged(ScannedFile file, KnownFile knownFile)
     {
-        // The recorded size of a disc folder is the size of its content, which Stage 1 does not know.
-        return (file.LastModifiedUtc - knownFile.DateModifiedUtc).Duration() > _timeTolerance
-            || (!file.IsDirectory && knownFile.Size is { } size && size != file.Size);
+        // The file system reports neither size nor date of a disc folder. What the database has for it is the size of
+        // the disc content and the date the item was added.
+        return !file.IsDirectory
+            && ((file.LastModifiedUtc - knownFile.DateModifiedUtc).Duration() > _timeTolerance
+                || (knownFile.Size is { } size && size != file.Size));
+    }
+
+    // Of a VobSub pair, the server records the .idx file, but the scan finds the .sub file.
+    private static string NormalizeExternalFilePath(string path)
+        => path.EndsWith(".idx", StringComparison.OrdinalIgnoreCase) ? Path.ChangeExtension(path, ".sub") : path;
+
+    // Subtitles and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and images are
+    // not looked at: Stage 3 tracks those.
+    private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile)
+    {
+        var foundPaths = file.SidecarPaths.Where(p => IsExternalFileOf(file, p)).Select(NormalizeExternalFilePath).ToHashSet(_pathComparer);
+        var knownPaths = knownFile.ExternalFilePaths.Select(NormalizeExternalFilePath).ToHashSet(_pathComparer);
+
+        // A known path that was not found is not necessarily gone: downloaded subtitles can be in the metadata folder.
+        return !foundPaths.IsSubsetOf(knownPaths)
+            || knownFile.ExternalFilePaths.Any(p => !foundPaths.Contains(NormalizeExternalFilePath(p)) && !_fileSystem.FileExists(p));
+    }
+
+    // Accepts only what the media probe would also pick up for this file. Anything else would never be recorded, and
+    // so look new in every scan.
+    private bool IsExternalFileOf(ScannedFile file, string sidecarPath)
+    {
+        IReadOnlyList<string> extensions;
+        if (file.IsDirectory || VideoResolver.IsVideoFile(file.Path, _namingOptions))
+        {
+            extensions = _namingOptions.SubtitleFileExtensions;
+        }
+        else if (AudioFileParser.IsAudioFile(file.Path, _namingOptions))
+        {
+            extensions = _namingOptions.LyricFileExtensions;
+        }
+        else
+        {
+            return false;
+        }
+
+        var name = Path.GetFileNameWithoutExtension(file.Path.AsSpan());
+        var sidecarName = Path.GetFileNameWithoutExtension(sidecarPath.AsSpan());
+        return extensions.Contains(Path.GetExtension(sidecarPath.AsSpan()), StringComparison.OrdinalIgnoreCase)
+            && sidecarName.StartsWith(name, StringComparison.OrdinalIgnoreCase)
+            && (sidecarName.Length == name.Length || _namingOptions.MediaFlagDelimiters.Contains(sidecarName[name.Length]));
     }
 
     // A file that was not seen is only gone if its folder could be read. Anything else, such as a share that is
