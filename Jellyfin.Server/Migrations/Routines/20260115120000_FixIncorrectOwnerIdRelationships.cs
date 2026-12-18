@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Server.ServerSetupApp;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -55,6 +56,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
     private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
     private readonly ILibraryManager _libraryManager;
     private readonly IItemPersistenceService _persistenceService;
+    private readonly IServerApplicationHost _appHost;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FixIncorrectOwnerIdRelationships"/> class.
@@ -63,16 +65,19 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
     /// <param name="dbContextFactory">The database context factory.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="persistenceService">The item persistence service.</param>
+    /// <param name="appHost">The server application host.</param>
     public FixIncorrectOwnerIdRelationships(
         IStartupLogger<FixIncorrectOwnerIdRelationships> logger,
         IDbContextFactory<JellyfinDbContext> dbContextFactory,
         ILibraryManager libraryManager,
-        IItemPersistenceService persistenceService)
+        IItemPersistenceService persistenceService,
+        IServerApplicationHost appHost)
     {
         _logger = logger;
         _dbContextFactory = dbContextFactory;
         _libraryManager = libraryManager;
         _persistenceService = persistenceService;
+        _appHost = appHost;
     }
 
     /// <inheritdoc/>
@@ -120,6 +125,12 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
         return distinctTypes.Contains(FolderType) && distinctTypes.Contains(SeriesType);
     }
 
+    private string NormalizePath(string path)
+    {
+        var expandedPath = _appHost.ExpandVirtualPath(path) ?? path;
+        return System.IO.Path.TrimEndingDirectorySeparator(expandedPath);
+    }
+
     private HashSet<string> GetActiveLibraryPaths()
     {
         var activeLibraryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +151,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
             {
                 if (!string.IsNullOrWhiteSpace(location))
                 {
-                    activeLibraryPaths.Add(System.IO.Path.TrimEndingDirectorySeparator(location));
+                    activeLibraryPaths.Add(NormalizePath(location));
                 }
             }
         }
@@ -209,6 +220,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                     HasDirectChildren = context.BaseItems.Any(c => c.ParentId.HasValue && c.ParentId.Value.Equals(b.Id)),
                     HasDescendants = context.AncestorIds.Any(a => a.ParentItemId.Equals(b.Id) && !a.ItemId.Equals(b.Id)),
                     HasOwnedItems = context.BaseItems.Any(c => c.OwnerId.HasValue && c.OwnerId.Value.Equals(b.Id)),
+                    HasLinkedChildren = context.LinkedChildren.Any(lc => lc.ParentId.Equals(b.Id) || lc.ChildId.Equals(b.Id)),
                     UserDataCount = context.UserData.Count(u => u.ItemId.Equals(b.Id))
                 })
                 .ToListAsync(cancellationToken)
@@ -219,7 +231,7 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                 continue;
             }
 
-            var normalizedPath = System.IO.Path.TrimEndingDirectorySeparator(path);
+            var normalizedPath = NormalizePath(path);
             var containsLibraryRoot = activeLibraryPaths.Contains(normalizedPath)
                 || itemsWithPath.Any(i => i.ParentId.HasValue && rootParentIds.Contains(i.ParentId.Value));
             if (containsLibraryRoot)
@@ -241,22 +253,24 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                 continue;
             }
 
-            // Keep the item that has children/descendants, then owned extras, then concrete media types
-            // over generic Video/Folder, then UserData count, then newest, then deterministic ID.
+            // Keep the item that has children/descendants, then owned extras, then UserData count,
+            // then linked relationships (alternate versions, playlists/collections), then concrete media types
+            // over generic Video/Folder, then newest, then deterministic ID.
             var itemToKeep = itemsWithPath
                 .OrderByDescending(i => i.HasDirectChildren || i.HasDescendants)
                 .ThenByDescending(i => i.HasOwnedItems)
-                .ThenByDescending(i => i.Type != FolderType && i.Type != VideoType)
                 .ThenByDescending(i => i.UserDataCount)
+                .ThenByDescending(i => i.HasLinkedChildren)
+                .ThenByDescending(i => i.Type != FolderType && i.Type != VideoType)
                 .ThenByDescending(i => i.DateCreated)
                 .ThenBy(i => i.Id)
                 .First();
 
             var candidatesToDelete = itemsWithPath.Where(i => !i.Id.Equals(itemToKeep.Id)).ToList();
-            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems))
+            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems || i.HasLinkedChildren))
             {
                 _logger.LogWarning(
-                    "Skipping duplicate path {Path} because a candidate item still owns children, descendants, or extras ({Types}).",
+                    "Skipping duplicate path {Path} because a candidate item still owns children, descendants, extras, or linked relationships ({Types}).",
                     path,
                     string.Join(", ", distinctTypes));
                 continue;

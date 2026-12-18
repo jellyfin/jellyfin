@@ -16,6 +16,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -418,6 +419,143 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task PerformAsync_VirtualizedLibraryLocationPath_PreservesConfiguredRootRecord()
+    {
+        var moviesRoot = Entity(typeof(Folder), "%AppDataPath%/movies", dateCreated: new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var historicalSeries = Entity(typeof(Series), "%AppDataPath%/movies", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(moviesRoot, historicalSeries);
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var virtualFolders = new List<VirtualFolderInfo>
+        {
+            new() { Name = "Movies", Locations = ["/config/data/movies/"] }
+        };
+
+        await CreateMigration(virtualFolders).PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, moviesRoot.Id);
+            AssertExists(ctx, historicalSeries.Id);
+        }
+    }
+
+    [Fact]
+    public async Task PerformAsync_VideoWithUserDataAndMovieWithoutUserData_PreservesVideoAndUserData()
+    {
+        var olderMovie = Entity(typeof(Movie), "/mnt/movies/Interstellar.mkv", dateCreated: new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerWatchedVideo = Entity(typeof(Video), "/mnt/movies/Interstellar.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(olderMovie, newerWatchedVideo);
+            ctx.UserData.Add(CreateUserData(newerWatchedVideo.Id, "video-interstellar", played: true, positionTicks: 4_200_000));
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, newerWatchedVideo.Id);
+            AssertDeleted(ctx, olderMovie.Id);
+            var userData = ctx.UserData.Single(u => u.ItemId.Equals(newerWatchedVideo.Id));
+            Assert.True(userData.Played);
+            Assert.Equal(4_200_000, userData.PlaybackPositionTicks);
+        }
+    }
+
+    [Fact]
+    public async Task PerformAsync_AlternateVersionPrimaryLinkedViaParentId_PreservesPrimaryAndVersionLink()
+    {
+        var primaryMovie = Entity(typeof(Movie), "/mnt/movies/BladeRunner - 1080p.mkv", dateCreated: new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerDuplicateMovie = Entity(typeof(Movie), "/mnt/movies/BladeRunner - 1080p.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var alternateVersion = Entity(typeof(Movie), "/mnt/movies/BladeRunner - 4K.mkv", ownerId: primaryMovie.Id, dateCreated: new DateTime(2025, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(primaryMovie, newerDuplicateMovie, alternateVersion);
+            ctx.LinkedChildren.Add(new LinkedChildEntity
+            {
+                ParentId = primaryMovie.Id,
+                ChildId = alternateVersion.Id,
+                ChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType.LocalAlternateVersion
+            });
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, primaryMovie.Id);
+            AssertDeleted(ctx, newerDuplicateMovie.Id);
+            AssertExists(ctx, alternateVersion.Id);
+
+            var survivingAlt = ctx.BaseItems.Single(b => b.Id.Equals(alternateVersion.Id));
+            Assert.Null(survivingAlt.OwnerId);
+            Assert.Equal(primaryMovie.Id, survivingAlt.PrimaryVersionId);
+            Assert.Single(ctx.LinkedChildren.Where(lc => lc.ParentId.Equals(primaryMovie.Id) && lc.ChildId.Equals(alternateVersion.Id)));
+        }
+    }
+
+    [Fact]
+    public async Task PerformAsync_PlaylistLinkedDuplicateViaChildId_ProtectsPlaylistMembership()
+    {
+        var playlist = Entity(typeof(Playlist), "/config/data/playlists/Favorites");
+
+        // Equal UserData: older playlist-linked duplicate wins and unlinked newer duplicate is deleted.
+        var olderPlaylistMovie = Entity(typeof(Movie), "/mnt/movies/Heat.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerUnlinkedMovie = Entity(typeof(Movie), "/mnt/movies/Heat.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        // Split state: older duplicate has UserData while newer duplicate is in a playlist -> skip deletion to protect both.
+        var olderWatchedMovie = Entity(typeof(Movie), "/mnt/movies/Arrival.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerPlaylistMovie = Entity(typeof(Movie), "/mnt/movies/Arrival.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(playlist, olderPlaylistMovie, newerUnlinkedMovie, olderWatchedMovie, newerPlaylistMovie);
+            ctx.UserData.Add(CreateUserData(olderWatchedMovie.Id, "movie-arrival", played: true, positionTicks: 1_500_000));
+            ctx.LinkedChildren.AddRange(
+                new LinkedChildEntity
+                {
+                    ParentId = playlist.Id,
+                    ChildId = olderPlaylistMovie.Id,
+                    ChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType.Manual,
+                    SortOrder = 0
+                },
+                new LinkedChildEntity
+                {
+                    ParentId = playlist.Id,
+                    ChildId = newerPlaylistMovie.Id,
+                    ChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType.Manual,
+                    SortOrder = 1
+                });
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, olderPlaylistMovie.Id);
+            AssertDeleted(ctx, newerUnlinkedMovie.Id);
+            Assert.Single(ctx.LinkedChildren.Where(lc => lc.ParentId.Equals(playlist.Id) && lc.ChildId.Equals(olderPlaylistMovie.Id)));
+
+            AssertExists(ctx, olderWatchedMovie.Id);
+            AssertExists(ctx, newerPlaylistMovie.Id);
+            Assert.Single(ctx.LinkedChildren.Where(lc => lc.ParentId.Equals(playlist.Id) && lc.ChildId.Equals(newerPlaylistMovie.Id)));
+            var userData = ctx.UserData.Single(u => u.ItemId.Equals(olderWatchedMovie.Id));
+            Assert.True(userData.Played);
+            Assert.Equal(1_500_000, userData.PlaybackPositionTicks);
+        }
+    }
+
     private static BaseItemEntity Entity(
         Type type,
         string? path,
@@ -490,15 +628,22 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
         var libraryManager = new Mock<ILibraryManager>();
         libraryManager.Setup(m => m.GetVirtualFolders(false)).Returns(virtualFolders ?? []);
 
+        var appHost = new Mock<IServerApplicationHost>();
+        appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>()))
+            .Returns((string path) => path
+                .Replace("%AppDataPath%", "/config/data", StringComparison.OrdinalIgnoreCase)
+                .Replace("%MetadataPath%", "/config/metadata", StringComparison.OrdinalIgnoreCase));
+
         var persistenceService = new ItemPersistenceService(
             factory.Object,
-            Mock.Of<IServerApplicationHost>(),
+            appHost.Object,
             NullLogger<ItemPersistenceService>.Instance);
 
         return new FixIncorrectOwnerIdRelationships(
             new StartupLogger<FixIncorrectOwnerIdRelationships>(NullLogger<FixIncorrectOwnerIdRelationships>.Instance),
             factory.Object,
             libraryManager.Object,
-            persistenceService);
+            persistenceService,
+            appHost.Object);
     }
 }
