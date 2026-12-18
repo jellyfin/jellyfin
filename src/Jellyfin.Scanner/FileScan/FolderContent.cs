@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
+
+namespace Jellyfin.Scanner.FileScan;
+
+/// <summary>
+/// The media files of one folder and the sidecar files that belong to them.
+/// </summary>
+/// <remarks>
+/// A sidecar belongs to the media file whose name it starts with, the longest one if there are several:
+/// <c>Movie.en.srt</c> and <c>Movie-poster.jpg</c> belong to <c>Movie.mkv</c>. Sidecars named after the folder or its
+/// role, such as <c>movie.nfo</c> and <c>folder.jpg</c>, belong to every media file of the folder that is not itself
+/// named after another one. So <c>Movie.mkv</c> gets <c>movie.nfo</c>, but <c>Movie-trailer.mkv</c> does not.
+/// </remarks>
+internal sealed class FolderContent
+{
+    private readonly List<MediaEntry> _media = [];
+    private readonly List<MediaEntry> _photos = [];
+    private readonly Dictionary<string, List<MediaEntry>> _mediaByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<MediaEntry>>.AlternateLookup<ReadOnlySpan<char>> _mediaByNameSpan;
+    private readonly List<string> _folderSidecars = [];
+    private readonly bool _hasOwnSidecars;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FolderContent"/> class.
+    /// </summary>
+    /// <param name="subfolders">The subfolders that still have to be walked.</param>
+    /// <param name="hasOwnSidecars">Whether sidecars named after the folder describe the media files in it.</param>
+    public FolderContent(List<FileSystemMetadata> subfolders, bool hasOwnSidecars)
+    {
+        Subfolders = subfolders;
+        _hasOwnSidecars = hasOwnSidecars;
+        _mediaByNameSpan = _mediaByName.GetAlternateLookup<ReadOnlySpan<char>>();
+    }
+
+    /// <summary>
+    /// Gets the subfolders that still have to be walked.
+    /// </summary>
+    public List<FileSystemMetadata> Subfolders { get; }
+
+    /// <summary>
+    /// Adds a media file, or a folder that represents one media item. Add all media before any sidecar.
+    /// </summary>
+    /// <param name="entry">The file or folder.</param>
+    public void AddMedia(FileSystemMetadata entry)
+    {
+        var name = entry.IsDirectory ? entry.Name : Path.GetFileNameWithoutExtension(entry.Name);
+        var media = new MediaEntry(entry, name);
+        _media.Add(media);
+
+        if (!_mediaByName.TryGetValue(name, out var sameName))
+        {
+            _mediaByName[name] = sameName = [];
+        }
+
+        sameName.Add(media);
+    }
+
+    /// <summary>
+    /// Adds a photo. Photos have no sidecars.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    public void AddPhoto(FileSystemMetadata file)
+        => _photos.Add(new MediaEntry(file, file.Name));
+
+    /// <summary>
+    /// Adds a sidecar that is named after a media file.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <returns><c>false</c> if no media file matches.</returns>
+    public bool TryAddSidecar(FileSystemMetadata file)
+    {
+        var name = Path.GetFileNameWithoutExtension(file.Name.AsSpan());
+        if (FindByPrefix(name, name.Length) is not { } owners)
+        {
+            return false;
+        }
+
+        foreach (var owner in owners)
+        {
+            owner.Sidecars.Add(file.FullName);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Adds a sidecar that describes the folder as a whole.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    public void AddFolderSidecar(FileSystemMetadata file)
+    {
+        if (_hasOwnSidecars)
+        {
+            _folderSidecars.Add(file.FullName);
+        }
+    }
+
+    /// <summary>
+    /// Creates the scan result for this folder.
+    /// </summary>
+    /// <param name="libraryId">The library ID.</param>
+    /// <returns>The media files and photos.</returns>
+    public IEnumerable<ScannedFile> CreateScannedFiles(Guid libraryId)
+    {
+        foreach (var media in _media)
+        {
+            var isNamedAfterOther = FindByPrefix(media.Name, media.Name.Length - 1) is not null;
+            yield return media.ToScannedFile(libraryId, isNamedAfterOther ? media.Sidecars : [.. media.Sidecars, .. _folderSidecars]);
+        }
+
+        foreach (var photo in _photos)
+        {
+            yield return photo.ToScannedFile(libraryId, []);
+        }
+    }
+
+    // Finds the media with the longest name that the given name starts with. The match has to end at a separator,
+    // otherwise "Part 1" would own the files of "Part 10".
+    private List<MediaEntry>? FindByPrefix(ReadOnlySpan<char> name, int maxLength)
+    {
+        for (var length = maxLength; length > 0; length--)
+        {
+            if ((length == name.Length || !char.IsLetterOrDigit(name[length]))
+                && _mediaByNameSpan.TryGetValue(name[..length], out var media))
+            {
+                return media;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed record MediaEntry(FileSystemMetadata Entry, string Name)
+    {
+        public List<string> Sidecars { get; } = [];
+
+        public ScannedFile ToScannedFile(Guid libraryId, IReadOnlyList<string> sidecars)
+            => new()
+            {
+                Path = Entry.FullName,
+                LibraryId = libraryId,
+                IsDirectory = Entry.IsDirectory,
+                Size = Entry.IsDirectory ? 0 : Entry.Length,
+                LastModifiedUtc = Entry.LastWriteTimeUtc,
+                SidecarPaths = sidecars
+            };
+    }
+}

@@ -18,6 +18,7 @@ internal sealed class InMemoryFileSystem : IFileSystem
 
     private readonly Dictionary<string, FileSystemMetadata> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _shortcuts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _unreadableDirectories = new(StringComparer.Ordinal);
 
     public IEnumerable<string> DirectoryPaths => _entries.Values.Where(e => e.IsDirectory).Select(e => e.FullName);
 
@@ -40,6 +41,12 @@ internal sealed class InMemoryFileSystem : IFileSystem
         AddFile(path);
         _shortcuts[path] = target;
     }
+
+    /// <summary>
+    /// Makes listing a directory fail, as it does when a network share goes offline.
+    /// </summary>
+    /// <param name="path">The directory.</param>
+    public void MakeUnreadable(string path) => _unreadableDirectories.Add(path);
 
     public bool IsShortcut(string filename)
         => string.Equals(Path.GetExtension(filename), ShortcutExtension, StringComparison.OrdinalIgnoreCase);
@@ -65,6 +72,11 @@ internal sealed class InMemoryFileSystem : IFileSystem
         if (!DirectoryExists(directory))
         {
             throw new DirectoryNotFoundException($"Not in the in-memory file system: {path}");
+        }
+
+        if (_unreadableDirectories.Contains(directory))
+        {
+            throw new IOException($"Unreadable in the in-memory file system: {path}");
         }
 
         // Real file systems give no order either, but a fixed one keeps the tests repeatable.

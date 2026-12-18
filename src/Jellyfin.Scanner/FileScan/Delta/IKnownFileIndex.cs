@@ -1,0 +1,25 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace Jellyfin.Scanner.FileScan.Delta;
+
+/// <summary>
+/// Reads the media files that the database knows for a library.
+/// </summary>
+/// <remarks>
+/// Implemented on top of the repository by card S4.2, outside the <c>FileScan</c> namespace, which must not touch the
+/// database. The result must contain every path that Stage 1 can find again, including extras, alternate versions and
+/// the additional parts of a stacked video, and must not contain folders that only group items, such as a series:
+/// those are never found by Stage 1 and would be reported as removed.
+/// </remarks>
+internal interface IKnownFileIndex
+{
+    /// <summary>
+    /// Gets the known files of a library with one read-only query.
+    /// </summary>
+    /// <param name="libraryId">The library ID.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The known files of all roots of the library.</returns>
+    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken);
+}

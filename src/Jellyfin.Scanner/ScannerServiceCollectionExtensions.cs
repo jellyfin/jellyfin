@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Jellyfin.Scanner.FileScan.Delta;
+using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Hosting;
 using Jellyfin.Scanner.Placeholders;
+using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -22,6 +25,8 @@ namespace Jellyfin.Scanner;
 /// <item><description>For each of <see cref="SingleServices"/>, the one concrete implementation in this assembly is
 /// registered. Types marked with <see cref="ScannerPlaceholderAttribute"/> are only used while no real
 /// implementation exists. Two real implementations of the same service fail at startup.</description></item>
+/// <item><description>Every <see cref="IResolverIgnoreRule"/> in <c>exportedTypes</c> is wrapped so that it also
+/// applies to the new scanner.</description></item>
 /// </list>
 /// </remarks>
 public static class ScannerServiceCollectionExtensions
@@ -48,7 +53,8 @@ public static class ScannerServiceCollectionExtensions
         typeof(ILibraryScanner),
         typeof(IPersistencePlanner),
         typeof(IPersistenceExecutor),
-        typeof(IPostProcessingQueue)
+        typeof(IPostProcessingQueue),
+        typeof(IKnownFileIndex)
     ];
 
     /// <summary>
@@ -62,8 +68,10 @@ public static class ScannerServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         var ownTypes = GetConcreteTypes(typeof(ScannerServiceCollectionExtensions).Assembly);
+        var otherTypes = (exportedTypes ?? []).Where(IsConcrete).Distinct().ToList();
         var candidates = ownTypes
-            .Concat((exportedTypes ?? []).Where(IsConcrete))
+            .Where(t => t != typeof(LegacyIgnoreRuleAdapter))
+            .Concat(otherTypes)
             .Distinct()
             .ToList();
 
@@ -75,6 +83,12 @@ public static class ScannerServiceCollectionExtensions
             }
         }
 
+        foreach (var type in otherTypes.Where(typeof(IResolverIgnoreRule).IsAssignableFrom))
+        {
+            services.AddSingleton<IScanIgnoreRule>(provider => new LegacyIgnoreRuleAdapter(
+                (IResolverIgnoreRule)ActivatorUtilities.GetServiceOrCreateInstance(provider, type)));
+        }
+
         foreach (var service in SingleServices)
         {
             var implementation = SelectSingleImplementation(service, ownTypes);
@@ -84,6 +98,8 @@ public static class ScannerServiceCollectionExtensions
             }
         }
 
+        services.AddSingleton<ScanIgnoreRuleSet>();
+        services.AddSingleton<ChangeDetector>();
         services.AddHostedService<ScannerStatusHost>();
 
         return services;

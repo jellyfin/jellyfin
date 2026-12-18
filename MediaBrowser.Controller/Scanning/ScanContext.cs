@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
@@ -16,6 +19,8 @@ namespace MediaBrowser.Controller.Scanning;
 /// </remarks>
 public sealed class ScanContext
 {
+    private readonly ConcurrentDictionary<string, bool> _incompletePaths = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ScanContext"/> class.
     /// </summary>
@@ -70,4 +75,24 @@ public sealed class ScanContext
     /// Gets the correlation ID of the scan.
     /// </summary>
     public Guid CorrelationId => Request.CorrelationId;
+
+    /// <summary>
+    /// Gets the folders that could not be read completely, as reported through <see cref="MarkIncomplete"/>.
+    /// </summary>
+    public IReadOnlyCollection<string> IncompletePaths => _incompletePaths.Keys.ToArray();
+
+    /// <summary>
+    /// Records that a folder could not be read completely.
+    /// </summary>
+    /// <remarks>
+    /// File scan providers call this instead of failing the whole scan. Known files below the folder are then
+    /// not reported as <see cref="FileChangeKind.Removed"/> just because they were not seen.
+    /// </remarks>
+    /// <param name="path">The folder.</param>
+    public void MarkIncomplete(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+
+        _incompletePaths.TryAdd(path, true);
+    }
 }
