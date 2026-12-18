@@ -1,0 +1,49 @@
+using MediaBrowser.Controller.Providers;
+
+namespace MediaBrowser.Controller.Scanning.Model;
+
+/// <summary>
+/// Immutable refresh settings carried by a <see cref="ScanRequest"/>.
+/// </summary>
+/// <remarks>
+/// This is the scanner's counterpart of the mutable <see cref="MetadataRefreshOptions"/>. It holds no
+/// <see cref="IDirectoryService"/>; the orchestrator creates one per scan.
+/// </remarks>
+public sealed record ScanRefreshOptions
+{
+    /// <summary>
+    /// Gets the default options: only fill in missing metadata and images.
+    /// </summary>
+    public static ScanRefreshOptions Default { get; } = new();
+
+    /// <summary>
+    /// Gets how metadata is refreshed.
+    /// </summary>
+    public MetadataRefreshMode MetadataRefreshMode { get; init; } = MetadataRefreshMode.Default;
+
+    /// <summary>
+    /// Gets how images are refreshed.
+    /// </summary>
+    public MetadataRefreshMode ImageRefreshMode { get; init; } = MetadataRefreshMode.Default;
+
+    /// <summary>
+    /// Gets a value indicating whether existing metadata is replaced instead of merged.
+    /// </summary>
+    public bool ReplaceAllMetadata { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether existing images are replaced.
+    /// </summary>
+    public bool ReplaceAllImages { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether trickplay images are generated again.
+    /// </summary>
+    public bool RegenerateTrickplay { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether remote metadata and image providers may be queried.
+    /// When <c>false</c>, only local providers (sidecar files, embedded tags, probing) run.
+    /// </summary>
+    public bool EnableRemoteProviders { get; init; } = true;
+}

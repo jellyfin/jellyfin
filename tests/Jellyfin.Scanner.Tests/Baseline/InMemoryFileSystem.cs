@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using MediaBrowser.Model.IO;
+
+namespace Jellyfin.Scanner.Tests.Baseline;
+
+/// <summary>
+/// An <see cref="IFileSystem"/> that only knows the entries a test added to it. It never touches the disk, and
+/// every operation that would change files throws.
+/// </summary>
+internal sealed class InMemoryFileSystem : IFileSystem
+{
+    private const string ShortcutExtension = ".mblnk";
+
+    private static readonly DateTime _timestamp = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private readonly Dictionary<string, FileSystemMetadata> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _shortcuts = new(StringComparer.Ordinal);
+
+    public IEnumerable<string> DirectoryPaths => _entries.Values.Where(e => e.IsDirectory).Select(e => e.FullName);
+
+    public void AddFile(string path, long length = 1024)
+    {
+        AddDirectory(Path.GetDirectoryName(path)!);
+        _entries[path] = CreateEntry(path, isDirectory: false, exists: true, length);
+    }
+
+    public void AddDirectory(string path)
+    {
+        for (var current = path; !string.IsNullOrEmpty(current) && !_entries.ContainsKey(current); current = Path.GetDirectoryName(current))
+        {
+            _entries[current] = CreateEntry(current, isDirectory: true, exists: true);
+        }
+    }
+
+    public void AddShortcut(string path, string target)
+    {
+        AddFile(path);
+        _shortcuts[path] = target;
+    }
+
+    public bool IsShortcut(string filename)
+        => string.Equals(Path.GetExtension(filename), ShortcutExtension, StringComparison.OrdinalIgnoreCase);
+
+    public string? ResolveShortcut(string filename) => _shortcuts.GetValueOrDefault(filename);
+
+    public bool FileExists(string path) => Find(path) is { IsDirectory: false };
+
+    public bool DirectoryExists(string path) => Find(path) is { IsDirectory: true };
+
+    public FileSystemMetadata GetFileSystemInfo(string path)
+        => Find(path) ?? CreateEntry(path, isDirectory: !Path.HasExtension(path), exists: false);
+
+    public FileSystemMetadata GetFileInfo(string path)
+        => Find(path) is { IsDirectory: false } file ? file : CreateEntry(path, isDirectory: false, exists: false);
+
+    public FileSystemMetadata GetDirectoryInfo(string path)
+        => Find(path) is { IsDirectory: true } directory ? directory : CreateEntry(path, isDirectory: true, exists: false);
+
+    public IEnumerable<FileSystemMetadata> GetFileSystemEntries(string path, bool recursive = false)
+    {
+        var directory = Path.TrimEndingDirectorySeparator(path);
+        if (!DirectoryExists(directory))
+        {
+            throw new DirectoryNotFoundException($"Not in the in-memory file system: {path}");
+        }
+
+        // Real file systems give no order either, but a fixed one keeps the tests repeatable.
+        return _entries.Values
+            .Where(e => recursive
+                ? ContainsSubPath(directory, e.FullName)
+                : string.Equals(Path.GetDirectoryName(e.FullName), directory, StringComparison.Ordinal))
+            .OrderBy(e => e.FullName, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    public IEnumerable<FileSystemMetadata> GetDirectories(string path, bool recursive = false)
+        => GetFileSystemEntries(path, recursive).Where(e => e.IsDirectory);
+
+    public IEnumerable<FileSystemMetadata> GetFiles(string path, bool recursive = false)
+        => GetFileSystemEntries(path, recursive).Where(e => !e.IsDirectory);
+
+    public IEnumerable<FileSystemMetadata> GetFiles(string path, string searchPattern, bool recursive = false)
+        => GetFiles(path, searchPattern, null, false, recursive);
+
+    public IEnumerable<FileSystemMetadata> GetFiles(string path, IReadOnlyList<string>? extensions, bool enableCaseSensitiveExtensions, bool recursive)
+        => GetFiles(path, "*", extensions, enableCaseSensitiveExtensions, recursive);
+
+    public IEnumerable<FileSystemMetadata> GetFiles(string path, string searchPattern, IReadOnlyList<string>? extensions, bool enableCaseSensitiveExtensions, bool recursive)
+    {
+        if (!string.Equals(searchPattern, "*", StringComparison.Ordinal))
+        {
+            throw new NotSupportedException($"Search patterns are not supported: {searchPattern}");
+        }
+
+        if (!DirectoryExists(path))
+        {
+            return [];
+        }
+
+        var comparison = enableCaseSensitiveExtensions ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        return GetFiles(path, recursive).Where(f => extensions is not { Count: > 0 } || extensions.Contains(f.Extension, comparison));
+    }
+
+    public IEnumerable<string> GetDirectoryPaths(string path, bool recursive = false)
+        => GetDirectories(path, recursive).Select(e => e.FullName);
+
+    public IEnumerable<string> GetFilePaths(string path, bool recursive = false)
+        => GetFiles(path, recursive).Select(e => e.FullName);
+
+    public IEnumerable<string> GetFilePaths(string path, string[]? extensions, bool enableCaseSensitiveExtensions, bool recursive)
+        => GetFiles(path, extensions, enableCaseSensitiveExtensions, recursive).Select(e => e.FullName);
+
+    public IEnumerable<string> GetFileSystemEntryPaths(string path, bool recursive = false)
+        => DirectoryExists(path) ? GetFileSystemEntries(path, recursive).Select(e => e.FullName) : [];
+
+    public DateTime GetCreationTimeUtc(FileSystemMetadata info) => info.CreationTimeUtc;
+
+    public DateTime GetCreationTimeUtc(string path) => GetFileSystemInfo(path).CreationTimeUtc;
+
+    public DateTime GetLastWriteTimeUtc(FileSystemMetadata info) => info.LastWriteTimeUtc;
+
+    public DateTime GetLastWriteTimeUtc(string path) => GetFileSystemInfo(path).LastWriteTimeUtc;
+
+    public string GetFileNameWithoutExtension(FileSystemMetadata info)
+        => info.IsDirectory ? info.Name : Path.GetFileNameWithoutExtension(info.FullName);
+
+    public bool AreEqual(string path1, string path2)
+        => !string.IsNullOrWhiteSpace(path1)
+            && !string.IsNullOrWhiteSpace(path2)
+            && string.Equals(Path.TrimEndingDirectorySeparator(path1), Path.TrimEndingDirectorySeparator(path2), StringComparison.Ordinal);
+
+    public bool ContainsSubPath(string parentPath, string path)
+    {
+        var parent = Path.TrimEndingDirectorySeparator(parentPath);
+        return path.Length > parent.Length
+            && path.StartsWith(parent, StringComparison.Ordinal)
+            && (Path.EndsInDirectorySeparator(parent) || path[parent.Length] == Path.DirectorySeparatorChar);
+    }
+
+    public bool IsPathFile(string path)
+        => !path.Contains("://", StringComparison.Ordinal) || path.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
+
+    public string MakeAbsolutePath(string folderPath, string filePath) => throw Unsupported();
+
+    public string GetValidFilename(string filename) => throw Unsupported();
+
+    public IEnumerable<FileSystemMetadata> GetDrives() => throw Unsupported();
+
+    public void CreateShortcut(string shortcutPath, string target) => throw Unsupported();
+
+    public void MoveDirectory(string source, string destination) => throw Unsupported();
+
+    public void SwapFiles(string file1, string file2) => throw Unsupported();
+
+    public void DeleteFile(string path) => throw Unsupported();
+
+    public void SetHidden(string path, bool isHidden) => throw Unsupported();
+
+    public void SetAttributes(string path, bool isHidden, bool readOnly) => throw Unsupported();
+
+    private static NotSupportedException Unsupported() => new("A library scan is not expected to do this.");
+
+    private static FileSystemMetadata CreateEntry(string path, bool isDirectory, bool exists, long length = 0)
+        => new()
+        {
+            FullName = path,
+            Name = Path.GetFileName(path),
+            Extension = Path.GetExtension(path),
+            IsDirectory = isDirectory,
+            Exists = exists,
+            Length = length,
+            CreationTimeUtc = _timestamp,
+            LastWriteTimeUtc = _timestamp
+        };
+
+    private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path));
+}

@@ -1,0 +1,39 @@
+using System.Threading;
+using System.Threading.Tasks;
+using MediaBrowser.Controller.Scanning.Model;
+
+namespace MediaBrowser.Controller.Scanning;
+
+/// <summary>
+/// Stage 3: adds metadata, images and probe results to an identified item.
+/// </summary>
+/// <remarks>
+/// An enricher runs the existing local and remote metadata providers (the same plugin contracts as
+/// today: <c>IRemoteMetadataProvider</c>, <c>*Info</c> lookups, <c>MetadataResult</c>) against the
+/// detached carrier and merges their results in memory. It may download images to the item's metadata
+/// folder and may probe media files when <see cref="EnrichmentOptions.AllowMediaProbe"/> is set.
+/// <para>
+/// An enricher must not write to the database (no repositories, no <c>ILibraryManager</c> create or
+/// update calls, no <c>BaseItem.UpdateToRepositoryAsync</c>), must not persist people, genres or studios,
+/// and must not start its own parallel work; the orchestrator fans out over items and applies per-provider
+/// rate limits. It must be thread safe.
+/// </para>
+/// </remarks>
+public interface IMetadataEnricher
+{
+    /// <summary>
+    /// Checks whether this enricher handles an item.
+    /// </summary>
+    /// <param name="item">The identified item.</param>
+    /// <returns><c>true</c> if <see cref="EnrichAsync"/> should be called.</returns>
+    bool CanEnrich(IdentifiedItem item);
+
+    /// <summary>
+    /// Enriches an item.
+    /// </summary>
+    /// <param name="item">The identified item.</param>
+    /// <param name="options">The enrichment options.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The enriched item.</returns>
+    ValueTask<EnrichedItem> EnrichAsync(IdentifiedItem item, EnrichmentOptions options, CancellationToken cancellationToken);
+}

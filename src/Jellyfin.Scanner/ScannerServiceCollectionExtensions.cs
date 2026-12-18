@@ -1,0 +1,120 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Jellyfin.Scanner.Hosting;
+using Jellyfin.Scanner.Placeholders;
+using MediaBrowser.Controller.Scanning;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Jellyfin.Scanner;
+
+/// <summary>
+/// Registers the scanner with dependency injection.
+/// </summary>
+/// <remarks>
+/// Registration is by convention, so stage cards only add classes:
+/// <list type="bullet">
+/// <item><description>Every concrete type in this assembly or in <c>exportedTypes</c> that implements one of
+/// <see cref="ExtensionPoints"/> is registered as a singleton for that interface.</description></item>
+/// <item><description>For each of <see cref="SingleServices"/>, the one concrete implementation in this assembly is
+/// registered. Types marked with <see cref="ScannerPlaceholderAttribute"/> are only used while no real
+/// implementation exists. Two real implementations of the same service fail at startup.</description></item>
+/// </list>
+/// </remarks>
+public static class ScannerServiceCollectionExtensions
+{
+    /// <summary>
+    /// Gets the interfaces that can have any number of implementations, including from plugins.
+    /// </summary>
+    public static IReadOnlyList<Type> ExtensionPoints { get; } =
+    [
+        typeof(IScanIgnoreRule),
+        typeof(IFileScanProvider),
+        typeof(IFileClassificationProvider),
+        typeof(IContainerResolver),
+        typeof(IMetadataEnricher),
+        typeof(IScanAggregator),
+        typeof(IPostProcessingJobHandler)
+    ];
+
+    /// <summary>
+    /// Gets the interfaces that have exactly one implementation, which must live in this assembly.
+    /// </summary>
+    public static IReadOnlyList<Type> SingleServices { get; } =
+    [
+        typeof(ILibraryScanner),
+        typeof(IPersistencePlanner),
+        typeof(IPersistenceExecutor),
+        typeof(IPostProcessingQueue)
+    ];
+
+    /// <summary>
+    /// Adds the scanner services.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="exportedTypes">Extension point implementations found outside this assembly, for example in plugins.</param>
+    /// <returns>The same <paramref name="services"/>, for chaining.</returns>
+    public static IServiceCollection AddScanner(this IServiceCollection services, IEnumerable<Type>? exportedTypes = null)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        var ownTypes = GetConcreteTypes(typeof(ScannerServiceCollectionExtensions).Assembly);
+        var candidates = ownTypes
+            .Concat((exportedTypes ?? []).Where(IsConcrete))
+            .Distinct()
+            .ToList();
+
+        foreach (var extensionPoint in ExtensionPoints)
+        {
+            foreach (var type in candidates.Where(t => extensionPoint.IsAssignableFrom(t) && !IsPlaceholder(t)))
+            {
+                services.TryAddEnumerable(ServiceDescriptor.Singleton(extensionPoint, type));
+            }
+        }
+
+        foreach (var service in SingleServices)
+        {
+            var implementation = SelectSingleImplementation(service, ownTypes);
+            if (implementation is not null)
+            {
+                services.TryAddSingleton(service, implementation);
+            }
+        }
+
+        services.AddHostedService<ScannerStatusHost>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Picks the implementation for a single service: the real one if there is one, the placeholder otherwise.
+    /// </summary>
+    /// <param name="service">The service interface.</param>
+    /// <param name="types">The concrete types to choose from.</param>
+    /// <returns>The implementation, or <c>null</c> if there is none.</returns>
+    internal static Type? SelectSingleImplementation(Type service, IReadOnlyCollection<Type> types)
+    {
+        var implementations = types.Where(service.IsAssignableFrom).ToList();
+        var real = implementations.Where(t => !IsPlaceholder(t)).ToList();
+
+        if (real.Count > 1)
+        {
+            throw new InvalidOperationException(
+                $"More than one implementation of {service.Name} found: {string.Join(", ", real.Select(t => t.FullName))}.");
+        }
+
+        return real.Count == 1 ? real[0] : implementations.FirstOrDefault();
+    }
+
+    private static List<Type> GetConcreteTypes(Assembly assembly)
+        => assembly.GetTypes().Where(IsConcrete).ToList();
+
+    private static bool IsConcrete(Type type)
+        => type.IsClass && !type.IsAbstract && !type.IsGenericTypeDefinition && !type.IsDefined(typeof(CompilerGeneratedAttribute), false);
+
+    private static bool IsPlaceholder(Type type)
+        => type.GetCustomAttribute<ScannerPlaceholderAttribute>() is not null;
+}

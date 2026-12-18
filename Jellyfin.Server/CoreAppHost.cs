@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Emby.Server.Implementations;
 using Emby.Server.Implementations.Session;
@@ -8,6 +9,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Drawing;
 using Jellyfin.Drawing.Skia;
 using Jellyfin.LiveTv;
+using Jellyfin.Scanner;
 using Jellyfin.Server.Implementations.Activity;
 using Jellyfin.Server.Implementations.Devices;
 using Jellyfin.Server.Implementations.Events;
@@ -24,6 +26,7 @@ using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.Net;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Security;
 using MediaBrowser.Controller.Trickplay;
 using MediaBrowser.Model.Activity;
@@ -108,6 +111,17 @@ namespace Jellyfin.Server
                 serviceCollection.AddSingleton(typeof(ILyricParser), type);
             }
 
+            // New staged scanner. Plugins can contribute extension points; the legacy scanner stays active
+            // until ScannerOptions.UseNewScanner is honoured by the entry points.
+            serviceCollection.AddScanner(
+                GetExportTypes<IScanIgnoreRule>()
+                    .Concat(GetExportTypes<IFileScanProvider>())
+                    .Concat(GetExportTypes<IFileClassificationProvider>())
+                    .Concat(GetExportTypes<IContainerResolver>())
+                    .Concat(GetExportTypes<IMetadataEnricher>())
+                    .Concat(GetExportTypes<IScanAggregator>())
+                    .Concat(GetExportTypes<IPostProcessingJobHandler>()));
+
             base.RegisterServices(serviceCollection);
         }
 
@@ -125,6 +139,9 @@ namespace Jellyfin.Server
 
             // Jellyfin.LiveTv
             yield return typeof(LiveTvManager).Assembly;
+
+            // Jellyfin.Scanner
+            yield return typeof(ScannerServiceCollectionExtensions).Assembly;
         }
     }
 }

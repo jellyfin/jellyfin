@@ -1,0 +1,43 @@
+namespace MediaBrowser.Model.Configuration;
+
+/// <summary>
+/// Settings for the library scanner, stored as the <c>scanner</c> named configuration.
+/// </summary>
+public class ScannerOptions
+{
+    /// <summary>
+    /// Gets or sets a value indicating whether library scans use the new staged scanner instead of the legacy one.
+    /// </summary>
+    public bool UseNewScanner { get; set; }
+
+    /// <summary>
+    /// Gets or sets how many library roots Stage 1 (file scan) walks at once.
+    /// </summary>
+    public int FileScanMaxDegreeOfParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets how many files Stage 2 (identification) classifies at once. Zero or less means the number of processors.
+    /// </summary>
+    public int IdentificationMaxDegreeOfParallelism { get; set; }
+
+    /// <summary>
+    /// Gets or sets how many items Stage 3 (metadata enrichment) enriches at once.
+    /// </summary>
+    public int EnrichmentMaxDegreeOfParallelism { get; set; } = 4;
+
+    /// <summary>
+    /// Gets or sets how many writers Stage 4 (persistence) uses. Keep this at 1 for SQLite.
+    /// </summary>
+    public int PersistenceMaxDegreeOfParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets how many Stage 5 (post-processing) jobs run at once.
+    /// </summary>
+    public int PostProcessingMaxDegreeOfParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the library monitor keeps watching the file system while a scan runs.
+    /// Only used by the new scanner; the legacy scanner always stops the monitor.
+    /// </summary>
+    public bool KeepLibraryMonitorRunning { get; set; } = true;
+}

@@ -1,0 +1,41 @@
+using System;
+using System.Collections.Generic;
+
+namespace MediaBrowser.Controller.Scanning.Model;
+
+/// <summary>
+/// The writes for one container subtree, ordered top-down (library, container, item, extras).
+/// The executor applies a plan in one transaction.
+/// </summary>
+public sealed record PersistencePlan
+{
+    /// <summary>
+    /// Gets the library the plan belongs to.
+    /// </summary>
+    public required Guid LibraryId { get; init; }
+
+    /// <summary>
+    /// Gets the correlation ID of the scan.
+    /// </summary>
+    public Guid CorrelationId { get; init; }
+
+    /// <summary>
+    /// Gets the root container of the subtree, or <c>null</c> for items that sit directly in the library.
+    /// </summary>
+    public ContainerKey? SubtreeRoot { get; init; }
+
+    /// <summary>
+    /// Gets the operations, in the order they must be applied.
+    /// </summary>
+    public IReadOnlyList<PersistenceOperation> Operations { get; init; } = [];
+
+    /// <summary>
+    /// Gets the post-processing jobs to enqueue once the plan has been committed.
+    /// </summary>
+    public IReadOnlyList<PostProcessingJob> FollowUpJobs { get; init; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether the plan contains no operations.
+    /// </summary>
+    public bool IsEmpty => Operations.Count == 0;
+}

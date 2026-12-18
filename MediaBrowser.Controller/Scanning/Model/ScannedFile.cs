@@ -1,0 +1,50 @@
+using System;
+using System.Collections.Generic;
+
+namespace MediaBrowser.Controller.Scanning.Model;
+
+/// <summary>
+/// A candidate media file (or media folder, such as a DVD or BluRay structure) found by Stage 1.
+/// </summary>
+public sealed record ScannedFile
+{
+    /// <summary>
+    /// Gets the absolute path.
+    /// </summary>
+    public required string Path { get; init; }
+
+    /// <summary>
+    /// Gets the ID of the library the file was found in.
+    /// </summary>
+    public required Guid LibraryId { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the path is a folder that represents one media item (DVD, BluRay, and so on).
+    /// </summary>
+    public bool IsDirectory { get; init; }
+
+    /// <summary>
+    /// Gets the size in bytes. Zero for folders and for removed files.
+    /// </summary>
+    public long Size { get; init; }
+
+    /// <summary>
+    /// Gets the last modification time, in UTC.
+    /// </summary>
+    public DateTime LastModifiedUtc { get; init; }
+
+    /// <summary>
+    /// Gets the change relative to the database.
+    /// </summary>
+    public FileChangeKind ChangeKind { get; init; } = FileChangeKind.New;
+
+    /// <summary>
+    /// Gets the ID of the database item this path matched in the delta, if any.
+    /// </summary>
+    public Guid? KnownItemId { get; init; }
+
+    /// <summary>
+    /// Gets the sidecar files that belong to this file (<c>.nfo</c>, <c>.xml</c>, images, subtitles, lyrics).
+    /// </summary>
+    public IReadOnlyList<string> SidecarPaths { get; init; } = [];
+}
