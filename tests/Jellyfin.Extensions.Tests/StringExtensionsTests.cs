@@ -44,6 +44,15 @@ namespace Jellyfin.Extensions.Tests
         }
 
         [Theory]
+        [InlineData("前目的地", "qian mu de de")]
+        [InlineData("운명처럼 널 사랑해", "운명처럼 널 사랑해")]
+        [InlineData("초가을_SP_무자막", "초가을sp무자막")]
+        public void Transliterated_ValidInput_Correct(string input, string expectedResult)
+        {
+            Assert.Equal(expectedResult, input.Transliterated());
+        }
+
+        [Theory]
         [InlineData("", '_', 0)]
         [InlineData("___", '_', 3)]
         [InlineData("test\x00", '\x00', 1)]
