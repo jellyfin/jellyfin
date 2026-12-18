@@ -318,7 +318,16 @@ public class TranscodingJobTests
             Mock.Of<IMediaEncoder>(),
             6);
 
-        var cleanTask = cleaner.CleanSegmentsAsync(200);
+        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
+        {
+            delayStarted.TrySetResult(delayMs);
+            return releaseDelay.Task;
+        });
+
+        Assert.Equal(1500, await delayStarted.Task);
         Assert.False(cleanTask.IsCompleted);
 
         // Seek backward within the retained buffer while the cleaner is waiting on delayMs.
@@ -326,6 +335,7 @@ public class TranscodingJobTests
         job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? backwardEndTicks, backwardEndTicks);
         job.ReportSegmentDownloaded(50, backwardEndTicks);
 
+        releaseDelay.SetResult();
         await cleanTask;
 
         // Cutoff must be recomputed after the delay from 510s - 120s = 390s (segments 0..38), preserving 39..60 and -1.mp4.
@@ -378,10 +388,20 @@ public class TranscodingJobTests
             Mock.Of<IMediaEncoder>(),
             6);
 
-        var cleanTask = cleaner.CleanSegmentsAsync(200);
+        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
+        {
+            delayStarted.TrySetResult(delayMs);
+            return releaseDelay.Task;
+        });
+
+        Assert.Equal(1500, await delayStarted.Task);
         Assert.False(cleanTask.IsCompleted);
 
         cleaner.Stop();
+        releaseDelay.SetResult();
         await cleanTask;
 
         Assert.Empty(deletedFiles);
@@ -423,10 +443,20 @@ public class TranscodingJobTests
             Mock.Of<IMediaEncoder>(),
             6);
 
-        var cleanTask = cleaner.CleanSegmentsAsync(200);
+        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
+        {
+            delayStarted.TrySetResult(delayMs);
+            return releaseDelay.Task;
+        });
+
+        Assert.Equal(1500, await delayStarted.Task);
         Assert.False(cleanTask.IsCompleted);
 
         job.HasExited = true;
+        releaseDelay.SetResult();
         await cleanTask;
 
         Assert.Empty(deletedFiles);

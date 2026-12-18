@@ -73,8 +73,9 @@ public class TranscodingSegmentCleaner : IDisposable
     /// Deletes served segments older than the configured keep window relative to the most recently downloaded segment.
     /// </summary>
     /// <param name="delayMs">Delay before deleting segment files, in milliseconds.</param>
+    /// <param name="delayAsync">Optional delay delegate for testing.</param>
     /// <returns>A <see cref="Task"/> representing the asynchronous cleanup operation.</returns>
-    internal async Task CleanSegmentsAsync(int delayMs)
+    internal async Task CleanSegmentsAsync(int delayMs, Func<int, Task>? delayAsync = null)
     {
         if (_isStopped || _job.HasExited)
         {
@@ -89,7 +90,7 @@ public class TranscodingSegmentCleaner : IDisposable
         {
             if (delayMs > 0)
             {
-                await Task.Delay(delayMs).ConfigureAwait(false);
+                await (delayAsync is not null ? delayAsync(delayMs) : Task.Delay(delayMs)).ConfigureAwait(false);
 
                 if (_isStopped || _job.HasExited)
                 {

@@ -1519,10 +1519,10 @@ public class DynamicHlsController : BaseJellyfinApiController
 
                             if (currentTranscodingIndex.HasValue && currentTranscodingIndex.Value < segmentId)
                             {
-                                await DeleteLastFile(playlistPath, segmentExtension, 0, cancellationToken).ConfigureAwait(false);
+                                await DeleteLastFile(playlistPath, segmentExtension, 0).ConfigureAwait(false);
                             }
 
-                            await DeleteSegmentsFromIndex(playlistPath, segmentExtension, segmentId, cancellationToken).ConfigureAwait(false);
+                            await DeleteSegmentsFromIndex(playlistPath, segmentExtension, segmentId).ConfigureAwait(false);
 
                             streamingRequest.StartTimeTicks = streamingRequest.CurrentRuntimeTicks;
                             state.WaitForPath = segmentPath;
@@ -2117,7 +2117,7 @@ public class DynamicHlsController : BaseJellyfinApiController
         return int.TryParse(indexSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out index);
     }
 
-    private async Task DeleteSegmentsFromIndex(string playlistPath, string segmentExtension, int startIndex, CancellationToken cancellationToken)
+    private async Task DeleteSegmentsFromIndex(string playlistPath, string segmentExtension, int startIndex)
     {
         var folder = Path.GetDirectoryName(playlistPath) ?? throw new ArgumentException("Path can't be a root directory.", nameof(playlistPath));
         var filePrefix = Path.GetFileNameWithoutExtension(playlistPath);
@@ -2138,11 +2138,11 @@ public class DynamicHlsController : BaseJellyfinApiController
 
         foreach (var file in filesToDelete)
         {
-            await DeleteFile(file, 0, cancellationToken).ConfigureAwait(false);
+            await DeleteFile(file, 0).ConfigureAwait(false);
         }
     }
 
-    private async Task DeleteLastFile(string playlistPath, string segmentExtension, int retryCount, CancellationToken cancellationToken)
+    private async Task DeleteLastFile(string playlistPath, string segmentExtension, int retryCount)
     {
         var file = GetLastTranscodingFile(playlistPath, segmentExtension, _fileSystem);
 
@@ -2151,17 +2151,15 @@ public class DynamicHlsController : BaseJellyfinApiController
             return;
         }
 
-        await DeleteFile(file.FullName, retryCount, cancellationToken).ConfigureAwait(false);
+        await DeleteFile(file.FullName, retryCount).ConfigureAwait(false);
     }
 
-    private async Task DeleteFile(string path, int retryCount, CancellationToken cancellationToken)
+    private async Task DeleteFile(string path, int retryCount)
     {
         if (retryCount >= 5)
         {
             return;
         }
-
-        cancellationToken.ThrowIfCancellationRequested();
 
         _logger.LogDebug("Deleting partial HLS file {Path}", path);
 
@@ -2178,8 +2176,8 @@ public class DynamicHlsController : BaseJellyfinApiController
                 return;
             }
 
-            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-            await DeleteFile(path, retryCount + 1, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(100).ConfigureAwait(false);
+            await DeleteFile(path, retryCount + 1).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
