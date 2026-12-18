@@ -180,7 +180,7 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
                 Password = "NewPassword"
             };
 
-            var response = await client.PostAsJsonAsync("/Users/New2", user, _jsonOptions, TestContext.Current.CancellationToken);
+            var response = await client.PostAsJsonAsync("/Users/Create", user, _jsonOptions, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 

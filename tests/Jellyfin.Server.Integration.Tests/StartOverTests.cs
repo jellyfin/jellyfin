@@ -106,7 +106,7 @@ public sealed class StartOverTests : IDisposable
             }
 
             var user = new CreateUserDto { Username = "StartOver", Password = "StartOver", Policy = policy };
-            using (var response = await client.PostAsJsonAsync("/Users/New2", user, _jsonOptions, TestContext.Current.CancellationToken))
+            using (var response = await client.PostAsJsonAsync("/Users/Create", user, _jsonOptions, TestContext.Current.CancellationToken))
             {
                 Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
             }

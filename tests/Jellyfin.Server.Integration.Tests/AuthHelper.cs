@@ -34,7 +34,7 @@ namespace Jellyfin.Server.Integration.Tests
                 }
             };
 
-            using var completeResponse = await client.PostAsJsonAsync("/Users/New2", user, jsonOptions, TestContext.Current.CancellationToken);
+            using var completeResponse = await client.PostAsJsonAsync("/Users/Create", user, jsonOptions, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NoContent, completeResponse.StatusCode);
 
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/Users/AuthenticateByName");
