@@ -122,7 +122,13 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateNetworkConfiguration([FromBody, Required] NetworkConfigurationDto configuration)
     {
-        _configurationManager.SaveConfiguration("network", ConfigurationMapper.MapToInternal(configuration));
+        var networkConfiguration = ConfigurationMapper.MapToInternal(configuration);
+        if (configuration.MinimumTlsVersion is null)
+        {
+            networkConfiguration.MinimumTlsVersion = _configurationManager.GetConfiguration<NetworkConfiguration>("network").MinimumTlsVersion;
+        }
+
+        _configurationManager.SaveConfiguration("network", networkConfiguration);
         return NoContent();
     }
 

@@ -79,6 +79,14 @@ public class NetworkConfiguration
     public string CertificatePassword { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the lowest TLS protocol version the HTTPS listener accepts.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="TlsVersion.Default"/> leaves the choice to the operating system. A change takes effect after a restart.
+    /// </remarks>
+    public TlsVersion MinimumTlsVersion { get; set; }
+
+    /// <summary>
     /// Gets or sets the internal HTTP server port.
     /// </summary>
     /// <value>The HTTP server port.</value>

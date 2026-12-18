@@ -280,6 +280,7 @@ public static class ConfigurationMapper
             RequireHttps = config.RequireHttps,
             CertificatePath = config.CertificatePath,
             CertificatePassword = config.CertificatePassword,
+            MinimumTlsVersion = config.MinimumTlsVersion,
             InternalHttpPort = config.InternalHttpPort,
             InternalHttpsPort = config.InternalHttpsPort,
             PublicHttpPort = config.PublicHttpPort,
@@ -316,6 +317,7 @@ public static class ConfigurationMapper
             // The web client sends null for blank certificate fields.
             CertificatePath = dto.CertificatePath!,
             CertificatePassword = dto.CertificatePassword!,
+            MinimumTlsVersion = dto.MinimumTlsVersion ?? TlsVersion.Default,
             InternalHttpPort = dto.InternalHttpPort,
             InternalHttpsPort = dto.InternalHttpsPort,
             PublicHttpPort = dto.PublicHttpPort,

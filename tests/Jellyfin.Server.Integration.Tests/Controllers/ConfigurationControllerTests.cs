@@ -92,6 +92,24 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task UpdateNetworkConfiguration_MinimumTlsVersionMissing_KeepsSavedValue()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        await PostConfiguration(client, "network", """{"MinimumTlsVersion":"Tls13"}""");
+        await PostConfiguration(client, "network", """{"EnableIPv6":false}""");
+
+        using var response = await client.GetAsync(GetUrl("network"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.NotNull(body);
+        Assert.Equal("Tls13", body["MinimumTlsVersion"]!.GetValue<string>());
+
+        await PostConfiguration(client, "network", """{"MinimumTlsVersion":"Default"}""");
+    }
+
     private static string GetUrl(string key)
     {
         return string.IsNullOrEmpty(key) ? "/System/Configuration" : "/System/Configuration/" + key;
