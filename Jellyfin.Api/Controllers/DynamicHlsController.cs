@@ -1511,15 +1511,17 @@ public class DynamicHlsController : BaseJellyfinApiController
                             await _transcodeManager.KillTranscodingJobs(streamingRequest.DeviceId, streamingRequest.PlaySessionId, p => false)
                                 .ConfigureAwait(false);
 
-                            if (currentTranscodingIndex.HasValue)
-                            {
-                                await DeleteLastFile(playlistPath, segmentExtension, 0).ConfigureAwait(false);
-                            }
-
                             // Preserve the init request's identity until replacement is actually selected.
                             if (segmentId == -1)
                             {
                                 segmentId = 0;
+                            }
+
+                            await DeleteSegmentsFromIndex(playlistPath, segmentExtension, segmentId).ConfigureAwait(false);
+
+                            if (currentTranscodingIndex.HasValue && currentTranscodingIndex.Value < segmentId)
+                            {
+                                await DeleteLastFile(playlistPath, segmentExtension, 0).ConfigureAwait(false);
                             }
 
                             streamingRequest.StartTimeTicks = streamingRequest.CurrentRuntimeTicks;
@@ -2099,6 +2101,44 @@ public class DynamicHlsController : BaseJellyfinApiController
         catch (IOException)
         {
             return null;
+        }
+    }
+
+    private static bool TryGetSegmentIndex(string fileName, string filePrefix, out int index)
+    {
+        var nameWithoutExtension = Path.GetFileNameWithoutExtension(fileName.AsSpan());
+        if (!nameWithoutExtension.StartsWith(filePrefix.AsSpan(), StringComparison.OrdinalIgnoreCase))
+        {
+            index = default;
+            return false;
+        }
+
+        var indexSpan = nameWithoutExtension.Slice(filePrefix.Length);
+        return int.TryParse(indexSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out index);
+    }
+
+    private async Task DeleteSegmentsFromIndex(string playlistPath, string segmentExtension, int startIndex)
+    {
+        var folder = Path.GetDirectoryName(playlistPath) ?? throw new ArgumentException("Path can't be a root directory.", nameof(playlistPath));
+        var filePrefix = Path.GetFileNameWithoutExtension(playlistPath);
+        var minIndex = Math.Max(startIndex, 0);
+
+        List<string> filesToDelete;
+        try
+        {
+            filesToDelete = _fileSystem.GetFiles(folder, new[] { segmentExtension }, true, false)
+                .Where(i => TryGetSegmentIndex(i.Name, filePrefix, out var index) && index >= minIndex)
+                .Select(i => i.FullName)
+                .ToList();
+        }
+        catch (IOException)
+        {
+            return;
+        }
+
+        foreach (var file in filesToDelete)
+        {
+            await DeleteFile(file, 0).ConfigureAwait(false);
         }
     }
 

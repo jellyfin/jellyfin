@@ -18,6 +18,7 @@ public sealed class TranscodingJob : IDisposable
     private readonly ConcurrentDictionary<int, long> _segmentEndPositionTicks = new();
 
     private int _activeRequestCount;
+    private long _lastDownloadedPositionTicks = -1;
     private Timer? _killTimer;
 
     /// <summary>
@@ -139,6 +140,20 @@ public sealed class TranscodingJob : IDisposable
     public long? DownloadPositionTicks { get; set; }
 
     /// <summary>
+    /// Gets or sets the end position ticks of the most recently downloaded segment.
+    /// </summary>
+    public long? LastDownloadedPositionTicks
+    {
+        get
+        {
+            var value = Volatile.Read(ref _lastDownloadedPositionTicks);
+            return value < 0 ? null : value;
+        }
+
+        set => Volatile.Write(ref _lastDownloadedPositionTicks, value ?? -1);
+    }
+
+    /// <summary>
     /// Gets or sets transcoding throttler.
     /// </summary>
     public TranscodingThrottler? TranscodingThrottler { get; set; }
@@ -171,6 +186,10 @@ public sealed class TranscodingJob : IDisposable
         }
 
         _segmentEndPositionTicks[segmentIndex] = segmentEndPositionTicks;
+        if (segmentEndPositionTicks >= 0)
+        {
+            Volatile.Write(ref _lastDownloadedPositionTicks, segmentEndPositionTicks);
+        }
     }
 
     /// <summary>
