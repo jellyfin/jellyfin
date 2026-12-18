@@ -61,12 +61,16 @@ public class SidecarTests
         },
         { "<season><title>Season 2</title><seasonnumber>2</seasonnumber><tvdbid>5</tvdbid></season>", "season | Season 2 | SE2 | Tvdb=5" },
         {
-            "<artist><title>Abba</title><musicbrainzartistid>a-1</musicbrainzartistid><audiodbartistid>9</audiodbartistid></artist>",
-            "artist | Abba | AudioDbArtist=9, MusicBrainzArtist=a-1"
+            "<artist><title>Abba</title><musicbrainzartistid>0a1b2c3d-0000-0000-0000-000000000001</musicbrainzartistid><audiodbartistid>9</audiodbartistid></artist>",
+            "artist | Abba | AudioDbArtist=9, MusicBrainzArtist=0a1b2c3d-0000-0000-0000-000000000001"
         },
         {
-            "<album><title>Gold</title><year>1992</year><artist>Abba</artist><musicbrainzalbumid>b-1</musicbrainzalbumid></album>",
-            "album | Gold | 1992 | Abba | MusicBrainzAlbum=b-1"
+            "<album><title>Gold</title><year>1992</year><artist>Abba</artist><musicbrainzalbumid>0a1b2c3d-0000-0000-0000-000000000002</musicbrainzalbumid></album>",
+            "album | Gold | 1992 | Abba | MusicBrainzAlbum=0a1b2c3d-0000-0000-0000-000000000002"
+        },
+        {
+            "<movie><title>Up</title><tmdbid>none</tmdbid><imdbid>Up</imdbid><tvdbid> 5 </tvdbid></movie>",
+            "movie | Up | Tvdb=5"
         },
         {
             "<Item><LocalTitle>Bond</LocalTitle><ProductionYear>1962</ProductionYear><TmdbId>645</TmdbId><IMDB>tt1</IMDB><CollectionItems><CollectionItem><Path>/x</Path></CollectionItem></CollectionItems></Item>",

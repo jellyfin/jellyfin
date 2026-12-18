@@ -15,10 +15,11 @@ public sealed record ContainerKey
 {
     private const char NameSeparator = '\u001F';
 
-    private ContainerKey(ContainerKind kind, string key)
+    private ContainerKey(ContainerKind kind, string key, string name)
     {
         Kind = kind;
         Key = key;
+        Name = name;
     }
 
     /// <summary>
@@ -32,6 +33,21 @@ public sealed record ContainerKey
     public string Key { get; }
 
     /// <summary>
+    /// Gets the folder the container is defined by, or <c>null</c> if it has none.
+    /// </summary>
+    public string? Path { get; private init; }
+
+    /// <summary>
+    /// Gets the container this one was named in, for keys created with <see cref="FromParent"/>.
+    /// </summary>
+    public ContainerKey? Parent { get; private init; }
+
+    /// <summary>
+    /// Gets the folder name, or the last name part as it is in <see cref="Key"/>.
+    /// </summary>
+    public string Name { get; }
+
+    /// <summary>
     /// Creates a key for a container defined by a folder, such as a series folder.
     /// Trailing directory separators are removed; case is kept because file systems may be case sensitive.
     /// </summary>
@@ -41,7 +57,8 @@ public sealed record ContainerKey
     public static ContainerKey FromPath(ContainerKind kind, string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        return new ContainerKey(kind, System.IO.Path.TrimEndingDirectorySeparator(path));
+        var folder = System.IO.Path.TrimEndingDirectorySeparator(path);
+        return new ContainerKey(kind, folder, System.IO.Path.GetFileName(folder)) { Path = folder };
     }
 
     /// <summary>
@@ -59,7 +76,8 @@ public sealed record ContainerKey
             throw new ArgumentException("At least one name part is required.", nameof(parts));
         }
 
-        return new ContainerKey(kind, string.Join(NameSeparator, parts.Select(p => (p ?? string.Empty).Trim().ToUpperInvariant())));
+        var names = parts.Select(p => Normalize(p ?? string.Empty)).ToArray();
+        return new ContainerKey(kind, string.Join(NameSeparator, names), names[^1]);
     }
 
     /// <summary>
@@ -74,9 +92,19 @@ public sealed record ContainerKey
     {
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(name);
-        return new ContainerKey(kind, parent.Key + NameSeparator + name.Trim().ToUpperInvariant());
+        var normalizedName = Normalize(name);
+        return new ContainerKey(kind, parent.Key + NameSeparator + normalizedName, normalizedName) { Parent = parent };
     }
 
     /// <inheritdoc />
+    public bool Equals(ContainerKey? other)
+        => other is not null && Kind == other.Kind && string.Equals(Key, other.Key, StringComparison.Ordinal);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HashCode.Combine(Kind, Key.GetHashCode(StringComparison.Ordinal));
+
+    /// <inheritdoc />
     public override string ToString() => $"{Kind}:{Key.Replace(NameSeparator, '|')}";
+
+    private static string Normalize(string name) => name.Trim().ToUpperInvariant();
 }

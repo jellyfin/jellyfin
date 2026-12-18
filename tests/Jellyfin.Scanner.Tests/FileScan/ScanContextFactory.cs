@@ -18,11 +18,13 @@ internal static class ScanContextFactory
         string rootPath,
         CollectionType? collectionType = null,
         ScanMode mode = ScanMode.Incremental,
-        string[]? libraryPaths = null)
+        string[]? libraryPaths = null,
+        FileScanScope? scope = null,
+        Guid? libraryId = null)
     {
         var root = new LibraryScanRoot
         {
-            LibraryId = Guid.NewGuid(),
+            LibraryId = libraryId ?? Guid.NewGuid(),
             Path = rootPath,
             CollectionType = collectionType,
             LibraryOptions = new LibraryOptions
@@ -34,7 +36,7 @@ internal static class ScanContextFactory
         return new ScanContext(
             new ScanRequest { Mode = mode },
             root,
-            Mock.Of<FileScanScope>(),
+            scope ?? Mock.Of<FileScanScope>(),
             new DirectoryService(fileSystem));
     }
 

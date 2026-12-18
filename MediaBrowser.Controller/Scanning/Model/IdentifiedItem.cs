@@ -8,6 +8,15 @@ namespace MediaBrowser.Controller.Scanning.Model;
 /// The output of Stage 2.5: an identified file, or a container, joined with its resolved container chain
 /// and a detached <see cref="BaseItem"/> carrier. This is the input of Stage 3.
 /// </summary>
+/// <remarks>
+/// The carrier of a file only holds what Stage 2 found, even if <see cref="ExistingItemId"/> is set, because loading every
+/// known file from the database would cost one query each.
+/// <para>
+/// An extra belongs to the item in <see cref="BaseItem.OwnerId"/> and has neither a parent nor containers. The owner can be
+/// found later than the extra, so the ID is only certain to be set once all files have been identified. It stays empty if
+/// the owner is not an item.
+/// </para>
+/// </remarks>
 public sealed record IdentifiedItem
 {
     /// <summary>

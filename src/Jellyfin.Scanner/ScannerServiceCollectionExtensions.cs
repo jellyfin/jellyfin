@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Aggregation.Containers;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Hosting;
@@ -110,6 +112,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ScanIgnoreRuleSet>();
         services.AddSingleton<ChangeDetector>();
         AddIdentification(services);
+        AddAggregation(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
@@ -154,6 +157,17 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<IFolderRule, BookFolderRule>();
         services.AddSingleton<IFolderRule, VideoFolderRule>();
         services.AddSingleton<IFolderRule, BoxSetFolderRule>();
+    }
+
+    private static void AddAggregation(IServiceCollection services)
+    {
+        services.AddSingleton<FileScanScopeFactory>();
+        services.AddSingleton<IdentifiedItemBuilder>();
+        services.AddSingleton<CarrierFactory>();
+        services.AddSingleton<CarrierInitializer>();
+        services.AddSingleton<ExtraOwners>();
+        services.AddSingleton<ContainerMetadataReader>();
+        services.AddSingleton<ExistingContainerFinder>();
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

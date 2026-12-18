@@ -97,6 +97,13 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
 
     public ILibraryManager LibraryManager => _libraryManager;
 
+    public ILocalizationManager Localization => _services.GetRequiredService<ILocalizationManager>();
+
+    /// <summary>
+    /// Gets the ID of the library.
+    /// </summary>
+    public Guid LibraryId => _libraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single().Id;
+
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
     /// <summary>

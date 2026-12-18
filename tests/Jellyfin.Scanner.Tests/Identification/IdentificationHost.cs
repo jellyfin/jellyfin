@@ -9,16 +9,23 @@ using ATL;
 using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Tests.Aggregation;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.FileScan;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -42,7 +49,13 @@ internal sealed class IdentificationHost : IDisposable
     {
     }
 
-    public IdentificationHost(string rootPath, CollectionType? collectionType, IEnumerable<string> files)
+    public IdentificationHost(
+        string rootPath,
+        CollectionType? collectionType,
+        IEnumerable<string> files,
+        ILibraryManager? libraryManager = null,
+        ILocalizationManager? localization = null,
+        Guid? libraryId = null)
     {
         _rootPath = rootPath;
         FileSystem.AddDirectory(rootPath);
@@ -51,23 +64,34 @@ internal sealed class IdentificationHost : IDisposable
             FileSystem.AddFile(GetFullPath(file));
         }
 
-        Context = ScanContextFactory.Create(FileSystem, rootPath, collectionType);
-
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton<IFileSystem>(FileSystem);
         services.AddSingleton<NamingOptions>();
         services.AddSingleton<VideoListResolver>();
         services.AddSingleton(Mock.Of<IServerApplicationPaths>(p => p.RootFolderPath == "/server/root"));
         services.AddSingleton(Mock.Of<IImageProcessor>(p => p.SupportedInputFormats == new[] { "jpg", "jpeg", "png" }));
+        services.AddSingleton(libraryManager ?? Library.Object);
+        services.AddSingleton(localization ?? CreateLocalization());
+        services.AddSingleton(Mock.Of<IServerConfigurationManager>(c => c.GetConfiguration("metadata") == MetadataConfiguration));
         services.AddScanner();
         services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
         services.AddSingleton(new AudioTagReader(OpenTrack, NullLogger<AudioTagReader>.Instance));
         _services = services.BuildServiceProvider();
+
+        var scope = _services.GetRequiredService<FileScanScopeFactory>().Create(Guid.NewGuid());
+        Context = ScanContextFactory.Create(FileSystem, rootPath, collectionType, scope: scope, libraryId: libraryId);
     }
 
     public InMemoryFileSystem FileSystem { get; } = new();
 
     public ScanContext Context { get; }
+
+    public MetadataConfiguration MetadataConfiguration { get; } = new();
+
+    /// <summary>
+    /// Gets the database, unless another one was passed to the constructor. It is empty at first.
+    /// </summary>
+    public InMemoryLibraryManager Library { get; } = new();
 
     /// <summary>
     /// Gets the audio files whose tags were read.
@@ -88,6 +112,23 @@ internal sealed class IdentificationHost : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// Puts an item into the database of the host.
+    /// </summary>
+    /// <typeparam name="T">The type of the item.</typeparam>
+    /// <param name="relativePath">The path, or <c>null</c> if it has none.</param>
+    /// <param name="name">The name.</param>
+    /// <param name="configure">Sets further values.</param>
+    /// <returns>The item.</returns>
+    public T AddExisting<T>(string? relativePath, string name, Action<T>? configure = null)
+        where T : BaseItem, new()
+    {
+        var item = new T { Id = Guid.NewGuid(), Path = relativePath is null ? null : GetFullPath(relativePath), Name = name };
+        configure?.Invoke(item);
+        Library.Items.Add(item);
+        return item;
+    }
+
     public string GetFullPath(string relativePath) => Path.Combine(_rootPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>
@@ -105,6 +146,27 @@ internal sealed class IdentificationHost : IDisposable
         }
 
         return results.OrderBy(r => r.File.Path, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// Runs Stage 2.5 on all files.
+    /// </summary>
+    /// <param name="prepare">Changes the order or content of what Stage 2 found.</param>
+    /// <returns>The items, ordered by path.</returns>
+    public async Task<List<IdentifiedItem>> BuildAsync(Func<IEnumerable<IdentificationResult>, IEnumerable<IdentificationResult>>? prepare = null)
+    {
+        var builder = _services.GetRequiredService<IdentifiedItemBuilder>();
+        var items = new List<IdentifiedItem>();
+        var results = (await RunAsync()).Select(r => r.Result).OfType<IdentificationResult>();
+        foreach (var result in prepare?.Invoke(results) ?? results)
+        {
+            if (await builder.BuildAsync(result, Context, TestContext.Current.CancellationToken) is { } item)
+            {
+                items.Add(item);
+            }
+        }
+
+        return items.OrderBy(i => i.Item.Path, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>
@@ -135,6 +197,13 @@ internal sealed class IdentificationHost : IDisposable
             ? GetRelativePath(parts[0])
             : parts[0].Replace(Context.Root.LibraryId.ToString("N", CultureInfo.InvariantCulture), "library", StringComparison.OrdinalIgnoreCase);
         return string.Join('#', parts);
+    }
+
+    private static ILocalizationManager CreateLocalization()
+    {
+        var localization = new Mock<ILocalizationManager>();
+        localization.Setup(l => l.GetServerLocalizedString(It.IsAny<string>())).Returns((string key) => key == "NameSeasonNumber" ? "Season {0}" : key);
+        return localization.Object;
     }
 
     private Track OpenTrack(string path)

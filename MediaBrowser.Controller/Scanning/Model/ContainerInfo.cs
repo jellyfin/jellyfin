@@ -20,7 +20,8 @@ public sealed record ContainerInfo
 
     /// <summary>
     /// Gets the detached carrier (<c>Series</c>, <c>Season</c>, <c>MusicAlbum</c>, …).
-    /// It is built in memory and is never saved by the stage that built it.
+    /// It is never saved by the stage that built it. For a container the database already has, it holds the stored values
+    /// with the current path and parent; otherwise it only holds what the folder and its metadata file say.
     /// </summary>
     public required BaseItem Item { get; init; }
 

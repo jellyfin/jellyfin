@@ -13,7 +13,8 @@ namespace MediaBrowser.Controller.Scanning;
 /// <remarks>
 /// The scope resolves each <see cref="ContainerKey"/> once. Callers that ask for the same key at the same
 /// time all wait for that single resolution; callers for different keys never block each other. Memory is
-/// bounded by the number of distinct containers, not by the number of files.
+/// bounded by the number of distinct containers, not by the number of files. A resolution that fails is not
+/// remembered, so the next caller tries again.
 /// <para>
 /// The scope also records every <see cref="IdentificationResult"/> by container, so later stages can tell
 /// when a container subtree is complete. It holds no database connection and is disposed by the
@@ -31,15 +32,22 @@ public abstract class FileScanScope : IAsyncDisposable
     /// Gets a container, resolving it with the registered <see cref="IContainerResolver"/> for its kind on first use.
     /// </summary>
     /// <param name="key">The container key.</param>
+    /// <param name="source">The identified file that is in the container. Its best candidate has to list <paramref name="key"/>
+    /// among its containers. A classifier can pass the result it is about to return.</param>
+    /// <param name="context">The scan context.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved container.</returns>
-    public abstract ValueTask<ContainerInfo> GetOrAddContainerAsync(ContainerKey key, CancellationToken cancellationToken);
+    public abstract ValueTask<ContainerInfo> GetOrAddContainerAsync(
+        ContainerKey key,
+        IdentificationResult source,
+        ScanContext context,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets a container, resolving it with <paramref name="factory"/> on first use.
     /// </summary>
     /// <param name="key">The container key.</param>
-    /// <param name="factory">The function that resolves the container. Called at most once per key.</param>
+    /// <param name="factory">The function that resolves the container. Not called again for a key once it has succeeded.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved container.</returns>
     public abstract ValueTask<ContainerInfo> GetOrAddContainerAsync(
@@ -62,7 +70,7 @@ public abstract class FileScanScope : IAsyncDisposable
     public abstract IReadOnlyCollection<ContainerInfo> GetContainers();
 
     /// <summary>
-    /// Records an identified file under every container of its best candidate.
+    /// Records an identified file under every container of its best candidate. A result without candidates is not recorded.
     /// </summary>
     /// <param name="result">The identification result.</param>
     public abstract void AddItem(IdentificationResult result);

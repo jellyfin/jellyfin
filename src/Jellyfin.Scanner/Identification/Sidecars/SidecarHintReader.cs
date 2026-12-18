@@ -325,9 +325,10 @@ internal sealed class SidecarHintReader
 
         private void AddProviderId(string provider, string? id)
         {
-            if (!string.IsNullOrWhiteSpace(id))
+            id = id?.Trim();
+            if (ProviderIdsExtensions.IsValidProviderId(provider, id))
             {
-                _providerIds[provider] = id.Trim();
+                _providerIds[provider] = id!;
             }
         }
     }
