@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Model.System;
 using Microsoft.Extensions.Logging;
 
@@ -20,8 +21,17 @@ public static class StorageHelper
     /// </summary>
     /// <param name="applicationPaths">The application paths.</param>
     /// <param name="logger">Logger.</param>
-    public static void TestCommonPathsForStorageCapacity(IApplicationPaths applicationPaths, ILogger logger)
+    /// <param name="skipCheck">Whether to skip the check and only log a warning.</param>
+    public static void TestCommonPathsForStorageCapacity(IApplicationPaths applicationPaths, ILogger logger, bool skipCheck)
     {
+        if (skipCheck)
+        {
+            logger.LogWarning(
+                "The storage check was skipped because {SkipStorageCheckKey} is set. Running low on free space can corrupt data.",
+                ConfigurationExtensions.SkipStorageCheckKey);
+            return;
+        }
+
         TestDataDirectorySize(applicationPaths.DataPath, logger, TwoGigabyte);
         TestDataDirectorySize(applicationPaths.CachePath, logger, TwoGigabyte);
         TestDataDirectorySize(applicationPaths.ProgramDataPath, logger, TwoGigabyte);
@@ -110,23 +120,63 @@ public static class StorageHelper
     /// <param name="logger">The logger.</param>
     /// <param name="threshold">The threshold to check for or -1 to just log the data.</param>
     /// <exception cref="InvalidOperationException">Thrown when the threshold is not available on the underlying storage.</exception>
-    private static void TestDataDirectorySize(string path, ILogger logger, long threshold = -1)
+    internal static void TestDataDirectorySize(string path, ILogger logger, long threshold = -1)
     {
         logger.LogDebug("Check path {TestPath} for storage capacity", path);
         Directory.CreateDirectory(path);
 
-        var drive = new DriveInfo(path);
-        if (threshold != -1 && drive.AvailableFreeSpace < threshold)
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        string measuredPath;
+        DriveInfo drive;
+        long freeSpace;
+        try
         {
-            throw new InvalidOperationException($"The path `{path}` has insufficient free space. Available: {HumanizeStorageSize(drive.AvailableFreeSpace)}, Required: {HumanizeStorageSize(threshold)}.");
+            measuredPath = ResolvePath(fullPath);
+
+            // the folder was just created, so if it's missing here the link target was resolved wrong
+            if (!Directory.Exists(measuredPath))
+            {
+                throw new DirectoryNotFoundException($"The resolved path `{measuredPath}` does not exist.");
+            }
+
+            drive = new DriveInfo(measuredPath);
+            freeSpace = drive.AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not determine the drive behind storage path `{TestPath}`, checking the configured path instead.", path);
+            measuredPath = fullPath;
+            drive = new DriveInfo(path);
+            freeSpace = drive.AvailableFreeSpace;
         }
 
-        logger.LogInformation(
-            "Storage path `{TestPath}` ({StorageType}) successfully checked with {FreeSpace} free which is over the minimum of {MinFree}.",
-            path,
-            drive.DriveType,
-            HumanizeStorageSize(drive.AvailableFreeSpace),
-            HumanizeStorageSize(threshold));
+        var resolvedDiffers = !string.Equals(measuredPath, fullPath, StringComparison.Ordinal);
+        if (threshold != -1 && freeSpace < threshold)
+        {
+            throw new InvalidOperationException(resolvedDiffers
+                ? $"The path `{path}` (resolved to `{measuredPath}`) has insufficient free space. Available: {HumanizeStorageSize(freeSpace)}, Required: {HumanizeStorageSize(threshold)}."
+                : $"The path `{path}` has insufficient free space. Available: {HumanizeStorageSize(freeSpace)}, Required: {HumanizeStorageSize(threshold)}.");
+        }
+
+        if (resolvedDiffers)
+        {
+            logger.LogInformation(
+                "Storage path `{TestPath}` (resolved to `{ResolvedPath}`, {StorageType}) successfully checked with {FreeSpace} free which is over the minimum of {MinFree}.",
+                path,
+                measuredPath,
+                drive.DriveType,
+                HumanizeStorageSize(freeSpace),
+                HumanizeStorageSize(threshold));
+        }
+        else
+        {
+            logger.LogInformation(
+                "Storage path `{TestPath}` ({StorageType}) successfully checked with {FreeSpace} free which is over the minimum of {MinFree}.",
+                path,
+                drive.DriveType,
+                HumanizeStorageSize(freeSpace),
+                HumanizeStorageSize(threshold));
+        }
     }
 
     /// <summary>

@@ -172,6 +172,13 @@ Since this is a common scenario, there is also a separate launch profile defined
 
 **NOTE:** The setup wizard cannot be run if the web client is hosted separately.
 
+#### Skipping The Storage Check
+
+The server refuses to start, and to restore a backup, when the data, cache or program data folder has less than 2 GB of free space. This check can be turned off using the command line
+switch `--nostoragecheck` or the environment variable `JELLYFIN_SKIPSTORAGECHECK=true`.
+
+**NOTE:** Running out of free space can corrupt the database, so skip the check at your own risk.
+
 ---
 <p align="center">
 This project is supported by:
