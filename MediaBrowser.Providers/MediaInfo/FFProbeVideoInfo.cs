@@ -295,7 +295,17 @@ namespace MediaBrowser.Providers.MediaInfo
             }
         }
 
-        private void NormalizeChapterNames(ChapterInfo[] chapters)
+        /// <summary>
+        /// Checks whether a chapter name is a time, as some ripping programs name chapters, such as "00:05:00.000".
+        /// A name without a colon, such as "1", is not a time, although <see cref="TimeSpan.TryParse(string, out TimeSpan)"/> reads it as a number of days.
+        /// </summary>
+        /// <param name="name">The chapter name.</param>
+        /// <returns><c>true</c> if the name is a time.</returns>
+        internal static bool IsTimeChapterName(string name)
+            => name.Contains(':', StringComparison.Ordinal)
+                && TimeSpan.TryParse(name, CultureInfo.InvariantCulture, out _);
+
+        internal void NormalizeChapterNames(ChapterInfo[] chapters)
         {
             for (int i = 0; i < chapters.Length; i++)
             {
@@ -303,7 +313,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 // Check if the name is empty and/or if the name is a time
                 // Some ripping programs do that.
                 if (string.IsNullOrWhiteSpace(name)
-                    || TimeSpan.TryParse(name, out _))
+                    || IsTimeChapterName(name))
                 {
                     chapters[i].Name = string.Format(
                         CultureInfo.InvariantCulture,
