@@ -154,53 +154,6 @@ public class ImageController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Sets the user image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <response code="204">Image updated.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpPost("Users/{userId}/Images/{imageType}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [AcceptsImageFile]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    public Task<ActionResult> PostUserImageLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType)
-        => PostUserImage(userId);
-
-    /// <summary>
-    /// Sets the user image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image updated.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpPost("Users/{userId}/Images/{imageType}/{index}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [AcceptsImageFile]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    public Task<ActionResult> PostUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute] int index)
-        => PostUserImage(userId);
-
-    /// <summary>
     /// Delete the user's image.
     /// </summary>
     /// <param name="userId">User Id.</param>
@@ -243,52 +196,6 @@ public class ImageController : BaseJellyfinApiController
         await _userManager.ClearProfileImageAsync(user).ConfigureAwait(false);
         return NoContent();
     }
-
-    /// <summary>
-    /// Delete the user's image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image deleted.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpDelete("Users/{userId}/Images/{imageType}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public Task<ActionResult> DeleteUserImageLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromQuery] int? index = null)
-        => DeleteUserImage(userId);
-
-    /// <summary>
-    /// Delete the user's image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image deleted.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpDelete("Users/{userId}/Images/{imageType}/{index}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public Task<ActionResult> DeleteUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute] int index)
-        => DeleteUserImage(userId);
 
     /// <summary>
     /// Delete an item's image.
@@ -1581,62 +1488,6 @@ public class ImageController : BaseJellyfinApiController
         [FromQuery] string? backgroundColor,
         [FromQuery] string? foregroundLayer,
         [FromQuery] int? imageIndex)
-        => GetUserImage(
-            userId,
-            tag,
-            format);
-
-    /// <summary>
-    /// Get user profile image.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <param name="imageType">Image type.</param>
-    /// <param name="imageIndex">Image index.</param>
-    /// <param name="tag">Optional. Supply the cache tag from the item object to receive strong caching headers.</param>
-    /// <param name="format">Determines the output format of the image - original,gif,jpg,png.</param>
-    /// <param name="maxWidth">The maximum image width to return.</param>
-    /// <param name="maxHeight">The maximum image height to return.</param>
-    /// <param name="percentPlayed">Optional. Percent to render for the percent played overlay.</param>
-    /// <param name="unplayedCount">Optional. Unplayed count overlay to render.</param>
-    /// <param name="width">The fixed image width to return.</param>
-    /// <param name="height">The fixed image height to return.</param>
-    /// <param name="quality">Optional. Quality setting, from 0-100. Defaults to 90 and should suffice in most cases.</param>
-    /// <param name="fillWidth">Width of box to fill.</param>
-    /// <param name="fillHeight">Height of box to fill.</param>
-    /// <param name="blur">Optional. Blur image.</param>
-    /// <param name="backgroundColor">Optional. Apply a background color for transparent images.</param>
-    /// <param name="foregroundLayer">Optional. Apply a foreground layer on top of the image.</param>
-    /// <response code="200">Image stream returned.</response>
-    /// <response code="404">Item not found.</response>
-    /// <returns>
-    /// A <see cref="FileStreamResult"/> containing the file stream on success,
-    /// or a <see cref="NotFoundResult"/> if item not found.
-    /// </returns>
-    [HttpGet("Users/{userId}/Images/{imageType}/{imageIndex}")]
-    [HttpHead("Users/{userId}/Images/{imageType}/{imageIndex}", Name = "HeadUserImageByIndexLegacy")]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesImageFile]
-    public Task<ActionResult> GetUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute, Required] int imageIndex,
-        [FromQuery] string? tag,
-        [FromQuery] ImageFormat? format,
-        [FromQuery] int? maxWidth,
-        [FromQuery] int? maxHeight,
-        [FromQuery] double? percentPlayed,
-        [FromQuery] int? unplayedCount,
-        [FromQuery] int? width,
-        [FromQuery] int? height,
-        [FromQuery] int? quality,
-        [FromQuery] int? fillWidth,
-        [FromQuery] int? fillHeight,
-        [FromQuery] int? blur,
-        [FromQuery] string? backgroundColor,
-        [FromQuery] string? foregroundLayer)
         => GetUserImage(
             userId,
             tag,
