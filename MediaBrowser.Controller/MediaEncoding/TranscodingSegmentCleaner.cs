@@ -87,6 +87,16 @@ public class TranscodingSegmentCleaner : IDisposable
 
         if (enableSegmentDeletion)
         {
+            if (delayMs > 0)
+            {
+                await Task.Delay(delayMs).ConfigureAwait(false);
+
+                if (_isStopped || _job.HasExited)
+                {
+                    return;
+                }
+            }
+
             var downloadPositionTicks = _job.LastDownloadedPositionTicks ?? _job.DownloadPositionTicks ?? 0;
             var downloadPositionSeconds = Convert.ToInt64(TimeSpan.FromTicks(downloadPositionTicks).TotalSeconds);
 
@@ -96,7 +106,7 @@ public class TranscodingSegmentCleaner : IDisposable
 
                 if (idxMaxToDelete > 0)
                 {
-                    await DeleteSegmentFiles(_job, 0, idxMaxToDelete.Value, delayMs).ConfigureAwait(false);
+                    await DeleteSegmentFiles(_job, 0, idxMaxToDelete.Value, 0).ConfigureAwait(false);
                 }
             }
         }

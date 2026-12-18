@@ -416,6 +416,75 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ForwardSeekRespawn_WhenFfmpegAdvancesToTargetBeforeShutdown_PreservesCompletedSegmentBelowTarget()
+    {
+        File.Delete(SegmentPath(9));
+        File.Delete(SegmentPath(10));
+
+        var now = DateTime.UtcNow;
+        await WriteSegment(-1);
+        await WriteSegment(0);
+        await WriteSegment(1);
+        await WriteSegment(2);
+        await WriteSegment(11);
+        File.SetLastWriteTimeUtc(SegmentPath(-1), now.AddSeconds(-20));
+        File.SetLastWriteTimeUtc(SegmentPath(0), now.AddSeconds(-18));
+        File.SetLastWriteTimeUtc(SegmentPath(1), now.AddSeconds(-16));
+        File.SetLastWriteTimeUtc(SegmentPath(11), now.AddSeconds(-12));
+        // Segment 2 is sampled as currentTranscodingIndex before KillTranscodingJobs runs.
+        File.SetLastWriteTimeUtc(SegmentPath(2), now.AddSeconds(-5));
+
+        bool? seg2ExistedBeforeStart = null;
+        bool? seg9ExistedBeforeStart = null;
+        bool? partial10ExistedBeforeStart = null;
+        bool? stale11ExistedBeforeStart = null;
+        bool? initExistedBeforeStart = null;
+
+        var respawnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transcodeManager = new RespawnTranscodeManager(
+            _manager,
+            GetActiveJobs,
+            _spawnedJobs,
+            async (state, _, _) =>
+            {
+                seg2ExistedBeforeStart = File.Exists(SegmentPath(2));
+                seg9ExistedBeforeStart = File.Exists(SegmentPath(9));
+                partial10ExistedBeforeStart = File.Exists(SegmentPath(10));
+                stale11ExistedBeforeStart = File.Exists(SegmentPath(11));
+                initExistedBeforeStart = File.Exists(SegmentPath(-1));
+
+                await File.WriteAllTextAsync(state.WaitForPath!, "new segment 10", TestContext.Current.CancellationToken);
+                respawnStarted.TrySetResult();
+            },
+            async () =>
+            {
+                // Simulate FFmpeg finishing segment 9 and opening partial segment 10 before shutdown completes.
+                await WriteSegment(9);
+                await WriteSegment(10);
+                File.SetLastWriteTimeUtc(SegmentPath(9), now.AddSeconds(-2));
+                File.SetLastWriteTimeUtc(SegmentPath(10), now.AddSeconds(-1));
+            });
+
+        var request = Request(10, TestContext.Current.CancellationToken, transcodeManager: transcodeManager);
+        await respawnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, transcodeManager.KillCount);
+        Assert.True(initExistedBeforeStart);
+        Assert.True(seg2ExistedBeforeStart);
+        Assert.True(seg9ExistedBeforeStart);
+        Assert.False(partial10ExistedBeforeStart);
+        Assert.False(stale11ExistedBeforeStart);
+
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        Assert.False(request.Result.IsCompleted);
+
+        await WriteSegment(11);
+        AssertSegment(10, await AwaitResult(request.Result));
+        await request.Complete();
+        Assert.Equal(0, Assert.Single(_spawnedJobs).ActiveRequestCount);
+    }
+
+    [Fact]
     public async Task BackwardSeekRespawn_AfterJobExited_DeletesStaleFutureSegmentsAndPreservesEarlierSegments()
     {
         var now = DateTime.UtcNow;
@@ -616,17 +685,20 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         private readonly Func<List<TranscodingJob>> _getActiveJobs;
         private readonly List<TranscodingJob> _spawnedJobs;
         private readonly Func<StreamState, string, string, Task> _onStartFfMpeg;
+        private readonly Func<Task>? _onKillTranscodingJobs;
 
         public RespawnTranscodeManager(
             TranscodeManager inner,
             Func<List<TranscodingJob>> getActiveJobs,
             List<TranscodingJob> spawnedJobs,
-            Func<StreamState, string, string, Task> onStartFfMpeg)
+            Func<StreamState, string, string, Task> onStartFfMpeg,
+            Func<Task>? onKillTranscodingJobs = null)
         {
             _inner = inner;
             _getActiveJobs = getActiveJobs;
             _spawnedJobs = spawnedJobs;
             _onStartFfMpeg = onStartFfMpeg;
+            _onKillTranscodingJobs = onKillTranscodingJobs;
         }
 
         public int KillCount { get; private set; }
@@ -640,9 +712,14 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         public void PingTranscodingJob(string playSessionId, bool? isUserPaused)
             => _inner.PingTranscodingJob(playSessionId, isUserPaused);
 
-        public Task KillTranscodingJobs(string deviceId, string? playSessionId, Func<string, bool> deleteFiles)
+        public async Task KillTranscodingJobs(string deviceId, string? playSessionId, Func<string, bool> deleteFiles)
         {
             KillCount++;
+            if (_onKillTranscodingJobs is not null)
+            {
+                await _onKillTranscodingJobs().ConfigureAwait(false);
+            }
+
             var activeJobs = _getActiveJobs();
             lock (activeJobs)
             {
@@ -655,7 +732,7 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
                 }
             }
 
-            return _inner.KillTranscodingJobs(deviceId, playSessionId, deleteFiles);
+            await _inner.KillTranscodingJobs(deviceId, playSessionId, deleteFiles).ConfigureAwait(false);
         }
 
         public void ReportTranscodingProgress(
