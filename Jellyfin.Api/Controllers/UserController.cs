@@ -268,7 +268,7 @@ public class UserController : BaseJellyfinApiController
     /// <returns>
     /// A <see cref="Task" /> that represents asynchronous user registration. It contains a <see cref="NoContentResult"/> to indicate success.
     /// </returns>
-    [HttpPost("New2")]
+    [HttpPost("Create")]
     [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
