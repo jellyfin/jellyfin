@@ -399,7 +399,12 @@ public class LibraryController : BaseJellyfinApiController
     /// <summary>
     /// Deletes items from the library and filesystem.
     /// </summary>
+    /// <remarks>
+    /// For backwards compatibility parameters can be sent via Query or Body, with Query having higher precedence.
+    /// Query parameters are obsolete.
+    /// </remarks>
     /// <param name="ids">The item ids.</param>
+    /// <param name="deleteItemsRequest">The delete items payload.</param>
     /// <response code="204">Items deleted.</response>
     /// <response code="401">Unauthorized access.</response>
     /// <returns>A <see cref="NoContentResult"/>.</returns>
@@ -408,8 +413,15 @@ public class LibraryController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult DeleteItems([FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] ids)
+    public ActionResult DeleteItems(
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] IReadOnlyList<Guid> ids,
+        [FromOptionalJsonBody] DeleteItemsDto? deleteItemsRequest)
     {
+        if (ids.Count == 0)
+        {
+            ids = deleteItemsRequest?.Ids ?? Array.Empty<Guid>();
+        }
+
         var isApiKey = User.GetIsApiKey();
         var userId = User.GetUserId();
         var user = !isApiKey && !userId.IsEmpty()

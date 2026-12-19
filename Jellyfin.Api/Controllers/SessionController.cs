@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Api.Attributes;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
+using Jellyfin.Api.Models.SessionDtos;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Library;
@@ -106,6 +109,10 @@ public class SessionController : BaseJellyfinApiController
     /// <summary>
     /// Instructs a session to play an item.
     /// </summary>
+    /// <remarks>
+    /// For backwards compatibility parameters can be sent via Query or Body, with Query having higher precedence.
+    /// Query parameters are obsolete.
+    /// </remarks>
     /// <param name="sessionId">The session id.</param>
     /// <param name="playCommand">The type of play command to issue (PlayNow, PlayNext, PlayLast). Clients who have not yet implemented play next and play last may play now.</param>
     /// <param name="itemIds">The ids of the items to play, comma delimited.</param>
@@ -114,30 +121,54 @@ public class SessionController : BaseJellyfinApiController
     /// <param name="audioStreamIndex">Optional. The index of the audio stream to play.</param>
     /// <param name="subtitleStreamIndex">Optional. The index of the subtitle stream to play.</param>
     /// <param name="startIndex">Optional. The start index.</param>
+    /// <param name="playRequestDto">The play request payload.</param>
     /// <response code="204">Instruction sent to session.</response>
+    /// <response code="400">No play command supplied.</response>
     /// <returns>A <see cref="NoContentResult"/>.</returns>
     [HttpPost("Sessions/{sessionId}/Playing")]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult> Play(
         [FromRoute, Required] string sessionId,
-        [FromQuery, Required] PlayCommand playCommand,
-        [FromQuery, Required, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] itemIds,
-        [FromQuery] long? startPositionTicks,
-        [FromQuery] string? mediaSourceId,
-        [FromQuery] int? audioStreamIndex,
-        [FromQuery] int? subtitleStreamIndex,
-        [FromQuery] int? startIndex)
+        [FromQuery, ParameterObsolete] PlayCommand playCommand,
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] Guid[] itemIds,
+        [FromQuery, ParameterObsolete] long? startPositionTicks,
+        [FromQuery, ParameterObsolete] string? mediaSourceId,
+        [FromQuery, ParameterObsolete] int? audioStreamIndex,
+        [FromQuery, ParameterObsolete] int? subtitleStreamIndex,
+        [FromQuery, ParameterObsolete] int? startIndex,
+        [FromOptionalJsonBody] SessionPlayRequestDto? playRequestDto)
     {
+        if (itemIds.Length == 0)
+        {
+            itemIds = playRequestDto?.ItemIds?.ToArray() ?? Array.Empty<Guid>();
+        }
+
+        // An invalid query value is rejected by model binding before reaching here,
+        // so only its presence needs checking to give the query precedence.
+        var command = Request.Query.ContainsKey(nameof(playCommand)) ? playCommand : playRequestDto?.PlayCommand;
+        if (command is null)
+        {
+            ModelState.AddModelError(nameof(playCommand), $"The {nameof(playCommand)} field is required.");
+            return ValidationProblem(ModelState);
+        }
+
+        if (!Enum.IsDefined(command.Value))
+        {
+            ModelState.AddModelError(nameof(playCommand), $"The value '{command.Value}' is not valid for {nameof(playCommand)}.");
+            return ValidationProblem(ModelState);
+        }
+
         var playRequest = new PlayRequest
         {
             ItemIds = itemIds,
-            StartPositionTicks = startPositionTicks,
-            PlayCommand = playCommand,
-            MediaSourceId = mediaSourceId,
-            AudioStreamIndex = audioStreamIndex,
-            SubtitleStreamIndex = subtitleStreamIndex,
-            StartIndex = startIndex
+            StartPositionTicks = startPositionTicks ?? playRequestDto?.StartPositionTicks,
+            PlayCommand = command.Value,
+            MediaSourceId = mediaSourceId ?? playRequestDto?.MediaSourceId,
+            AudioStreamIndex = audioStreamIndex ?? playRequestDto?.AudioStreamIndex,
+            SubtitleStreamIndex = subtitleStreamIndex ?? playRequestDto?.SubtitleStreamIndex,
+            StartIndex = startIndex ?? playRequestDto?.StartIndex
         };
 
         await _sessionManager.SendPlayCommand(

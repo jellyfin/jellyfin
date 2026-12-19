@@ -10,6 +10,7 @@ using Jellyfin.Api.Attributes;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
+using Jellyfin.Api.Models.VideoDtos;
 using Jellyfin.Extensions;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
@@ -176,7 +177,12 @@ public class VideosController : BaseJellyfinApiController
     /// <summary>
     /// Merges videos into a single record.
     /// </summary>
+    /// <remarks>
+    /// For backwards compatibility parameters can be sent via Query or Body, with Query having higher precedence.
+    /// Query parameters are obsolete.
+    /// </remarks>
     /// <param name="ids">Item id list. This allows multiple, comma delimited.</param>
+    /// <param name="mergeVersionsRequest">The merge versions payload.</param>
     /// <response code="204">Videos merged.</response>
     /// <response code="400">Supply at least 2 video ids.</response>
     /// <returns>A <see cref="NoContentResult"/> indicating success, or a <see cref="BadRequestResult"/> if less than two ids were supplied.</returns>
@@ -184,8 +190,15 @@ public class VideosController : BaseJellyfinApiController
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult> MergeVersions([FromQuery, Required, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] ids)
+    public async Task<ActionResult> MergeVersions(
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder)), ParameterObsolete] IReadOnlyList<Guid> ids,
+        [FromOptionalJsonBody] MergeVersionsDto? mergeVersionsRequest)
     {
+        if (ids.Count == 0)
+        {
+            ids = mergeVersionsRequest?.Ids ?? Array.Empty<Guid>();
+        }
+
         var userId = User.GetUserId();
         var items = ids
             .Select(i => _libraryManager.GetItemById<BaseItem>(i, userId))
