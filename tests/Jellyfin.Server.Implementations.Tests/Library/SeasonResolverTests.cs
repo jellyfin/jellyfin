@@ -35,8 +35,12 @@ namespace Jellyfin.Server.Implementations.Tests.Library
         [InlineData("The A-Team (1983)", "The A-Team - Season 01", 1)]
         [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - Season 1", 1)]
         [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - Staffel 02", 2)]
+        [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - Staffel.02", 2)]
+        [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - 2nd Season", 2)]
         [InlineData("The A-Team (1983)", "The A-Team - 2", null)]
         [InlineData("The A-Team (1983)", "The A-Team S01E02 - Season 2", null)]
+        [InlineData("Delta Valley (2044)", "Delta Valley - Season 08 Recaps", null)]
+        [InlineData("Winter Keys (2046)", "Winter Keys - Season 04 Extras", null)]
         public void Resolve_SeriesPrefixedFolder_UsesSeasonSuffix(string seriesName, string folderName, int? expectedNumber)
         {
             var root = Directory.CreateTempSubdirectory();

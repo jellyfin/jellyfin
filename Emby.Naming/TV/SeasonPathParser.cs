@@ -30,6 +30,30 @@ namespace Emby.Naming.TV
         private static partial Regex SeasonKeyword();
 
         /// <summary>
+        /// Parses a complete season label after the last " - " in a series-prefixed folder name.
+        /// </summary>
+        /// <param name="folderName">The name of the folder underneath the series.</param>
+        /// <returns>The season number, or null if the suffix is not a season label.</returns>
+        public static int? ParseSeasonNumberSuffix(string folderName)
+        {
+            const string Separator = " - ";
+            var separatorIndex = folderName.LastIndexOf(Separator, StringComparison.Ordinal);
+            if (separatorIndex <= 0)
+            {
+                return null;
+            }
+
+            var suffix = CleanNameRegex.Replace(folderName[(separatorIndex + Separator.Length)..], " ").Trim();
+            var match = ProcessPost().Match(suffix);
+            if (!match.Success)
+            {
+                match = ProcessPre().Match(suffix);
+            }
+
+            return match.Groups["rightpart"].Length == 0 ? CheckMatch(match).SeasonNumber : null;
+        }
+
+        /// <summary>
         /// Attempts to parse season number from path.
         /// </summary>
         /// <param name="path">Path to season.</param>

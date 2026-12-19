@@ -54,8 +54,8 @@ namespace Emby.Server.Implementations.Library.Resolvers.TV
                 var path = args.Path;
 
                 var seasonParserResult = SeasonPathParser.Parse(path, series.ContainingFolderPath, true, true);
-
-                if (!seasonParserResult.SeasonNumber.HasValue || !seasonParserResult.IsSeasonFolder)
+                var indexNumber = seasonParserResult.IsSeasonFolder ? seasonParserResult.SeasonNumber : null;
+                if (!indexNumber.HasValue)
                 {
                     var resolver = new Naming.TV.EpisodeResolver(namingOptions);
 
@@ -84,21 +84,15 @@ namespace Emby.Server.Implementations.Library.Resolvers.TV
                     }
 
                     // A season folder may use a shorter series title, e.g. "Star Trek TNG - Season 1".
-                    const string Separator = " - ";
-                    var separatorIndex = folderName.LastIndexOf(Separator, StringComparison.Ordinal);
-                    if (separatorIndex > 0)
-                    {
-                        var suffix = folderName[(separatorIndex + Separator.Length)..];
-                        seasonParserResult = SeasonPathParser.Parse(suffix, null, supportSpecialAliases: false, supportNumericSeasonFolders: false);
-                    }
+                    indexNumber = SeasonPathParser.ParseSeasonNumberSuffix(folderName);
                 }
 
                 var season = new Season
                 {
-                    IndexNumber = seasonParserResult.SeasonNumber,
+                    IndexNumber = indexNumber,
                     SeriesId = series.Id,
                     SeriesName = series.Name,
-                    Path = seasonParserResult.IsSeasonFolder ? path : null
+                    Path = indexNumber.HasValue ? path : null
                 };
 
                 if (season.IndexNumber.HasValue && string.IsNullOrEmpty(season.Name))
