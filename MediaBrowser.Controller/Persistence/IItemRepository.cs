@@ -2,10 +2,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
@@ -170,4 +172,79 @@ public interface IItemRepository
     /// <param name="recursive">Whether the check should be done recursively.</param>
     /// <returns>A value indicating whether all children have been played.</returns>
     bool GetIsPlayed(User user, Guid id, bool recursive);
+
+    /// <summary>
+    /// Gets the media files of a library, including those of extras, alternate versions and the additional parts of stacked
+    /// videos. Folders that only group items, such as a series, are not included.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The files.</returns>
+    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets what the database knows about the containers of a library, such as its series and albums.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The containers.</returns>
+    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the items that only exist because others name them, such as genres, and that were never refreshed successfully.
+    /// </summary>
+    /// <param name="types">The types of the items.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The IDs of the items.</returns>
+    Task<IReadOnlyList<Guid>> GetNeverRefreshedNamesAsync(IReadOnlyCollection<BaseItemKind> types, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets where everything in a library is, and all folders of the server, with a fixed number of queries.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <returns>The items.</returns>
+    IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId);
+
+    /// <summary>
+    /// Gets what is directly in some folders. This includes the episodes of a season, even if they are in another folder.
+    /// </summary>
+    /// <param name="folderIds">The IDs of the folders.</param>
+    /// <returns>The items.</returns>
+    IReadOnlyList<KnownItem> GetKnownChildren(IReadOnlyList<Guid> folderIds);
+
+    /// <summary>
+    /// Gets the items with one of the given paths, whichever library and item they belong to.
+    /// </summary>
+    /// <param name="paths">The paths.</param>
+    /// <returns>The items.</returns>
+    IReadOnlyList<BaseItem> GetItemsByPath(IReadOnlyList<string> paths);
+
+    /// <summary>
+    /// Gets the folders of a library that no item with a file is in, such as a series without episodes. Playlists and
+    /// collections are not included, because their items are somewhere else.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <returns>The folders.</returns>
+    IReadOnlyList<BaseItem> GetEmptyFolders(Guid libraryId);
+
+    /// <summary>
+    /// Writes a plan of the library scanner in one transaction: either all of it or nothing.
+    /// </summary>
+    /// <remarks>
+    /// Items are written in the order of the plan, then items are deleted, then the data that users left on deleted items
+    /// is handed to the items with the same keys. The number of queries does not depend on the number of items.
+    /// </remarks>
+    /// <param name="plan">The plan. The user data of its items is replaced with what is stored.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    Task ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the date that items were last saved, without changing anything else about them.
+    /// </summary>
+    /// <param name="itemIds">The IDs of the items.</param>
+    /// <param name="dateLastSaved">The date, in UTC.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    Task UpdateDateLastSavedAsync(IReadOnlyList<Guid> itemIds, DateTime dateLastSaved, CancellationToken cancellationToken);
 }

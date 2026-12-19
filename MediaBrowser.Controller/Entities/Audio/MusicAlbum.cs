@@ -6,14 +6,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
-using System.Threading;
-using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Dto;
-using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using MetadataProvider = MediaBrowser.Model.Entities.MetadataProvider;
@@ -24,7 +21,7 @@ namespace MediaBrowser.Controller.Entities.Audio
     /// Class MusicAlbum.
     /// </summary>
     [Common.RequiresSourceSerialisation]
-    public class MusicAlbum : Folder, IHasAlbumArtist, IHasArtist, IHasMusicGenres, IHasLookupInfo<AlbumInfo>, IMetadataContainer
+    public class MusicAlbum : Folder, IHasAlbumArtist, IHasArtist, IHasMusicGenres, IHasLookupInfo<AlbumInfo>
     {
         public MusicAlbum()
         {
@@ -161,79 +158,6 @@ namespace MediaBrowser.Controller.Entities.Audio
             }
 
             return id;
-        }
-
-        public async Task RefreshAllMetadata(MetadataRefreshOptions refreshOptions, IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await RefreshAllMetadataInternal(refreshOptions, progress, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                ReleaseCachedChildren();
-            }
-        }
-
-        private async Task RefreshAllMetadataInternal(MetadataRefreshOptions refreshOptions, IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            var items = GetRecursiveChildren();
-
-            var totalItems = items.Count;
-            var numComplete = 0;
-
-            var childUpdateType = ItemUpdateType.None;
-
-            foreach (var item in items)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var updateType = await item.RefreshMetadata(refreshOptions, cancellationToken).ConfigureAwait(false);
-                childUpdateType = childUpdateType | updateType;
-
-                numComplete++;
-                double percent = numComplete;
-                percent /= totalItems;
-                progress.Report(percent * 95);
-            }
-
-            var parentRefreshOptions = refreshOptions;
-            if (childUpdateType > ItemUpdateType.None)
-            {
-                parentRefreshOptions = new MetadataRefreshOptions(refreshOptions)
-                {
-                    MetadataRefreshMode = MetadataRefreshMode.FullRefresh
-                };
-            }
-
-            // Refresh current item
-            await RefreshMetadata(parentRefreshOptions, cancellationToken).ConfigureAwait(false);
-
-            if (!refreshOptions.IsAutomated)
-            {
-                await RefreshArtists(refreshOptions, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private async Task RefreshArtists(MetadataRefreshOptions refreshOptions, CancellationToken cancellationToken)
-        {
-            foreach (var i in this.GetAllArtists())
-            {
-                // This should not be necessary but we're seeing some cases of it
-                if (string.IsNullOrEmpty(i))
-                {
-                    continue;
-                }
-
-                var artist = LibraryManager.GetArtist(i);
-
-                if (!artist.IsAccessedByName)
-                {
-                    continue;
-                }
-
-                await artist.RefreshMetadata(refreshOptions, cancellationToken).ConfigureAwait(false);
-            }
         }
     }
 }

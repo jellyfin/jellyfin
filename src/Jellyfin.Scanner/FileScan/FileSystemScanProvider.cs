@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using Emby.Naming.Common;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.FileScan.Ignore;
+using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Playlists;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Scanner.FileScan;
+
+/// <summary>
+/// Walks a library root on the file system and yields its media files.
+/// </summary>
+/// <remarks>
+/// Folders are read one at a time, when the consumer asks for more files, and all files of one folder are yielded
+/// together. The walk reads through <see cref="IFileSystem"/> and not through <see cref="ScanContext.DirectoryService"/>,
+/// because the latter keeps every listing in memory and reports a folder that disappeared as an empty one.
+/// </remarks>
+internal sealed class FileSystemScanProvider : IFileScanProvider
+{
+    private static readonly string[] _dvdFileExtensions = [".ifo", ".vob", ".bup"];
+    private static readonly string[] _metadataExtensions = [".nfo", ".xml", ".opf"];
+    private static readonly string[] _containerMetadataFiles = ["tvshow.nfo", "season.nfo", "artist.nfo", "album.nfo", "collection.xml"];
+
+    private readonly IFileSystem _fileSystem;
+    private readonly ScanIgnoreRuleSet _ignoreRules;
+    private readonly ILogger<FileSystemScanProvider> _logger;
+
+    private readonly HashSet<string> _mediaExtensions;
+    private readonly HashSet<string> _photoExtensions;
+    private readonly HashSet<string> _folderSidecarExtensions;
+    private readonly HashSet<string> _fileSidecarExtensions;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileSystemScanProvider"/> class.
+    /// </summary>
+    /// <param name="fileSystem">The file system.</param>
+    /// <param name="namingOptions">The naming options, which define what counts as a media file.</param>
+    /// <param name="imageProcessor">The image processor, which defines what counts as a photo.</param>
+    /// <param name="ignoreRules">The ignore rules.</param>
+    /// <param name="logger">The logger.</param>
+    public FileSystemScanProvider(
+        IFileSystem fileSystem,
+        NamingOptions namingOptions,
+        IImageProcessor imageProcessor,
+        ScanIgnoreRuleSet ignoreRules,
+        ILogger<FileSystemScanProvider> logger)
+    {
+        _fileSystem = fileSystem;
+        _ignoreRules = ignoreRules;
+        _logger = logger;
+
+        _mediaExtensions = CreateSet(
+            namingOptions.VideoFileExtensions,
+            namingOptions.StubFileExtensions,
+            namingOptions.AudioFileExtensions,
+            namingOptions.BookFileExtensions,
+            Playlist.SupportedExtensions);
+        _photoExtensions = CreateSet(imageProcessor.SupportedInputFormats.Select(f => "." + f));
+        _folderSidecarExtensions = CreateSet(_metadataExtensions, BaseItem.SupportedImageExtensions);
+        _fileSidecarExtensions = CreateSet(
+            _folderSidecarExtensions,
+            namingOptions.SubtitleFileExtensions,
+            namingOptions.LyricFileExtensions);
+    }
+
+    /// <inheritdoc />
+    public string Name => "File system";
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<ScannedFile> ScanAsync(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(context);
+
+        return Scan(root, context, cancellationToken).ToAsyncEnumerable();
+    }
+
+    private static HashSet<string> CreateSet(params IEnumerable<IEnumerable<string>> extensions)
+        => extensions.SelectMany(e => e).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static bool HasExtension(FileSystemMetadata file, IEnumerable<string> extensions)
+        => extensions.Contains(Path.GetExtension(file.FullName), StringComparer.OrdinalIgnoreCase);
+
+    private static bool HasName(FileSystemMetadata entry, string name)
+        => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    private static bool ArePhotosEnabled(LibraryScanRoot root)
+        => root.CollectionType == CollectionType.photos
+            || (root.CollectionType == CollectionType.homevideos && root.LibraryOptions.EnablePhotos);
+
+    private IEnumerable<ScannedFile> Scan(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
+    {
+        var pending = new Stack<(FileSystemMetadata Folder, IReadOnlyList<string> ContainerMetadata)>();
+        if (GetStart(root, context) is { } start)
+        {
+            pending.Push(start);
+        }
+
+        while (pending.TryPop(out var current))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var (folder, containerMetadata) = current;
+
+            FolderContent content;
+            try
+            {
+                content = ReadFolder(folder, isRoot: _fileSystem.AreEqual(folder.FullName, context.Root.Path), context);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // One unreadable folder must neither stop the scan nor look like a folder without files.
+                _logger.LogError(ex, "Unable to read {Path}, leaving its items as they are", folder.FullName);
+                context.MarkIncomplete(folder.FullName);
+                continue;
+            }
+
+            if (content.ContainerMetadata.Count > 0)
+            {
+                containerMetadata = [.. content.ContainerMetadata, .. containerMetadata];
+            }
+
+            foreach (var subfolder in root.IsRecursive ? content.Subfolders : [])
+            {
+                pending.Push((subfolder, containerMetadata));
+            }
+
+            foreach (var file in content.CreateScannedFiles(root.LibraryId, containerMetadata))
+            {
+                yield return file;
+            }
+        }
+    }
+
+    // Nothing if the folder to start in is gone or excluded. Then there is nothing in it for the library.
+    private (FileSystemMetadata Folder, IReadOnlyList<string> ContainerMetadata)? GetStart(LibraryScanRoot root, ScanContext context)
+    {
+        if (root.StartPath is null || _fileSystem.AreEqual(root.StartPath, root.Path))
+        {
+            return (_fileSystem.GetDirectoryInfo(root.Path), []);
+        }
+
+        if (!_fileSystem.DirectoryExists(root.StartPath))
+        {
+            return null;
+        }
+
+        var folders = new List<FileSystemMetadata>();
+        for (var path = root.StartPath; !string.IsNullOrEmpty(path) && !_fileSystem.AreEqual(path, root.Path); path = Path.GetDirectoryName(path))
+        {
+            folders.Add(_fileSystem.GetDirectoryInfo(path));
+        }
+
+        if (folders.Exists(f => _ignoreRules.ShouldIgnore(f, context)))
+        {
+            return null;
+        }
+
+        // The walk itself adds those of the first folder.
+        var containerMetadata = folders
+            .Skip(1)
+            .SelectMany(f => _containerMetadataFiles.Select(name => Path.Join(f.FullName, name)))
+            .Where(_fileSystem.FileExists)
+            .ToList();
+        return (folders[0], containerMetadata);
+    }
+
+    private FolderContent ReadFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)
+    {
+        var files = new List<FileSystemMetadata>();
+        var subfolders = new List<FileSystemMetadata>();
+        foreach (var entry in _fileSystem.GetFileSystemEntries(folder.FullName))
+        {
+            if (!_ignoreRules.ShouldIgnore(entry, context))
+            {
+                (entry.IsDirectory ? subfolders : files).Add(entry);
+            }
+        }
+
+        // What lies in the root itself belongs to the library, not to one of its items.
+        var content = new FolderContent(subfolders, hasOwnSidecars: !isRoot);
+        if (!isRoot)
+        {
+            content.ContainerMetadata.AddRange(files
+                .Where(f => _containerMetadataFiles.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
+                .Select(f => f.FullName));
+            ReadDisc(folder, files, content);
+        }
+
+        foreach (var file in files.Where(f => HasExtension(f, _mediaExtensions)))
+        {
+            content.AddMedia(file);
+        }
+
+        var arePhotosEnabled = ArePhotosEnabled(context.Root);
+        foreach (var file in files.Where(f => !HasExtension(f, _mediaExtensions)))
+        {
+            if (HasExtension(file, _fileSidecarExtensions) && content.TryAddSidecar(file))
+            {
+                continue;
+            }
+
+            if (arePhotosEnabled && HasExtension(file, _photoExtensions))
+            {
+                content.AddPhoto(file);
+            }
+            else if (HasExtension(file, _folderSidecarExtensions))
+            {
+                content.AddFolderSidecar(file);
+            }
+        }
+
+        if (!isRoot && content.IsEmpty && PlaylistFolder.IsPlaylist(folder.Name, files))
+        {
+            content.AddMedia(folder);
+        }
+
+        return content;
+    }
+
+    // A DVD or BluRay structure is one media item, represented by the folder that contains it.
+    private void ReadDisc(FileSystemMetadata folder, List<FileSystemMetadata> files, FolderContent content)
+    {
+        var isDisc = false;
+        foreach (var subfolder in content.Subfolders.ToArray())
+        {
+            var isDvd = HasName(subfolder, DiscFolder.DvdFolderName);
+            if (!isDvd && !HasName(subfolder, DiscFolder.BluRayFolderName))
+            {
+                continue;
+            }
+
+            var discFiles = _fileSystem.GetFiles(subfolder.FullName).ToList();
+            if (isDvd && !discFiles.Any(f => HasExtension(f, [DiscFolder.DvdVideoExtension])))
+            {
+                continue;
+            }
+
+            isDisc = true;
+            content.Subfolders.Remove(subfolder);
+            foreach (var file in discFiles.Where(f => HasExtension(f, _metadataExtensions)))
+            {
+                content.AddFolderSidecar(file);
+            }
+        }
+
+        if (files.Any(f => HasName(f, DiscFolder.DvdIndexFileName)))
+        {
+            isDisc = true;
+            files.RemoveAll(f => HasExtension(f, _dvdFileExtensions));
+        }
+
+        if (isDisc)
+        {
+            content.AddMedia(folder);
+        }
+    }
+}

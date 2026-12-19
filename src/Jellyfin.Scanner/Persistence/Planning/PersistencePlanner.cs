@@ -1,0 +1,229 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Scanner.Persistence.Deletion;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.IO;
+
+namespace Jellyfin.Scanner.Persistence.Planning;
+
+/// <summary>
+/// Stage 4: compares a subtree with what is stored and lists the writes that make up the difference.
+/// </summary>
+internal sealed class PersistencePlanner : IPersistencePlanner
+{
+    private readonly ILibraryManager _libraryManager;
+    private readonly IFileSystem _fileSystem;
+    private readonly StoredItems _storedItems;
+    private readonly MoveMatcher _moves;
+    private readonly ContainerMatcher _containers;
+    private readonly ReferenceUpdater _references;
+    private readonly VersionPlanner _versions;
+    private readonly DeletionPlanner _deletions;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="PersistencePlanner"/> class.
+    /// </summary>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="fileSystem">The file system.</param>
+    /// <param name="storedItems">The stored items.</param>
+    /// <param name="moves">Matches moved files.</param>
+    /// <param name="containers">Matches containers.</param>
+    /// <param name="references">Updates references between items.</param>
+    /// <param name="versions">Plans versions and parts.</param>
+    /// <param name="deletions">Plans deletions.</param>
+    public PersistencePlanner(
+        ILibraryManager libraryManager,
+        IFileSystem fileSystem,
+        StoredItems storedItems,
+        MoveMatcher moves,
+        ContainerMatcher containers,
+        ReferenceUpdater references,
+        VersionPlanner versions,
+        DeletionPlanner deletions)
+    {
+        _libraryManager = libraryManager;
+        _fileSystem = fileSystem;
+        _storedItems = storedItems;
+        _moves = moves;
+        _containers = containers;
+        _references = references;
+        _versions = versions;
+        _deletions = deletions;
+    }
+
+    /// <inheritdoc />
+    public ValueTask<PersistencePlan> CreatePlanAsync(PersistenceInput input, ScanRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(request);
+
+        var state = new PlanState(input);
+        _versions.AddItems(state);
+        LoadStored(state);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _moves.Match(state);
+        KeepMovableFiles(state);
+        _containers.Match(state);
+        AvoidUsedIds(state);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _references.Update(state);
+        _versions.Update(state);
+        _deletions.Plan(state);
+
+        var operations = CreateOperations(state);
+        return ValueTask.FromResult(new PersistencePlan
+        {
+            LibraryId = input.LibraryId,
+            LibraryIds = GetLibraryIds(input.LibraryId, state),
+            CorrelationId = request.CorrelationId,
+            SubtreeRoot = input.SubtreeRoot,
+            Operations = operations,
+            FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request.CorrelationId)
+        });
+    }
+
+    /// <summary>
+    /// Creates the operations for everything that is to be deleted. What is in an item comes before the item.
+    /// </summary>
+    /// <param name="state">The state of the plan.</param>
+    /// <returns>The operations.</returns>
+    public static IEnumerable<PersistenceOperation> CreateDeletes(PlanState state)
+        => state.Deleted
+            .OrderBy(i => i.IsFolder ? 2 : i.OwnerId.Equals(Guid.Empty) ? 1 : 0)
+            .Select(i => new PersistenceOperation
+            {
+                Kind = PersistenceOperationKind.Delete,
+                ItemId = i.Id,
+                Item = i,
+                ParentId = i.ParentId.Equals(Guid.Empty) ? null : i.ParentId,
+                ReplacementId = state.GetReplacement(i.Id)?.Id
+            });
+
+    private static List<PersistenceOperation> CreateOperations(PlanState state)
+    {
+        var date = DateTime.UtcNow;
+        var saves = state.Items
+            .Where(i => i.IsWritten && (i.Stored is null || ChangeComparer.HasChanged(i)))
+            .OrderBy(GetLevel)
+            .Select(i =>
+            {
+                i.Item.DateLastSaved = date;
+                return CreateSave(i);
+            });
+        return saves.Concat(CreateDeletes(state)).ToList();
+    }
+
+    // Containers are in the right order already.
+    private static int GetLevel(PlanItem item)
+        => item.Container is not null ? 0
+            : item.Primary is not null ? 2
+            : item.Item.ExtraType is not null ? 3
+            : item.Item.IsFolder ? 0 : 1;
+
+    private static PersistenceOperation CreateSave(PlanItem item)
+    {
+        var hasMoved = item.Stored is not null && !string.Equals(item.StoredPath, item.Item.Path, StringComparison.Ordinal);
+        var reason = (item.Source?.UpdateType ?? ItemUpdateType.None) & ~ItemUpdateType.None;
+        return new PersistenceOperation
+        {
+            Kind = item.Stored is null ? PersistenceOperationKind.Insert : hasMoved ? PersistenceOperationKind.Move : PersistenceOperationKind.Update,
+            ItemId = item.Id,
+            Item = item.Item,
+            Source = item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
+            ParentId = item.Item.ParentId.Equals(Guid.Empty) ? null : item.Item.ParentId,
+            PreviousPath = hasMoved ? item.StoredPath : null,
+            ReplacementId = item.Replacement?.Id,
+            UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
+        };
+    }
+
+    // Those that were not moved here can still turn up in another subtree.
+    private static void KeepMovableFiles(PlanState state)
+    {
+        foreach (var id in state.Input.MovableFiles.Select(f => f.KnownItemId).OfType<Guid>())
+        {
+            state.Removed.Remove(id);
+        }
+    }
+
+    private LibraryOptions GetLibraryOptions(Guid libraryId)
+        => !libraryId.Equals(Guid.Empty) && _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
+
+    private List<Guid> GetLibraryIds(Guid libraryId, PlanState state)
+    {
+        var path = state.Items.Find(i => i.IsWritten && !string.IsNullOrEmpty(i.Item.Path))?.Item.Path;
+        return _libraryManager.GetUserRootFolder().Children
+            .OfType<ICollectionFolder>()
+            .Where(l => path is not null && l.PhysicalLocations.Any(p => _fileSystem.ContainsSubPath(p, path)))
+            .Select(l => l.Id)
+            .Append(libraryId)
+
+            // People, genres and the like are in no library.
+            .Where(id => !id.Equals(Guid.Empty))
+            .Distinct()
+            .ToList();
+    }
+
+    private void LoadStored(PlanState state)
+    {
+        var removedIds = state.Input.IsLibraryRootReachable
+            ? state.Input.RemovedFiles.Concat(state.Input.MovableFiles).Select(f => f.KnownItemId).OfType<Guid>().ToHashSet()
+            : [];
+        var byId = _storedItems.GetByIds(state.Items.Select(i => i.Source?.Source.ExistingItemId).OfType<Guid>().Concat(removedIds));
+        foreach (var removed in removedIds.Where(byId.ContainsKey).Select(id => byId[id]).Where(i => i.CanDelete()))
+        {
+            state.Removed[removed.Id] = removed;
+        }
+
+        var byPath = _storedItems.GetByPaths(state.Items.Where(i => FindById(i) is null).Select(i => i.Item.Path));
+        foreach (var item in state.Items)
+        {
+            var stored = FindById(item) is { } known ? [known] : string.IsNullOrEmpty(item.Item.Path) ? [] : byPath[item.Item.Path].ToList();
+            if (stored.Find(i => i.GetType() == item.Item.GetType() && state.FindStored(i.Id) is null) is { } same)
+            {
+                state.SetStored(item, same);
+            }
+            else if (item.Container is null)
+            {
+                foreach (var other in stored.Where(i => !i.IsFolder && state.FindStored(i.Id) is null))
+                {
+                    Replace(state, item, other);
+                }
+            }
+        }
+
+        BaseItem? FindById(PlanItem item) => item.Source?.Source.ExistingItemId is { } id ? byId.GetValueOrDefault(id) : null;
+    }
+
+    // The file is something else than before. The type of an item cannot change, and its ID depends on the type.
+    private void Replace(PlanState state, PlanItem item, BaseItem stored)
+    {
+        if (item.Id.Equals(stored.Id))
+        {
+            item.SetNewId(_libraryManager.GetNewItemId(item.Item.Path, item.Item.GetType()));
+        }
+
+        item.Item.DateCreated = stored.DateCreated;
+        state.Removed.Remove(stored.Id);
+        state.Delete(stored, item.Primary ?? item);
+    }
+
+    // The ID follows from the path, but an item that was moved away from there keeps it.
+    private void AvoidUsedIds(PlanState state)
+    {
+        var used = _storedItems.GetByIds(state.Items.Where(i => i.IsNew).Select(i => i.Id));
+        foreach (var item in state.Items.Where(i => i.IsNew && used.ContainsKey(i.Id)))
+        {
+            item.SetNewId(Guid.NewGuid());
+        }
+    }
+}

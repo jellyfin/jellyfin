@@ -1,0 +1,29 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Jellyfin.Scanner.FileScan.Delta;
+using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Scanning.Model;
+
+namespace Jellyfin.Scanner.Persistence;
+
+/// <summary>
+/// Reads the known files from the item repository.
+/// </summary>
+internal sealed class KnownFileIndex : IKnownFileIndex
+{
+    private readonly IItemRepository _itemRepository;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="KnownFileIndex"/> class.
+    /// </summary>
+    /// <param name="itemRepository">The item repository.</param>
+    public KnownFileIndex(IItemRepository itemRepository)
+    {
+        _itemRepository = itemRepository;
+    }
+
+    /// <inheritdoc />
+    public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken)
+        => _itemRepository.GetKnownFilesAsync(libraryId, cancellationToken);
+}

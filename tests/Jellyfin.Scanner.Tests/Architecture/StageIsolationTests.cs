@@ -1,0 +1,107 @@
+using System;
+using System.Linq;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Aggregation;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Enrichment;
+using Jellyfin.Scanner.Tests.Architecture.Violations.FileScan;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Persistence;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Architecture;
+
+/// <summary>
+/// Enforces the stage boundaries of the scanner (execution plan, card C0.6).
+/// </summary>
+public class StageIsolationTests
+{
+    private const string ViolationsNamespace = "Jellyfin.Scanner.Tests.Architecture.Violations";
+
+    private static readonly Type[] _scannerTypes = typeof(ScannerServiceCollectionExtensions).Assembly.GetTypes();
+
+    private static readonly Type[] _violationTypes = typeof(StageIsolationTests).Assembly.GetTypes()
+        .Where(t => t.Namespace?.StartsWith(ViolationsNamespace, StringComparison.Ordinal) == true)
+        .ToArray();
+
+    [Fact]
+    public void IlReader_IsInitialized()
+    {
+        Assert.True(IlReferenceReader.IsInitialized());
+    }
+
+    [Fact]
+    public void ScannerStages_DoNotAccessTheDatabase()
+    {
+        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[0];
+
+        Assert.Empty(rule.Check(_scannerTypes));
+    }
+
+    [Fact]
+    public void ScannerStages_DoNotStartTheirOwnParallelWork()
+    {
+        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[1];
+
+        Assert.Empty(rule.Check(_scannerTypes));
+    }
+
+    [Theory]
+    [InlineData(typeof(RepositoryInjectingProvider), "IItemRepository")]
+    [InlineData(typeof(ItemCreatingClassifier), "ILibraryManager.CreateItem")]
+    [InlineData(typeof(ByNameCreatingClassifier), "ILibraryManager.GetGenre")]
+    [InlineData(typeof(DbContextFactoryResolver), "IDbContextFactory")]
+    [InlineData(typeof(ItemSavingEnricher), "BaseItem.UpdateToRepositoryAsync")]
+    [InlineData(typeof(QueueRefreshingEnricher), "IProviderManager.QueueRefresh")]
+    public void DatabaseRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[0];
+
+        var violations = rule.Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(WhenAllClassifier), "Task.WhenAll")]
+    [InlineData(typeof(ParallelForEachProvider), "System.Threading.Tasks.Parallel")]
+    [InlineData(typeof(ChannelEnricher), "System.Threading.Channels")]
+    [InlineData(typeof(TaskRunPlanner), "Task.Run")]
+    public void ParallelismRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[1];
+
+        var violations = rule.Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Rules_AllowReadOnlyAccessAndSequentialAwaits()
+    {
+        var rules = ScannerArchitectureRules.Create(ViolationsNamespace);
+
+        Assert.All(rules, rule => Assert.Empty(rule.Check([typeof(ReadOnlyProvider)])));
+    }
+
+    [Fact]
+    public void Rules_DoNotApplyOutsideStageNamespaces()
+    {
+        var rules = ScannerArchitectureRules.Create(ViolationsNamespace + ".FileScan");
+
+        Assert.All(rules, rule => Assert.Empty(rule.Check([typeof(ItemSavingEnricher), typeof(WhenAllClassifier)])));
+    }
+
+    [Fact]
+    public void Rules_CoverEveryViolationFixture()
+    {
+        var rules = ScannerArchitectureRules.Create(ViolationsNamespace);
+        var clean = new[] { typeof(ReadOnlyProvider) };
+
+        var undetected = _violationTypes
+            .Where(t => !t.IsNested && !clean.Contains(t))
+            .Where(t => rules.All(r => !r.Check([t]).Any()))
+            .Select(t => t.FullName)
+            .ToList();
+
+        Assert.Empty(undetected);
+    }
+}

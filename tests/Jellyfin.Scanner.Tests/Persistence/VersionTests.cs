@@ -1,0 +1,320 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.MediaInfo;
+using MediaBrowser.Providers.MediaInfo;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Persistence;
+
+[Collection(ServerHostTests.Name)]
+public class VersionTests
+{
+    private const string First = "Dune (1984)/Dune (1984) - A.mkv";
+    private const string Second = "Dune (1984)/Dune (1984) - B.mkv";
+    private const string Third = "Dune (1984)/Dune (1984) - C.mkv";
+
+    private readonly ConcurrentQueue<string> _probes = new();
+    private MediaInfo _media = Create(1080);
+    private string? _brokenPath;
+
+    [Fact]
+    public async Task Versions_AreItemsOfTheirOwn()
+    {
+        await using var host = await CreateAsync(First, Second);
+
+        var primary = host.GetItem<Movie>(First);
+        var version = host.GetItem<Movie>(Second);
+        Assert.Equal([version.Path], primary.LocalAlternateVersions);
+        Assert.Equal((primary.Id, primary.Id, primary.ParentId), (version.OwnerId, version.PrimaryVersionId, version.ParentId));
+        Assert.Equal((primary.Name, primary.PresentationUniqueKey, 1001L), (version.Name, version.PresentationUniqueKey, version.Size));
+        Assert.Equal([version.Id], host.LibraryManager.GetLocalAlternateVersionIds(primary));
+    }
+
+    [Fact]
+    public async Task Parts_AreVideosWithTheIdTheServerExpects()
+    {
+        await using var host = await CreateAsync("Kill Bill (2003)/Kill Bill (2003)-cd1.avi", "Kill Bill (2003)/Kill Bill (2003)-cd2.avi");
+
+        var primary = host.GetItem<Movie>("Kill Bill (2003)/Kill Bill (2003)-cd1.avi");
+        var part = host.GetItem<Video>("Kill Bill (2003)/Kill Bill (2003)-cd2.avi");
+        Assert.Equal((primary.Id, null), (part.OwnerId, part.PrimaryVersionId));
+        Assert.Equal([part.Id], primary.GetAdditionalPartIds());
+    }
+
+    [Fact]
+    public async Task RemovedVersion_LeavesPrimary()
+    {
+        await using var host = await CreateAsync(First, Second, Third);
+        var primary = host.GetItem<Movie>(First);
+        AddToCollection(host, host.GetItem<Movie>(Second));
+
+        host.Remove(Second);
+        await host.ScanAsync();
+
+        Assert.Equal([primary.Id, host.GetItem<Movie>(Third).Id], GetMovies(host).Select(m => m.Id));
+        Assert.Equal([host.GetPath(Third)], host.GetItem<Movie>(First).LocalAlternateVersions);
+        Assert.Equal(primary.Id, GetCollectedId(host));
+    }
+
+    [Fact]
+    public async Task RemovedPart_LeavesPrimary()
+    {
+        await using var host = await CreateAsync("Kill Bill (2003)/Kill Bill (2003)-cd1.avi", "Kill Bill (2003)/Kill Bill (2003)-cd2.avi");
+
+        host.Remove("Kill Bill (2003)/Kill Bill (2003)-cd2.avi");
+        await host.ScanAsync();
+
+        Assert.Empty(Assert.IsType<Movie>(Assert.Single(host.GetItems())).AdditionalParts);
+    }
+
+    [Fact]
+    public async Task RemovedPrimary_IsReplacedByVersion()
+    {
+        await using var host = await CreateAsync(First, Second, Third, "Dune (1984)/Dune (1984)-trailer.mkv");
+        var ids = GetMovies(host).Select(m => m.Id).ToList();
+        AddToCollection(host, host.GetItem<Movie>(First));
+
+        host.Remove(First);
+        await host.ScanAsync();
+
+        var primary = host.GetItem<Movie>(Second);
+        var version = host.GetItem<Movie>(Third);
+        Assert.Equal(ids.Skip(1), GetMovies(host).Select(m => m.Id));
+        Assert.Equal((null, Guid.Empty), (primary.PrimaryVersionId, primary.OwnerId));
+        Assert.Equal([version.Path], primary.LocalAlternateVersions);
+        Assert.Equal((primary.Id, primary.Id, primary.PresentationUniqueKey), (version.PrimaryVersionId, version.OwnerId, version.PresentationUniqueKey));
+        Assert.Equal(primary.Id, Assert.Single(host.GetItems().OfType<Trailer>()).OwnerId);
+        Assert.Equal(primary.Id, GetCollectedId(host));
+    }
+
+    [Fact]
+    public async Task MovieThatBecomesVersion_GivesEverythingToNewPrimary()
+    {
+        await using var host = await CreateAsync(Second, "Dune (1984)/Dune (1984)-trailer.mkv");
+        var before = host.GetItem<Movie>(Second);
+        AddToCollection(host, before);
+        await host.SetPlayedAsync(before);
+
+        host.AddFile(First, 4711);
+        await host.ScanAsync();
+
+        var primary = host.GetItem<Movie>(First);
+        var version = host.GetItem<Movie>(Second);
+        Assert.Equal((before.Id, primary.Id, primary.Id), (version.Id, version.PrimaryVersionId, version.OwnerId));
+        Assert.Null(primary.PrimaryVersionId);
+        Assert.Equal(primary.Id, Assert.Single(host.GetItems().OfType<Trailer>()).OwnerId);
+        Assert.Equal(primary.Id, GetCollectedId(host));
+        Assert.True(host.IsPlayed(primary));
+        Assert.True(host.IsPlayed(version));
+    }
+
+    [Fact]
+    public async Task MovedVersions_KeepTheirIds()
+    {
+        await using var host = await CreateAsync(First, Second);
+        var ids = GetMovies(host).Select(m => m.Id).ToList();
+
+        host.Move("Dune (1984)", "Scifi/Dune (1984)");
+        await host.ScanAsync();
+
+        Assert.Equal(ids, GetMovies(host).Select(m => m.Id));
+        var primary = host.GetItem<Movie>("Scifi/" + First);
+        Assert.Equal([host.GetPath("Scifi/" + Second)], primary.LocalAlternateVersions);
+        Assert.Equal(primary.Id, host.GetItem<Movie>("Scifi/" + Second).PrimaryVersionId);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    [Fact]
+    public async Task LinkedVersions_SurviveMoveAndRemovalOfPrimary()
+    {
+        const string Other = "Dune Extended (1984)/Dune Extended (1984).mkv";
+        await using var host = await CreateAsync(First, Other);
+        var primary = host.GetItem<Movie>(First);
+        var linked = host.GetItem<Movie>(Other);
+        linked.SetPrimaryVersionId(primary.Id);
+        primary.LinkedAlternateVersions = [new LinkedChild { ItemId = linked.Id, Type = LinkedChildType.LinkedAlternateVersion }];
+        host.Save(linked, primary);
+
+        host.Move("Dune (1984)", "Scifi/Dune (1984)");
+        await host.ScanAsync();
+        Assert.Equal(linked.Id, Assert.Single(host.GetItem<Movie>("Scifi/" + First).LinkedAlternateVersions).ItemId);
+
+        host.Remove("Scifi");
+        await host.ScanAsync();
+        Assert.Null(host.GetItem<Movie>(Other).PrimaryVersionId);
+    }
+
+    [Fact]
+    public async Task NewVersionsAndParts_AreStoredWithWhatTheProbeFound()
+    {
+        const string Part = "Kill Bill (2003)/Kill Bill (2003)-cd2.avi";
+        await using var host = await CreateAsync(First, Second, "Kill Bill (2003)/Kill Bill (2003)-cd1.avi", Part);
+
+        Assert.Equal(host.GetItems().Select(i => i.Path).Order(), _probes.Order());
+        foreach (var item in new[] { host.GetItem<Movie>(Second), host.GetItem<Video>(Part) })
+        {
+            Assert.Equal((TimeSpan.TicksPerHour, 1920, 1080, "mkv"), (item.RunTimeTicks, item.Width, item.Height, item.Container));
+            Assert.Equal([MediaStreamType.Video, MediaStreamType.Audio], GetStreams(host, item).Select(s => s.Type));
+            Assert.False(item.IsLocked);
+        }
+
+        // The title in the file is not used.
+        Assert.Equal(host.GetItem<Movie>(First).Name, host.GetItem<Movie>(Second).Name);
+
+        _probes.Clear();
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        Assert.Empty(_probes);
+    }
+
+    [Fact]
+    public async Task ChangedVersion_IsProbedAlone()
+    {
+        await using var host = await CreateAsync(First, Second, Third);
+        _probes.Clear();
+        _media = Create(720);
+        host.AddFile(Second, 2);
+
+        var result = (await host.ScanAsync())[0];
+
+        Assert.Equal([host.GetPath(Second)], _probes);
+        var version = result.Plan.Operations.Single(o => o.Item!.Path == host.GetPath(Second));
+        Assert.Equal((PersistenceOperationKind.Update, true, true), (version.Kind, version.Source!.WasProbed, version.Source.WasFileModified));
+        Assert.Contains(result.Plan.FollowUpJobs, j => j.ItemId.Equals(version.ItemId));
+        var stored = host.GetItem<Movie>(Second);
+        Assert.Equal((2L, 720), (stored.Size, stored.Height));
+        Assert.Equal(720, GetStreams(host, stored)[0].Height);
+        Assert.Equal(1080, host.GetItem<Movie>(Third).Height);
+    }
+
+    [Fact]
+    public async Task SubtitleOfVersion_BecomesItsStream()
+    {
+        await using var host = await CreateAsync(First, Second);
+        _probes.Clear();
+        host.AddFile("Dune (1984)/Dune (1984) - B.de.srt");
+
+        await host.ScanAsync();
+
+        Assert.DoesNotContain(host.GetPath(First), _probes);
+        Assert.Equal([host.GetPath("Dune (1984)/Dune (1984) - B.de.srt")], GetStreams(host, host.GetItem<Movie>(Second)).Where(s => s.IsExternal).Select(s => s.Path));
+        Assert.DoesNotContain(GetStreams(host, host.GetItem<Movie>(First)), s => s.IsExternal);
+
+        _probes.Clear();
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        Assert.Empty(_probes);
+    }
+
+    [Theory]
+    [InlineData(MetadataRefreshMode.Default, 0)]
+    [InlineData(MetadataRefreshMode.FullRefresh, 2)]
+    public async Task RefreshOfPrimary_ProbesVersionsOnlyIfForced(MetadataRefreshMode mode, int probes)
+    {
+        await using var host = await CreateAsync(First, Second);
+        _probes.Clear();
+
+        await host.ScanAsync(new ScanRequest
+        {
+            Mode = ScanMode.MetadataOnly,
+            ItemIds = [host.GetItem<Movie>(First).Id],
+            RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = mode }
+        });
+
+        Assert.Equal(probes, _probes.Count);
+        Assert.Equal(2, GetStreams(host, host.GetItem<Movie>(Second)).Count);
+    }
+
+    /// <summary>
+    /// The file is in the library like the others, and every scan tries it again until it can be read.
+    /// </summary>
+    /// <param name="isNew">Whether the file is new, or was stored before and changed.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BrokenVersion_DoesNotAffectOthersAndIsTriedAgain(bool isNew)
+    {
+        await using var host = isNew ? await CreateAsync(First) : await CreateAsync(First, Second, Third);
+        _brokenPath = host.GetPath(Second);
+        host.AddFile(Second, 2);
+        host.AddFile(Third, 3);
+
+        await ScanAsync();
+        await ScanAsync();
+
+        Assert.Equal(1080, host.GetItem<Movie>(Third).Height);
+        Assert.Equal(isNew ? 0 : 2, GetStreams(host, host.GetItem<Movie>(Second)).Count);
+        Assert.Equal(2, _probes.Count(p => p == _brokenPath) - (isNew ? 0 : 1));
+
+        _brokenPath = null;
+        await ScanAsync();
+        Assert.Equal((2L, 1080), (host.GetItem<Movie>(Second).Size, host.GetItem<Movie>(Second).Height));
+        Assert.Equal(2, GetStreams(host, host.GetItem<Movie>(Second)).Count);
+
+        _probes.Clear();
+        await ScanAsync();
+        Assert.Empty(_probes);
+
+        // Not the method of the host, which takes every logged error for a failure.
+        async Task ScanAsync() => Assert.Equal(ScanStatus.Completed, (await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.Incremental }, null, TestContext.Current.CancellationToken)).Status);
+    }
+
+    private static MediaInfo Create(int height) => new()
+    {
+        Container = "mkv",
+        Name = "Title from the file",
+        RunTimeTicks = TimeSpan.TicksPerHour,
+        MediaStreams = [new() { Type = MediaStreamType.Video, Width = 1920, Height = height }, new() { Type = MediaStreamType.Audio }]
+    };
+
+    private static IReadOnlyList<MediaStream> GetStreams(PersistenceHost host, BaseItem item)
+        => host.GetService<IMediaStreamRepository>().GetMediaStreams(new MediaStreamQuery { ItemId = item.Id });
+
+    private static Movie[] GetMovies(PersistenceHost host) => host.GetItems().OfType<Movie>().OrderBy(m => m.Path, StringComparer.Ordinal).ToArray();
+
+    private static void AddToCollection(PersistenceHost host, BaseItem item)
+        => host.Save(new BoxSet { Id = Guid.NewGuid(), Name = "List", LinkedChildren = [new LinkedChild { ItemId = item.Id, Type = LinkedChildType.Manual }] });
+
+    private static Guid? GetCollectedId(PersistenceHost host) => Assert.Single(host.GetItems().OfType<BoxSet>().Single().LinkedChildren).ItemId;
+
+    private async Task<PersistenceHost> CreateAsync(params string[] files)
+    {
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)), AddProbe);
+        for (var i = 0; i < files.Length; i++)
+        {
+            host.AddFile(files[i], 1000 + i);
+        }
+
+        await host.ScanAsync();
+        return host;
+    }
+
+    private void AddProbe(IServiceCollection services)
+    {
+        var encoder = new Mock<IMediaEncoder>();
+        encoder.Setup(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync((MediaInfoRequest request, CancellationToken _) =>
+        {
+            _probes.Enqueue(request.MediaSource.Path);
+            return request.MediaSource.Path == _brokenPath ? throw new InvalidOperationException("Not a video.")
+                : request.MediaSource.Path.EndsWith(".srt", StringComparison.Ordinal) ? new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "subrip" }] }
+                : _media;
+        });
+        services.AddSingleton(encoder.Object);
+        services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
+        services.AddSingleton<IMetadataProvider, ProbeProvider>();
+    }
+}

@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -15,7 +14,6 @@ using BitFaster.Caching.Lru;
 using Emby.Naming.Common;
 using Emby.Naming.TV;
 using Emby.Naming.Video;
-using Emby.Server.Implementations.Library.Resolvers;
 using Emby.Server.Implementations.Playlists;
 using Emby.Server.Implementations.ScheduledTasks.Tasks;
 using Emby.Server.Implementations.Sorting;
@@ -38,7 +36,8 @@ using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Resolvers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Drawing;
@@ -83,14 +82,13 @@ namespace Emby.Server.Implementations.Library
         private readonly IImageProcessor _imageProcessor;
         private readonly NamingOptions _namingOptions;
         private readonly IPeopleRepository _peopleRepository;
-        private readonly ExtraResolver _extraResolver;
         private readonly IPathManager _pathManager;
-        private readonly ILocalizationManager _localization;
         private readonly IDirectoryService _directoryService;
         private readonly FastConcurrentLru<Guid, BaseItem> _cache;
-        private readonly DotIgnoreIgnoreRule _dotIgnoreIgnoreRule;
         private readonly IMediaStreamRepository _mediaStreamRepository;
         private readonly Lazy<IExternalDataManager> _externalDataManagerFactory;
+        private readonly Lazy<ILibraryScanner> _libraryScannerFactory;
+        private readonly LibraryFolderUpdater _libraryFolders;
 
         /// <summary>
         /// The _root folder sync lock.
@@ -131,10 +129,9 @@ namespace Emby.Server.Implementations.Library
         /// <param name="directoryService">The directory service.</param>
         /// <param name="peopleRepository">The people repository.</param>
         /// <param name="pathManager">The path manager.</param>
-        /// <param name="dotIgnoreIgnoreRule">The .ignore rule handler.</param>
-        /// <param name="localization">The localization manager.</param>
         /// <param name="mediaStreamRepository">The media stream repository.</param>
         /// <param name="externalDataManagerFactory">The external data manager (lazy, to break the DI cycle through ChapterManager).</param>
+        /// <param name="libraryScannerFactory">The library scanner (lazy, because it needs the library manager).</param>
         public LibraryManager(
             IServerApplicationHost appHost,
             ILoggerFactory loggerFactory,
@@ -156,10 +153,9 @@ namespace Emby.Server.Implementations.Library
             IDirectoryService directoryService,
             IPeopleRepository peopleRepository,
             IPathManager pathManager,
-            DotIgnoreIgnoreRule dotIgnoreIgnoreRule,
-            ILocalizationManager localization,
             IMediaStreamRepository mediaStreamRepository,
-            Lazy<IExternalDataManager> externalDataManagerFactory)
+            Lazy<IExternalDataManager> externalDataManagerFactory,
+            Lazy<ILibraryScanner> libraryScannerFactory)
         {
             _appHost = appHost;
             _logger = loggerFactory.CreateLogger<LibraryManager>();
@@ -183,16 +179,15 @@ namespace Emby.Server.Implementations.Library
             _namingOptions = namingOptions;
             _peopleRepository = peopleRepository;
             _pathManager = pathManager;
-            _dotIgnoreIgnoreRule = dotIgnoreIgnoreRule;
-            _dotIgnoreIgnoreRule.SetLibraryRootsProvider(GetLibraryRootPaths);
-            _localization = localization;
             _directoryService = directoryService;
-            _extraResolver = new ExtraResolver(loggerFactory.CreateLogger<ExtraResolver>(), namingOptions, directoryService);
 
             _configurationManager.ConfigurationUpdated += ConfigurationUpdated;
 
             _mediaStreamRepository = mediaStreamRepository;
             _externalDataManagerFactory = externalDataManagerFactory;
+            _libraryScannerFactory = libraryScannerFactory;
+
+            _libraryFolders = new LibraryFolderUpdater(this, providerManagerFactory, persistenceService, configurationManager, appHost, fileSystem, _logger);
 
             RecordConfigurationValues(_configurationManager.Configuration);
         }
@@ -239,30 +234,10 @@ namespace Emby.Server.Implementations.Library
         private IUserViewManager UserViewManager => _userViewManagerFactory.Value;
 
         /// <summary>
-        /// Gets or sets the postscan tasks.
-        /// </summary>
-        /// <value>The postscan tasks.</value>
-        private ILibraryPostScanTask[] PostScanTasks { get; set; } = [];
-
-        /// <summary>
         /// Gets or sets the intro providers.
         /// </summary>
         /// <value>The intro providers.</value>
         private IIntroProvider[] IntroProviders { get; set; } = [];
-
-        /// <summary>
-        /// Gets or sets the list of entity resolution ignore rules.
-        /// </summary>
-        /// <value>The entity resolution ignore rules.</value>
-        private IResolverIgnoreRule[] EntityResolutionIgnoreRules { get; set; } = [];
-
-        /// <summary>
-        /// Gets or sets the list of currently registered entity resolvers.
-        /// </summary>
-        /// <value>The entity resolvers enumerable.</value>
-        private IItemResolver[] EntityResolvers { get; set; } = [];
-
-        private IMultiItemResolver[] MultiItemResolvers { get; set; } = [];
 
         /// <summary>
         /// Gets or sets the comparers.
@@ -270,29 +245,14 @@ namespace Emby.Server.Implementations.Library
         /// <value>The comparers.</value>
         private IBaseItemComparer[] Comparers { get; set; } = [];
 
-        public bool IsScanRunning { get; private set; }
+        /// <inheritdoc />
+        public bool IsScanRunning => _libraryScannerFactory.Value.IsScanRunning;
 
-        /// <summary>
-        /// Adds the parts.
-        /// </summary>
-        /// <param name="rules">The rules.</param>
-        /// <param name="resolvers">The resolvers.</param>
-        /// <param name="introProviders">The intro providers.</param>
-        /// <param name="itemComparers">The item comparers.</param>
-        /// <param name="postScanTasks">The post scan tasks.</param>
-        public void AddParts(
-            IEnumerable<IResolverIgnoreRule> rules,
-            IEnumerable<IItemResolver> resolvers,
-            IEnumerable<IIntroProvider> introProviders,
-            IEnumerable<IBaseItemComparer> itemComparers,
-            IEnumerable<ILibraryPostScanTask> postScanTasks)
+        /// <inheritdoc />
+        public void AddParts(IEnumerable<IIntroProvider> introProviders, IEnumerable<IBaseItemComparer> itemComparers)
         {
-            EntityResolutionIgnoreRules = rules.ToArray();
-            EntityResolvers = resolvers.OrderBy(i => i.Priority).ToArray();
-            MultiItemResolvers = EntityResolvers.OfType<IMultiItemResolver>().ToArray();
             IntroProviders = introProviders.ToArray();
             Comparers = itemComparers.ToArray();
-            PostScanTasks = postScanTasks.ToArray();
         }
 
         /// <summary>
@@ -344,6 +304,9 @@ namespace Emby.Server.Implementations.Library
 
             _cache.AddOrUpdate(item.Id, item);
         }
+
+        /// <inheritdoc />
+        public void UnregisterItem(Guid id) => _cache.TryRemove(id, out _);
 
         public void DeleteItem(BaseItem item, DeleteOptions options)
         {
@@ -757,38 +720,6 @@ namespace Emby.Server.Implementations.Library
             return list;
         }
 
-        /// <summary>
-        /// Resolves the item.
-        /// </summary>
-        /// <param name="args">The args.</param>
-        /// <param name="resolvers">The resolvers.</param>
-        /// <returns>BaseItem.</returns>
-        private BaseItem? ResolveItem(ItemResolveArgs args, IItemResolver[]? resolvers)
-        {
-            var item = (resolvers ?? EntityResolvers).Select(r => Resolve(args, r))
-                .FirstOrDefault(i => i is not null);
-
-            if (item is not null)
-            {
-                ResolverHelper.SetInitialItemValues(item, args, _fileSystem, this);
-            }
-
-            return item;
-        }
-
-        private BaseItem? Resolve(ItemResolveArgs args, IItemResolver resolver)
-        {
-            try
-            {
-                return resolver.ResolvePath(args);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error in {Resolver} resolving {Path}", resolver.GetType().Name, args.Path);
-                return null;
-            }
-        }
-
         public Guid GetNewItemId(string key, Type type)
         {
             return GetNewItemIdInternal(key, type, false);
@@ -818,293 +749,16 @@ namespace Emby.Server.Implementations.Library
             return key.GetMD5();
         }
 
-        public BaseItem? ResolvePath(
-            FileSystemMetadata fileInfo,
-            Folder? parent = null,
-            IDirectoryService? directoryService = null,
-            CollectionType? collectionType = null)
-            => ResolvePath(fileInfo, directoryService ?? new DirectoryService(_fileSystem), null, parent, collectionType);
-
-        private void SetAdditionalPartsFromStack(Video altVideo, string path)
-        {
-            if (altVideo.AdditionalParts is { Length: > 0 })
-            {
-                return;
-            }
-
-            var directory = Path.GetDirectoryName(path);
-            if (string.IsNullOrEmpty(directory))
-            {
-                return;
-            }
-
-            IEnumerable<FileSystemMetadata> siblings;
-            try
-            {
-                siblings = _fileSystem.GetFiles(directory);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to enumerate siblings to detect stack for {Path}", path);
-                return;
-            }
-
-            var stacks = StackResolver.Resolve(siblings, _namingOptions);
-            foreach (var stack in stacks)
-            {
-                if (stack.Files.Count > 1
-                    && string.Equals(stack.Files[0], path, StringComparison.OrdinalIgnoreCase))
-                {
-                    altVideo.AdditionalParts = stack.Files.Skip(1).ToArray();
-                    return;
-                }
-            }
-        }
-
-        /// <inheritdoc />
-        public Video? ResolveAlternateVersion(string path, Type expectedVideoType, Folder? parent, CollectionType? collectionType)
-        {
-            // Clean up any existing item saved with wrong type (e.g. Video instead of Movie).
-            // This happens when items were previously resolved without proper type context
-            // in mixed-content libraries where collectionType is null.
-            var expectedId = GetNewItemId(path, expectedVideoType);
-            if (expectedVideoType != typeof(Video))
-            {
-                var wrongTypeId = GetNewItemId(path, typeof(Video));
-                if (!wrongTypeId.Equals(expectedId) && GetItemById(wrongTypeId) is Video wrongTypeItem)
-                {
-                    _logger.LogInformation(
-                        "Removing alternate version with wrong type {WrongType}, expected {ExpectedType}: {Path}",
-                        wrongTypeItem.GetType().Name,
-                        expectedVideoType.Name,
-                        path);
-
-                    // A full DeleteItem would save the primary version, which resolves its
-                    // alternates again and re-enters here before this row is gone.
-                    DeleteItemsUnsafeFast([wrongTypeItem]);
-
-                    // The fast path skips the parent bookkeeping, and the stale item is listed
-                    // under its ParentId, so that folder's cached listing has to be dropped.
-                    if (wrongTypeItem.GetParent() is Folder staleParent)
-                    {
-                        staleParent.Children = null;
-                        staleParent.UserData = null;
-                    }
-                }
-            }
-
-            var resolved = ResolvePath(
-                _fileSystem.GetFileSystemInfo(path),
-                parent,
-                collectionType: collectionType) as Video;
-
-            if (resolved is null)
-            {
-                return null;
-            }
-
-            // Ensure the alternate version has the same concrete type as the primary video.
-            // ResolvePath may return a generic Video for files in mixed-content libraries
-            // where collectionType is null, even though the primary is a Movie/Episode/etc.
-            if (resolved.GetType() != expectedVideoType)
-            {
-                if (Activator.CreateInstance(expectedVideoType) is Video correctVideo)
-                {
-                    correctVideo.Path = resolved.Path;
-                    correctVideo.Name = resolved.Name;
-                    correctVideo.VideoType = resolved.VideoType;
-                    correctVideo.ProductionYear = resolved.ProductionYear;
-                    correctVideo.ExtraType = resolved.ExtraType;
-                    resolved = correctVideo;
-                }
-            }
-
-            resolved.Id = expectedId;
-            return resolved;
-        }
-
-        private BaseItem? ResolvePath(
-            FileSystemMetadata fileInfo,
-            IDirectoryService directoryService,
-            IItemResolver[]? resolvers,
-            Folder? parent = null,
-            CollectionType? collectionType = null,
-            LibraryOptions? libraryOptions = null)
-        {
-            ArgumentNullException.ThrowIfNull(fileInfo);
-
-            var fullPath = fileInfo.FullName;
-
-            if (collectionType is null && parent is not null)
-            {
-                collectionType = GetContentTypeOverride(fullPath, true);
-            }
-
-            var args = new ItemResolveArgs(_configurationManager.ApplicationPaths, this)
-            {
-                Parent = parent,
-                FileInfo = fileInfo,
-                CollectionType = collectionType,
-                LibraryOptions = libraryOptions
-            };
-
-            // Return null if ignore rules deem that we should do so
-            if (IgnoreFile(args.FileInfo, args.Parent))
-            {
-                return null;
-            }
-
-            // Gather child folder and files
-            if (args.IsDirectory)
-            {
-                var isPhysicalRoot = args.IsPhysicalRoot;
-
-                // When resolving the root, we need it's grandchildren (children of user views)
-                var flattenFolderDepth = isPhysicalRoot ? 2 : 0;
-
-                FileSystemMetadata[] files;
-                var isVf = args.IsVf;
-
-                try
-                {
-                    files = FileData.GetFilteredFileSystemEntries(directoryService, args.Path, _fileSystem, _appHost, _logger, args, flattenFolderDepth: flattenFolderDepth, resolveShortcuts: isPhysicalRoot || isVf);
-                }
-                catch (Exception ex)
-                {
-                    if (parent is not null && parent.IsPhysicalRoot)
-                    {
-                        _logger.LogError(ex, "Error in GetFilteredFileSystemEntries isPhysicalRoot: {0} IsVf: {1}", isPhysicalRoot, isVf);
-
-                        files = [];
-                    }
-                    else
-                    {
-                        throw;
-                    }
-                }
-
-                // Need to remove sub-paths that may have been resolved from shortcuts
-                // Example: if \\server\movies exists, then strip out \\server\movies\action
-                if (isPhysicalRoot)
-                {
-                    files = NormalizeRootPathList(files).ToArray();
-                }
-
-                args.FileSystemChildren = files;
-            }
-
-            // Filter content based on ignore rules
-            if (args.IsDirectory)
-            {
-                var filtered = args.GetActualFileSystemChildren().ToArray();
-                args.FileSystemChildren = filtered ?? [];
-            }
-
-            return ResolveItem(args, resolvers);
-        }
-
-        public bool IgnoreFile(FileSystemMetadata file, BaseItem? parent)
-            => EntityResolutionIgnoreRules.Any(r => r.ShouldIgnore(file, parent));
-
-        public List<FileSystemMetadata> NormalizeRootPathList(IEnumerable<FileSystemMetadata> paths)
-        {
-            var originalList = paths.ToList();
-
-            var list = originalList.Where(i => i.IsDirectory)
-                .Select(i => Path.TrimEndingDirectorySeparator(i.FullName))
-                .Distinct()
-                .ToList();
-
-            var dupes = list.Where(subPath => !subPath.EndsWith(":\\", StringComparison.Ordinal) && list.Any(i => _fileSystem.ContainsSubPath(i, subPath)))
-                .ToList();
-
-            foreach (var dupe in dupes)
-            {
-                _logger.LogInformation("Found duplicate path: {0}", dupe);
-            }
-
-            var newList = list.Except(dupes, StringComparer.Ordinal).Select(_fileSystem.GetDirectoryInfo).ToList();
-            newList.AddRange(originalList.Where(i => !i.IsDirectory));
-            return newList;
-        }
-
-        public IEnumerable<BaseItem> ResolvePaths(IEnumerable<FileSystemMetadata> files, IDirectoryService directoryService, Folder parent, LibraryOptions libraryOptions, CollectionType? collectionType = null)
-        {
-            return ResolvePaths(files, directoryService, parent, libraryOptions, collectionType, EntityResolvers);
-        }
-
-        public IEnumerable<BaseItem> ResolvePaths(
-            IEnumerable<FileSystemMetadata> files,
-            IDirectoryService directoryService,
-            Folder parent,
-            LibraryOptions libraryOptions,
-            CollectionType? collectionType,
-            IItemResolver[] resolvers)
-        {
-            var fileList = files.Where(i => !IgnoreFile(i, parent)).ToList();
-
-            if (parent is not null)
-            {
-                var multiItemResolvers = resolvers is null ? MultiItemResolvers : resolvers.OfType<IMultiItemResolver>();
-
-                foreach (var resolver in multiItemResolvers)
-                {
-                    var result = resolver.ResolveMultiple(parent, fileList, collectionType, directoryService);
-
-                    if (result?.Items.Count > 0)
-                    {
-                        var items = result.Items;
-                        items.RemoveAll(item => !ResolverHelper.SetInitialItemValues(item, parent, this, directoryService));
-                        items.AddRange(ResolveFileList(result.ExtraFiles, directoryService, parent, collectionType, resolvers, libraryOptions));
-                        return items;
-                    }
-                }
-            }
-
-            return ResolveFileList(fileList, directoryService, parent, collectionType, resolvers, libraryOptions);
-        }
-
-        private IEnumerable<BaseItem> ResolveFileList(
-            IReadOnlyList<FileSystemMetadata> fileList,
-            IDirectoryService directoryService,
-            Folder? parent,
-            CollectionType? collectionType,
-            IItemResolver[]? resolvers,
-            LibraryOptions libraryOptions)
-        {
-            // Given that fileList is a list we can save enumerator allocations by indexing
-            for (var i = 0; i < fileList.Count; i++)
-            {
-                var file = fileList[i];
-                BaseItem? result = null;
-                try
-                {
-                    result = ResolvePath(file, directoryService, resolvers, parent, collectionType, libraryOptions);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error resolving path {Path}", file.FullName);
-                }
-
-                if (result is not null)
-                {
-                    yield return result;
-                }
-            }
-        }
-
         /// <summary>
         /// Creates the root media folder.
         /// </summary>
         /// <returns>AggregateFolder.</returns>
-        /// <exception cref="InvalidOperationException">Cannot create the root folder until plugins have loaded.</exception>
         public AggregateFolder CreateRootFolder()
         {
             var rootFolderPath = _configurationManager.ApplicationPaths.RootFolderPath;
 
             var rootFolder = GetItemById(GetNewItemId(rootFolderPath, typeof(AggregateFolder))) as AggregateFolder ??
-                             (ResolvePath(_fileSystem.GetDirectoryInfo(rootFolderPath)) as Folder ?? throw new InvalidOperationException("Something went very wong"))
-                             .DeepCopy<Folder, AggregateFolder>();
+                             _libraryFolders.Create<AggregateFolder>(rootFolderPath);
 
             // In case program data folder was moved
             if (!string.Equals(rootFolder.Path, rootFolderPath, StringComparison.Ordinal))
@@ -1176,9 +830,8 @@ namespace Emby.Server.Implementations.Library
 
                         if (tmpItem is null)
                         {
-                            _logger.LogDebug("Creating new userRootFolder with DeepCopy");
-                            tmpItem = (ResolvePath(_fileSystem.GetDirectoryInfo(userRootPath)) as Folder ?? throw new InvalidOperationException("Failed to get user root path"))
-                                        .DeepCopy<Folder, UserRootFolder>();
+                            _logger.LogDebug("Creating new userRootFolder");
+                            tmpItem = _libraryFolders.Create<UserRootFolder>(userRootPath);
                         }
 
                         // In case program data folder was moved
@@ -1271,6 +924,12 @@ namespace Emby.Server.Implementations.Library
         public Studio GetStudio(string name)
         {
             return CreateItemByName<Studio>(Studio.GetPath, name, new DtoOptions(true));
+        }
+
+        /// <inheritdoc />
+        public Guid GetArtistId(string name)
+        {
+            return GetItemByNameId<MusicArtist>(MusicArtist.GetPath(name));
         }
 
         public Guid GetStudioId(string name)
@@ -1416,188 +1075,12 @@ namespace Emby.Server.Implementations.Library
         /// <returns>Task.</returns>
         public async Task ValidateMediaLibraryInternal(IProgress<double> progress, CancellationToken cancellationToken)
         {
-            IsScanRunning = true;
-            ClearIgnoreRuleCache();
-            LibraryMonitor.Stop();
-
-            try
-            {
-                await PerformLibraryValidation(progress, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                ClearIgnoreRuleCache();
-                LibraryMonitor.Start();
-                IsScanRunning = false;
-            }
-        }
-
-        public async Task ValidateTopLibraryFolders(CancellationToken cancellationToken, bool removeRoot = false)
-        {
-            ClearIgnoreRuleCache();
-            RootFolder.Children = null;
-            await RootFolder.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-
-            // Start by just validating the children of the root, but go no further
-            await RootFolder.ValidateChildren(
-                new Progress<double>(),
-                new MetadataRefreshOptions(new DirectoryService(_fileSystem)),
-                recursive: false,
-                allowRemoveRoot: removeRoot,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            var rootFolder = GetUserRootFolder();
-            rootFolder.Children = null;
-
-            await rootFolder.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-
-            await rootFolder.ValidateChildren(
-                new Progress<double>(),
-                new MetadataRefreshOptions(new DirectoryService(_fileSystem)),
-                recursive: false,
-                allowRemoveRoot: removeRoot,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            // Quickly scan CollectionFolders for changes
-            var toDelete = new List<Guid>();
-            foreach (var child in rootFolder.Children!.OfType<Folder>())
-            {
-                // If the user has somehow deleted the collection directory, remove the metadata from the database.
-                if (child is CollectionFolder collectionFolder && !Directory.Exists(collectionFolder.Path))
-                {
-                    toDelete.Add(collectionFolder.Id);
-                }
-                else
-                {
-                    await child.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            if (toDelete.Count > 0)
-            {
-                _persistenceService.DeleteItem(toDelete.ToArray());
-            }
-
-            ClearIgnoreRuleCache();
+            var result = await _libraryScannerFactory.Value.RunAsync(new ScanRequest(), progress, cancellationToken).ConfigureAwait(false);
+            result.ThrowIfNotCompleted(cancellationToken);
         }
 
         /// <inheritdoc />
-        public void ClearIgnoreRuleCache()
-        {
-            _dotIgnoreIgnoreRule.ClearDirectoryCache();
-        }
-
-        private async Task PerformLibraryValidation(IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            _logger.LogInformation("Validating media library");
-
-            await ValidateTopLibraryFolders(cancellationToken).ConfigureAwait(false);
-
-            var innerProgress = new Progress<double>(pct => progress.Report(pct * 0.96));
-
-            // Validate the entire media library
-            await RootFolder.ValidateChildren(innerProgress, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            progress.Report(96);
-
-            innerProgress = new Progress<double>(pct => progress.Report(96 + (pct * .04)));
-
-            await RunPostScanTasks(innerProgress, cancellationToken).ConfigureAwait(false);
-
-            progress.Report(100);
-        }
-
-        /// <summary>
-        /// Runs the post scan tasks.
-        /// </summary>
-        /// <param name="progress">The progress.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>Task.</returns>
-        private async Task RunPostScanTasks(IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            var tasks = PostScanTasks;
-
-            var numComplete = 0;
-            var numTasks = tasks.Length;
-
-            _logger.LogInformation("Running {TaskCount} post-scan task(s)", numTasks);
-
-            var phaseStart = Stopwatch.GetTimestamp();
-
-            foreach (var task in tasks)
-            {
-                // Prevent access to modified closure
-                var currentNumComplete = numComplete;
-
-                var innerProgress = new Progress<double>(pct =>
-                {
-                    double innerPercent = pct;
-                    innerPercent /= 100;
-                    innerPercent += currentNumComplete;
-
-                    innerPercent /= numTasks;
-                    innerPercent *= 100;
-
-                    progress.Report(innerPercent);
-                });
-
-                var taskName = task.GetType().Name;
-                var taskStart = Stopwatch.GetTimestamp();
-
-                _logger.LogInformation(
-                    "Running post-scan task {TaskNumber}/{TaskCount}: {TaskName}",
-                    currentNumComplete + 1,
-                    numTasks,
-                    taskName);
-
-                try
-                {
-                    await task.Run(innerProgress, cancellationToken).ConfigureAwait(false);
-
-                    var elapsed = Stopwatch.GetElapsedTime(taskStart);
-                    _logger.LogInformation(
-                        "Post-scan task {TaskName} completed after {Minutes} minute(s) and {Seconds} seconds",
-                        taskName,
-                        Math.Truncate(elapsed.TotalMinutes),
-                        elapsed.Seconds);
-                }
-                catch (OperationCanceledException)
-                {
-                    var elapsed = Stopwatch.GetElapsedTime(taskStart);
-                    _logger.LogInformation(
-                        "Post-scan task {TaskName} cancelled after {Minutes} minute(s) and {Seconds} seconds",
-                        taskName,
-                        Math.Truncate(elapsed.TotalMinutes),
-                        elapsed.Seconds);
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    var elapsed = Stopwatch.GetElapsedTime(taskStart);
-                    _logger.LogError(
-                        ex,
-                        "Post-scan task {TaskName} failed after {Minutes} minute(s) and {Seconds} seconds",
-                        taskName,
-                        Math.Truncate(elapsed.TotalMinutes),
-                        elapsed.Seconds);
-                }
-
-                numComplete++;
-                double percent = numComplete;
-                percent /= numTasks;
-                progress.Report(percent * 100);
-            }
-
-            var phaseElapsed = Stopwatch.GetElapsedTime(phaseStart);
-            _logger.LogInformation(
-                "All post-scan tasks completed after {Minutes} minute(s) and {Seconds} seconds",
-                Math.Truncate(phaseElapsed.TotalMinutes),
-                phaseElapsed.Seconds);
-
-            _persistenceService.UpdateInheritedValues();
-
-            progress.Report(100);
-        }
+        public Task ValidateTopLibraryFolders(CancellationToken cancellationToken) => _libraryFolders.UpdateAsync(cancellationToken);
 
         /// <summary>
         /// Gets the default view.
@@ -1672,20 +1155,6 @@ namespace Emby.Server.Implementations.Library
                     }
                 })
                 .OfType<string>();
-        }
-
-        // Reads the .mblink files directly; going through RootFolder.Children would re-enter the resolver.
-        private IEnumerable<string> GetLibraryRootPaths()
-        {
-            // root/default only exists once the user root folder or a library has been created
-            var userViewsPath = _configurationManager.ApplicationPaths.DefaultUserViewsPath;
-            if (!_fileSystem.DirectoryExists(userViewsPath))
-            {
-                return [];
-            }
-
-            return _fileSystem.GetDirectoryPaths(userViewsPath)
-                .SelectMany(GetVirtualFolderLocations);
         }
 
         private CollectionTypeOptions? GetCollectionType(string path)
@@ -2273,33 +1742,11 @@ namespace Emby.Server.Implementations.Library
             }
             else if (!string.IsNullOrEmpty(info.Path))
             {
-                try
-                {
-                    // Try to resolve the path into a video
-                    video = ResolvePath(_fileSystem.GetFileSystemInfo(info.Path)) as Video;
+                video = FindByPath(info.Path, null) as Video;
 
-                    if (video is null)
-                    {
-                        _logger.LogError("Intro resolver returned null for {Path}.", info.Path);
-                    }
-                    else
-                    {
-                        // Pull the saved db item that will include metadata
-                        var dbItem = GetItemById(video.Id) as Video;
-
-                        if (dbItem is not null)
-                        {
-                            video = dbItem;
-                        }
-                        else
-                        {
-                            return null;
-                        }
-                    }
-                }
-                catch (Exception ex)
+                if (video is null)
                 {
-                    _logger.LogError(ex, "Error resolving path {Path}.", info.Path);
+                    _logger.LogError("There is no video {Path} in the library.", info.Path);
                 }
             }
             else
@@ -2462,52 +1909,15 @@ namespace Emby.Server.Implementations.Library
         /// <inheritdoc />
         public void CreateItems(IReadOnlyList<BaseItem> items, BaseItem? parent, CancellationToken cancellationToken)
         {
-            // Resolve and add any local alternate version items that don't exist yet
-            // This ensures they exist in the database when LinkedChildren are processed
-            var allItems = new List<BaseItem>(items);
-            var parentFolder = parent as Folder;
-            var parentCollectionType = parent is not null ? GetTopFolderContentType(parent) : null;
             foreach (var item in items)
             {
                 // Parental controls filter on the stored score, so it has to match the ratings being saved.
                 item.OnMetadataChanged();
-
-                if (item is Video video && video.LocalAlternateVersions.Length > 0)
-                {
-                    var videoType = video.GetType();
-                    foreach (var path in video.LocalAlternateVersions)
-                    {
-                        if (string.IsNullOrEmpty(path))
-                        {
-                            continue;
-                        }
-
-                        // Use the primary video's type for ID calculation to ensure consistency
-                        var altId = GetNewItemId(path, videoType);
-                        if (GetItemById(altId) is null && !allItems.Any(i => i.Id.Equals(altId)))
-                        {
-                            // Alternate version doesn't exist, resolve and create it
-                            // ensuring it has the same type as the primary video
-                            var altVideo = ResolveAlternateVersion(path, videoType, parentFolder, parentCollectionType);
-                            if (altVideo is not null)
-                            {
-                                altVideo.OwnerId = video.Id;
-                                altVideo.SetPrimaryVersionId(video.Id);
-                                altVideo.IsInMixedFolder = video.IsInMixedFolder;
-                                // ResolveAlternateVersion only sees the alternate's primary file.
-                                // If the alternate is itself a stack (e.g. 1080p part1 + part2),
-                                // detect its parts from sibling files so its AdditionalParts persist.
-                                SetAdditionalPartsFromStack(altVideo, path);
-                                allItems.Add(altVideo);
-                            }
-                        }
-                    }
-                }
             }
 
-            _persistenceService.SaveItems(allItems, cancellationToken);
+            _persistenceService.SaveItems(items, cancellationToken);
 
-            foreach (var item in allItems)
+            foreach (var item in items)
             {
                 RegisterItem(item);
             }
@@ -2522,26 +1932,7 @@ namespace Emby.Server.Implementations.Library
             {
                 foreach (var item in items)
                 {
-                    // With the live tv guide this just creates too much noise
-                    if (item.SourceType != SourceType.Library)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        ItemAdded(
-                            this,
-                            new ItemChangeEventArgs
-                            {
-                                Item = item,
-                                Parent = parent ?? item.GetParent()
-                            });
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error in ItemAdded event handler");
-                    }
+                    ReportItemAdded(item, parent ?? item.GetParent());
                 }
             }
         }
@@ -2690,55 +2081,7 @@ namespace Emby.Server.Implementations.Library
 
             ForgetDroppedLocalAlternateVersions(items);
 
-            // Resolve and add any local alternate version items that don't exist yet
-            // This ensures they exist in the database when LinkedChildren are processed
-            var allItems = new List<BaseItem>(items);
-            var parentFolder = parent as Folder;
-            var parentCollectionType = GetTopFolderContentType(parent);
-            foreach (var item in items)
-            {
-                if (item is Video video && video.LocalAlternateVersions.Length > 0)
-                {
-                    var videoType = video.GetType();
-                    foreach (var path in video.LocalAlternateVersions)
-                    {
-                        if (string.IsNullOrEmpty(path))
-                        {
-                            continue;
-                        }
-
-                        // Use the primary video's type for ID calculation to ensure consistency
-                        var altId = GetNewItemId(path, videoType);
-                        if (GetItemById(altId) is null && !allItems.Any(i => i.Id.Equals(altId)))
-                        {
-                            // Alternate version doesn't exist, resolve and create it
-                            // ensuring it has the same type as the primary video
-                            var altVideo = ResolveAlternateVersion(path, videoType, parentFolder, parentCollectionType);
-                            if (altVideo is not null)
-                            {
-                                altVideo.OwnerId = video.Id;
-                                altVideo.SetPrimaryVersionId(video.Id);
-                                altVideo.IsInMixedFolder = video.IsInMixedFolder;
-                                // ResolveAlternateVersion only sees the alternate's primary file.
-                                // If the alternate is itself a stack (e.g. 1080p part1 + part2),
-                                // detect its parts from sibling files so its AdditionalParts persist.
-                                SetAdditionalPartsFromStack(altVideo, path);
-                                allItems.Add(altVideo);
-                            }
-                        }
-                    }
-                }
-            }
-
-            _persistenceService.SaveItems(allItems, cancellationToken);
-
-            foreach (var item in allItems)
-            {
-                if (!items.Contains(item))
-                {
-                    RegisterItem(item);
-                }
-            }
+            _persistenceService.SaveItems(items, cancellationToken);
 
             if (parent is Folder folder)
             {
@@ -2746,32 +2089,9 @@ namespace Emby.Server.Implementations.Library
                 folder.UserData = null;
             }
 
-            if (ItemUpdated is not null)
+            foreach (var item in items)
             {
-                foreach (var item in items)
-                {
-                    // With the live tv guide this just creates too much noise
-                    if (item.SourceType != SourceType.Library)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        ItemUpdated(
-                            this,
-                            new ItemChangeEventArgs
-                            {
-                                Item = item,
-                                Parent = parent,
-                                UpdateReason = updateReason
-                            });
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error in ItemUpdated event handler");
-                    }
-                }
+                ReportItemUpdated(item, parent, updateReason);
             }
         }
 
@@ -2819,12 +2139,50 @@ namespace Emby.Server.Implementations.Library
             await UpdateImagesAsync(item, updateReason >= ItemUpdateType.ImageUpdate).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Reports the item removed.
-        /// </summary>
-        /// <param name="item">The item.</param>
-        /// <param name="parent">The parent item.</param>
-        public void ReportItemRemoved(BaseItem item, BaseItem parent)
+        /// <inheritdoc />
+        public void ReportItemAdded(BaseItem item, BaseItem? parent)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+
+            // With the live tv guide this just creates too much noise
+            if (item.SourceType != SourceType.Library)
+            {
+                return;
+            }
+
+            try
+            {
+                ItemAdded?.Invoke(this, new ItemChangeEventArgs { Item = item, Parent = parent });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in ItemAdded event handler");
+            }
+        }
+
+        /// <inheritdoc />
+        public void ReportItemUpdated(BaseItem item, BaseItem? parent, ItemUpdateType updateReason)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+
+            // With the live tv guide this just creates too much noise
+            if (item.SourceType != SourceType.Library)
+            {
+                return;
+            }
+
+            try
+            {
+                ItemUpdated?.Invoke(this, new ItemChangeEventArgs { Item = item, Parent = parent, UpdateReason = updateReason });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in ItemUpdated event handler");
+            }
+        }
+
+        /// <inheritdoc />
+        public void ReportItemRemoved(BaseItem item, BaseItem? parent)
         {
             if (ItemRemoved is not null)
             {
@@ -3309,6 +2667,9 @@ namespace Emby.Server.Implementations.Library
         public void QueueLibraryScan()
         {
             _taskManager.QueueScheduledTask<RefreshMediaLibraryTask>();
+
+            // Callers may have stopped it.
+            LibraryMonitor.Start();
         }
 
         /// <inheritdoc />
@@ -3456,199 +2817,6 @@ namespace Emby.Server.Implementations.Library
             };
         }
 
-        public IEnumerable<BaseItem> FindExtras(BaseItem owner, IReadOnlyList<FileSystemMetadata> fileSystemChildren, IDirectoryService directoryService)
-        {
-            // Apply .ignore rules
-            var filtered = fileSystemChildren.Where(c => !_dotIgnoreIgnoreRule.ShouldIgnore(c, owner));
-            var isFolder = owner.IsFolder || (owner is Video video && (video.VideoType == VideoType.BluRay || video.VideoType == VideoType.Dvd));
-            var ownerVideoInfo = VideoResolver.Resolve(owner.Path, isFolder, _namingOptions, libraryRoot: owner.ContainingFolderPath);
-            if (ownerVideoInfo is null)
-            {
-                return [];
-            }
-
-            var candidates = new List<ExtraCandidate>();
-
-            foreach (var current in filtered)
-            {
-                if (current.IsDirectory && _namingOptions.AllExtrasTypesFolderNames.ContainsKey(current.Name))
-                {
-                    var filesInSubFolder = _fileSystem.GetFiles(current.FullName, null, false, false);
-                    var filesInSubFolderList = filesInSubFolder.ToList();
-
-                    bool subFolderIsMixedFolder = filesInSubFolderList.Count > 1;
-
-                    foreach (var file in filesInSubFolderList)
-                    {
-                        if (!_extraResolver.TryGetExtraTypeForOwner(file.FullName, ownerVideoInfo, out var extraType, out var extraRule))
-                        {
-                            continue;
-                        }
-
-                        AddCandidate(file, extraType.Value, extraRule, subFolderIsMixedFolder);
-                    }
-                }
-                else if (!current.IsDirectory && _extraResolver.TryGetExtraTypeForOwner(current.FullName, ownerVideoInfo, out var extraType, out var extraRule))
-                {
-                    AddCandidate(current, extraType.Value, extraRule, false);
-                }
-            }
-
-            var extras = new List<BaseItem>();
-            var typeCounters = new Dictionary<ExtraType, int>();
-            var generatedNames = new Dictionary<ExtraType, HashSet<string>>();
-
-            // Order by path so that the numbering handed out below does not depend on the
-            // order the file system happened to list the folder in
-            foreach (var candidate in candidates.OrderBy(c => c.Extra.Path, StringComparer.Ordinal))
-            {
-                var extra = PrepareExtra(candidate);
-                if (extra is not null)
-                {
-                    extras.Add(extra);
-                }
-            }
-
-            return extras;
-
-            void AddCandidate(FileSystemMetadata file, ExtraType extraType, ExtraRule extraRule, bool isInMixedFolder)
-            {
-                var extra = ResolvePath(_fileSystem.GetFileInfo(file.FullName), directoryService, _extraResolver.GetResolversForExtraType(extraType));
-                if (extra is Video or Audio)
-                {
-                    candidates.Add(new ExtraCandidate(extra, extraType, extraRule, isInMixedFolder));
-                }
-            }
-
-            BaseItem? PrepareExtra(ExtraCandidate candidate)
-            {
-                var resolved = candidate.Extra;
-                var extra = resolved;
-                var name = GetExtraName(candidate, ownerVideoInfo, typeCounters);
-
-                // Try to retrieve it from the db. If we don't find it, use the resolved version
-                var itemById = GetItemById(extra.Id);
-                if (itemById is not null)
-                {
-                    extra = itemById;
-                }
-
-                // The name derived from the file is only a default. A name that came from anywhere else,
-                // such as a local metadata file, is the user's and has to survive the scan, so only a
-                // name this method handed out itself is renewed; RefreshExtras persists the change.
-                if (!string.IsNullOrEmpty(name)
-                    && extra.LockedFields?.Contains(MetadataField.Name) != true
-                    && (itemById is null || IsGeneratedExtraName(extra.Name, candidate)))
-                {
-                    extra.Name = name;
-                }
-
-                // Only update extra type if it is more specific then the currently known extra type
-                if (extra.ExtraType is null or ExtraType.Unknown || candidate.ExtraType != ExtraType.Unknown)
-                {
-                    extra.ExtraType = candidate.ExtraType;
-                }
-
-                // Only return items that are actual extras (have ExtraType set)
-                // Note: OwnerId and ParentId are set by RefreshExtras, not here,
-                // so that RefreshExtras can detect when they need updating and set ForceSave.
-                if (extra.ExtraType is not null)
-                {
-                    extra.IsInMixedFolder = candidate.IsInMixedFolder;
-                    return extra;
-                }
-
-                return null;
-            }
-
-            bool IsGeneratedExtraName(string currentName, ExtraCandidate candidate)
-            {
-                // The file name is what an extra was called before it was given a name of its type
-                if (string.Equals(currentName, candidate.Extra.Name, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-
-                if (!generatedNames.TryGetValue(candidate.ExtraType, out var names))
-                {
-                    // Any of the numbers of this type may have been handed out, as the order the extras
-                    // of a type are numbered in shifts as files appear beside them or are taken away
-                    names = new HashSet<string>(StringComparer.Ordinal);
-                    var count = candidates.Count(c => c.ExtraType == candidate.ExtraType);
-                    for (var seen = 0; seen < count; seen++)
-                    {
-                        names.Add(GetNumberedExtraName(candidate.ExtraType, seen));
-                    }
-
-                    generatedNames[candidate.ExtraType] = names;
-                }
-
-                return names.Contains(currentName);
-            }
-        }
-
-        /// <summary>
-        /// Gets the name to give an extra.
-        /// </summary>
-        /// <param name="candidate">The resolved extra.</param>
-        /// <param name="ownerVideoInfo">The naming info of the owner.</param>
-        /// <param name="typeCounters">Number of extras named after their type so far, per type.</param>
-        /// <returns>The name.</returns>
-        private string GetExtraName(ExtraCandidate candidate, VideoFileInfo ownerVideoInfo, Dictionary<ExtraType, int> typeCounters)
-        {
-            var isNamedAfterOwner = candidate.ExtraRule.RuleType switch
-            {
-                ExtraRuleType.Filename => true,
-                ExtraRuleType.Suffix => string.Equals(candidate.Extra.Name, ownerVideoInfo.Name, StringComparison.OrdinalIgnoreCase),
-                _ => false
-            };
-
-            if (!isNamedAfterOwner)
-            {
-                return candidate.Extra.Name;
-            }
-
-            typeCounters.TryGetValue(candidate.ExtraType, out var seen);
-            typeCounters[candidate.ExtraType] = seen + 1;
-
-            return GetNumberedExtraName(candidate.ExtraType, seen);
-        }
-
-        /// <summary>
-        /// Gets the name given to the n-th extra of a type that is named after its type.
-        /// </summary>
-        /// <param name="extraType">The extra type.</param>
-        /// <param name="seen">Number of extras of the type named before this one.</param>
-        /// <returns>The name.</returns>
-        private string GetNumberedExtraName(ExtraType extraType, int seen)
-        {
-            var typeName = _localization.GetServerLocalizedString(GetExtraTypeNameKey(extraType));
-
-            return seen == 0
-                ? typeName
-                : string.Format(
-                    CultureInfo.InvariantCulture,
-                    _localization.GetServerLocalizedString("NameExtraNumbered"),
-                    typeName,
-                    seen + 1);
-        }
-
-        private static string GetExtraTypeNameKey(ExtraType extraType) => extraType switch
-        {
-            ExtraType.Clip => "NameExtraClip",
-            ExtraType.Trailer => "NameExtraTrailer",
-            ExtraType.BehindTheScenes => "NameExtraBehindTheScenes",
-            ExtraType.DeletedScene => "NameExtraDeletedScene",
-            ExtraType.Interview => "NameExtraInterview",
-            ExtraType.Scene => "NameExtraScene",
-            ExtraType.Sample => "NameExtraSample",
-            ExtraType.ThemeSong => "NameExtraThemeSong",
-            ExtraType.ThemeVideo => "NameExtraThemeVideo",
-            ExtraType.Featurette => "NameExtraFeaturette",
-            ExtraType.Short => "NameExtraShort",
-            _ => "NameExtraUnknown"
-        };
-
         public string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem)
         {
             foreach (var map in _configurationManager.Configuration.PathSubstitutions)
@@ -3722,12 +2890,6 @@ namespace Emby.Server.Implementations.Library
         public IReadOnlyList<string> GetPeopleNames(InternalPeopleQuery query)
         {
             return _peopleRepository.GetPeopleNames(query);
-        }
-
-        /// <inheritdoc/>
-        public int DeleteOrphanedCredits()
-        {
-            return _peopleRepository.DeleteOrphanedCredits();
         }
 
         /// <inheritdoc/>
@@ -3959,12 +3121,6 @@ namespace Emby.Server.Implementations.Library
 
         internal Task StartScanInBackground()
         {
-            // An active scan already handles library structure changes, so this request can be dropped.
-            if (IsScanRunning)
-            {
-                return Task.CompletedTask;
-            }
-
             // Queue instead of restarting so a scan that starts after the check is allowed to finish.
             return Task.Run(QueueLibraryScan);
         }
@@ -4075,7 +3231,7 @@ namespace Emby.Server.Implementations.Library
 
                 if (refreshLibrary)
                 {
-                    await ValidateTopLibraryFolders(CancellationToken.None, true).ConfigureAwait(false);
+                    await ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
 
                     _ = StartScanInBackground();
                 }
@@ -4273,7 +3429,5 @@ namespace Emby.Server.Implementations.Library
             SetTopParentOrAncestorIds(query);
             return _itemRepository.GetMediaStreamLanguages(query, mediaStreamType);
         }
-
-        private sealed record ExtraCandidate(BaseItem Extra, ExtraType ExtraType, ExtraRule ExtraRule, bool IsInMixedFolder);
     }
 }

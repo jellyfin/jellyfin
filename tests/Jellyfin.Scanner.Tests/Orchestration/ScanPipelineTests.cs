@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Server.Implementations.Data;
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Persistence;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Orchestration;
+
+/// <summary>
+/// What only shows with more than one subtree. How the fixtures are stored is checked in <see cref="FullScanTests"/>.
+/// </summary>
+[Collection(ServerHostTests.Name)]
+public class ScanPipelineTests
+{
+    private const int EpisodesPerSeries = 30;
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task CancelledScan_LeavesOnlyCompleteSubtrees(int cancelAfter)
+    {
+        var library = CreateShows(6);
+        await using var host = await PersistenceHost.CreateAsync(library);
+        using var cancellation = new CancellationTokenSource();
+        host.Plans.Executed = _ =>
+        {
+            if (host.Plans.Results.Count == cancelAfter)
+            {
+                cancellation.Cancel();
+            }
+        };
+
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, cancellation.Token);
+
+        Assert.Equal((ScanStatus.Cancelled, null), (result.Status, result.Error));
+        Assert.False(host.Scanner.IsScanRunning);
+        var items = host.GetItems();
+        Assert.Equal(cancelAfter, items.OfType<Series>().Count());
+        Assert.Equal(cancelAfter * (EpisodesPerSeries + 2), items.Count);
+        Assert.Equal(items.Count, result.ItemsAdded);
+        Assert.Empty(host.Errors);
+
+        // The next scan does the rest.
+        host.Plans.Executed = null;
+        await host.ScanAsync();
+        Assert.Equal(6 * (EpisodesPerSeries + 2), host.GetItems().Count);
+        Assert.Equal((6 - cancelAfter) * (EpisodesPerSeries + 2), host.LastScan!.ItemsAdded);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(40)]
+    [InlineData(100)]
+    public async Task ScanCancelledInTheMiddleOfStage3_LeavesOnlyCompleteSubtrees(int cancelAfter)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var enriched = 0;
+        var library = CreateShows(4, _ =>
+        {
+            if (Interlocked.Increment(ref enriched) == cancelAfter)
+            {
+                cancellation.Cancel();
+            }
+        });
+        await using var host = await PersistenceHost.CreateAsync(library);
+
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, cancellation.Token);
+
+        Assert.Equal(ScanStatus.Cancelled, result.Status);
+        var items = host.GetItems();
+        Assert.Equal(items.OfType<Series>().Count() * (EpisodesPerSeries + 2), items.Count);
+        Assert.True(items.OfType<Series>().Count() < 4);
+        Assert.Empty(host.Errors);
+    }
+
+    [Fact]
+    public async Task EpisodesOfOneSeries_AreWrittenTogether()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(3));
+        await host.ScanAsync();
+
+        var plans = host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Plan).ToList();
+        Assert.Equal(3, plans.Count);
+        Assert.Equal(["Show 1", "Show 2", "Show 3"], plans.Select(p => p.SubtreeRoot!.Name));
+        Assert.All(plans, p => Assert.Equal(EpisodesPerSeries + 2, p.Operations.Count));
+    }
+
+    [Fact]
+    public async Task ManySmallSubtrees_AreWrittenInBatches()
+    {
+        var files = Enumerable.Range(1, 50).Select(i => $"Movie {i:00} (2000)/Movie {i:00} (2000).mkv");
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)));
+        await host.ScanAsync();
+
+        Assert.Equal([20, 20, 10], host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.Count));
+    }
+
+    [Fact]
+    public async Task Extras_AreWrittenTogetherWithTheirOwner()
+    {
+        var files = Enumerable.Range(1, 20).SelectMany(i => new[] { $"Movie {i:00} (2000)/Movie {i:00} (2000).mkv", $"Movie {i:00} (2000)/trailers/One.mkv", $"Movie {i:00} (2000)/trailers/Two.mkv" });
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)));
+        await host.ScanAsync();
+
+        var plans = host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.ToHashSet()).ToList();
+        Assert.Equal([21, 21, 18], plans.Select(p => p.Count));
+        Assert.All(host.GetItems().OfType<Trailer>(), t => Assert.Contains(plans, p => p.Contains(t.Id) && p.Contains(t.OwnerId)));
+    }
+
+    [Fact]
+    public async Task FileMovedIntoAnotherSubtree_KeepsItsItem()
+    {
+        await using var host = await CreateWithSizesAsync(3);
+        await host.ScanAsync();
+        var episode = host.GetItem<Episode>("Show 3/Season 1/Show 3 S01E05.mkv");
+        await host.SetPlayedAsync(episode);
+
+        // The old place belongs to a later subtree than the new one, and the other way round.
+        host.Move("Show 3/Season 1/Show 3 S01E05.mkv", "Show 1/Season 1/Show 1 S01E99.mkv");
+        host.Move("Show 1/Season 1/Show 1 S01E01.mkv", "Show 2/Season 1/Show 2 S01E99.mkv");
+        host.Remove("Show 2/Season 1/Show 2 S01E01.mkv");
+        await host.ScanAsync();
+
+        Assert.Equal((2, 1), (host.LastScan!.ItemsMoved, host.LastScan.ItemsRemoved));
+        Assert.Equal(0, host.LastScan.ItemsAdded);
+        var moved = host.GetItem<Episode>("Show 1/Season 1/Show 1 S01E99.mkv");
+        Assert.Equal((episode.Id, "Show 1", 99), (moved.Id, moved.SeriesName, moved.IndexNumber));
+        Assert.True(host.IsPlayed(moved));
+    }
+
+    [Fact]
+    public async Task SubtreeThatCannotBeStored_DoesNotStopTheScan_AndKeepsWhatWasMoved()
+    {
+        await using var host = await CreateWithSizesAsync(3);
+        await host.ScanAsync();
+        var episode = host.GetItem<Episode>("Show 3/Season 1/Show 3 S01E05.mkv");
+        host.Move("Show 3/Season 1/Show 3 S01E05.mkv", "Show 1/Season 1/Show 1 S01E99.mkv");
+        host.Remove("Show 3/Season 1/Show 3 S01E06.mkv");
+        host.AddFile("Show 2/Season 1/Show 2 S01E99.mkv", 55555);
+        await using (var context = host.CreateDbContext())
+        {
+            await context.Database.ExecuteSqlRawAsync("CREATE TRIGGER Fail BEFORE UPDATE ON BaseItems WHEN NEW.Path LIKE '%Show 1 S01E99%' BEGIN SELECT RAISE(ABORT, 'Broken'); END", TestContext.Current.CancellationToken);
+        }
+
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        Assert.Equal(ScanStatus.Completed, result.Status);
+
+        // First together with the others, and then alone.
+        Assert.Equal(2, host.Errors.Count);
+        Assert.Equal((1, 1), (result.ItemsAdded, result.ItemsRemoved));
+        Assert.Contains(host.GetItems(), i => i.Id.Equals(episode.Id));
+
+        await using (var context = host.CreateDbContext())
+        {
+            await context.Database.ExecuteSqlRawAsync("DROP TRIGGER Fail", TestContext.Current.CancellationToken);
+        }
+
+        await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        Assert.Equal(episode.Id, host.GetItem<Episode>("Show 1/Season 1/Show 1 S01E99.mkv").Id);
+    }
+
+    [Fact]
+    public async Task NewVersionAndNewExtra_JoinAnUnchangedMovie()
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "A (2000)/A (2000) - 1080p.mkv\nB (2000)/B (2000).mkv"));
+        await host.ScanAsync();
+        var movie = host.GetItem<Movie>("A (2000)/A (2000) - 1080p.mkv");
+
+        host.AddFile("A (2000)/A (2000) - 720p.mkv");
+        host.AddFile("B (2000)/trailers/Teaser.mkv");
+        await host.ScanAsync();
+
+        var version = host.GetItem<Movie>("A (2000)/A (2000) - 720p.mkv");
+        Assert.Equal(movie.Id, version.PrimaryVersionId);
+        Assert.Equal(host.GetItem<Movie>("B (2000)/B (2000).mkv").Id, host.GetItem<Trailer>("B (2000)/trailers/Teaser.mkv").OwnerId);
+        Assert.Equal(2, host.LastScan!.ItemsAdded);
+
+        Assert.True((await host.ScanAsync())[0].Plan.IsEmpty);
+    }
+
+    [Fact]
+    public async Task Progress_ReachesTheListenersWithTheIdOfTheScan()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(2));
+        var progress = new ConcurrentQueue<ScanProgress>();
+        var completed = new ConcurrentQueue<ScanResult>();
+        host.Scanner.ProgressChanged += (_, e) => progress.Enqueue(e.Progress);
+        host.Scanner.ScanCompleted += (_, e) => completed.Enqueue(e.Result);
+
+        var request = new ScanRequest();
+        await host.ScanAsync(request);
+
+        Assert.All(progress, p => Assert.Equal(request.CorrelationId, p.CorrelationId));
+        var last = progress.Last();
+        var items = 2 * (EpisodesPerSeries + 2);
+        Assert.Equal((100, 2 * EpisodesPerSeries, 2 * EpisodesPerSeries, items, items), (last.Percent, last.FilesFound, last.Identified, last.Enriched, last.Persisted));
+        Assert.True(last.QueuedForPostProcessing >= 2 * EpisodesPerSeries);
+        Assert.Same(host.LastScan, Assert.Single(completed));
+        Assert.Equal(2 * EpisodesPerSeries, host.LastScan!.FilesScanned);
+    }
+
+    [Fact]
+    public async Task EndOfScan_RunsForWalksOnly()
+    {
+        var statistics = new Mock<IJellyfinDatabaseProvider>();
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(1), s => s.AddSingleton<IScanAggregator>(new DatabaseStatisticsAggregator(statistics.Object)));
+        var updates = 0;
+        host.GetService<ScanLibraries>().UpdateLibraryFolders = _ =>
+        {
+            updates++;
+            return Task.CompletedTask;
+        };
+
+        await host.ScanAsync();
+        await host.ScanAsync(ScanMode.Full);
+        Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
+
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Show 1")] });
+        Assert.NotNull(host.Plans.EndOfItems);
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<Series>("Show 1").Id] });
+        Assert.Null(host.Plans.EndOfItems);
+        Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
+    }
+
+    [Fact]
+    public async Task BrokenSource_FailsTheScanAndTheNextOneRuns()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(1));
+        var libraries = host.GetService<ScanLibraries>();
+        libraries.UpdateLibraryFolders = _ => throw new InvalidOperationException("Broken");
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        Assert.Equal((ScanStatus.Failed, "Broken"), (result.Status, result.Error?.Message));
+
+        libraries.UpdateLibraryFolders = _ => Task.CompletedTask;
+        result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        Assert.Equal((ScanStatus.Completed, EpisodesPerSeries + 2), (result.Status, result.ItemsAdded));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LibraryMonitor_StopsOnlyIfConfigured(bool isKeptRunning)
+    {
+        var monitor = new Mock<ILibraryMonitor>();
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(1), s => s.AddSingleton(new Lazy<ILibraryMonitor>(monitor.Object)));
+        host.ScannerOptions.KeepLibraryMonitorRunning = isKeptRunning;
+        await host.ScanAsync();
+
+        Assert.Equal(isKeptRunning ? [] : ["Stop", "Start"], monitor.Invocations.Select(i => i.Method.Name));
+    }
+
+    // So that a moved file cannot be mistaken for another one.
+    private static async Task<PersistenceHost> CreateWithSizesAsync(int count)
+    {
+        var library = CreateShows(count);
+        var host = await PersistenceHost.CreateAsync(library);
+        for (var i = 0; i < library.Files.Count; i++)
+        {
+            host.AddFile(library.Files[i], 1000 + i);
+        }
+
+        return host;
+    }
+
+    private static FixtureLibrary CreateShows(int count, Action<BaseItem>? onMetadata = null)
+    {
+        var files = Enumerable.Range(1, count)
+            .SelectMany(s => Enumerable.Range(1, EpisodesPerSeries).Select(e => string.Create(CultureInfo.InvariantCulture, $"Show {s}/Season 1/Show {s} S01E{e:00}.mkv")))
+            .ToList();
+        var library = new FixtureLibrary("Shows", CollectionType.tvshows, string.Join('\n', files));
+        if (onMetadata is not null)
+        {
+            files.ForEach(f => library.SetMetadata(f, onMetadata));
+        }
+
+        return library;
+    }
+}

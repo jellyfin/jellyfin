@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Mime;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AsyncKeyedLock;
@@ -27,6 +25,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -51,7 +50,6 @@ namespace MediaBrowser.Providers.Manager
     /// </summary>
     public class ProviderManager : IProviderManager, IDisposable
     {
-        private readonly Lock _refreshQueueLock = new();
         private readonly ILogger<ProviderManager> _logger;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILibraryMonitor _libraryMonitor;
@@ -64,10 +62,11 @@ namespace MediaBrowser.Providers.Manager
         private readonly IBaseItemManager _baseItemManager;
         private readonly ConcurrentDictionary<Guid, double> _activeRefreshes = new();
         private readonly CancellationTokenSource _disposeCancellationTokenSource = new();
-        private readonly PriorityQueue<(Guid ItemId, MetadataRefreshOptions RefreshOptions), RefreshPriority> _refreshQueue = new();
         private readonly IMemoryCache _memoryCache;
         private readonly IMediaSegmentManager _mediaSegmentManager;
         private readonly ISimilarItemsManager _similarItemsManager;
+        private readonly Lazy<IItemRefresher> _itemRefresher;
+        private readonly ScannerRefreshQueue _scannerRefreshQueue;
         private readonly AsyncKeyedLocker<string> _imageSaveLock = new(o =>
         {
             o.PoolSize = 20;
@@ -83,12 +82,10 @@ namespace MediaBrowser.Providers.Manager
         private readonly ConcurrentDictionary<MetadataProviderCacheKey, IMetadataProvider[]> _metadataProviderCache = new();
 
         private IImageProvider[] _imageProviders = [];
-        private IMetadataService[] _metadataServices = [];
         private IMetadataProvider[] _metadataProviders = [];
         private IMetadataSaver[] _savers = [];
         private IExternalId[] _externalIds = [];
         private IExternalUrlProvider[] _externalUrlProviders = [];
-        private bool _isProcessingRefreshQueue;
         private bool _disposed;
 
         /// <summary>
@@ -107,6 +104,8 @@ namespace MediaBrowser.Providers.Manager
         /// <param name="memoryCache">The memory cache.</param>
         /// <param name="mediaSegmentManager">The media segment manager.</param>
         /// <param name="similarItemsManager">The similar items manager.</param>
+        /// <param name="libraryScanner">The library scanner (lazy, because it needs this class).</param>
+        /// <param name="itemRefresher">Refreshes single items (lazy, because it needs this class).</param>
         public ProviderManager(
             IHttpClientFactory httpClientFactory,
             ISubtitleManager subtitleManager,
@@ -120,7 +119,9 @@ namespace MediaBrowser.Providers.Manager
             ILyricManager lyricManager,
             IMemoryCache memoryCache,
             IMediaSegmentManager mediaSegmentManager,
-            ISimilarItemsManager similarItemsManager)
+            ISimilarItemsManager similarItemsManager,
+            Lazy<ILibraryScanner> libraryScanner,
+            Lazy<IItemRefresher> itemRefresher)
         {
             _logger = logger;
             _httpClientFactory = httpClientFactory;
@@ -135,6 +136,8 @@ namespace MediaBrowser.Providers.Manager
             _memoryCache = memoryCache;
             _mediaSegmentManager = mediaSegmentManager;
             _similarItemsManager = similarItemsManager;
+            _itemRefresher = itemRefresher;
+            _scannerRefreshQueue = new ScannerRefreshQueue(libraryScanner, itemRefresher, libraryManager, logger);
 
             CollectionFolder.LibraryOptionsUpdated += OnLibraryOptionsUpdated;
             _configurationManager.ConfigurationUpdated += OnConfigurationUpdated;
@@ -152,14 +155,12 @@ namespace MediaBrowser.Providers.Manager
         /// <inheritdoc/>
         public void AddParts(
             IEnumerable<IImageProvider> imageProviders,
-            IEnumerable<IMetadataService> metadataServices,
             IEnumerable<IMetadataProvider> metadataProviders,
             IEnumerable<IMetadataSaver> metadataSavers,
             IEnumerable<IExternalId> externalIds,
             IEnumerable<IExternalUrlProvider> externalUrlProviders)
         {
             _imageProviders = imageProviders.ToArray();
-            _metadataServices = metadataServices.OrderBy(i => i.Order).ToArray();
             _metadataProviders = metadataProviders.ToArray();
             _externalIds = externalIds.OrderBy(i => i.ProviderName).ToArray();
             _externalUrlProviders = externalUrlProviders.OrderBy(i => i.Name).ToArray();
@@ -171,20 +172,7 @@ namespace MediaBrowser.Providers.Manager
 
         /// <inheritdoc/>
         public Task<ItemUpdateType> RefreshSingleItem(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            var type = item.GetType();
-
-            var service = _metadataServices.FirstOrDefault(current => current.CanRefreshPrimary(type))
-                ?? _metadataServices.FirstOrDefault(current => current.CanRefresh(item));
-
-            if (service is null)
-            {
-                _logger.LogError("Unable to find a metadata service for item of type {TypeName}", type.Name);
-                return Task.FromResult(ItemUpdateType.None);
-            }
-
-            return service.RefreshMetadata(item, options, cancellationToken);
-        }
+            => _itemRefresher.Value.RefreshAsync(item, options, cancellationToken);
 
         /// <inheritdoc/>
         public async Task SaveImage(BaseItem item, string url, ImageType type, int? imageIndex, CancellationToken cancellationToken)
@@ -1074,13 +1062,7 @@ namespace MediaBrowser.Providers.Manager
         }
 
         /// <inheritdoc/>
-        public HashSet<Guid> GetRefreshQueue()
-        {
-            lock (_refreshQueueLock)
-            {
-                return _refreshQueue.UnorderedItems.Select(x => x.Element.ItemId).ToHashSet();
-            }
-        }
+        public HashSet<Guid> GetRefreshQueue() => _scannerRefreshQueue.QueuedIds.ToHashSet();
 
         /// <inheritdoc/>
         public void OnRefreshStart(BaseItem item)
@@ -1164,155 +1146,12 @@ namespace MediaBrowser.Providers.Manager
                 return;
             }
 
-            // PriorityQueue is not thread safe and the processor dequeues concurrently, so every
-            // touch of the queue takes the lock.
-            lock (_refreshQueueLock)
-            {
-                _refreshQueue.Enqueue((itemId, options), priority);
-
-                if (_isProcessingRefreshQueue)
-                {
-                    return;
-                }
-
-                _isProcessingRefreshQueue = true;
-            }
-
-            Task.Run(StartProcessingRefreshQueue);
-        }
-
-        private async Task StartProcessingRefreshQueue()
-        {
-            var libraryManager = _libraryManager;
-
-            if (_disposed)
-            {
-                lock (_refreshQueueLock)
-                {
-                    _isProcessingRefreshQueue = false;
-                }
-
-                return;
-            }
-
-            var cancellationToken = _disposeCancellationTokenSource.Token;
-
-            libraryManager.ClearIgnoreRuleCache();
-
-            while (true)
-            {
-                (Guid ItemId, MetadataRefreshOptions RefreshOptions) refreshItem;
-
-                // Dequeueing and standing down happen under one lock, otherwise a refresh queued
-                // just after the queue ran dry would see a processor that has already stopped.
-                lock (_refreshQueueLock)
-                {
-                    if (_disposed
-                        || cancellationToken.IsCancellationRequested
-                        || !_refreshQueue.TryDequeue(out refreshItem, out _))
-                    {
-                        _isProcessingRefreshQueue = false;
-                        break;
-                    }
-                }
-
-                try
-                {
-                    var item = libraryManager.GetItemById(refreshItem.ItemId);
-                    if (item is null)
-                    {
-                        continue;
-                    }
-
-                    var task = item is MusicArtist artist
-                        ? RefreshArtist(artist, refreshItem.RefreshOptions, cancellationToken)
-                        : RefreshItem(item, refreshItem.RefreshOptions, cancellationToken);
-
-                    await task.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    // Shutting down: the next pass sees the token and stands the processor down.
-                    continue;
-                }
-                catch (Exception ex)
-                {
-                    // Includes a provider that cancelled for its own reasons, such as an HTTP
-                    // timeout, which must not stop the queue draining.
-                    _logger.LogError(ex, "Error refreshing item");
-                }
-            }
-
-            if (!_disposed)
-            {
-                libraryManager.ClearIgnoreRuleCache();
-            }
-        }
-
-        private async Task RefreshItem(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            await item.RefreshMetadata(options, cancellationToken).ConfigureAwait(false);
-
-            // Collection folders don't validate their children so we'll have to simulate that here
-            switch (item)
-            {
-                case CollectionFolder collectionFolder:
-                    await RefreshCollectionFolderChildren(options, collectionFolder, cancellationToken).ConfigureAwait(false);
-                    break;
-                case Folder folder:
-                    await folder.ValidateChildren(new Progress<double>(), options, cancellationToken: cancellationToken).ConfigureAwait(false);
-                    break;
-            }
-        }
-
-        private async Task RefreshCollectionFolderChildren(MetadataRefreshOptions options, CollectionFolder collectionFolder, CancellationToken cancellationToken)
-        {
-            foreach (var child in collectionFolder.GetPhysicalFolders())
-            {
-                await child.RefreshMetadata(options, cancellationToken).ConfigureAwait(false);
-
-                await child.ValidateChildren(new Progress<double>(), options, cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private async Task RefreshArtist(MusicArtist item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            var albums = _libraryManager
-                .GetItemList(new InternalItemsQuery
-                {
-                    IncludeItemTypes = new[] { BaseItemKind.MusicAlbum },
-                    ArtistIds = new[] { item.Id },
-                    DtoOptions = new DtoOptions(false)
-                    {
-                        EnableImages = false
-                    }
-                })
-                .OfType<MusicAlbum>();
-
-            var musicArtists = albums
-                .Select(i => i.MusicArtist)
-                .Where(i => i is not null)
-                .Distinct();
-
-            var musicArtistRefreshTasks = musicArtists.Select(i => i.ValidateChildren(new Progress<double>(), options, true, false, cancellationToken));
-
-            await Task.WhenAll(musicArtistRefreshTasks).ConfigureAwait(false);
-
-            try
-            {
-                await item.RefreshMetadata(options, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error refreshing library");
-            }
+            _ = _scannerRefreshQueue.QueueAsync(itemId, options, priority, _disposeCancellationTokenSource.Token);
         }
 
         /// <inheritdoc/>
         public Task RefreshFullItem(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return RefreshItem(item, options, cancellationToken);
-        }
+            => _scannerRefreshQueue.RunAsync(item, options, cancellationToken);
 
         /// <inheritdoc/>
         public void Dispose()
@@ -1344,6 +1183,7 @@ namespace MediaBrowser.Providers.Manager
 
                 _disposeCancellationTokenSource.Dispose();
                 _imageSaveLock.Dispose();
+                _scannerRefreshQueue.Dispose();
             }
 
             _disposed = true;

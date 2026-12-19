@@ -9,12 +9,9 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading;
-using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions.Json;
-using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
@@ -33,7 +30,6 @@ namespace MediaBrowser.Controller.Entities
     {
         private static readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
         private static readonly ConcurrentDictionary<string, LibraryOptions> _libraryOptions = new ConcurrentDictionary<string, LibraryOptions>();
-        private bool _requiresRefresh;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="CollectionFolder"/> class.
@@ -94,7 +90,7 @@ namespace MediaBrowser.Controller.Entities
             set
             {
                 // The getter delegates to physical folders, so invalidate their caches.
-                foreach (var folder in GetPhysicalFolders(true))
+                foreach (var folder in GetPhysicalFolders())
                 {
                     folder.Children = null;
                 }
@@ -198,52 +194,9 @@ namespace MediaBrowser.Controller.Entities
             return true;
         }
 
-        protected override FileSystemMetadata[] GetFileSystemChildren(IDirectoryService directoryService)
-        {
-            return CreateResolveArgs(directoryService, true).FileSystemChildren;
-        }
-
-        public override bool RequiresRefresh()
-        {
-            var changed = base.RequiresRefresh() || _requiresRefresh;
-
-            if (!changed)
-            {
-                var locations = PhysicalLocations;
-
-                var newLocations = CreateResolveArgs(new DirectoryService(FileSystem), false).PhysicalLocations;
-
-                if (!locations.SequenceEqual(newLocations))
-                {
-                    changed = true;
-                }
-            }
-
-            if (!changed)
-            {
-                var folderIds = PhysicalFolderIds;
-
-                var newFolderIds = GetPhysicalFolders(false).Select(i => i.Id).ToList();
-
-                if (!folderIds.SequenceEqual(newFolderIds))
-                {
-                    changed = true;
-                }
-            }
-
-            return changed;
-        }
-
-        public override bool BeforeMetadataRefresh(bool replaceAllMetadata)
-        {
-            var changed = base.BeforeMetadataRefresh(replaceAllMetadata) || _requiresRefresh;
-            _requiresRefresh = false;
-            return changed;
-        }
-
         public override double? GetRefreshProgress()
         {
-            var folders = GetPhysicalFolders(true).ToList();
+            var folders = GetPhysicalFolders().ToList();
             double totalProgresses = 0;
             var foldersWithProgress = 0;
 
@@ -265,129 +218,14 @@ namespace MediaBrowser.Controller.Entities
             return totalProgresses / foldersWithProgress;
         }
 
-        protected override bool RefreshLinkedChildren(IEnumerable<FileSystemMetadata> fileSystemChildren)
-        {
-            return RefreshLinkedChildrenInternal(true);
-        }
-
-        private bool RefreshLinkedChildrenInternal(bool setFolders)
-        {
-            var physicalFolders = GetPhysicalFolders(false)
-                .ToList();
-
-            var linkedChildren = physicalFolders
-                .SelectMany(c => c.LinkedChildren)
-                .ToList();
-
-            var changed = !linkedChildren.SequenceEqual(LinkedChildren, new LinkedChildComparer(FileSystem));
-
-            LinkedChildren = linkedChildren.ToArray();
-
-            var folderIds = PhysicalFolderIds;
-            var newFolderIds = physicalFolders.Select(i => i.Id).ToArray();
-
-            if (!folderIds.SequenceEqual(newFolderIds))
-            {
-                changed = true;
-                if (setFolders)
-                {
-                    PhysicalFolderIds = newFolderIds;
-                }
-            }
-
-            return changed;
-        }
-
-        private ItemResolveArgs CreateResolveArgs(IDirectoryService directoryService, bool setPhysicalLocations)
-        {
-            var path = ContainingFolderPath;
-
-            var args = new ItemResolveArgs(ConfigurationManager.ApplicationPaths, LibraryManager)
-            {
-                FileInfo = FileSystem.GetDirectoryInfo(path),
-                Parent = GetParent() as Folder,
-                CollectionType = CollectionType
-            };
-
-            // Gather child folder and files
-            if (args.IsDirectory)
-            {
-                var flattenFolderDepth = 0;
-
-                var files = FileData.GetFilteredFileSystemEntries(directoryService, args.Path, FileSystem, ApplicationHost, Logger, args, flattenFolderDepth: flattenFolderDepth, resolveShortcuts: true);
-
-                args.FileSystemChildren = files;
-            }
-
-            _requiresRefresh = _requiresRefresh || !args.PhysicalLocations.SequenceEqual(PhysicalLocations);
-
-            if (setPhysicalLocations)
-            {
-                PhysicalLocationsList = args.PhysicalLocations;
-            }
-
-            return args;
-        }
-
-        /// <summary>
-        /// Compare our current children (presumably just read from the repo) with the current state of the file system and adjust for any changes
-        /// ***Currently does not contain logic to maintain items that are unavailable in the file system***.
-        /// </summary>
-        /// <param name="progress">The progress.</param>
-        /// <param name="recursive">if set to <c>true</c> [recursive].</param>
-        /// <param name="refreshChildMetadata">if set to <c>true</c> [refresh child metadata].</param>
-        /// <param name="allowRemoveRoot">remove item even this folder is root.</param>
-        /// <param name="refreshOptions">The refresh options.</param>
-        /// <param name="directoryService">The directory service.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>Task.</returns>
-        protected override Task ValidateChildrenInternal(IProgress<double> progress, bool recursive, bool refreshChildMetadata, bool allowRemoveRoot, MetadataRefreshOptions refreshOptions, IDirectoryService directoryService, CancellationToken cancellationToken)
-        {
-            return Task.CompletedTask;
-        }
-
         public IEnumerable<BaseItem> GetActualChildren()
         {
-            return GetPhysicalFolders(true).SelectMany(c => c.Children);
+            return GetPhysicalFolders().SelectMany(c => c.Children);
         }
 
         public IEnumerable<Folder> GetPhysicalFolders()
         {
-            return GetPhysicalFolders(true);
-        }
-
-        private IEnumerable<Folder> GetPhysicalFolders(bool enableCache)
-        {
-            if (enableCache)
-            {
-                return PhysicalFolderIds.Select(i => LibraryManager.GetItemById(i)).OfType<Folder>();
-            }
-
-            var rootChildren = LibraryManager.RootFolder.Children
-                .OfType<Folder>()
-                .ToList();
-
-            return PhysicalLocations
-                    .Where(i => !FileSystem.AreEqual(i, Path))
-                    .SelectMany(i => GetPhysicalParents(i, rootChildren))
-                    .DistinctBy(x => x.Id);
-        }
-
-        private IEnumerable<Folder> GetPhysicalParents(string path, List<Folder> rootChildren)
-        {
-            var result = rootChildren
-                .Where(i => FileSystem.AreEqual(i.Path, path))
-                .ToList();
-
-            if (result.Count == 0)
-            {
-                if (LibraryManager.FindByPath(path, true) is Folder folder)
-                {
-                    result.Add(folder);
-                }
-            }
-
-            return result;
+            return PhysicalFolderIds.Select(i => LibraryManager.GetItemById(i)).OfType<Folder>();
         }
     }
 }

@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using MediaBrowser.Controller.Entities;
+
+namespace Jellyfin.Scanner.Persistence.Planning;
+
+/// <summary>
+/// Finds out which new files are files that are gone from another place. They keep their ID, and with it everything that
+/// refers to them.
+/// </summary>
+internal sealed class MoveMatcher
+{
+    private readonly MovedItemUpdater _updater;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MoveMatcher"/> class.
+    /// </summary>
+    /// <param name="updater">Combines a new item with the stored one.</param>
+    public MoveMatcher(MovedItemUpdater updater)
+    {
+        _updater = updater;
+    }
+
+    /// <summary>
+    /// Matches new files with removed ones, the most certain matches first.
+    /// </summary>
+    /// <param name="state">The state of the plan.</param>
+    public void Match(PlanState state)
+    {
+        // The same file is a better match than another one of the same movie.
+        Match(state, GetFileNameKeys);
+        Match(state, i => ProviderIdentity.Get(i).Select(id => (object)(i.GetType(), id.Provider.ToUpperInvariant(), id.Id)));
+        Match(state, GetTitleKeys);
+        Match(state, GetDateKeys);
+    }
+
+    private static IEnumerable<object> GetFileNameKeys(BaseItem item)
+        => [(item.GetType(), item.ExtraType, item.Size ?? 0, Path.GetFileName(item.Path))];
+
+    private static IEnumerable<object> GetTitleKeys(BaseItem item)
+        => item.Size > 0 && !string.IsNullOrEmpty(item.Name)
+            ? [(item.GetType(), item.ExtraType, item.Size, item.Name, item.ParentIndexNumber, item.IndexNumber)]
+            : [];
+
+    // Renaming a file does not change its date.
+    private static IEnumerable<object> GetDateKeys(BaseItem item)
+        => item.Size > 0 && item.DateModified > DateTime.MinValue
+            ? [(item.GetType(), item.ExtraType, item.Size, item.DateModified.Ticks)]
+            : [];
+
+    private void Match(PlanState state, Func<BaseItem, IEnumerable<object>> getKeys)
+    {
+        if (state.Removed.Count == 0)
+        {
+            return;
+        }
+
+        var removed = state.Removed.Values
+            .OrderBy(i => i.Path, StringComparer.Ordinal)
+            .SelectMany(i => getKeys(i).Select(key => (Key: key, Item: i)))
+            .ToLookup(e => e.Key, e => e.Item);
+        foreach (var item in state.Items.Where(i => i.IsNew && i.Container is null && !i.IsPart).ToList())
+        {
+            // A part is not a movie, and cannot become one without its ID changing.
+            var match = getKeys(item.Item).SelectMany(key => removed[key]).FirstOrDefault(i => state.Removed.ContainsKey(i.Id) && !IsPart(i));
+            if (match is not null)
+            {
+                state.SetStored(item, match);
+                _updater.Update(item);
+            }
+        }
+    }
+
+    private static bool IsPart(BaseItem item) => item is Video { PrimaryVersionId: null, ExtraType: null } && !item.OwnerId.Equals(Guid.Empty);
+}

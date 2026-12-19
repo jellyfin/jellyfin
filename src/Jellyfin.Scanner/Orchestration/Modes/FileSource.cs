@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Aggregation.Stored;
+using Jellyfin.Scanner.Configuration;
+using Jellyfin.Scanner.Enrichment.Ambiguity;
+using Jellyfin.Scanner.FileScan.Delta;
+using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Interception;
+using Jellyfin.Scanner.Orchestration.Pipeline;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Scanner.Orchestration.Modes;
+
+/// <summary>
+/// <see cref="ScanMode.Full"/>, <see cref="ScanMode.Incremental"/> and <see cref="ScanMode.Path"/>: runs Stage 1, Stage 2 and
+/// Stage 2.5, one library after the other.
+/// </summary>
+/// <remarks>
+/// A library is searched completely before the first item of it goes on. Only then is it known which files are gone, and so
+/// which of the new ones were moved, and which items belong to a container.
+/// </remarks>
+internal sealed class FileSource : ISubtreeSource
+{
+    private const int MaxWaitingFiles = 1000;
+
+    private readonly ScanLibraries _libraries;
+    private readonly PathScopes _pathScopes;
+    private readonly FileWalker _walker;
+    private readonly ChangeDetector _changeDetector;
+    private readonly ClassificationRunner _classifier;
+    private readonly AmbiguityResolver _ambiguityResolver;
+    private readonly IdentifiedItemBuilder _builder;
+    private readonly OutdatedFolders _outdatedFolders;
+    private readonly MisplacedFiles _misplacedFiles;
+    private readonly StoredItemReader _storedItems;
+    private readonly LibraryStructures _structures;
+    private readonly InterceptorChain<IFileScanInterceptor> _fileInterceptors;
+    private readonly InterceptorChain<IIdentificationInterceptor> _identificationInterceptors;
+    private readonly InterceptorChain<IAggregationInterceptor> _aggregationInterceptors;
+    private readonly IServerConfigurationManager _configurationManager;
+    private readonly ILogger<FileSource> _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileSource"/> class.
+    /// </summary>
+    /// <param name="libraries">The libraries.</param>
+    /// <param name="pathScopes">Limits libraries to paths.</param>
+    /// <param name="walker">Stage 1.</param>
+    /// <param name="changeDetector">Compares the files with the database.</param>
+    /// <param name="classifier">Stage 2.</param>
+    /// <param name="ambiguityResolver">Decides about files that can be more than one thing.</param>
+    /// <param name="builder">Stage 2.5.</param>
+    /// <param name="outdatedFolders">Finds containers whose own metadata changed.</param>
+    /// <param name="misplacedFiles">Finds unchanged files that changes around them affect.</param>
+    /// <param name="storedItems">Loads those containers.</param>
+    /// <param name="structures">The structure of the libraries.</param>
+    /// <param name="fileInterceptors">The interceptors of Stage 1.</param>
+    /// <param name="identificationInterceptors">The interceptors of Stage 2.</param>
+    /// <param name="aggregationInterceptors">The interceptors of Stage 2.5.</param>
+    /// <param name="configurationManager">The configuration manager.</param>
+    /// <param name="logger">The logger.</param>
+    public FileSource(
+        ScanLibraries libraries,
+        PathScopes pathScopes,
+        FileWalker walker,
+        ChangeDetector changeDetector,
+        ClassificationRunner classifier,
+        AmbiguityResolver ambiguityResolver,
+        IdentifiedItemBuilder builder,
+        OutdatedFolders outdatedFolders,
+        MisplacedFiles misplacedFiles,
+        StoredItemReader storedItems,
+        LibraryStructures structures,
+        InterceptorChain<IFileScanInterceptor> fileInterceptors,
+        InterceptorChain<IIdentificationInterceptor> identificationInterceptors,
+        InterceptorChain<IAggregationInterceptor> aggregationInterceptors,
+        IServerConfigurationManager configurationManager,
+        ILogger<FileSource> logger)
+    {
+        _libraries = libraries;
+        _pathScopes = pathScopes;
+        _walker = walker;
+        _changeDetector = changeDetector;
+        _classifier = classifier;
+        _ambiguityResolver = ambiguityResolver;
+        _builder = builder;
+        _outdatedFolders = outdatedFolders;
+        _misplacedFiles = misplacedFiles;
+        _storedItems = storedItems;
+        _structures = structures;
+        _fileInterceptors = fileInterceptors;
+        _identificationInterceptors = identificationInterceptors;
+        _aggregationInterceptors = aggregationInterceptors;
+        _configurationManager = configurationManager;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<Subtree> ReadAsync(ScanRun run, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+
+        var request = run.Request;
+        IReadOnlyList<ScanLibrary> libraries;
+        if (request.Mode == ScanMode.Path)
+        {
+            libraries = _libraries.Get(request.LibraryIds).Select(l => _pathScopes.Limit(l, request.RootPaths)).Where(l => l.Roots.Count > 0).ToList();
+        }
+        else
+        {
+            await _libraries.UpdateLibraryFolders(cancellationToken).ConfigureAwait(false);
+            libraries = _libraries.Get(request.LibraryIds);
+        }
+
+        run.Progress.SetLibraries(libraries.Count);
+        foreach (var library in libraries)
+        {
+            var (containers, items, removedFiles) = await SearchAsync(library, run, cancellationToken).ConfigureAwait(false);
+            _structures.Release(run.Scope, library.Id);
+            run.Progress.AddSearchedLibrary(containers.Count + items.Count);
+            _logger.LogInformation(
+                "Found {Items} new or changed items in {Containers} containers and {Removed} removed files in library {Library}",
+                items.Count,
+                containers.Count,
+                removedFiles.GetAll().Count,
+                library.Name);
+
+            foreach (var subtree in SubtreeBuilder.Create(library.Id, containers, items, removedFiles))
+            {
+                yield return subtree;
+            }
+
+            yield return new Subtree { LibraryId = library.Id, RemovedFiles = removedFiles, IsLastOfLibrary = true };
+        }
+    }
+
+    private async Task<(List<ScanItem> Containers, List<ScanItem> Items, RemovedFiles Removed)> SearchAsync(ScanLibrary library, ScanRun run, CancellationToken cancellationToken)
+    {
+        var options = _configurationManager.GetScannerOptions();
+        var contexts = library.Roots.Select(run.CreateContext).ToList();
+        var items = new ConcurrentQueue<ScanItem>();
+        var partsOfOthers = new ConcurrentQueue<(ScannedFile File, ScanContext Context)>();
+        var siblings = contexts.ToDictionary(c => c, _ => new UnchangedSiblings());
+        var removedFiles = new RemovedFiles();
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var files = Channel.CreateBounded<(ScannedFile File, ScanContext Context)>(MaxWaitingFiles);
+        var searching = RunAsync(async () =>
+        {
+            await Parallel.ForEachAsync(
+                contexts,
+                CreateOptions(ScanStage.FileScan),
+                async (context, token) =>
+                {
+                    await foreach (var found in _changeDetector.DetectAsync(_walker.WalkAsync(context, token), context, token).ConfigureAwait(false))
+                    {
+                        if (found.ChangeKind == FileChangeKind.Removed)
+                        {
+                            removedFiles.Add(found);
+                            continue;
+                        }
+
+                        if (await _fileInterceptors.ChangeAsync(found, (i, f) => i.InterceptAsync(f, context, token), token).ConfigureAwait(false) is not { } file)
+                        {
+                            continue;
+                        }
+
+                        run.Progress.AddFile();
+                        siblings[context].Add(file);
+                        if (file.ChangeKind != FileChangeKind.Unchanged || file.NeedsRefresh)
+                        {
+                            await files.Writer.WriteAsync((file, context), token).ConfigureAwait(false);
+                        }
+                    }
+                }).ConfigureAwait(false);
+            files.Writer.Complete();
+        });
+        var identifying = RunAsync(async () => await Parallel.ForEachAsync(
+            files.Reader.ReadAllAsync(cancellation.Token),
+            CreateOptions(ScanStage.Identification),
+            async (file, token) =>
+            {
+                if (await ClassifyAsync(file.File, file.Context, token).ConfigureAwait(false) is { } result)
+                {
+                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                }
+                else if (file.File.ChangeKind != FileChangeKind.Unchanged)
+                {
+                    partsOfOthers.Enqueue(file);
+                }
+            }).ConfigureAwait(false));
+        await Task.WhenAll(searching, identifying).ConfigureAwait(false);
+
+        // A version or a part is stored with the item it belongs to. If that one did not change, it was left out so far.
+        var paths = partsOfOthers.Select(f => f.File.Path).ToHashSet(StringComparer.Ordinal);
+        var foundPaths = items.Select(i => i.Source.Item.Path).ToHashSet(StringComparer.Ordinal);
+        await Parallel.ForEachAsync(
+            partsOfOthers.GroupBy(f => f.Context).SelectMany(g => siblings[g.Key].Get(g.Select(f => f.File.Path)).Select(f => (File: f, Context: g.Key))),
+            CreateOptions(ScanStage.Identification),
+            async (file, token) =>
+            {
+                if (!foundPaths.Contains(file.File.Path)
+                    && await ClassifyAsync(file.File, file.Context, token).ConfigureAwait(false) is { Candidates: [{ } best, ..] } result
+                    && best.Info.AlternateVersions.Concat(best.Info.AdditionalParts).Any(paths.Contains))
+                {
+                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
+        // What a file is can also depend on the number of files next to it.
+        var neighbours = contexts.SelectMany(c => siblings[c].GetAll().Select(f => (File: f, Context: c))).ToList();
+        foreach (var removed in removedFiles.GetAll().GroupBy(f => GetContext(f.Path, contexts)))
+        {
+            var remaining = await _misplacedFiles.GetNeighboursAsync(removed, removed.Key.Root, run, cancellationToken).ConfigureAwait(false);
+            neighbours.AddRange(remaining.Select(f => (f, removed.Key)));
+        }
+
+        foundPaths.UnionWith(items.Select(i => i.Source.Item.Path));
+        await Parallel.ForEachAsync(
+            neighbours.Where(n => !foundPaths.Contains(n.File.Path)).DistinctBy(n => n.File.Path),
+            CreateOptions(ScanStage.Identification),
+            async (file, token) =>
+            {
+                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, file.Context))
+                {
+                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
+        var containers = GetContainers(items, run.Scope);
+        for (var i = 0; i < containers.Count; i++)
+        {
+            containers[i] = new ScanItem(await InterceptAsync(containers[i].Source, containers[i].Context, cancellationToken).ConfigureAwait(false), containers[i].Context);
+        }
+
+        var outdatedIds = await _outdatedFolders.FindAsync(library, contexts, cancellationToken).ConfigureAwait(false);
+        var foundIds = containers.Select(c => c.Source.Item.Id).ToHashSet();
+        containers.AddRange(_storedItems.Read(outdatedIds.Where(id => !foundIds.Contains(id)), i => GetContext(i.Path, contexts)).Containers);
+        return (containers, items.ToList(), removedFiles);
+
+        async ValueTask AddAsync(IdentificationResult result, ScanContext context, CancellationToken token)
+        {
+            if (await BuildAsync(result, context, token).ConfigureAwait(false) is { } item)
+            {
+                run.Progress.AddIdentified();
+                items.Enqueue(new ScanItem(item, context));
+            }
+        }
+
+        ParallelOptions CreateOptions(ScanStage stage) => new() { MaxDegreeOfParallelism = options.GetMaxDegreeOfParallelism(stage), CancellationToken = cancellation.Token };
+
+        // If one side fails, the other one would wait for it forever.
+        async Task RunAsync(Func<Task> action)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch
+            {
+                await cancellation.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
+    private static ScanContext GetContext(string? path, List<ScanContext> contexts)
+        => contexts.Find(c => path?.StartsWith(c.Root.Path, StringComparison.OrdinalIgnoreCase) == true) ?? contexts[0];
+
+    private static List<ScanItem> GetContainers(IEnumerable<ScanItem> items, FileScanScope scope)
+    {
+        var containers = new Dictionary<ContainerKey, ScanItem>();
+        foreach (var item in items)
+        {
+            foreach (var found in item.Source.Containers)
+            {
+                for (var container = found; container is not null && !containers.ContainsKey(container.Key); container = GetParent(container))
+                {
+                    containers[container.Key] = new ScanItem(IdentifiedItemBuilder.BuildContainer(container, scope), item.Context);
+                }
+            }
+        }
+
+        return containers.Values.ToList();
+
+        ContainerInfo? GetParent(ContainerInfo container)
+            => container.ParentKey is { } key && scope.TryGetContainer(key, out var parent) ? parent : null;
+    }
+
+    private async ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } result
+                && await _identificationInterceptors.ChangeAsync(result, (i, r) => i.InterceptAsync(r, context, cancellationToken), cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } changed
+                    ? changed
+                    : null;
+        }
+#pragma warning disable CA1031 // One file must not stop the scan.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Unable to identify {Path}, leaving it as it is", file.Path);
+            return null;
+        }
+    }
+
+    private async ValueTask<IdentifiedItem?> BuildAsync(IdentificationResult result, ScanContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            result = await _ambiguityResolver.ResolveAsync(result, context, EnrichmentSettings.Create(context), cancellationToken).ConfigureAwait(false);
+            return await _builder.BuildAsync(result, context, cancellationToken).ConfigureAwait(false) is { } item
+                ? await InterceptAsync(item, context, cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+#pragma warning disable CA1031 // One file must not stop the scan.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Unable to find out where {Path} belongs, leaving it as it is", result.File.Path);
+            return null;
+        }
+    }
+
+    private async ValueTask<IdentifiedItem> InterceptAsync(IdentifiedItem item, ScanContext context, CancellationToken cancellationToken)
+        => await _aggregationInterceptors.ChangeAsync(item, async (i, v) => await i.InterceptAsync(v, context, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false) ?? item;
+}

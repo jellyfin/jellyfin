@@ -100,7 +100,7 @@ public class UserLibraryController : BaseJellyfinApiController
             return NotFound();
         }
 
-        await RefreshOnDemandIfNeeded(item).ConfigureAwait(false);
+        item = await RefreshOnDemandIfNeeded(item).ConfigureAwait(false);
 
         var dtoOptions = new DtoOptions();
 
@@ -597,17 +597,17 @@ public class UserLibraryController : BaseJellyfinApiController
             limit,
             groupItems);
 
-    private async Task RefreshOnDemandIfNeeded(BaseItem item)
+    private async Task<BaseItem> RefreshOnDemandIfNeeded(BaseItem item)
     {
         if (item is not Person)
         {
-            return;
+            return item;
         }
 
         var hasMetadata = !string.IsNullOrWhiteSpace(item.Overview) && item.HasImage(ImageType.Primary);
         if (hasMetadata || (DateTime.UtcNow - item.DateLastRefreshed).TotalDays < 3)
         {
-            return;
+            return item;
         }
 
         var options = new MetadataRefreshOptions(new DirectoryService(_fileSystem))
@@ -622,12 +622,15 @@ public class UserLibraryController : BaseJellyfinApiController
 
         try
         {
-            await item.RefreshMetadata(options, timeout.Token).ConfigureAwait(false);
+            await _providerManager.RefreshFullItem(item, options, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
         {
             _providerManager.QueueRefresh(item.Id, options, RefreshPriority.High);
         }
+
+        // The scanner stores a new instance.
+        return _libraryManager.GetItemById(item.Id) ?? item;
     }
 
     /// <summary>

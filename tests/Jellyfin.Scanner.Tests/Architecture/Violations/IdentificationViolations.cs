@@ -1,0 +1,51 @@
+#pragma warning disable SA1402, SA1649 // Deliberate violation fixtures are kept together per stage.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+
+namespace Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
+
+/// <summary>
+/// Violation: a Stage 2 type that creates items, hidden inside a lambda.
+/// </summary>
+public class ItemCreatingClassifier
+{
+    private readonly ILibraryManager _libraryManager;
+
+    public ItemCreatingClassifier(ILibraryManager libraryManager)
+    {
+        _libraryManager = libraryManager;
+    }
+
+    public Action<BaseItem> GetCreator() => item => _libraryManager.CreateItem(item, null);
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that calls a get-or-create method.
+/// </summary>
+public class ByNameCreatingClassifier
+{
+    private readonly ILibraryManager _libraryManager;
+
+    public ByNameCreatingClassifier(ILibraryManager libraryManager)
+    {
+        _libraryManager = libraryManager;
+    }
+
+    public Guid GetGenreId(string name) => _libraryManager.GetGenre(name).Id;
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that fans out with <see cref="Task.WhenAll(IEnumerable{Task})"/> inside an async method.
+/// </summary>
+public sealed class WhenAllClassifier
+{
+    public static async Task ClassifyAllAsync(IEnumerable<string> paths)
+    {
+        await Task.WhenAll(paths.Select(_ => Task.CompletedTask)).ConfigureAwait(false);
+    }
+}

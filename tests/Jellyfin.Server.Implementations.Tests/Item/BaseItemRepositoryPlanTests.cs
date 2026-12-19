@@ -1,0 +1,574 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Server.Implementations.Data;
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Server.Implementations.Item;
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+using LinkedChildType = MediaBrowser.Controller.Entities.LinkedChildType;
+
+namespace Jellyfin.Server.Implementations.Tests.Item;
+
+/// <summary>
+/// The parts of the repository that the scanner uses.
+/// </summary>
+public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
+{
+    private static readonly CommandCounter _counter = new();
+
+    private readonly ILibraryManager? _previousLibraryManager = BaseItem.LibraryManager;
+    private readonly IServerConfigurationManager? _previousConfigurationManager = BaseItem.ConfigurationManager;
+    private readonly IRecordingsManager? _previousRecordingsManager = Video.RecordingsManager;
+    private readonly Guid _userId = Guid.NewGuid();
+    private readonly CollectionFolder _library = new() { Id = Guid.NewGuid(), Name = "Library", Path = "/config/library", Tags = ["LibraryTag"] };
+    private readonly Folder _root = new() { Id = Guid.NewGuid(), Name = "Movies", Path = "/media/movies" };
+    private readonly BaseItemRepository _repository;
+
+    public BaseItemRepositoryPlanTests()
+        : base(_counter)
+    {
+        // BaseItem resolves these through process-wide statics; restored in Dispose.
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([]);
+        BaseItem.LibraryManager = libraryManager.Object;
+        var configurationManager = Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration());
+        BaseItem.ConfigurationManager = configurationManager;
+        Video.RecordingsManager = Mock.Of<IRecordingsManager>();
+
+        // The data folder of the server is stored as a placeholder.
+        var appHost = new Mock<IServerApplicationHost>();
+        appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("/config/", "%Data%/", StringComparison.Ordinal)!);
+        appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("%Data%/", "/config/", StringComparison.Ordinal)!);
+        _repository = new BaseItemRepository(
+            CreateDbContextFactory(),
+            appHost.Object,
+            new ItemTypeLookup(),
+            configurationManager,
+            Mock.Of<ILocalizationManager>(),
+            NullLogger<BaseItemRepository>.Instance);
+
+        using var context = CreateDbContext();
+        context.Users.Add(new User("user", "provider", "provider") { Id = _userId });
+        context.BaseItems.Add(BaseItemMapper.Map(_library, appHost.Object));
+        var root = BaseItemMapper.Map(_root, appHost.Object);
+        root.TopParentId = _root.Id;
+        context.BaseItems.Add(root);
+        context.SaveChanges();
+    }
+
+    [Fact]
+    public async Task Insert_FillsAllTables()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Show", Path = "/media/movies/Show", ParentId = _root.Id, Tags = ["ShowTag"] };
+        var episode = new Episode
+        {
+            Id = Guid.NewGuid(),
+            Name = "Pilot",
+            Path = "/media/movies/Show/1.mkv",
+            ParentId = series.Id,
+            Genres = ["Drama"],
+            Studios = ["Studio"],
+            LockedFields = [MetadataField.Name],
+            ImageInfos = [new ItemImageInfo { Path = "/config/a.jpg", Type = ImageType.Primary }]
+        };
+        episode.SetProviderId(MetadataProvider.Tvdb, "1");
+
+        await ApplyAsync(Save(series), Save(episode, CreateSource(episode, "Actor")));
+
+        using var context = CreateDbContext();
+        var stored = context.BaseItems
+            .Include(e => e.Provider).Include(e => e.Images).Include(e => e.LockedFields)
+            .Single(e => e.Id.Equals(episode.Id));
+        Assert.Equal(("Pilot", _root.Id, series.Id), (stored.Name, stored.TopParentId, stored.ParentId));
+        Assert.Equal("1", Assert.Single(stored.Provider!).ProviderValue);
+        Assert.Single(stored.Images!);
+        Assert.Single(stored.LockedFields!);
+        Assert.Equal(new[] { _library.Id, _root.Id, series.Id }.Order(), context.AncestorIds.Where(a => a.ItemId.Equals(episode.Id)).Select(a => a.ParentItemId).ToList().Order());
+        Assert.Equal(
+            ["Genre Drama", "InheritedTags LibraryTag", "InheritedTags ShowTag", "Studios Studio"],
+            context.ItemValuesMap.Where(m => m.ItemId.Equals(episode.Id)).Select(m => m.ItemValue).ToList().Select(v => $"{v.Type} {v.Value}").Order(StringComparer.Ordinal));
+        Assert.Equal("h264", context.MediaStreamInfos.Single(s => s.ItemId.Equals(episode.Id)).Codec);
+        Assert.Equal("Intro", context.Chapters.Single(c => c.ItemId.Equals(episode.Id)).Name);
+        Assert.Equal("font.ttf", context.AttachmentStreamInfos.Single(a => a.ItemId.Equals(episode.Id)).Filename);
+        Assert.Equal("Actor", context.PeopleBaseItemMap.Where(p => p.ItemId.Equals(episode.Id)).Select(p => p.People.Name).Single());
+    }
+
+    [Fact]
+    public async Task Update_ReplacesWhatIsStored()
+    {
+        var movie = CreateMovie("a");
+        movie.Genres = ["Drama", "Old"];
+        await ApplyAsync(Save(movie, CreateSource(movie, "Old")));
+
+        var changed = CreateMovie("b", movie.Id);
+        changed.Genres = ["Drama", "New"];
+        await ApplyAsync(Save(changed, CreateSource(changed, "New") with { WasProbed = false, MediaStreams = [] }));
+
+        using var context = CreateDbContext();
+        Assert.Equal("/media/movies/b.mkv", context.BaseItems.Single(e => e.Id.Equals(movie.Id)).Path);
+        Assert.Equal(["Drama", "New"], context.ItemValues.Where(v => v.Type == ItemValueType.Genre).Select(v => v.Value).ToList().Order());
+        Assert.Equal("New", context.PeopleBaseItemMap.Select(p => p.People.Name).Single());
+
+        // The file was not probed, so what is known about it stays.
+        Assert.Single(context.MediaStreamInfos);
+
+        await ApplyAsync(Save(changed, CreateSource(changed, "New") with { MediaStreams = [], Chapters = [], Attachments = [] }));
+        Assert.Empty(context.MediaStreamInfos.ToList());
+        Assert.Empty(context.Chapters.ToList());
+        Assert.Empty(context.AttachmentStreamInfos.ToList());
+    }
+
+    [Fact]
+    public async Task Failure_RollsBackThatPlanOnly()
+    {
+        var first = CreateMovie("a");
+        var second = CreateMovie("b");
+        var third = CreateMovie("c");
+        await ApplyAsync(Save(first));
+        await using (var context = CreateDbContext())
+        {
+            await context.Database.ExecuteSqlRawAsync("CREATE TRIGGER Fail BEFORE INSERT ON PeopleBaseItemMap BEGIN SELECT RAISE(ABORT, 'Broken'); END", TestContext.Current.CancellationToken);
+        }
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => ApplyAsync(Save(second, CreateSource(second, "Actor")), Delete(first)));
+        await ApplyAsync(Save(third));
+
+        using var result = CreateDbContext();
+        Assert.Equal(new[] { first.Id, third.Id }.Order(), result.BaseItems.Where(e => e.Path!.EndsWith(".mkv")).Select(e => e.Id).ToList().Order());
+        Assert.Empty(result.MediaStreamInfos);
+    }
+
+    [Fact]
+    public async Task Cancellation_RollsBack()
+    {
+        using var source = new CancellationTokenSource();
+        _counter.Executing = command =>
+        {
+            if (command.Contains("INSERT INTO \"BaseItems\"", StringComparison.Ordinal))
+            {
+                source.Cancel();
+            }
+        };
+
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _repository.ApplyPersistencePlanAsync(CreatePlan([Save(CreateMovie("a"))]), source.Token));
+        }
+        finally
+        {
+            _counter.Executing = null;
+        }
+
+        using var context = CreateDbContext();
+        Assert.Empty(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")));
+    }
+
+    [Fact]
+    public async Task Delete_GivesLinksAndUserDataToReplacement()
+    {
+        var old = CreateMovie("a");
+        var other = CreateMovie("b");
+        await ApplyAsync(Save(old), Save(other));
+        var both = CreateBoxSet("Both", old, other);
+        var one = CreateBoxSet("One", old);
+        await ApplyAsync(Save(both), Save(one));
+        AddUserData(old.Id, "old", 5);
+
+        var replacement = CreateMovie("c");
+        await ApplyAsync(Save(replacement, keys: "new"), Delete(old, replacement.Id));
+
+        using var context = CreateDbContext();
+        Assert.False(context.BaseItems.Any(e => e.Id.Equals(old.Id)));
+        Assert.Equal([replacement.Id, other.Id], GetLinks(both.Id));
+        Assert.Equal([replacement.Id], GetLinks(one.Id));
+        var data = context.UserData.Single(u => u.ItemId.Equals(replacement.Id));
+        Assert.Equal(("new", 5, _userId), (data.CustomDataKey, data.PlayCount, data.UserId));
+        Assert.Equal("new", Assert.Single(replacement.UserData!).CustomDataKey);
+
+        // A replacement that is in the same collection already is not added twice.
+        await ApplyAsync(Delete(other, replacement.Id));
+        Assert.Equal([replacement.Id], GetLinks(both.Id));
+    }
+
+    [Fact]
+    public async Task UserDataOfDeletedItem_GoesToItemWithSameKey()
+    {
+        var old = CreateMovie("a");
+        await ApplyAsync(Save(old));
+        AddUserData(old.Id, "tmdb", 5);
+        await ApplyAsync(Delete(old));
+        using (var context = CreateDbContext())
+        {
+            Assert.NotNull(context.UserData.Single().RetentionDate);
+        }
+
+        var unrelated = CreateMovie("b");
+        var same = CreateMovie("c");
+        await ApplyAsync(Save(unrelated, keys: "other"), Save(same, keys: ["tmdb", "path"]));
+
+        using var result = CreateDbContext();
+        var rows = result.UserData.ToList();
+        Assert.Equal(["path", "tmdb"], rows.Select(r => r.CustomDataKey).Order());
+        Assert.All(rows, r => Assert.Equal((same.Id, 5, null), (r.ItemId, r.PlayCount, r.RetentionDate)));
+        Assert.Empty(unrelated.UserData!);
+    }
+
+    [Fact]
+    public async Task InvalidPlan_IsRejected()
+    {
+        var movie = CreateMovie("a");
+        await Assert.ThrowsAsync<ArgumentException>(() => ApplyAsync(Save(movie) with { ItemId = Guid.NewGuid() }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ApplyAsync(Delete(movie) with { ItemId = Guid.Empty }));
+        await Assert.ThrowsAsync<ArgumentException>(() => ApplyAsync(Delete(movie) with { ItemId = BaseItemRepository.PlaceholderId }));
+    }
+
+    [Fact]
+    public async Task NumberOfQueries_DoesNotDependOnNumberOfItems()
+    {
+        var small = await CountAsync(10);
+        var large = await CountAsync(10_000);
+
+        Assert.True(small == large, $"{small} queries for 10 items, {large} for 10000");
+
+        async Task<int> CountAsync(int count)
+        {
+            var movies = Enumerable.Range(0, count).Select(i =>
+            {
+                var movie = CreateMovie(count + "-" + i);
+                movie.Genres = ["Genre " + (i % 50).ToString(CultureInfo.InvariantCulture)];
+                return movie;
+            }).ToList();
+            var operations = movies.Select(m => Save(m, CreateSource(m, "Actor " + m.Name), m.Name)).ToArray();
+
+            _counter.Reset();
+            await ApplyAsync(operations);
+            await ApplyAsync(operations);
+            await ApplyAsync(movies.Select(m => Delete(m)).ToArray());
+            var result = _counter.Count;
+
+            using var context = CreateDbContext();
+            Assert.Empty(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")));
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task KnownFiles_AreThoseOfTheLibrary()
+    {
+        var movie = CreateMovie("a");
+        movie.Size = 5;
+        movie.DateModified = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var folder = new Folder { Id = Guid.NewGuid(), Name = "Folder", Path = "/media/movies/Folder", ParentId = _root.Id };
+        var missing = new Episode { Id = Guid.NewGuid(), Name = "Missing", IsVirtualItem = true, Path = "/media/movies/missing.mkv", ParentId = _root.Id };
+        var subtitles = new MediaStream { Index = 1, Type = MediaStreamType.Subtitle, IsExternal = true, Path = "/config/a.srt" };
+        var lyrics = new MediaStream { Index = 2, Type = MediaStreamType.Audio, IsExternal = true, Path = "/media/movies/a.mka" };
+        await ApplyAsync(Save(movie, CreateSource(movie, "Actor") with { MediaStreams = [subtitles, lyrics] }), Save(folder), Save(missing));
+        var elsewhere = CreateMovie("b");
+        await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(elsewhere)] }, CancellationToken.None);
+
+        var files = new List<KnownFile>();
+        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, CancellationToken.None))
+        {
+            files.Add(file);
+        }
+
+        var known = Assert.Single(files);
+        Assert.Equal((movie.Id, movie.Path, 5, movie.DateModified), (known.ItemId, known.Path, known.Size, known.DateModifiedUtc));
+        Assert.Equal(["/config/a.srt"], known.ExternalFilePaths);
+    }
+
+    [Fact]
+    public async Task KnownFiles_HaveWhatTellsWhetherTheyAreOutdated()
+    {
+        var movie = CreateMovie("a");
+        movie.DateLastSaved = new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        movie.DateLastRefreshed = new DateTime(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        movie.ImageInfos =
+        [
+            new ItemImageInfo { Path = "/media/movies/a.jpg", Type = ImageType.Primary },
+            new ItemImageInfo { Path = "https://example.com/a.jpg", Type = ImageType.Backdrop }
+        ];
+        var part = CreateMovie("a-part2");
+        part.OwnerId = movie.Id;
+        var extra = CreateMovie("a-trailer");
+        extra.OwnerId = movie.Id;
+        extra.ExtraType = ExtraType.Trailer;
+        await ApplyAsync(Save(movie), Save(part), Save(extra));
+
+        var files = new Dictionary<Guid, KnownFile>();
+        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, CancellationToken.None))
+        {
+            files.Add(file.ItemId, file);
+        }
+
+        Assert.Equal((movie.DateLastSaved, movie.DateLastRefreshed), (files[movie.Id].DateLastSavedUtc, files[movie.Id].DateLastRefreshedUtc));
+        Assert.Equal(["/media/movies/a.jpg"], files[movie.Id].ImagePaths);
+        Assert.Equal((false, true, false), (files[movie.Id].IsPartOfOtherItem, files[part.Id].IsPartOfOtherItem, files[extra.Id].IsPartOfOtherItem));
+    }
+
+    [Fact]
+    public async Task KnownFolders_AreTheContainersOfTheLibrary()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Series", ParentId = _root.Id };
+        series.Path = "/media/shows/Series";
+        series.DateLastSaved = new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        series.DateLastRefreshed = new DateTime(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        series.ImageInfos = [new ItemImageInfo { Path = "/media/shows/Series/poster.jpg", Type = ImageType.Primary }];
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id };
+        var missing = new Season { Id = Guid.NewGuid(), Name = "Season 2", ParentId = series.Id, SeriesId = series.Id, IsVirtualItem = true };
+        await ApplyAsync(Save(series), Save(season), Save(missing), Save(CreateMovie("a")));
+        var elsewhere = new Series { Id = Guid.NewGuid(), Name = "Elsewhere", ParentId = _root.Id };
+        await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(elsewhere)] }, CancellationToken.None);
+
+        var folders = (await _repository.GetKnownFoldersAsync(_library.Id, CancellationToken.None)).ToDictionary(f => f.ItemId);
+
+        Assert.Contains(series.Id, folders.Keys);
+        Assert.Contains(season.Id, folders.Keys);
+        Assert.DoesNotContain(missing.Id, folders.Keys);
+        Assert.DoesNotContain(elsewhere.Id, folders.Keys);
+        Assert.Equal((series.Path, series.DateLastSaved, series.DateLastRefreshed), (folders[series.Id].Path, folders[series.Id].DateLastSavedUtc, folders[series.Id].DateLastRefreshedUtc));
+        Assert.Equal(["/media/shows/Series/poster.jpg"], folders[series.Id].ImagePaths);
+        Assert.Null(folders[season.Id].Path);
+    }
+
+    [Fact]
+    public async Task KnownItems_AreTheLibraryAndAllFolders()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "The Séries", Path = "/config/metadata/Series", ParentId = _root.Id };
+        series.SetProviderId(MetadataProvider.Tvdb, "123");
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
+        var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1.mkv", ParentId = series.Id, SeriesId = series.Id, SeasonId = season.Id };
+        var version = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1 - 4k.mkv", ParentId = series.Id, OwnerId = episode.Id };
+        await ApplyAsync(Save(series), Save(season), Save(episode), Save(version));
+        var otherSeries = new Series { Id = Guid.NewGuid(), Name = "Other", ParentId = _root.Id };
+        var otherMovie = CreateMovie("other");
+        await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(otherSeries), Save(otherMovie)] }, CancellationToken.None);
+
+        var items = _repository.GetKnownItems(_library.Id).ToDictionary(i => i.ItemId);
+
+        Assert.Equal((typeof(Series).FullName, "/config/metadata/Series", _root.Id), (items[series.Id].Type, items[series.Id].Path, items[series.Id].ParentId));
+        Assert.Equal([KeyValuePair.Create("Tvdb", "123")], items[series.Id].ProviderIds);
+        Assert.False(string.IsNullOrEmpty(items[series.Id].CleanName));
+        Assert.Equal((null, 1, true), (items[season.Id].Path, items[season.Id].IndexNumber, items[season.Id].IsFolder));
+        Assert.Equal(("/config/metadata/Series/1.mkv", season.Id, false), (items[episode.Id].Path, items[episode.Id].SeasonId, items[episode.Id].IsFolder));
+        Assert.Equal((Guid.Empty, episode.Id), (items[episode.Id].OwnerId, items[version.Id].OwnerId));
+        Assert.Equal((true, true, false), (items[series.Id].IsInLibrary, items[episode.Id].IsInLibrary, items[otherSeries.Id].IsInLibrary));
+        Assert.DoesNotContain(otherMovie.Id, items.Keys);
+    }
+
+    [Fact]
+    public async Task KnownChildren_AreInTheFolderOrTheSeason()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Series", ParentId = _root.Id };
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id };
+        var loose = new Episode { Id = Guid.NewGuid(), Name = "1", Path = "/media/shows/Series/1.mkv", ParentId = series.Id, SeasonId = season.Id };
+        var inside = new Episode { Id = Guid.NewGuid(), Name = "2", Path = "/media/shows/Series/Season 1/2.mkv", ParentId = season.Id, SeasonId = season.Id };
+        await ApplyAsync(Save(series), Save(season), Save(loose), Save(inside), Save(CreateMovie("a")));
+
+        Assert.Equal(new[] { loose.Id, inside.Id }.Order(), _repository.GetKnownChildren([season.Id]).Select(i => i.ItemId).Order());
+        Assert.Equal(new[] { season.Id, loose.Id }.Order(), _repository.GetKnownChildren([series.Id]).Select(i => i.ItemId).Order());
+        Assert.Equal(3, _repository.GetKnownChildren([series.Id, season.Id]).Count);
+        Assert.Empty(_repository.GetKnownChildren([]));
+    }
+
+    [Fact]
+    public async Task KnownItems_NeedTheSameQueriesForAnyNumberOfItems()
+    {
+        await ApplyAsync(Save(CreateMovie("first")));
+        var few = Count();
+        await ApplyAsync(Enumerable.Range(0, 50).Select(i => Save(CreateMovie($"movie {i}"))).ToArray());
+
+        Assert.Equal(few, Count());
+
+        int Count()
+        {
+            _counter.Reset();
+            _repository.GetKnownItems(_library.Id);
+            _repository.GetKnownChildren([_root.Id, _library.Id]);
+            return _counter.Count;
+        }
+    }
+
+    [Fact]
+    public async Task ItemsByPath_AreCompleteItems()
+    {
+        var movie = CreateMovie("a");
+        movie.Genres = ["Drama"];
+        movie.SetProviderId(MetadataProvider.Tmdb, "1");
+        var internalItem = new Genre { Id = Guid.NewGuid(), Name = "Drama", Path = "/config/Drama" };
+        await ApplyAsync(Save(movie), Save(internalItem), Save(CreateMovie("b")));
+
+        var items = _repository.GetItemsByPath([movie.Path, movie.Path, internalItem.Path, "/unknown"]);
+
+        Assert.Equal(new[] { movie.Id, internalItem.Id }.Order(), items.Select(i => i.Id).Order());
+        var stored = Assert.Single(items.OfType<Movie>());
+        Assert.Equal(("1", movie.Path), (stored.GetProviderId(MetadataProvider.Tmdb), stored.Path));
+        Assert.Equal(["Drama"], stored.Genres);
+        Assert.Empty(_repository.GetItemsByPath([]));
+    }
+
+    [Fact]
+    public async Task EmptyFolders_HaveNothingWithAFile()
+    {
+        var full = CreateSeries("Full");
+        var empty = CreateSeries("Empty");
+        var missingOnly = CreateSeries("Missing only");
+        var loose = CreateSeries("Loose");
+        var looseSeason = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = loose.Id, SeriesId = loose.Id };
+        await ApplyAsync(
+            Save(full),
+            Save(empty),
+            Save(missingOnly),
+            Save(loose),
+            Save(looseSeason),
+            Save(CreateEpisode(full.Id)),
+            Save(CreateEpisode(missingOnly.Id, isVirtual: true)),
+            Save(CreateEpisode(loose.Id, looseSeason.Id)));
+        await ApplyAsync(Save(CreateBoxSet("Collection")));
+
+        Assert.Equal(["Empty", "Missing only"], _repository.GetEmptyFolders(_library.Id).Select(f => f.Name).Order());
+        Assert.Empty(_repository.GetEmptyFolders(Guid.NewGuid()));
+
+        Series CreateSeries(string name) => new() { Id = Guid.NewGuid(), Name = name, Path = "/media/movies/" + name, ParentId = _root.Id };
+
+        static Episode CreateEpisode(Guid parentId, Guid seasonId = default, bool isVirtual = false)
+            => new() { Id = Guid.NewGuid(), Name = "Episode", ParentId = parentId, SeasonId = seasonId, IsVirtualItem = isVirtual, Path = isVirtual ? null : "/media/" + parentId };
+    }
+
+    [Fact]
+    public async Task DateLastSaved_IsTheOnlyThingChanged()
+    {
+        var first = CreateMovie("a");
+        var second = CreateMovie("b");
+        await ApplyAsync(Save(first), Save(second));
+        var date = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await _repository.UpdateDateLastSavedAsync([first.Id], date, CancellationToken.None);
+
+        using var context = CreateDbContext();
+        Assert.Equal((date, "a"), (context.BaseItems.Single(e => e.Id.Equals(first.Id)).DateLastSaved, context.BaseItems.Single(e => e.Id.Equals(first.Id)).Name));
+        Assert.NotEqual(date, context.BaseItems.Single(e => e.Id.Equals(second.Id)).DateLastSaved);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        BaseItem.LibraryManager = _previousLibraryManager!;
+        BaseItem.ConfigurationManager = _previousConfigurationManager!;
+        Video.RecordingsManager = _previousRecordingsManager!;
+        base.Dispose(disposing);
+    }
+
+    private static PersistenceOperation Save(BaseItem item, EnrichedItem? source = null, params string[] keys)
+        => new()
+        {
+            Kind = PersistenceOperationKind.Insert,
+            ItemId = item.Id,
+            Item = item,
+            ParentId = item.ParentId,
+            Source = source,
+            UserDataKeys = keys
+        };
+
+    private static PersistenceOperation Delete(BaseItem item, Guid? replacementId = null)
+        => new() { Kind = PersistenceOperationKind.Delete, ItemId = item.Id, Item = item, ReplacementId = replacementId };
+
+    private static BoxSet CreateBoxSet(string name, params BaseItem[] items)
+        => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            LinkedChildren = items.Select(i => new LinkedChild { ItemId = i.Id, Type = LinkedChildType.Manual }).ToArray()
+        };
+
+    private static EnrichedItem CreateSource(BaseItem item, string person)
+        => new()
+        {
+            Source = new IdentifiedItem { Item = item },
+            Item = item,
+            WasProbed = true,
+            People = [new PersonInfo { Name = person, Type = PersonKind.Actor }],
+            MediaStreams = [new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264" }],
+            Chapters = [new ChapterInfo { Name = "Intro" }],
+            Attachments = [new MediaAttachment { Index = 1, FileName = "font.ttf" }]
+        };
+
+    private Movie CreateMovie(string name, Guid? id = null)
+        => new() { Id = id ?? Guid.NewGuid(), Name = name, Path = $"/media/movies/{name}.mkv", ParentId = _root.Id };
+
+    private PersistencePlan CreatePlan(IReadOnlyList<PersistenceOperation> operations)
+        => new() { LibraryId = _library.Id, LibraryIds = [_library.Id], Operations = operations };
+
+    private Task ApplyAsync(params PersistenceOperation[] operations) => _repository.ApplyPersistencePlanAsync(CreatePlan(operations), CancellationToken.None);
+
+    private void AddUserData(Guid itemId, string key, int playCount)
+    {
+        using var context = CreateDbContext();
+        context.UserData.Add(new UserData { ItemId = itemId, Item = null, UserId = _userId, User = null, CustomDataKey = key, PlayCount = playCount, Played = true });
+        context.SaveChanges();
+    }
+
+    private List<Guid> GetLinks(Guid parentId)
+    {
+        using var context = CreateDbContext();
+        return context.LinkedChildren.Where(l => l.ParentId.Equals(parentId)).OrderBy(l => l.SortOrder).Select(l => l.ChildId).ToList();
+    }
+
+    /// <summary>
+    /// Counts the statements, except for those that write a tracked row. Entity Framework sends these one by one to SQLite.
+    /// </summary>
+    private sealed class CommandCounter : DbCommandInterceptor
+    {
+        public Action<string>? Executing { get; set; }
+
+        public int Count { get; private set; }
+
+        public void Reset() => Count = 0;
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Record(command, eventData);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Record(command, eventData);
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            Record(command, eventData);
+            return result;
+        }
+
+        private void Record(DbCommand command, CommandEventData eventData)
+        {
+            Executing?.Invoke(command.CommandText);
+            if (eventData.CommandSource != CommandSource.SaveChanges)
+            {
+                Count++;
+            }
+        }
+    }
+}

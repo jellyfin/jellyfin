@@ -26,6 +26,7 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
         private const int DefaultIntervalDays = 7;
 
         private readonly ILibraryManager _libraryManager;
+        private readonly IProviderManager _providerManager;
         private readonly IFileSystem _fileSystem;
         private readonly ILogger<TmdbUpcomingEpisodesTask> _logger;
 
@@ -33,14 +34,17 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
         /// Initializes a new instance of the <see cref="TmdbUpcomingEpisodesTask"/> class.
         /// </summary>
         /// <param name="libraryManager">The <see cref="ILibraryManager"/>.</param>
+        /// <param name="providerManager">The <see cref="IProviderManager"/>.</param>
         /// <param name="fileSystem">The <see cref="IFileSystem"/>.</param>
         /// <param name="logger">The <see cref="ILogger{TmdbUpcomingEpisodesTask}"/>.</param>
         public TmdbUpcomingEpisodesTask(
             ILibraryManager libraryManager,
+            IProviderManager providerManager,
             IFileSystem fileSystem,
             ILogger<TmdbUpcomingEpisodesTask> logger)
         {
             _libraryManager = libraryManager;
+            _providerManager = providerManager;
             _fileSystem = fileSystem;
             _logger = logger;
         }
@@ -111,34 +115,9 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
                 return;
             }
 
-            // ValidateChildren (rather than a bare RefreshMetadata) is required so the created episodes
-            // are immediately visible.
-            var refreshOptions = new MetadataRefreshOptions(new DirectoryService(_fileSystem))
-            {
-                MetadataRefreshMode = MetadataRefreshMode.Default,
-                ImageRefreshMode = MetadataRefreshMode.ValidationOnly,
-                IsAutomated = true
-            };
-
-            for (var i = 0; i < series.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                try
-                {
-                    await series[i].ValidateChildren(new Progress<double>(), refreshOptions, cancellationToken: cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error refreshing upcoming episodes for series {SeriesName}", series[i].Name);
-                }
-
-                progress.Report(100.0 * (i + 1) / series.Count);
-            }
+            await new TmdbMissingEpisodeUpdater(_providerManager, _libraryManager, _fileSystem, _logger)
+                .UpdateAsync(series, progress, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         private bool IsEnabledForLibrary(BaseItem item)

@@ -1,0 +1,104 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Emby.Naming.Common;
+using Emby.Naming.TV;
+using Emby.Naming.Video;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Sidecars;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+
+namespace Jellyfin.Scanner.Identification.Tv;
+
+/// <summary>
+/// Recognises series and season folders.
+/// </summary>
+internal sealed class TvFolderRule : IFolderRule
+{
+    private readonly NamingOptions _namingOptions;
+    private readonly EpisodeNameParser _episodeNames;
+    private readonly SidecarHintReader _sidecars;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TvFolderRule"/> class.
+    /// </summary>
+    /// <param name="namingOptions">The naming options.</param>
+    /// <param name="episodeNames">The episode name parser.</param>
+    /// <param name="sidecars">The sidecar reader.</param>
+    public TvFolderRule(NamingOptions namingOptions, EpisodeNameParser episodeNames, SidecarHintReader sidecars)
+    {
+        _namingOptions = namingOptions;
+        _episodeNames = episodeNames;
+        _sidecars = sidecars;
+    }
+
+    /// <inheritdoc />
+    public int Order => 10;
+
+    /// <inheritdoc />
+    public LibraryFolder? Classify(
+        FolderListing folder,
+        IReadOnlyList<LibraryFolder> parents,
+        IReadOnlyList<string> metadataPaths,
+        ScanContext context)
+    {
+        if (context.CollectionType is not (null or CollectionType.tvshows))
+        {
+            return null;
+        }
+
+        if (parents.Any(p => p.Kind == ContainerKind.Series))
+        {
+            return parents[^1].Kind == ContainerKind.Series
+                ? ClassifyInSeries(folder, parents[^1], metadataPaths)
+                : new LibraryFolder(folder.Path, ContainerKind.Folder);
+        }
+
+        if (context.CollectionType == CollectionType.tvshows
+            || metadataPaths.FindMetadata("tvshow.nfo") is not null
+            || folder.Subfolders.Any(f => SeasonPathParser.Parse(f.FullName, folder.Path, false, false).SeasonNumber.HasValue))
+        {
+            return new LibraryFolder(folder.Path, ContainerKind.Series);
+        }
+
+        return HoldsOnlyEpisodesOfOneSeries(folder)
+            ? new LibraryFolder(folder.Path, ContainerKind.Series) { IsGuess = true }
+            : null;
+    }
+
+    private LibraryFolder ClassifyInSeries(FolderListing folder, LibraryFolder series, IReadOnlyList<string> metadataPaths)
+    {
+        var season = SeasonPathParser.Parse(folder.Path, series.Path, true, true);
+        var number = season.IsSeasonFolder ? season.SeasonNumber : null;
+        if (number is null && metadataPaths.FindMetadata("season.nfo") is { } metadataPath)
+        {
+            number = _sidecars.Read(metadataPath)?.Info.IndexNumber;
+        }
+
+        // A folder per episode is not a season.
+        return number is null && _episodeNames.Parse(folder.Path, true) is { EpisodeNumber: not null, SeasonNumber: not null }
+            ? new LibraryFolder(folder.Path, ContainerKind.Folder)
+            : new LibraryFolder(folder.Path, ContainerKind.Season) { Number = number };
+    }
+
+    private bool HoldsOnlyEpisodesOfOneSeries(FolderListing folder)
+    {
+        // "Firefly S01E01" is a download folder of a single episode, not the folder of a series.
+        if (_episodeNames.ParseStrictly(folder.Path, true) is not null)
+        {
+            return false;
+        }
+
+        var episodes = folder.Files
+            .Where(f => VideoResolver.IsVideoFile(f.FullName, _namingOptions)
+                && ExtraRuleResolver.GetExtraInfo(f.FullName, _namingOptions, folder.Path).ExtraType is null)
+            .Select(f => _episodeNames.ParseStrictly(f.FullName, false))
+            .ToList();
+
+        return episodes.Count > 0
+            && episodes.All(e => e is not null)
+            && episodes.Select(e => _episodeNames.GetSeriesName(e!.SeriesName)).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+    }
+}

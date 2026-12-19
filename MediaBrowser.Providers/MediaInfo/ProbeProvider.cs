@@ -53,6 +53,7 @@ namespace MediaBrowser.Providers.MediaInfo
         private readonly LyricResolver _lyricResolver;
         private readonly FFProbeVideoInfo _videoProber;
         private readonly AudioFileProber _audioProber;
+        private readonly IProbeResultSink _databaseSink;
         private readonly Task<ItemUpdateType> _cachedTask = Task.FromResult(ItemUpdateType.None);
 
         /// <summary>
@@ -100,14 +101,11 @@ namespace MediaBrowser.Providers.MediaInfo
                 mediaEncoder,
                 blurayExaminer,
                 localization,
-                chapterManager,
                 config,
                 subtitleManager,
                 libraryManager,
                 _audioResolver,
-                _subtitleResolver,
-                mediaAttachmentRepository,
-                mediaStreamRepository);
+                _subtitleResolver);
 
             _audioProber = new AudioFileProber(
                 loggerFactory.CreateLogger<AudioFileProber>(),
@@ -115,9 +113,9 @@ namespace MediaBrowser.Providers.MediaInfo
                 mediaEncoder,
                 libraryManager,
                 _lyricResolver,
-                lyricManager,
-                mediaStreamRepository,
-                chapterManager);
+                lyricManager);
+
+            _databaseSink = new DatabaseProbeResultSink(libraryManager, chapterManager, mediaStreamRepository, mediaAttachmentRepository);
         }
 
         /// <inheritdoc />
@@ -290,6 +288,23 @@ namespace MediaBrowser.Providers.MediaInfo
         }
 
         /// <summary>
+        /// Probes a file without storing anything.
+        /// </summary>
+        /// <param name="item">The item. Its own values are updated.</param>
+        /// <param name="options">The refresh options.</param>
+        /// <param name="sink">Receives everything that is not part of the item.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>What changed.</returns>
+        public Task<ItemUpdateType> ProbeAsync(BaseItem item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
+            => item switch
+            {
+                Video video => ProbeVideoAsync(video, options, sink, cancellationToken),
+                Audio audio => ProbeAudioAsync(audio, options, sink, cancellationToken),
+                Book book => FetchAsync(book, options, cancellationToken),
+                _ => _cachedTask
+            };
+
+        /// <summary>
         /// Fetches video information for an item.
         /// </summary>
         /// <param name="item">The item.</param>
@@ -299,6 +314,9 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <returns>A <see cref="Task"/> fetching the <see cref="ItemUpdateType"/> for an item.</returns>
         public Task<ItemUpdateType> FetchVideoInfo<T>(T item, MetadataRefreshOptions options, CancellationToken cancellationToken)
             where T : Video
+            => ProbeVideoAsync(item, options, _databaseSink, cancellationToken);
+
+        private Task<ItemUpdateType> ProbeVideoAsync(Video item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
         {
             if (item.IsPlaceHolder)
             {
@@ -325,7 +343,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 FetchShortcutInfo(item);
             }
 
-            return _videoProber.ProbeVideo(item, options, cancellationToken);
+            return _videoProber.ProbeVideo(item, options, sink, cancellationToken);
         }
 
         private string NormalizeStrmLine(string line)
@@ -372,6 +390,9 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <returns>A <see cref="Task"/> fetching the <see cref="ItemUpdateType"/> for an item.</returns>
         public Task<ItemUpdateType> FetchAudioInfo<T>(T item, MetadataRefreshOptions options, CancellationToken cancellationToken)
             where T : Audio
+            => ProbeAudioAsync(item, options, _databaseSink, cancellationToken);
+
+        private Task<ItemUpdateType> ProbeAudioAsync(Audio item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
         {
             if (item.IsVirtualItem)
             {
@@ -388,7 +409,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 FetchShortcutInfo(item);
             }
 
-            return _audioProber.Probe(item, options, cancellationToken);
+            return _audioProber.Probe(item, options, sink, cancellationToken);
         }
     }
 }
