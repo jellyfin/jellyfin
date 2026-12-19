@@ -33,7 +33,7 @@ public sealed class ApiReadTests : IClassFixture<ScannedServer>
         Assert.Equal(10, _server.Result.FilesScanned);
 
         // There is nothing to probe, and no ffprobe to do it.
-        Assert.All(_server.Errors, e => Assert.Contains("Error in Probe Provider", e, StringComparison.Ordinal));
+        Assert.All(_server.Errors, e => Assert.Matches("Error in Probe Provider|Error probing", e));
     }
 
     [Fact]

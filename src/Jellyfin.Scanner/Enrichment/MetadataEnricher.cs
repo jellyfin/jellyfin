@@ -109,12 +109,14 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
 
         var metadata = new MetadataResult<TItem> { Item = target };
         var probe = new MediaProbe();
+        IReadOnlyList<ProbedFile> otherFiles = [];
         var failures = localImages.Failures;
         if (run.RefreshOptions.MetadataRefreshMode != MetadataRefreshMode.None)
         {
             var result = await _services.Providers.InvokeAsync(this, metadata, probe, run, _services.Images.ItemImages, cancellationToken).ConfigureAwait(false);
             changes |= result.UpdateType;
             failures += result.Failures;
+            otherFiles = await _services.OtherFiles.ProbeAsync(target, run, cancellationToken).ConfigureAwait(false);
         }
 
         if (localImages.Failures == 0)
@@ -162,6 +164,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             Chapters = probe.Chapters,
             Attachments = probe.Attachments,
             WasProbed = probe.WasProbed,
+            OtherFiles = otherFiles,
             WasFileModified = wasFileModified,
             MetadataChanged = hasMetadataChanged,
             ImagesChanged = hasImagesChanged,

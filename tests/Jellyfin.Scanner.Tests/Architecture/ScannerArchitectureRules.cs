@@ -62,7 +62,6 @@ internal static class ScannerArchitectureRules
         nameof(ILibraryManager.RunMetadataSavers),
         nameof(ILibraryManager.UpdateImagesAsync),
         nameof(ILibraryManager.ConvertImageToLocal),
-        nameof(ILibraryManager.DeleteOrphanedCredits),
         nameof(ILibraryManager.AddVirtualFolder),
         nameof(ILibraryManager.RemoveVirtualFolder),
         nameof(ILibraryManager.AddMediaPath),

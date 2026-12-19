@@ -178,9 +178,6 @@ internal sealed class ServerHost : IAsyncDisposable
         var appHost = new Mock<IServerApplicationHost>();
         appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>())).Returns((string path) => path);
         appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns((string path) => path);
-#pragma warning disable CS0618 // Those of plugins still run
-        appHost.Setup(h => h.GetExports<ILibraryPostScanTask>(It.IsAny<bool>())).Returns(() => _services.GetServices<ILibraryPostScanTask>().ToList());
-#pragma warning restore CS0618
 
         var imageProcessor = new Mock<IImageProcessor>();
         imageProcessor.Setup(p => p.SupportedInputFormats).Returns(["jpg", "jpeg", "png"]);
@@ -310,7 +307,8 @@ internal sealed class ServerHost : IAsyncDisposable
             new InMemoryMetadataProvider<Episode>(_library),
             new InMemoryMetadataProvider<MusicArtist>(_library),
             new InMemoryMetadataProvider<MusicAlbum>(_library),
-            new InMemoryMetadataProvider<Audio>(_library)
+            new InMemoryMetadataProvider<Audio>(_library),
+            .. _services.GetServices<IMetadataProvider>()
         ];
         _services.GetRequiredService<IProviderManager>().AddParts(_services.GetServices<IImageProvider>(), metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
     }

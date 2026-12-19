@@ -10,6 +10,7 @@ using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.Enrichment.Images;
 using Jellyfin.Scanner.Enrichment.People;
+using Jellyfin.Scanner.Enrichment.Probe;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Identification;
@@ -32,7 +33,6 @@ using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Persistence.Savers;
 using Jellyfin.Scanner.Persistence.UserData;
 using Jellyfin.Scanner.PostProcessing.Handlers.Audio;
-using Jellyfin.Scanner.PostProcessing.Legacy;
 using Jellyfin.Scanner.PostProcessing.Queue;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
@@ -198,6 +198,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<PreloadedItems>();
         services.AddSingleton<ProviderInvoker>();
         services.AddSingleton<ProviderThrottle>();
+        services.AddSingleton<OtherFilesProber>();
         services.AddSingleton<ImageEnricher>();
         services.AddSingleton<PeopleEnricher>();
         services.AddSingleton<AmbiguityResolver>();
@@ -232,7 +233,6 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<JobProgress>();
         services.AddSingleton<JobRunner>();
         services.TryAddSingleton<ILoudnessMeter, LoudnessMeter>();
-        services.AddSingleton<LegacyPostScanTaskRunner>();
         services.AddHostedService<PostProcessingWorker>();
     }
 
@@ -245,6 +245,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<SubtreeEnricher>();
         services.AddSingleton<SubtreePreloader>();
         services.AddSingleton<SubtreeWriter>();
+        services.AddSingleton<NewNameRefresher>();
         services.AddSingleton<FileSource>();
         services.AddSingleton<FileWalker>();
         services.AddSingleton<PathScopes>();

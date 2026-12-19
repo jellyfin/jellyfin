@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Enrichment.Probe;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -261,17 +261,33 @@ internal sealed class VersionPlanner
         video.DateLastRefreshed = primary.DateLastRefreshed;
     }
 
-    private static VideoType GetVideoType(string path, Video primary)
-        => primary.VideoType is VideoType.Dvd or VideoType.BluRay ? primary.VideoType
-            : Path.GetExtension(path).ToUpperInvariant() is ".ISO" or ".IMG" ? VideoType.Iso
-            : VideoType.VideoFile;
+    // What the probe found out about the file itself.
+    private static void CopyFileInfo(Video video, Video file)
+    {
+        video.RunTimeTicks = file.RunTimeTicks;
+        video.TotalBitrate = file.TotalBitrate;
+        video.Container = file.Container;
+        video.Width = file.Width;
+        video.Height = file.Height;
+        video.Timestamp = file.Timestamp;
+        video.Video3DFormat = file.Video3DFormat;
+        video.DefaultVideoStreamIndex = file.DefaultVideoStreamIndex;
+        video.HasSubtitles = file.HasSubtitles;
+        video.SubtitleFiles = file.SubtitleFiles;
+        video.AudioFiles = file.AudioFiles;
+        video.IsShortcut = file.IsShortcut;
+        video.ShortcutPath = file.ShortcutPath;
+
+        // The file system does not report the size of a disc folder.
+        video.Size ??= file.Size;
+    }
 
     private PlanItem Create(PlanItem primary, Video primaryVideo, string path, Type type, bool isPart)
     {
         var video = (Video)Activator.CreateInstance(type)!;
         video.Id = _libraryManager.GetNewItemId(path, type);
         video.Path = path;
-        video.VideoType = GetVideoType(path, primaryVideo);
+        video.VideoType = OtherFilesProber.GetVideoType(path, primaryVideo);
 
         var info = _fileSystem.GetFileSystemInfo(path);
         video.DateCreated = _initializer.GetDateCreated(info);
@@ -288,13 +304,12 @@ internal sealed class VersionPlanner
     private void UpdateOwned(PlanItem item, PlanItem primary)
     {
         var found = (Video)item.Item;
+        var probed = primary.Source!.OtherFiles.FirstOrDefault(f => string.Equals(f.Item.Path, found.Path, StringComparison.Ordinal));
         if (item.Stored is Video stored)
         {
-            var isModified = stored.Size != found.Size || stored.DateModified != found.DateModified;
+            var isModified = stored.DateModified != found.DateModified || (found.Size is not null && stored.Size != found.Size);
             item.Item = stored;
             item.Set(stored.Path, found.Path, v => stored.Path = v);
-            item.Set(stored.Size, found.Size, v => stored.Size = v);
-            item.Set(stored.DateModified, found.DateModified, v => stored.DateModified = v);
             item.Set(stored.VideoType, found.VideoType, v => stored.VideoType = v);
             if (primary.Source!.MetadataChanged && !stored.IsLocked)
             {
@@ -304,14 +319,29 @@ internal sealed class VersionPlanner
 
             SetPaths(item, stored.LocalAlternateVersions, _ => false, v => stored.LocalAlternateVersions = v);
             SetPaths(item, stored.AdditionalParts, _ => false, v => stored.AdditionalParts = v);
-            if (isModified)
+
+            // Without a successful probe the old size and date stay, so that the next scan finds the change again.
+            if (probed is { HasFailed: false })
             {
-                item.Source = CreateSource(item, primary);
+                stored.Size = found.Size;
+                stored.DateModified = found.DateModified;
+                CopyFileInfo(stored, probed.Item);
+                item.Source = CreateSource(item, primary, probed, isModified);
             }
         }
         else
         {
-            item.Source = CreateSource(item, primary);
+            if (probed is { HasFailed: false })
+            {
+                CopyFileInfo(found, probed.Item);
+            }
+            else if (probed is not null)
+            {
+                // No file has this date, so the next scan sees a changed file.
+                found.DateModified = default;
+            }
+
+            item.Source = CreateSource(item, primary, probed, false);
         }
 
         var video = (Video)item.Item;
@@ -335,15 +365,17 @@ internal sealed class VersionPlanner
         SetPrimary(item, item.IsPart ? null : primary);
     }
 
-    // These files are not probed here. Without streams, the server probes them when they are played.
-    private static EnrichedItem CreateSource(PlanItem item, PlanItem primary)
+    private static EnrichedItem CreateSource(PlanItem item, PlanItem primary, ProbedFile? probed, bool isModified)
         => new()
         {
             Source = new IdentifiedItem { Item = item.Item, ExistingItemId = item.Stored?.Id },
             Item = item.Item,
             People = item.IsPart ? [] : primary.Source!.People,
-            WasProbed = true,
-            WasFileModified = item.Stored is not null,
+            MediaStreams = probed?.MediaStreams ?? [],
+            Chapters = probed?.Chapters ?? [],
+            Attachments = probed?.Attachments ?? [],
+            WasProbed = probed is { HasFailed: false },
+            WasFileModified = isModified,
             MetadataChanged = true,
             UpdateType = ItemUpdateType.MetadataImport
         };

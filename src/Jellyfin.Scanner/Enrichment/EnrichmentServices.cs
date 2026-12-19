@@ -1,5 +1,6 @@
 using Jellyfin.Scanner.Enrichment.Images;
 using Jellyfin.Scanner.Enrichment.People;
+using Jellyfin.Scanner.Enrichment.Probe;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
@@ -18,6 +19,7 @@ internal sealed class EnrichmentServices
     /// </summary>
     /// <param name="storedItems">Loads the stored items.</param>
     /// <param name="providers">Runs the metadata providers.</param>
+    /// <param name="otherFiles">Probes the versions and parts of videos.</param>
     /// <param name="images">Finds the images.</param>
     /// <param name="people">Finds the people.</param>
     /// <param name="providerManager">The provider manager.</param>
@@ -27,6 +29,7 @@ internal sealed class EnrichmentServices
     public EnrichmentServices(
         StoredItemLoader storedItems,
         ProviderInvoker providers,
+        OtherFilesProber otherFiles,
         ImageEnricher images,
         PeopleEnricher people,
         IProviderManager providerManager,
@@ -36,6 +39,7 @@ internal sealed class EnrichmentServices
     {
         StoredItems = storedItems;
         Providers = providers;
+        OtherFiles = otherFiles;
         Images = images;
         People = people;
         ProviderManager = providerManager;
@@ -53,6 +57,11 @@ internal sealed class EnrichmentServices
     /// Gets the class that runs the metadata providers.
     /// </summary>
     public ProviderInvoker Providers { get; }
+
+    /// <summary>
+    /// Gets the class that probes the versions and parts of videos.
+    /// </summary>
+    public OtherFilesProber OtherFiles { get; }
 
     /// <summary>
     /// Gets the class that finds the images.

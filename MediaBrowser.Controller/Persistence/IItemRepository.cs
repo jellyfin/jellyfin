@@ -191,6 +191,14 @@ public interface IItemRepository
     Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Gets the items that only exist because others name them, such as genres, and that were never refreshed successfully.
+    /// </summary>
+    /// <param name="types">The types of the items.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The IDs of the items.</returns>
+    Task<IReadOnlyList<Guid>> GetNeverRefreshedNamesAsync(IReadOnlyCollection<BaseItemKind> types, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Gets where everything in a library is, and all folders of the server, with a fixed number of queries.
     /// </summary>
     /// <param name="libraryId">The ID of the library.</param>

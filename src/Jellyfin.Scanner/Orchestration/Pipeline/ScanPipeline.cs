@@ -9,7 +9,6 @@ using Jellyfin.Scanner.Orchestration.Modes;
 using Jellyfin.Scanner.Orchestration.Progress;
 using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Persistence.Savers;
-using Jellyfin.Scanner.PostProcessing.Legacy;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
@@ -31,7 +30,7 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly SubtreeEnricher _enricher;
     private readonly SubtreeWriter _writer;
     private readonly MetadataSaveQueue _savers;
-    private readonly LegacyPostScanTaskRunner _postScanTasks;
+    private readonly NewNameRefresher _newNames;
     private readonly ScanLibraries _libraries;
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
@@ -48,7 +47,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="enricher">Stage 3.</param>
     /// <param name="writer">Stage 4.</param>
     /// <param name="savers">Writes metadata files.</param>
-    /// <param name="postScanTasks">Runs the post-scan tasks of plugins.</param>
+    /// <param name="newNames">Refreshes new genres, studios and artists.</param>
     /// <param name="libraries">The libraries.</param>
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
@@ -62,7 +61,7 @@ internal sealed class ScanPipeline : IScanRunner
         SubtreeEnricher enricher,
         SubtreeWriter writer,
         MetadataSaveQueue savers,
-        LegacyPostScanTaskRunner postScanTasks,
+        NewNameRefresher newNames,
         ScanLibraries libraries,
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
@@ -76,7 +75,7 @@ internal sealed class ScanPipeline : IScanRunner
         _enricher = enricher;
         _writer = writer;
         _savers = savers;
-        _postScanTasks = postScanTasks;
+        _newNames = newNames;
         _libraries = libraries;
         _refreshReporter = refreshReporter;
         _scopes = scopes;
@@ -274,21 +273,22 @@ internal sealed class ScanPipeline : IScanRunner
             await SaveMetadataFilesAsync().ConfigureAwait(false);
         }
 
-        // After the stages: the post-scan tasks. The jobs of Stage 5 (post-processing) run on their own after the scan.
-        if (run.Request.Mode is ScanMode.Full or ScanMode.Incremental)
+        // Stages 3 and 4 for new genres, studios and artists. Without remote providers, they wait for a scan that has them.
+        if (run.Request.Mode is ScanMode.Full or ScanMode.Incremental && run.Request.RefreshOptions.EnableRemoteProviders)
         {
-            await _postScanTasks.RunAsync(new EndProgress(run.Progress), cancellationToken).ConfigureAwait(false);
+            await _newNames.RunAsync(run.DirectoryService, new EndProgress(run.Progress), cancellationToken).ConfigureAwait(false);
         }
 
+        // The jobs of Stage 5 (post-processing) run on their own after the scan.
         run.Progress.SetEndProgress(100);
     }
 
     /// <summary>
-    /// Passes the progress of the post-scan tasks on at once. <see cref="Progress{T}"/> would do it some time later.
+    /// Passes the progress of a step at the end of the scan on at once. <see cref="Progress{T}"/> would do it some time later.
     /// </summary>
     /// <param name="tracker">The progress of the scan.</param>
     private sealed class EndProgress(ScanProgressTracker tracker) : IProgress<double>
     {
-        public void Report(double value) => tracker.SetEndProgress(Math.Min(value, 99));
+        public void Report(double value) => tracker.SetEndProgress(Math.Clamp(value, 0, 99));
     }
 }

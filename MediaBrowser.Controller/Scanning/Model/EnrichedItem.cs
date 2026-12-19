@@ -59,6 +59,11 @@ public sealed record EnrichedItem
     public bool WasProbed { get; init; }
 
     /// <summary>
+    /// Gets the other versions and additional parts of a video that were probed in this scan. Those that did not change are missing.
+    /// </summary>
+    public IReadOnlyList<ProbedFile> OtherFiles { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether the file was modified since it was stored. Everything that was extracted from it
     /// before, such as subtitles and trickplay images, is then out of date.
     /// </summary>

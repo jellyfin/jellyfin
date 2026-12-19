@@ -7,6 +7,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
 
@@ -51,6 +52,7 @@ internal sealed class SubtreePreloader
             var folders = batch.Where(i => i.IsContainer).Select(i => i.Item).Where(i => i is Folder and not BoxSet).DistinctBy(i => i.Id).ToList();
             var children = new Lazy<ILookup<Guid, BaseItem>>(() => _storedItems.GetFolderContents(folders));
             var episodes = new Lazy<ILookup<Guid, BaseItem>>(() => _storedItems.GetEpisodes(folders.OfType<Season>().Select(s => s.ParentId)));
+            var otherFiles = _storedItems.GetByPaths(batch.SelectMany(GetOtherPaths));
             foreach (var item in batch)
             {
                 var id = item.ExistingItemId!.Value;
@@ -58,10 +60,14 @@ internal sealed class SubtreePreloader
                     stored.GetValueOrDefault(id),
                     people.GetValueOrDefault(id) ?? [],
                     item.IsContainer && item.Item is Folder and not BoxSet ? Read(children, item.Item.Id) : null,
-                    item.IsContainer && item.Item is Season season ? Read(episodes, season.ParentId) : null));
+                    item.IsContainer && item.Item is Season season ? Read(episodes, season.ParentId) : null,
+                    GetOtherPaths(item).SelectMany(p => otherFiles[p]).OfType<Video>().DistinctBy(v => v.Path).ToDictionary(v => v.Path, StringComparer.Ordinal)));
             }
         }
     }
+
+    private static IEnumerable<string> GetOtherPaths(IdentifiedItem item)
+        => item.Item is Video video ? video.LocalAlternateVersions.Concat(video.AdditionalParts) : [];
 
     private static IEnumerable<BaseItem> Read(Lazy<ILookup<Guid, BaseItem>> items, Guid id)
     {

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning.Model;
+using VideoItem = MediaBrowser.Controller.Entities.Video;
 
 namespace Jellyfin.Scanner.Enrichment;
 
@@ -16,6 +18,8 @@ namespace Jellyfin.Scanner.Enrichment;
 /// </summary>
 internal sealed class StoredItemLoader
 {
+    private static readonly Dictionary<string, VideoItem> _noFiles = [];
+
     private readonly ILibraryManager _libraryManager;
     private readonly PreloadedItems _preloadedItems;
     private readonly IServerConfigurationManager _configurationManager;
@@ -65,6 +69,17 @@ internal sealed class StoredItemLoader
     /// <returns>What is directly in it, loaded when it is read. <c>null</c> if the item has to load it itself.</returns>
     public IEnumerable<BaseItem>? GetChildren(IdentifiedItem source)
         => _preloadedItems.TryGet(source, out var preloaded) ? preloaded.Children : null;
+
+    /// <summary>
+    /// Gets the stored versions and parts of a video.
+    /// </summary>
+    /// <param name="source">The identified video.</param>
+    /// <param name="paths">The paths of the versions and parts.</param>
+    /// <returns>Those that are stored, by path. None for a new video, whose files are nearly always new as well.</returns>
+    public IReadOnlyDictionary<string, VideoItem> GetOtherFiles(IdentifiedItem source, IEnumerable<string> paths)
+        => source.ExistingItemId is null ? _noFiles
+            : _preloadedItems.TryGet(source, out var preloaded) && preloaded.OtherFiles is { } files ? files
+            : paths.Select(p => _libraryManager.FindByPath(p, false)).OfType<VideoItem>().ToDictionary(v => v.Path, StringComparer.Ordinal);
 
     /// <summary>
     /// Gets the stored episodes of a season.

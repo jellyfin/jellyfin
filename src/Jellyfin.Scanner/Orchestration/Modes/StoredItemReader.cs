@@ -110,7 +110,7 @@ internal sealed class StoredItemReader
             result.UnionWith(_libraryManager.GetItemIds(new InternalItemsQuery { AncestorIds = folderIds.ToArray(), Recursive = true, IsVirtualItem = false, GroupByPresentationUniqueKey = false }));
         }
 
-        // Versions and parts come with their primary one in Stage 4.
+        // Versions and parts come with their primary one in Stages 3 and 4.
         result.UnionWith(_storedItems.GetOwned(result).Where(i => i.ExtraType is not null).Select(i => i.Id).ToList());
         return result;
     }

@@ -6,11 +6,14 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Enrichment;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,7 +40,7 @@ public class ByNameTests
 
         var results = await host.ScanAsync();
 
-        Assert.Single(results);
+        Assert.All(results.Skip(1), r => Assert.Empty(r.Inserted));
         Assert.Equal(["Comedy", "Drama"], GetNames<Genre>(host));
         Assert.Equal(["Studio"], GetNames<Studio>(host));
         Assert.Equal(["Actor", "Director"], GetNames<Person>(host));
@@ -236,6 +239,144 @@ public class ByNameTests
 
         await runner.CompleteAsync(new ScanResult { Request = new ScanRequest(), ImagesChanged = true }, CancellationToken.None);
         host.ImageEncoder.Verify(e => e.CreateSplashscreen(new[] { "/poster.jpg" }, new[] { "/backdrop.jpg" }), Times.Once);
+    }
+
+    [Fact]
+    public async Task NewNames_GetTheirMetadataOnceEverythingIsStored()
+    {
+        PersistenceHost? host = null;
+        var refreshed = new List<string>();
+        var isBroken = true;
+        var library = CreateMovies();
+        await using (host = await PersistenceHost.CreateAsync(library, s => s
+            .AddSingleton<IMetadataProvider>(new FakeCustomProvider<Genre>("Images", AddImage))
+            .AddSingleton<IMetadataProvider>(new FakeCustomProvider<Studio>("Images", AddImage))))
+        {
+            // A file that the library monitor found does not wait for this.
+            await ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("B (2000)")] });
+            Assert.Empty(refreshed);
+
+            await ScanAsync(new ScanRequest());
+
+            Assert.Equal(["Comedy 2", "Drama 2", "Studio 2"], refreshed);
+            Assert.Equal(["/Comedy.jpg", "/Drama.jpg"], host.GetItems().OfType<Genre>().Select(g => g.GetImagePath(ImageType.Primary)).Order());
+            Assert.False(host.GetItems().OfType<Studio>().Single().HasImage(ImageType.Primary));
+
+            // Only what failed is tried again.
+            refreshed.Clear();
+            isBroken = false;
+            await ScanAsync(new ScanRequest());
+            await ScanAsync(new ScanRequest());
+
+            Assert.Equal(["Studio 2"], refreshed);
+            Assert.True(host.GetItems().OfType<Studio>().Single().HasImage(ImageType.Primary));
+        }
+
+        // One provider fails on purpose, which is logged.
+        async Task ScanAsync(ScanRequest request) => Assert.Equal(ScanStatus.Completed, (await host!.Scanner.RunAsync(request, null, CancellationToken.None)).Status);
+
+        ItemUpdateType AddImage(BaseItem item)
+        {
+            refreshed.Add($"{item.Name} {host!.GetItems().OfType<Movie>().Count()}");
+            if (isBroken && item is Studio)
+            {
+                throw new InvalidOperationException("Not available");
+            }
+
+            item.SetImage(new ItemImageInfo { Path = $"/{item.Name}.jpg", Type = ImageType.Primary }, 0);
+            return ItemUpdateType.ImageUpdate;
+        }
+    }
+
+    [Fact]
+    public async Task NewArtistsOfTracks_GetTheirMetadata()
+    {
+        var refreshed = new List<string>();
+        var library = new FixtureLibrary("Music", CollectionType.music, Track);
+        library.SetMetadata(Track, i => ((Audio)i).Artists = ["Artist", "Guest"]);
+        await using var host = await PersistenceHost.CreateAsync(library, s => s.AddSingleton<IMetadataProvider>(new FakeCustomProvider<MusicArtist>("Overview", a =>
+        {
+            refreshed.Add(a.Name);
+            a.Overview = "About " + a.Name;
+            return ItemUpdateType.MetadataDownload;
+        })));
+
+        await host.ScanAsync();
+
+        // The scan has been there for the one with a folder already.
+        Assert.Equal(["Artist", "Guest"], refreshed);
+        Assert.Equal(["About Artist", "About Guest"], host.GetItems().OfType<MusicArtist>().Select(a => a.Overview).Order());
+    }
+
+    /// <summary>
+    /// The last movie or track of somebody is gone, but another file with them comes in later in the same scan.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task NamesThatAreStillUsedAtTheEnd_AreNotDeletedAndAddedAgain()
+    {
+        const string NewMovie = "Z (2000)/Z (2000).mkv";
+        var movies = CreateMovies();
+        movies.SetMetadata(NewMovie, i => i.AddStudio("Studio"));
+        movies.People[NewMovie] = [new PersonInfo { Name = "Director", Type = PersonKind.Director }];
+        await using (var host = await PersistenceHost.CreateAsync(movies))
+        {
+            await AssertKeptAsync<Person>(host, "Director", () => Replace(host, "A (2000)", NewMovie));
+        }
+
+        const string NewTrack = "Other/Album/01 - Other.mp3";
+        var music = new FixtureLibrary("Music", CollectionType.music, Track);
+        music.SetMetadata(Track, i => ((Audio)i).Artists = ["Guest"]);
+        music.SetMetadata(NewTrack, i => ((Audio)i).Artists = ["Guest"]);
+        await using (var host = await PersistenceHost.CreateAsync(music))
+        {
+            await AssertKeptAsync<MusicArtist>(host, "Guest", () => Replace(host, "Artist", NewTrack));
+        }
+
+        static void Replace(PersistenceHost host, string removed, string added)
+        {
+            host.Remove(removed);
+            host.AddFile(added, 4711);
+        }
+
+        static async Task AssertKeptAsync<T>(PersistenceHost host, string name, Action change)
+            where T : BaseItem
+        {
+            await host.ScanAsync();
+            var before = host.GetItems().OfType<T>().Single(i => i.Name == name);
+            before.Overview = "Edited";
+            host.Save(before);
+
+            change();
+            await host.ScanAsync();
+
+            var after = host.GetItems().OfType<T>().Single(i => i.Name == name);
+            Assert.Equal((before.Id, "Edited"), (after.Id, after.Overview));
+            Assert.DoesNotContain(host.Events, e => e == $"Removed {typeof(T).Name} {name}" || e == $"Added {typeof(T).Name} {name}");
+        }
+    }
+
+    /// <summary>
+    /// An artist without a folder is another item than one with a folder, but what users did with the artist stays.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task ArtistWhoLosesTheFolder_StaysUnderTheName()
+    {
+        const string Compilation = "Various/Compilation/01 - Song.mp3";
+        var library = new FixtureLibrary("Music", CollectionType.music, Track + "\n" + Compilation);
+        library.SetMetadata(Track, i => ((Audio)i).Artists = ["Artist"]);
+        library.SetMetadata(Compilation, i => ((Audio)i).Artists = ["Artist"]);
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        await host.SetPlayedAsync(host.GetItems().OfType<MusicArtist>().Single(a => a.Name == "Artist"));
+
+        host.Remove("Artist");
+        await host.ScanAsync();
+
+        var artist = host.GetItems().OfType<MusicArtist>().Single(a => a.Name == "Artist");
+        Assert.True(artist.IsAccessedByName);
+        Assert.True(host.IsPlayed(artist), string.Join("; ", host.Events));
     }
 
     private static FixtureLibrary CreateMovies()

@@ -5,7 +5,9 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Server.Implementations.Data;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
@@ -13,6 +15,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -217,10 +220,8 @@ public class ScanPipelineTests
     [Fact]
     public async Task EndOfScan_RunsForWalksOnly()
     {
-#pragma warning disable CS0618 // Those of plugins still run
-        var task = new Mock<ILibraryPostScanTask>();
-        await using var host = await PersistenceHost.CreateAsync(CreateShows(1), s => s.AddSingleton(task.Object));
-#pragma warning restore CS0618
+        var statistics = new Mock<IJellyfinDatabaseProvider>();
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(1), s => s.AddSingleton<IScanAggregator>(new DatabaseStatisticsAggregator(statistics.Object)));
         var updates = 0;
         host.GetService<ScanLibraries>().UpdateLibraryFolders = _ =>
         {
@@ -230,13 +231,13 @@ public class ScanPipelineTests
 
         await host.ScanAsync();
         await host.ScanAsync(ScanMode.Full);
-        Assert.Equal((2, 2), (task.Invocations.Count, updates));
+        Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
 
         await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Show 1")] });
         Assert.NotNull(host.Plans.EndOfItems);
         await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<Series>("Show 1").Id] });
         Assert.Null(host.Plans.EndOfItems);
-        Assert.Equal((2, 2), (task.Invocations.Count, updates));
+        Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
     }
 
     [Fact]

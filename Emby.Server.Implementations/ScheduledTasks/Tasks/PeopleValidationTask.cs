@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Emby.Server.Implementations.Library.Validators;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
@@ -30,7 +29,6 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
     private readonly IDbContextFactory<JellyfinDbContext> _dbContextFactory;
     private readonly IFileSystem _fileSystem;
     private readonly ILogger<PeopleValidationTask> _logger;
-    private readonly ILogger<PeopleValidator> _validatorLogger;
     private readonly IItemTypeLookup _itemTypeLookup;
     private readonly IProviderManager _providerManager;
 
@@ -42,7 +40,6 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
     /// <param name="dbContextFactory">Instance of the <see cref="IDbContextFactory{TContext}"/> interface.</param>
     /// <param name="fileSystem">Instance of the <see cref="IFileSystem"/> interface.</param>
     /// <param name="logger">Instance of the <see cref="ILogger{PeopleValidationTask}"/> interface.</param>
-    /// <param name="validatorLogger">Instance of the <see cref="ILogger{PeopleValidator}"/> interface.</param>
     /// <param name="itemTypeLookup">Instance of the <see cref="IItemTypeLookup"/> interface.</param>
     /// <param name="providerManager">Instance of the <see cref="IProviderManager"/> interface.</param>
     public PeopleValidationTask(
@@ -51,7 +48,6 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
         IDbContextFactory<JellyfinDbContext> dbContextFactory,
         IFileSystem fileSystem,
         ILogger<PeopleValidationTask> logger,
-        ILogger<PeopleValidator> validatorLogger,
         IItemTypeLookup itemTypeLookup,
         IProviderManager providerManager)
     {
@@ -61,7 +57,6 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
         _dbContextFactory = dbContextFactory;
         _fileSystem = fileSystem;
         _logger = logger;
-        _validatorLogger = validatorLogger;
         _itemTypeLookup = itemTypeLookup;
     }
 
@@ -110,11 +105,11 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
             return;
         }
 
-        // Phase 1: Deduplicate and remove orphaned people (0-33%)
+        // Phase 1: Deduplicate and remove orphaned credits (0-50%)
         var context = await _dbContextFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            IProgress<double> subProgress = new Progress<double>((val) => progress.Report(val / 3));
+            IProgress<double> subProgress = new Progress<double>((val) => progress.Report(val / 2));
             var dupQuery = context.Peoples
                     .GroupBy(e => new { e.Name, e.PersonType })
                     .Where(e => e.Count() > 1)
@@ -171,15 +166,8 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
             subProgress.Report(100);
         }
 
-        // Phase 2: Validate people (33-66%). Runs after orphaned PeopleBaseItemMap entries are
-        // cleaned up above, so dead people are removed in a single pass instead of requiring a second run.
-        IProgress<double> validateProgress = new Progress<double>((val) => progress.Report((val / 3) + 33));
-        await new PeopleValidator(_libraryManager, _providerManager, _fileSystem, _validatorLogger)
-            .Run(validateProgress, cancellationToken)
-            .ConfigureAwait(false);
-
-        // Phase 3: Refresh images for people missing them (66-100%)
-        IProgress<double> refreshProgress = new Progress<double>((val) => progress.Report((val / 3) + 66));
+        // Phase 2: Refresh images for people missing them (50-100%). The items of people are added and deleted by library scans.
+        IProgress<double> refreshProgress = new Progress<double>((val) => progress.Report((val / 2) + 50));
         await RefreshPeopleImagesAsync(refreshProgress, cancellationToken).ConfigureAwait(false);
 
         progress.Report(100);

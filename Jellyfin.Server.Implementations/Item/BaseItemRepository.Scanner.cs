@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Dto;
@@ -93,6 +94,24 @@ public sealed partial class BaseItemRepository
                     ImagePaths = imagesByItem[r.Id].ToList()
                 })
                 .ToList();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> GetNeverRefreshedNamesAsync(IReadOnlyCollection<BaseItemKind> types, CancellationToken cancellationToken)
+    {
+        var typeNames = types.Select(t => _itemTypeLookup.BaseItemKindNames[t]).ToList();
+        var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            // An artist with a parent has a folder in a library.
+            return await context.BaseItems
+                .AsNoTracking()
+                .Where(e => typeNames.Contains(e.Type) && e.DateLastRefreshed == null && e.ParentId == null)
+                .OrderBy(e => e.Name)
+                .Select(e => e.Id)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
         }
     }
 

@@ -20,6 +20,10 @@ The staged library scanner. It finds the media files of a library, works out wha
 | 4. Persistence | Plans all database changes of a part of the library and writes them in one go | `Persistence` |
 | 5. Post-processing | Runs slow work such as trickplay images from a queue that survives a restart | `PostProcessing` |
 
+At the end of a `Full` or `Incremental` scan, new genres, studios, and artists without a folder get their metadata and images. This has to wait until everything is stored, because the image of a genre is made from the images of its items.
+
+The other versions and additional parts of a video are items of their own, but they go through the stages together with it. Stage 3 probes each new or changed file among them, and Stage 4 gives them the metadata of the main video. If one cannot be read, it is stored without streams and tried again in the next scan.
+
 `Orchestration` connects the stages. It also queues scan requests, so that each library is only scanned once at a time.
 
 A request has one of these modes:
@@ -141,27 +145,38 @@ Implement one of these interfaces from `MediaBrowser.Controller.Scanning` in a p
 | `IFileClassificationProvider` | Decide what a file is |
 | `IContainerResolver` | Describe a container such as a series or an album |
 | `IMetadataEnricher` | Add metadata to an item before it is stored |
-| `IScanAggregator` | Change what is stored about a whole library |
+| `IScanAggregator` | Change what is stored about a whole library, or do something at the end of a scan |
 | `IPostProcessingJobHandler` | Do slow work on single items after they are stored |
+
+To run something after a scan, implement `IScanAggregator.CompleteScanAsync`:
+
+- It is called once everything is stored, in the order of `Order`. If one aggregator fails, the others still run.
+- It can return a plan with changes to the library, or `null`.
+- It can refresh single items with `IProviderManager.RefreshSingleItem`.
+- It is also called after `Path` scans, which run whenever the library monitor finds a change. To leave those out, check `result.Request.Mode`.
+- The next scan of the same library waits for it. Slow work on single items belongs in an `IPostProcessingJobHandler`.
+
+`LibraryPosterAggregator` and `DatabaseStatisticsAggregator` in `Emby.Server.Implementations` are short examples.
 
 Existing metadata, image and NFO providers keep working without changes.
 
 ## Deprecated and removed plugin interfaces
 
-These still work, but will be removed:
+This still works, but will be removed:
 
 | Interface | Now | Use instead |
 | --- | --- | --- |
-| `ILibraryPostScanTask` | Runs after each full or incremental scan | `IPostProcessingJobHandler` for single items, `IScanAggregator` for a whole library |
 | `IResolverIgnoreRule` | Applies to every scan | `IScanIgnoreRule` |
 
 These are gone. A plugin that uses one of them has to be changed and built again:
 
 | Removed | Use instead |
 | --- | --- |
+| `ILibraryPostScanTask` | `IScanAggregator.CompleteScanAsync` for a whole library, `IPostProcessingJobHandler` for single items |
 | `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>`, `ItemResolveArgs` | `IFileClassificationProvider`, and `IContainerResolver` for containers |
 | `IMetadataService`, `MetadataService<TItem, TLookup>` | `IMetadataEnricher` |
 | `ILibraryManager.ResolvePath`, `ResolvePaths`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `Path` for new ones |
 | `ILibraryManager.IgnoreFile`, `ClearIgnoreRuleCache` | Nothing. Rules are read again for each scan |
+| `ILibraryManager.DeleteOrphanedCredits`, `IPeopleRepository.DeleteOrphanedCredits` | Nothing. A credit is deleted together with its last use |
 | `BaseItem.RefreshMetadata` | `IProviderManager.RefreshSingleItem` |
 | `Folder.ValidateChildren` | `ILibraryScanner.QueueScan` with the mode `Path` |
