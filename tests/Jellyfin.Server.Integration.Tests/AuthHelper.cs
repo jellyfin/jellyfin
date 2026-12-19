@@ -63,7 +63,7 @@ namespace Jellyfin.Server.Integration.Tests
                 userId = userDto.Id;
             }
 
-            var response = await client.GetAsync($"Users/{userId}/Items/Root");
+            var response = await client.GetAsync($"Items/Root?userId={userId}");
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var rootDto = await response.Content.ReadFromJsonAsync<BaseItemDto>(JsonDefaults.Options);
             Assert.NotNull(rootDto);
