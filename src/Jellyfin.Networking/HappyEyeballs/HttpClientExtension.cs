@@ -1,30 +1,6 @@
-/*
-The MIT License (MIT)
-
-Copyright (c) .NET Foundation and Contributors
-
-All rights reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-*/
-
+using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Threading;
@@ -33,9 +9,7 @@ using System.Threading.Tasks;
 namespace Jellyfin.Networking.HappyEyeballs;
 
 /// <summary>
-/// Defines the <see cref="HttpClientExtension"/> class.
-///
-/// Implementation taken from https://github.com/ppy/osu-framework/pull/4191 .
+/// Connect callback for <see cref="SocketsHttpHandler"/> using the runtime's native Happy Eyeballs (<see cref="ConnectAlgorithm.Parallel"/>).
 /// </summary>
 public static class HttpClientExtension
 {
@@ -52,62 +26,13 @@ public static class HttpClientExtension
     /// <returns>The http steam.</returns>
     public static async ValueTask<Stream> OnConnect(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
-        if (!UseIPv6)
-        {
-            return await AttemptConnection(AddressFamily.InterNetwork, context, cancellationToken).ConfigureAwait(false);
-        }
-
-        using var cancelIPv6 = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tryConnectAsyncIPv6 = AttemptConnection(AddressFamily.InterNetworkV6, context, cancelIPv6.Token);
-
-        // GetAwaiter().GetResult() is used instead of .Result as this results in improved exception handling.
-        // The tasks have already been completed.
-        // See https://github.com/dotnet/corefx/pull/29792/files#r189415885 for more details.
-        if (await Task.WhenAny(tryConnectAsyncIPv6, Task.Delay(200, cancelIPv6.Token)).ConfigureAwait(false) == tryConnectAsyncIPv6 && tryConnectAsyncIPv6.IsCompletedSuccessfully)
-        {
-            await cancelIPv6.CancelAsync().ConfigureAwait(false);
-            return tryConnectAsyncIPv6.GetAwaiter().GetResult();
-        }
-
-        using var cancelIPv4 = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tryConnectAsyncIPv4 = AttemptConnection(AddressFamily.InterNetwork, context, cancelIPv4.Token);
-
-        if (await Task.WhenAny(tryConnectAsyncIPv6, tryConnectAsyncIPv4).ConfigureAwait(false) == tryConnectAsyncIPv6)
-        {
-            if (tryConnectAsyncIPv6.IsCompletedSuccessfully)
-            {
-                await cancelIPv4.CancelAsync().ConfigureAwait(false);
-                return tryConnectAsyncIPv6.GetAwaiter().GetResult();
-            }
-
-            return tryConnectAsyncIPv4.GetAwaiter().GetResult();
-        }
-        else
-        {
-            if (tryConnectAsyncIPv4.IsCompletedSuccessfully)
-            {
-                await cancelIPv6.CancelAsync().ConfigureAwait(false);
-                return tryConnectAsyncIPv4.GetAwaiter().GetResult();
-            }
-
-            return tryConnectAsyncIPv6.GetAwaiter().GetResult();
-        }
-    }
-
-    private static async Task<Stream> AttemptConnection(AddressFamily addressFamily, SocketsHttpConnectionContext context, CancellationToken cancellationToken)
-    {
-        // The following socket constructor will create a dual-mode socket on systems where IPV6 is available.
-        var socket = new Socket(addressFamily, SocketType.Stream, ProtocolType.Tcp)
-        {
-            // Turn off Nagle's algorithm since it degrades performance in most HttpClient scenarios.
-            NoDelay = true
-        };
-
+        var socket = await ConnectAsync(context.DnsEndPoint, UseIPv6, cancellationToken).ConfigureAwait(false);
         try
         {
-            await socket.ConnectAsync(context.DnsEndPoint, cancellationToken).ConfigureAwait(false);
-            // The stream should take the ownership of the underlying socket,
-            // closing it when it's disposed.
+            // Turn off Nagle's algorithm since it degrades performance in most HttpClient scenarios.
+            socket.NoDelay = true;
+
+            // The stream takes ownership of the socket, closing it when it's disposed.
             return new NetworkStream(socket, ownsSocket: true);
         }
         catch
@@ -115,5 +40,90 @@ public static class HttpClientExtension
             socket.Dispose();
             throw;
         }
+    }
+
+    private static async Task<Socket> ConnectAsync(DnsEndPoint endPoint, bool useIPv6, CancellationToken cancellationToken)
+    {
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(endPoint.Host, out var literal))
+        {
+            addresses = [literal];
+        }
+        else
+        {
+            var family = useIPv6 ? AddressFamily.Unspecified : AddressFamily.InterNetwork;
+            addresses = await Dns.GetHostAddressesAsync(endPoint.Host, family, cancellationToken).ConfigureAwait(false);
+            if (addresses.Length == 0)
+            {
+                throw new SocketException((int)SocketError.HostNotFound);
+            }
+        }
+
+        // Parallel reports the error of whichever family fails last, so only race when both families exist.
+        if (Array.TrueForAll(addresses, a => a.AddressFamily == addresses[0].AddressFamily))
+        {
+            return await ConnectSequentialAsync(addresses, endPoint.Port, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await ConnectParallelAsync(endPoint, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<Socket> ConnectSequentialAsync(IPAddress[] addresses, int port, CancellationToken cancellationToken)
+    {
+        var socket = new Socket(addresses[0].AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(addresses, port, cancellationToken).ConfigureAwait(false);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<Socket> ConnectParallelAsync(DnsEndPoint endPoint, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var args = new ConnectEventArgs { RemoteEndPoint = endPoint };
+        await using (cancellationToken.UnsafeRegister(static state => Socket.CancelConnectAsync((SocketAsyncEventArgs)state!), args).ConfigureAwait(false))
+        {
+            if (!Socket.ConnectAsync(SocketType.Stream, ProtocolType.Tcp, args, ConnectAlgorithm.Parallel))
+            {
+                args.SetResult();
+            }
+
+            try
+            {
+                return await args.Task.ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.OperationAborted && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(null, ex, cancellationToken);
+            }
+        }
+    }
+
+    private sealed class ConnectEventArgs : SocketAsyncEventArgs
+    {
+        private readonly TaskCompletionSource<Socket> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<Socket> Task => _tcs.Task;
+
+        public void SetResult()
+        {
+            if (SocketError == SocketError.Success && ConnectSocket is not null)
+            {
+                _tcs.TrySetResult(ConnectSocket);
+            }
+            else
+            {
+                _tcs.TrySetException(ConnectByNameError ?? new SocketException((int)SocketError));
+            }
+        }
+
+        protected override void OnCompleted(SocketAsyncEventArgs e) => SetResult();
     }
 }
