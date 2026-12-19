@@ -412,10 +412,10 @@ namespace MediaBrowser.Providers.Manager
 
             if (type == ImageType.Primary && saveLocally)
             {
-                if (season is not null && season.IndexNumber.HasValue)
+                // A folderless season has no series folder to save the image next to;
+                // fall through to the internal metadata path instead of throwing.
+                if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                            ? "-specials"
                                            : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -430,10 +430,9 @@ namespace MediaBrowser.Providers.Manager
             {
                 if (season is not null
                     && season.IndexNumber.HasValue
-                    && (imageIndex is null || imageIndex == 0))
+                    && (imageIndex is null || imageIndex == 0)
+                    && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                         ? "-specials"
                                         : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -446,10 +445,8 @@ namespace MediaBrowser.Providers.Manager
 
             if (type == ImageType.Thumb && saveLocally)
             {
-                if (season is not null && season.IndexNumber.HasValue)
+                if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                            ? "-specials"
                                            : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -464,15 +461,16 @@ namespace MediaBrowser.Providers.Manager
                     return GetSavePathForItemInMixedFolder(item, type, "landscape", extension);
                 }
 
-                return Path.Combine(item.ContainingFolderPath, "landscape" + extension);
+                if (!string.IsNullOrEmpty(item.ContainingFolderPath))
+                {
+                    return Path.Combine(item.ContainingFolderPath, "landscape" + extension);
+                }
             }
 
             if (type == ImageType.Banner && saveLocally)
             {
-                if (season is not null && season.IndexNumber.HasValue)
+                if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                            ? "-specials"
                                            : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -485,10 +483,8 @@ namespace MediaBrowser.Providers.Manager
 
             if (type == ImageType.Logo && saveLocally)
             {
-                if (season is not null && season.IndexNumber.HasValue)
+                if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                         ? "-specials"
                                         : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -545,7 +541,7 @@ namespace MediaBrowser.Providers.Manager
                     path = GetSavePathForItemInMixedFolder(item, type, filename, extension);
                 }
 
-                if (string.IsNullOrEmpty(path))
+                if (string.IsNullOrEmpty(path) && !string.IsNullOrEmpty(item.ContainingFolderPath))
                 {
                     path = Path.Combine(item.ContainingFolderPath, filename + extension);
                 }
@@ -613,10 +609,8 @@ namespace MediaBrowser.Providers.Manager
                         return new[] { GetSavePathForItemInMixedFolder(item, type, "fanart", extension) };
                     }
 
-                    if (season is not null && season.IndexNumber.HasValue)
+                    if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                     {
-                        var seriesFolder = season.SeriesPath;
-
                         var seasonMarker = season.IndexNumber.Value == 0
                                                ? "-specials"
                                                : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -626,10 +620,15 @@ namespace MediaBrowser.Providers.Manager
                         return new[] { Path.Combine(seriesFolder, imageFilename) };
                     }
 
-                    return new[]
-                        {
-                            Path.Combine(item.ContainingFolderPath, "fanart" + extension)
-                        };
+                    if (!string.IsNullOrEmpty(item.ContainingFolderPath))
+                    {
+                        return new[]
+                            {
+                                Path.Combine(item.ContainingFolderPath, "fanart" + extension)
+                            };
+                    }
+
+                    return new[] { GetStandardSavePath(item, type, imageIndex, mimeType, true) };
                 }
 
                 var outputIndex = imageIndex.Value;
@@ -640,6 +639,11 @@ namespace MediaBrowser.Providers.Manager
                 }
 
                 var extraFanartFilename = GetBackdropSaveFilename(item.GetImages(ImageType.Backdrop), "fanart", "fanart", outputIndex);
+
+                if (string.IsNullOrEmpty(item.ContainingFolderPath))
+                {
+                    return new[] { GetStandardSavePath(item, type, imageIndex, mimeType, true) };
+                }
 
                 var list = new List<string>
                 {
@@ -656,10 +660,8 @@ namespace MediaBrowser.Providers.Manager
 
             if (type == ImageType.Primary)
             {
-                if (season is not null && season.IndexNumber.HasValue)
+                if (season is not null && season.IndexNumber.HasValue && season.SeriesPath is { } seriesFolder)
                 {
-                    var seriesFolder = season.SeriesPath;
-
                     var seasonMarker = season.IndexNumber.Value == 0
                                            ? "-specials"
                                            : season.IndexNumber.Value.ToString("00", CultureInfo.InvariantCulture);
@@ -688,7 +690,10 @@ namespace MediaBrowser.Providers.Manager
                     return new[] { Path.Combine(item.ContainingFolderPath, "folder" + extension) };
                 }
 
-                return new[] { Path.Combine(item.ContainingFolderPath, "poster" + extension) };
+                if (!string.IsNullOrEmpty(item.ContainingFolderPath))
+                {
+                    return new[] { Path.Combine(item.ContainingFolderPath, "poster" + extension) };
+                }
             }
 
             // All other paths are the same
