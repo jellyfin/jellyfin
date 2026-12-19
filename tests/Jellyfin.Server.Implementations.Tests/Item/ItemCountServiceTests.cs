@@ -69,6 +69,7 @@ public sealed class ItemCountServiceTests : IDisposable
         {
             [BaseItemKind.Movie] = "Movie",
             [BaseItemKind.Series] = "Series",
+            [BaseItemKind.Season] = "MediaBrowser.Controller.Entities.TV.Season",
             [BaseItemKind.Episode] = "Episode",
             [BaseItemKind.MusicAlbum] = "MusicAlbum",
             [BaseItemKind.MusicArtist] = "MusicArtist",
@@ -453,6 +454,82 @@ public sealed class ItemCountServiceTests : IDisposable
     }
 
     [Fact]
+    public void GetChildCountBatch_EpisodesInOwnFolders_CountsEachEpisodeOnce()
+    {
+        var (seriesId, seasonId) = SeedSeriesWithEpisodeFolders();
+
+        var result = _service.GetChildCountBatch([seriesId, seasonId], null);
+
+        Assert.Equal(3, result[seasonId]);
+        Assert.Equal(1, result[seriesId]);
+    }
+
+    [Fact]
+    public void GetChildCountBatch_FolderWithSubfolders_CountsDirectChildrenOnly()
+    {
+        var folderId = Guid.NewGuid();
+
+        using (var context = CreateDbContext())
+        {
+            context.BaseItems.Add(CreateItem(folderId));
+
+            for (var i = 0; i < 2; i++)
+            {
+                var subfolder = CreateItem(Guid.NewGuid(), folderId);
+                context.BaseItems.Add(subfolder);
+
+                var movie = CreateItem(Guid.NewGuid(), subfolder.Id);
+                movie.Type = "Movie";
+                movie.IsFolder = false;
+                context.BaseItems.Add(movie);
+            }
+
+            context.SaveChanges();
+        }
+
+        Assert.Equal(2, _service.GetChildCountBatch([folderId], null)[folderId]);
+    }
+
+    [Fact]
+    public void GetChildCountBatch_MergedSeasonsWithEpisodesInOwnFolders_CountsDistinctEpisodes()
+    {
+        var seasonA = Guid.NewGuid();
+        var seasonB = Guid.NewGuid();
+
+        using (var context = CreateDbContext())
+        {
+            foreach (var seasonItemId in new[] { seasonA, seasonB })
+            {
+                var season = CreateItem(seasonItemId);
+                season.Type = "MediaBrowser.Controller.Entities.TV.Season";
+                season.PresentationUniqueKey = "merged-season";
+                context.BaseItems.Add(season);
+
+                // Both copies of the season hold the same two episodes, each in a folder of its own.
+                for (var i = 0; i < 2; i++)
+                {
+                    var episodeFolder = CreateItem(Guid.NewGuid(), seasonItemId);
+                    context.BaseItems.Add(episodeFolder);
+
+                    var episode = CreateItem(Guid.NewGuid(), episodeFolder.Id);
+                    episode.Type = "MediaBrowser.Controller.Entities.TV.Episode";
+                    episode.IsFolder = false;
+                    episode.SeasonId = seasonItemId;
+                    episode.PresentationUniqueKey = "merged-episode-" + i.ToString(CultureInfo.InvariantCulture);
+                    context.BaseItems.Add(episode);
+                }
+            }
+
+            context.SaveChanges();
+        }
+
+        var result = _service.GetChildCountBatch([seasonA, seasonB], null);
+
+        Assert.Equal(2, result[seasonA]);
+        Assert.Equal(2, result[seasonB]);
+    }
+
+    [Fact]
     public void GetChildCountBatch_MissingEpisodes_CountedUnlessTheUserHidesThem()
     {
         var (_, seasonId) = SeedSeries(flat: false, virtualEpisodes: true);
@@ -491,6 +568,39 @@ public sealed class ItemCountServiceTests : IDisposable
             episode.Type = "MediaBrowser.Controller.Entities.TV.Episode";
             episode.IsFolder = false;
             episode.IsVirtualItem = virtualEpisodes;
+            episode.SeasonId = seasonId;
+            context.BaseItems.Add(episode);
+        }
+
+        context.SaveChanges();
+
+        return (seriesId, seasonId);
+    }
+
+    /// <summary>
+    /// Seeds a series whose season files each of its three episodes inside a folder of their own,
+    /// the "Season 1/&lt;episode folder&gt;/&lt;episode file&gt;" layout.
+    /// </summary>
+    private (Guid SeriesId, Guid SeasonId) SeedSeriesWithEpisodeFolders()
+    {
+        var seriesId = Guid.NewGuid();
+        var seasonId = Guid.NewGuid();
+
+        using var context = CreateDbContext();
+        context.BaseItems.Add(CreateItem(seriesId));
+
+        var season = CreateItem(seasonId, seriesId);
+        season.Type = "MediaBrowser.Controller.Entities.TV.Season";
+        context.BaseItems.Add(season);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var episodeFolder = CreateItem(Guid.NewGuid(), seasonId);
+            context.BaseItems.Add(episodeFolder);
+
+            var episode = CreateItem(Guid.NewGuid(), episodeFolder.Id);
+            episode.Type = "MediaBrowser.Controller.Entities.TV.Episode";
+            episode.IsFolder = false;
             episode.SeasonId = seasonId;
             context.BaseItems.Add(episode);
         }
