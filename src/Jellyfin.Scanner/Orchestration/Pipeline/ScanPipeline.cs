@@ -153,16 +153,23 @@ internal sealed class ScanPipeline : IScanRunner
 
     private async Task RunStagesAsync(ScanRun run, CancellationToken cancellationToken)
     {
+        // Stage 1 (file scan), Stage 2 (identification) and Stage 2.5 (aggregation) run in the file source.
+        // A refresh of stored items skips them and starts with Stage 3.
         ISubtreeSource source = run.Request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly ? _storedItemSource : _fileSource;
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        // Stage 3 (enrichment): how many items at once, and the subtrees on their way to Stage 4.
         using var limit = new SemaphoreSlim(_configurationManager.GetScannerOptions().GetMaxDegreeOfParallelism(ScanStage.Enrichment));
         var subtrees = Channel.CreateBounded<Task<EnrichedSubtree>>(new BoundedChannelOptions(MaxWaitingSubtrees) { SingleReader = true, SingleWriter = true });
+
+        // Stage 4 (persistence): tells the metadata savers that something was committed.
         var commits = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
         var saving = SaveMetadataFilesAsync(commits.Reader);
         try
         {
+            // All stages run at the same time, each on the subtrees that the one before is done with.
             await Task.WhenAll(ReadAsync(), WriteAsync()).ConfigureAwait(false);
         }
         finally
@@ -172,6 +179,7 @@ internal sealed class ScanPipeline : IScanRunner
             await saving.ConfigureAwait(false);
         }
 
+        // Stages 1 to 2.5 deliver the subtrees, Stage 3 is started for each of them.
         async Task ReadAsync()
         {
             try
@@ -194,6 +202,7 @@ internal sealed class ScanPipeline : IScanRunner
             }
         }
 
+        // Stage 4: waits for Stage 3 of each subtree and stores them in order. Each commit also queues the jobs of Stage 5.
         async Task WriteAsync()
         {
             try
@@ -219,7 +228,7 @@ internal sealed class ScanPipeline : IScanRunner
         }
     }
 
-    // Next to the writer, which must not wait for a slow share.
+    // Stage 4, metadata files: next to the writer, which must not wait for a slow share.
     private async Task SaveMetadataFilesAsync(ChannelReader<bool> commits)
     {
         while (await commits.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false))
@@ -245,12 +254,14 @@ internal sealed class ScanPipeline : IScanRunner
 
     private async Task CompleteAsync(ScanRun run, CancellationToken cancellationToken)
     {
+        // End of Stage 4: what needs all subtrees, such as deleting people that nothing refers to any more.
         if (run.Request.Mode is not (ScanMode.MetadataOnly or ScanMode.ImagesOnly))
         {
             await _writer.CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             await SaveMetadataFilesAsync().ConfigureAwait(false);
         }
 
+        // After the stages: the post-scan tasks. The jobs of Stage 5 (post-processing) run on their own after the scan.
         if (run.Request.Mode is ScanMode.Full or ScanMode.Incremental)
         {
             await _postScanTasks.RunAsync(new EndProgress(run.Progress), cancellationToken).ConfigureAwait(false);
