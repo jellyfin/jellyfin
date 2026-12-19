@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -33,7 +35,10 @@ internal sealed class EnrichmentRun
             ReplaceAllMetadata = refresh.ReplaceAllMetadata,
             ReplaceAllImages = refresh.ReplaceAllImages,
             RegenerateTrickplay = refresh.RegenerateTrickplay,
-            RemoveOldMetadata = refresh.ReplaceAllMetadata
+            RemoveOldMetadata = refresh.ReplaceAllMetadata,
+
+            // Seasons and episodes are looked up by the IDs of the series. Nothing else in a folder is what somebody has chosen.
+            SearchResult = source.Item is Season or Episode || context.Request.ItemIds.Contains(source.Item.Id) ? refresh.SearchResult : null
         };
     }
 

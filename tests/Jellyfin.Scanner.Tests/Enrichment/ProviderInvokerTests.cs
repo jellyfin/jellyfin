@@ -9,9 +9,11 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Providers;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
@@ -105,6 +107,42 @@ public class ProviderInvokerTests
     }
 
     [Fact]
+    public async Task Enrich_ChosenSearchResult_ReplacesWhatIsLookedUp()
+    {
+        var provider = new FakeRemoteProvider<Movie, MovieInfo>("Plugin", _ => null);
+        using var host = new EnrichmentHost([provider]);
+        var movie = host.CreateItem<Movie>("Movie (2001)/Movie (2001).mkv", m => m.SetProviderId(MetadataProvider.Imdb, "tt0000001"));
+        var other = host.CreateItem<Movie>("Other (2002)/Other (2002).mkv", m => m.SetProviderId(MetadataProvider.Imdb, "tt0000003"));
+        var result = new RemoteSearchResult { Name = "Right one", ProductionYear = 1999, ProviderIds = new() { ["Imdb"] = "tt0000002" } };
+
+        await EnrichAsync(host, movie, result, movie.Id);
+        await EnrichAsync(host, other, result, movie.Id);
+
+        Assert.Equal(
+            [("Right one", 1999, "tt0000002"), ("Other (2002)", (int?)2002, "tt0000003")],
+            provider.Lookups.Select(l => (l.Name, l.Year, l.GetProviderId(MetadataProvider.Imdb))));
+        Assert.Equal("tt0000002", movie.GetProviderId(MetadataProvider.Imdb));
+        Assert.Equal("tt0000003", other.GetProviderId(MetadataProvider.Imdb));
+    }
+
+    [Fact]
+    public async Task Enrich_ChosenSearchResult_IsTheSeriesOfItsEpisodes()
+    {
+        var provider = new FakeRemoteProvider<Episode, EpisodeInfo>("Plugin", _ => null);
+        using var host = new EnrichmentHost([provider]);
+        var episode = host.CreateItem<Episode>("Show/Show S01E01.mkv", e => e.SetProviderId(MetadataProvider.Tvdb, "1"));
+
+        await EnrichAsync(host, episode, new RemoteSearchResult { Name = "Show", ProviderIds = new() { ["Tmdb"] = "2" } }, Guid.NewGuid());
+
+        var lookup = Assert.Single(provider.Lookups);
+        Assert.Equal("2", lookup.SeriesProviderIds["Tmdb"]);
+        Assert.Empty(lookup.ProviderIds);
+
+        // Its old ID belongs to an episode of the wrong series, and the new one to the series.
+        Assert.Empty(episode.ProviderIds);
+    }
+
+    [Fact]
     public async Task Enrich_SecondProvider_GetsIdsOfFirst()
     {
         var first = new FakeRemoteProvider<Movie, MovieInfo>("First", _ =>
@@ -186,6 +224,17 @@ public class ProviderInvokerTests
             order.Add(entry);
             return ItemUpdateType.None;
         }
+    }
+
+    // Somebody has chosen the result for the item with the ID.
+    private static Task EnrichAsync(EnrichmentHost host, BaseItem item, RemoteSearchResult result, Guid chosenId)
+    {
+        var refreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, SearchResult = result };
+        var context = host.CreateContext();
+        return host.EnrichAsync(
+            EnrichmentHost.Identify(item),
+            host.CreateOptions(refreshOptions),
+            new ScanContext(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [chosenId], RefreshOptions = refreshOptions }, context.Root, context.Scope, context.DirectoryService));
     }
 
     private static IEnumerable<object> CreateProviders() =>

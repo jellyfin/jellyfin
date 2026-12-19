@@ -4,14 +4,21 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.IO;
+using Emby.Server.Implementations.Library;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using Jellyfin.Scanner.Tests.PostProcessing;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -94,6 +101,33 @@ public class LibraryMonitorTests
 
         host.GetService<LibraryMonitor>().ReportFileSystemChanged(host.GetPath(A));
         Assert.Empty(queue.Invocations);
+    }
+
+    [Fact]
+    public void Start_WhileItRuns_DoesNotListenTwice()
+    {
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(m => m.RootFolder).Returns(new AggregateFolder { Children = [] });
+        var monitor = new LibraryMonitor(
+            NullLogger<LibraryMonitor>.Instance,
+            libraryManager.Object,
+            Mock.Of<IServerConfigurationManager>(),
+            new InMemoryFileSystem(),
+            Mock.Of<IDirectoryService>(),
+            Mock.Of<IHostApplicationLifetime>(),
+            new DotIgnoreIgnoreRule(),
+            Mock.Of<IFileChangeQueue>());
+
+        monitor.Start();
+        monitor.Start();
+
+        var folder = new Folder();
+        libraryManager.Raise(m => m.ItemAdded += null, libraryManager.Object, new ItemChangeEventArgs { Item = folder, Parent = new AggregateFolder() });
+        libraryManager.Verify(m => m.GetLibraryOptions(folder), Times.Once);
+
+        monitor.Stop();
+        libraryManager.Raise(m => m.ItemAdded += null, libraryManager.Object, new ItemChangeEventArgs { Item = folder, Parent = new AggregateFolder() });
+        libraryManager.Verify(m => m.GetLibraryOptions(folder), Times.Once);
     }
 
     private Task<PersistenceHost> CreateAsync(FixtureLibrary library, IFileChangeQueue? queue = null)

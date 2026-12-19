@@ -4,9 +4,11 @@ using System.Linq;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Persistence.Planning;
 
@@ -69,37 +71,122 @@ internal sealed class StoredItems
     }
 
     /// <summary>
-    /// Gets what is directly in a container.
+    /// Gets items and everything they are in, with one query for each level.
     /// </summary>
-    /// <param name="container">The container.</param>
-    /// <returns>The items.</returns>
-    public IReadOnlyList<BaseItem> GetChildren(BaseItem container)
-        => Find(q => q.ParentId = container.Id).Concat(GetLooseEpisodes(container)).DistinctBy(i => i.Id).ToList();
-
-    /// <summary>
-    /// Gets the seasons and episodes of a series.
-    /// </summary>
-    /// <param name="seriesId">The ID of the series.</param>
-    /// <returns>The seasons and episodes.</returns>
-    public IReadOnlyList<BaseItem> GetOfSeries(Guid seriesId)
-        => Find(q =>
-        {
-            q.ParentId = seriesId;
-            q.Recursive = true;
-            q.IncludeItemTypes = [BaseItemKind.Season, BaseItemKind.Episode];
-        });
-
-    /// <summary>
-    /// Gets the IDs of what is directly in a container, without items that have no file, such as missing episodes.
-    /// </summary>
-    /// <param name="container">The container.</param>
-    /// <returns>The IDs.</returns>
-    public IEnumerable<Guid> GetChildIds(BaseItem container)
+    /// <param name="ids">The IDs.</param>
+    /// <returns>The items and their parents, by ID.</returns>
+    public Dictionary<Guid, BaseItem> GetWithParents(IEnumerable<Guid> ids)
     {
-        var query = CreateQuery();
-        query.ParentId = container.Id;
-        query.IsVirtualItem = false;
-        return _libraryManager.GetItemIds(query).Concat(GetLooseEpisodes(container).Where(i => !i.IsVirtualItem).Select(i => i.Id));
+        var result = new Dictionary<Guid, BaseItem>();
+        for (var level = GetByIds(ids); level.Count > 0; level = GetByIds(level.Values.Select(i => i.ParentId).Where(id => !result.ContainsKey(id)).ToList()))
+        {
+            foreach (var (id, item) in level)
+            {
+                result[id] = item;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Gets where everything is that is directly in some containers.
+    /// </summary>
+    /// <param name="containers">The containers.</param>
+    /// <returns>The items, by the ID of the container.</returns>
+    public ILookup<Guid, KnownItem> GetKnownChildren(IEnumerable<BaseItem> containers)
+    {
+        var byId = containers.DistinctBy(c => c.Id).ToDictionary(c => c.Id);
+        var children = _itemRepository.GetKnownChildren(byId.Keys.ToList());
+        return children.Where(c => byId.ContainsKey(c.ParentId)).Select(c => (Id: c.ParentId, Child: c))
+            .Concat(children.Where(IsLooseEpisode).Select(c => (Id: c.SeasonId, Child: c)))
+            .ToLookup(c => c.Id, c => c.Child);
+
+        // The episodes of a season that has no folder are in the folder of the series.
+        bool IsLooseEpisode(KnownItem item)
+            => byId.GetValueOrDefault(item.SeasonId) is Season season
+                && string.IsNullOrEmpty(season.Path)
+                && item.ParentId.Equals(season.ParentId)
+                && item.Type == typeof(Episode).FullName;
+    }
+
+    /// <summary>
+    /// Gets what is directly in some containers.
+    /// </summary>
+    /// <param name="containers">The containers.</param>
+    /// <returns>The items, by the ID of the container.</returns>
+    public ILookup<Guid, BaseItem> GetChildren(IEnumerable<BaseItem> containers)
+    {
+        var children = GetKnownChildren(containers);
+        var items = GetByIds(children.SelectMany(c => c).Select(c => c.ItemId));
+        return children
+            .SelectMany(g => g.Where(c => items.ContainsKey(c.ItemId)).Select(c => (Id: g.Key, Child: items[c.ItemId])))
+            .ToLookup(c => c.Id, c => c.Child);
+    }
+
+    /// <summary>
+    /// Gets what is directly in some folders, as <see cref="Folder.Children"/> does. Artists and albums also get what is in the folders
+    /// in them, because they sum up all of it.
+    /// </summary>
+    /// <param name="folders">The folders.</param>
+    /// <returns>The items, by the ID of the folder.</returns>
+    public ILookup<Guid, BaseItem> GetFolderContents(IReadOnlyCollection<BaseItem> folders)
+    {
+        var ids = folders.Select(f => f.Id).ToHashSet();
+        var itemIds = _itemRepository.GetKnownChildren(ids.ToList()).Where(c => ids.Contains(c.ParentId)).Select(c => c.ItemId).Distinct().ToArray();
+        var children = (itemIds.Length == 0 ? [] : Find(
+            q =>
+            {
+                q.ItemIds = itemIds;
+                q.IncludeOwnedItems = false;
+                q.IncludeAlternateVersions = false;
+            })).ToLookup(i => i.ParentId);
+
+        var subfolders = folders.Where(f => f is MusicArtist or MusicAlbum).SelectMany(f => children[f.Id]).OfType<Folder>().ToList();
+        if (subfolders.Count > 0)
+        {
+            var contents = GetFolderContents(subfolders);
+            foreach (var subfolder in subfolders)
+            {
+                subfolder.Children = contents[subfolder.Id].ToList();
+            }
+        }
+
+        return children;
+    }
+
+    /// <summary>
+    /// Gets the episodes of some series, without the other versions of an episode.
+    /// </summary>
+    /// <param name="seriesIds">The IDs of the series.</param>
+    /// <returns>The episodes, by the ID of the series.</returns>
+    public ILookup<Guid, BaseItem> GetEpisodes(IEnumerable<Guid> seriesIds)
+        => GetOfSeries(seriesIds, false).SelectMany(g => g.OfType<Episode>().Select(e => (Id: g.Key, Episode: e))).ToLookup(e => e.Id, e => (BaseItem)e.Episode);
+
+    /// <summary>
+    /// Gets the seasons and episodes of some series.
+    /// </summary>
+    /// <param name="seriesIds">The IDs of the series.</param>
+    /// <param name="includeOwned">Whether to include items that belong to another one, such as versions.</param>
+    /// <returns>The seasons and episodes, by the ID of the series.</returns>
+    public ILookup<Guid, BaseItem> GetOfSeries(IEnumerable<Guid> seriesIds, bool includeOwned = true)
+    {
+        var ids = seriesIds.Where(id => !id.Equals(Guid.Empty)).Distinct().ToArray();
+        IReadOnlyList<BaseItem> items = ids.Length == 0
+            ? []
+            : Find(q =>
+            {
+                q.AncestorIds = ids;
+                q.IncludeOwnedItems = includeOwned;
+                q.IncludeAlternateVersions = includeOwned;
+                q.IncludeItemTypes = [BaseItemKind.Season, BaseItemKind.Episode];
+            });
+        var seasons = items.OfType<Season>().DistinctBy(s => s.Id).ToDictionary(s => s.Id);
+
+        // Where they are is more certain than what they say themselves.
+        return items.ToLookup(i => ids.Contains(i.ParentId) ? i.ParentId
+            : seasons.GetValueOrDefault(i.ParentId)?.ParentId is { } parentId && ids.Contains(parentId) ? parentId
+            : ((IHasSeries)i).SeriesId);
     }
 
     /// <summary>
@@ -138,12 +225,6 @@ internal sealed class StoredItems
             GroupByPresentationUniqueKey = false,
             DtoOptions = new DtoOptions(true)
         };
-
-    // The episodes of a season that has no folder are in the folder of the series.
-    private IEnumerable<BaseItem> GetLooseEpisodes(BaseItem container)
-        => container is Season && string.IsNullOrEmpty(container.Path)
-            ? Find(q => q.ParentId = container.ParentId).OfType<Episode>().Where(e => e.SeasonId.Equals(container.Id))
-            : [];
 
     private IReadOnlyList<BaseItem> Find(Action<InternalItemsQuery> configure)
     {

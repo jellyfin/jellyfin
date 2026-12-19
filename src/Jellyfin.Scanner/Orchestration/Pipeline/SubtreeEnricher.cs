@@ -15,14 +15,17 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 internal sealed class SubtreeEnricher
 {
     private readonly EnrichmentRunner _runner;
+    private readonly SubtreePreloader _preloader;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeEnricher"/> class.
     /// </summary>
     /// <param name="runner">Runs Stage 3 for one item.</param>
-    public SubtreeEnricher(EnrichmentRunner runner)
+    /// <param name="preloader">Loads what is stored about the items.</param>
+    public SubtreeEnricher(EnrichmentRunner runner, SubtreePreloader preloader)
     {
         _runner = runner;
+        _preloader = preloader;
     }
 
     /// <summary>
@@ -43,6 +46,7 @@ internal sealed class SubtreeEnricher
         var levels = subtree.Containers.Concat(subtree.Items).GroupBy(GetLevel).OrderBy(g => g.Key);
         foreach (var level in levels)
         {
+            await PreloadAsync(level, limit, cancellationToken).ConfigureAwait(false);
             var enriched = await Task.WhenAll(level.Select(i => EnrichItemAsync(i, run, limit, cancellationToken))).ConfigureAwait(false);
             foreach (var item in enriched.OfType<EnrichedItem>())
             {
@@ -65,6 +69,19 @@ internal sealed class SubtreeEnricher
             { Item.ExtraType: not null } => (3, 0),
             _ => (2, 0)
         };
+
+    private async Task PreloadAsync(IEnumerable<ScanItem> items, SemaphoreSlim limit, CancellationToken cancellationToken)
+    {
+        await limit.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => _preloader.Load(items), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            limit.Release();
+        }
+    }
 
     private async Task<EnrichedItem?> EnrichItemAsync(ScanItem item, ScanRun run, SemaphoreSlim limit, CancellationToken cancellationToken)
     {

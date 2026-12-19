@@ -39,6 +39,8 @@ using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Resolvers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Drawing;
@@ -91,6 +93,7 @@ namespace Emby.Server.Implementations.Library
         private readonly DotIgnoreIgnoreRule _dotIgnoreIgnoreRule;
         private readonly IMediaStreamRepository _mediaStreamRepository;
         private readonly Lazy<IExternalDataManager> _externalDataManagerFactory;
+        private readonly Lazy<ILibraryScanner> _libraryScannerFactory;
 
         /// <summary>
         /// The _root folder sync lock.
@@ -135,6 +138,7 @@ namespace Emby.Server.Implementations.Library
         /// <param name="localization">The localization manager.</param>
         /// <param name="mediaStreamRepository">The media stream repository.</param>
         /// <param name="externalDataManagerFactory">The external data manager (lazy, to break the DI cycle through ChapterManager).</param>
+        /// <param name="libraryScannerFactory">The new library scanner (lazy, because it needs the library manager).</param>
         public LibraryManager(
             IServerApplicationHost appHost,
             ILoggerFactory loggerFactory,
@@ -159,7 +163,8 @@ namespace Emby.Server.Implementations.Library
             DotIgnoreIgnoreRule dotIgnoreIgnoreRule,
             ILocalizationManager localization,
             IMediaStreamRepository mediaStreamRepository,
-            Lazy<IExternalDataManager> externalDataManagerFactory)
+            Lazy<IExternalDataManager> externalDataManagerFactory,
+            Lazy<ILibraryScanner> libraryScannerFactory)
         {
             _appHost = appHost;
             _logger = loggerFactory.CreateLogger<LibraryManager>();
@@ -193,6 +198,7 @@ namespace Emby.Server.Implementations.Library
 
             _mediaStreamRepository = mediaStreamRepository;
             _externalDataManagerFactory = externalDataManagerFactory;
+            _libraryScannerFactory = libraryScannerFactory;
 
             RecordConfigurationValues(_configurationManager.Configuration);
         }
@@ -272,7 +278,12 @@ namespace Emby.Server.Implementations.Library
         /// <value>The comparers.</value>
         private IBaseItemComparer[] Comparers { get; set; } = [];
 
-        public bool IsScanRunning { get; private set; }
+        /// <inheritdoc />
+        public bool IsScanRunning
+        {
+            get => field || (_configurationManager.UsesNewScanner() && _libraryScannerFactory.Value.IsScanRunning);
+            private set;
+        }
 
         /// <summary>
         /// Adds the parts.
@@ -1430,6 +1441,13 @@ namespace Emby.Server.Implementations.Library
         /// <returns>Task.</returns>
         public async Task ValidateMediaLibraryInternal(IProgress<double> progress, CancellationToken cancellationToken)
         {
+            if (_configurationManager.UsesNewScanner())
+            {
+                var result = await _libraryScannerFactory.Value.RunAsync(new ScanRequest(), progress, cancellationToken).ConfigureAwait(false);
+                result.ThrowIfNotCompleted(cancellationToken);
+                return;
+            }
+
             IsScanRunning = true;
             ClearIgnoreRuleCache();
             LibraryMonitor.Stop();
@@ -3320,6 +3338,12 @@ namespace Emby.Server.Implementations.Library
         public void QueueLibraryScan()
         {
             _taskManager.QueueScheduledTask<RefreshMediaLibraryTask>();
+
+            // Callers may have stopped it. The legacy scan starts it again when it is done.
+            if (_configurationManager.UsesNewScanner())
+            {
+                LibraryMonitor.Start();
+            }
         }
 
         /// <inheritdoc />
@@ -3972,8 +3996,8 @@ namespace Emby.Server.Implementations.Library
 
         internal Task StartScanInBackground()
         {
-            // An active scan already handles library structure changes, so this request can be dropped.
-            if (IsScanRunning)
+            // An active legacy scan already handles library structure changes, so this request can be dropped.
+            if (!_configurationManager.UsesNewScanner() && IsScanRunning)
             {
                 return Task.CompletedTask;
             }

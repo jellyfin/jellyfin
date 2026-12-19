@@ -20,6 +20,7 @@ internal sealed class InMemoryLibraryManager
     public InMemoryLibraryManager(params IEnumerable<BaseItem> items)
     {
         Items = items.ToList();
+        KnownItems = new InMemoryKnownItems(() => Items);
         Mock.Setup(m => m.GetNewItemId(It.IsAny<string>(), It.IsAny<Type>())).Returns((string key, Type type) => GetId(key, type));
         Mock.Setup(m => m.FindByPath(It.IsAny<string>(), It.IsAny<bool?>())).Returns((string path, bool? _) => Items.Find(i => i.IsFolder && i.Path == path));
         Mock.Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>())).Returns((InternalItemsQuery query) => Find(query));
@@ -33,6 +34,11 @@ internal sealed class InMemoryLibraryManager
     public Mock<ILibraryManager> Mock { get; } = new(MockBehavior.Strict);
 
     public List<BaseItem> Items { get; }
+
+    /// <summary>
+    /// Gets the index of the items.
+    /// </summary>
+    public InMemoryKnownItems KnownItems { get; }
 
     /// <summary>
     /// Gets what is in the cache of the library manager, which is preferred over what is stored.

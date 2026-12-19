@@ -67,6 +67,61 @@ public class FullScanTests
         Assert.DoesNotContain(result.Plan.Operations, o => o.Kind != PersistenceOperationKind.Update);
     }
 
+    [Fact]
+    public async Task NewEpisode_LeavesTheSeriesInItsLibrary()
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Shows", CollectionType.tvshows, "Show/Season 1/Show S01E01.mkv", "Show/Season 2/Show S02E01.mkv"));
+        await host.ScanAsync();
+        var series = host.GetItem<Series>("Show");
+        var expected = GetAncestorIds(host, series.Id);
+        Assert.Contains(host.LibraryId, expected);
+
+        // The series is stored again because of the newer date, but its season is not.
+        host.AddFile("Show/Season 1/Show S01E02.mkv");
+        host.FileSystem.GetFileInfo(host.GetPath("Show/Season 1/Show S01E02.mkv")).CreationTimeUtc = DateTime.UtcNow.AddDays(1);
+        await host.ScanAsync();
+
+        Assert.Equal(expected, GetAncestorIds(host, series.Id));
+        Assert.Equal(
+            GetAncestorIds(host, host.GetItem<Episode>("Show/Season 1/Show S01E01.mkv").Id),
+            GetAncestorIds(host, host.GetItem<Episode>("Show/Season 1/Show S01E02.mkv").Id));
+    }
+
+    [Fact]
+    public async Task SecondChapter_MovesTheFirstOneIntoTheBook()
+    {
+        const string First = "Author/Book/Book - Chapter 01.mp3";
+        const string Second = "Author/Book/Book - Chapter 02.mp3";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Books", CollectionType.books, First));
+        await host.ScanAsync();
+        var first = host.GetItem<AudioBook>(First);
+        Assert.Equal("Book", first.Name);
+        await host.SetPlayedAsync(first);
+
+        host.AddFile(Second);
+        await host.ScanAsync();
+
+        var moved = host.GetItem<AudioBook>(First);
+        Assert.Equal((first.Id, "Book - Chapter 01", (int?)1), (moved.Id, moved.Name, moved.IndexNumber));
+        Assert.Equal(host.GetItem<AudioBook>(Second).ParentId, moved.ParentId);
+        Assert.True(host.IsPlayed(moved));
+
+        // A name from somewhere else stays.
+        moved.Name = "The Beginning";
+        host.Save(moved);
+        host.Remove(Second);
+        await host.ScanAsync();
+
+        Assert.Equal((first.ParentId, "The Beginning"), (host.GetItem<AudioBook>(First).ParentId, host.GetItem<AudioBook>(First).Name));
+        Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath("Author/Book"));
+    }
+
+    private static Guid[] GetAncestorIds(PersistenceHost host, Guid itemId)
+    {
+        using var context = host.CreateDbContext();
+        return [.. context.AncestorIds.Where(a => a.ItemId.Equals(itemId)).Select(a => a.ParentItemId).Order()];
+    }
+
     private static bool IsByName(string line)
         => line.StartsWith("Genre |", StringComparison.Ordinal)
             || line.StartsWith("MusicGenre |", StringComparison.Ordinal)

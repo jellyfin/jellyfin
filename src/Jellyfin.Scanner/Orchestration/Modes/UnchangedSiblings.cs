@@ -51,6 +51,16 @@ internal sealed class UnchangedSiblings
         return paths.Select(GetFolder).Distinct().SelectMany(f => _filesByFolder.GetValueOrDefault(f) ?? []);
     }
 
+    /// <summary>
+    /// Gets the unchanged files next to all new or changed ones, after all files were added.
+    /// </summary>
+    /// <returns>The files.</returns>
+    public IEnumerable<ScannedFile> GetAll()
+    {
+        CompleteFolder();
+        return _filesByFolder.Values.SelectMany(f => f);
+    }
+
     private static string GetFolder(string path) => Path.GetDirectoryName(path) ?? string.Empty;
 
     private void CompleteFolder()

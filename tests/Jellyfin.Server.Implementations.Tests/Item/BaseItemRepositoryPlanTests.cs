@@ -352,6 +352,64 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task KnownItems_AreTheLibraryAndAllFolders()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "The Séries", Path = "/config/metadata/Series", ParentId = _root.Id };
+        series.SetProviderId(MetadataProvider.Tvdb, "123");
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
+        var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1.mkv", ParentId = series.Id, SeriesId = series.Id, SeasonId = season.Id };
+        var version = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1 - 4k.mkv", ParentId = series.Id, OwnerId = episode.Id };
+        await ApplyAsync(Save(series), Save(season), Save(episode), Save(version));
+        var otherSeries = new Series { Id = Guid.NewGuid(), Name = "Other", ParentId = _root.Id };
+        var otherMovie = CreateMovie("other");
+        await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(otherSeries), Save(otherMovie)] }, CancellationToken.None);
+
+        var items = _repository.GetKnownItems(_library.Id).ToDictionary(i => i.ItemId);
+
+        Assert.Equal((typeof(Series).FullName, "/config/metadata/Series", _root.Id), (items[series.Id].Type, items[series.Id].Path, items[series.Id].ParentId));
+        Assert.Equal([KeyValuePair.Create("Tvdb", "123")], items[series.Id].ProviderIds);
+        Assert.False(string.IsNullOrEmpty(items[series.Id].CleanName));
+        Assert.Equal((null, 1, true), (items[season.Id].Path, items[season.Id].IndexNumber, items[season.Id].IsFolder));
+        Assert.Equal(("/config/metadata/Series/1.mkv", season.Id, false), (items[episode.Id].Path, items[episode.Id].SeasonId, items[episode.Id].IsFolder));
+        Assert.Equal((Guid.Empty, episode.Id), (items[episode.Id].OwnerId, items[version.Id].OwnerId));
+        Assert.Equal((true, true, false), (items[series.Id].IsInLibrary, items[episode.Id].IsInLibrary, items[otherSeries.Id].IsInLibrary));
+        Assert.DoesNotContain(otherMovie.Id, items.Keys);
+    }
+
+    [Fact]
+    public async Task KnownChildren_AreInTheFolderOrTheSeason()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Series", ParentId = _root.Id };
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id };
+        var loose = new Episode { Id = Guid.NewGuid(), Name = "1", Path = "/media/shows/Series/1.mkv", ParentId = series.Id, SeasonId = season.Id };
+        var inside = new Episode { Id = Guid.NewGuid(), Name = "2", Path = "/media/shows/Series/Season 1/2.mkv", ParentId = season.Id, SeasonId = season.Id };
+        await ApplyAsync(Save(series), Save(season), Save(loose), Save(inside), Save(CreateMovie("a")));
+
+        Assert.Equal(new[] { loose.Id, inside.Id }.Order(), _repository.GetKnownChildren([season.Id]).Select(i => i.ItemId).Order());
+        Assert.Equal(new[] { season.Id, loose.Id }.Order(), _repository.GetKnownChildren([series.Id]).Select(i => i.ItemId).Order());
+        Assert.Equal(3, _repository.GetKnownChildren([series.Id, season.Id]).Count);
+        Assert.Empty(_repository.GetKnownChildren([]));
+    }
+
+    [Fact]
+    public async Task KnownItems_NeedTheSameQueriesForAnyNumberOfItems()
+    {
+        await ApplyAsync(Save(CreateMovie("first")));
+        var few = Count();
+        await ApplyAsync(Enumerable.Range(0, 50).Select(i => Save(CreateMovie($"movie {i}"))).ToArray());
+
+        Assert.Equal(few, Count());
+
+        int Count()
+        {
+            _counter.Reset();
+            _repository.GetKnownItems(_library.Id);
+            _repository.GetKnownChildren([_root.Id, _library.Id]);
+            return _counter.Count;
+        }
+    }
+
+    [Fact]
     public async Task ItemsByPath_AreCompleteItems()
     {
         var movie = CreateMovie("a");

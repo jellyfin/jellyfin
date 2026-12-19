@@ -27,7 +27,7 @@ namespace Jellyfin.Server.Integration.Tests.Scanner;
 /// <summary>
 /// A server with libraries that were scanned by the new scanner. The media only exists in memory.
 /// </summary>
-public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
+public class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
 {
     private readonly InMemoryFileSystem _media = new();
     private readonly ErrorCollectingLoggerProvider _loggerProvider = new();
@@ -47,6 +47,11 @@ public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
     public ScanResult Result { get; private set; } = null!;
+
+    /// <summary>
+    /// Gets a value indicating whether the new scanner does the work after the first scan.
+    /// </summary>
+    protected virtual bool UsesNewScanner => true;
 
     public static string GetPath(string relativePath) => Path.GetFullPath(Path.Combine(MediaPath, relativePath));
 
@@ -73,6 +78,7 @@ public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
         await AddLibraryAsync("Shows", CollectionTypeOptions.tvshows);
         await AddLibraryAsync("Music", CollectionTypeOptions.music);
         Result = await ScanAsync(new ScanRequest());
+        Services.GetRequiredService<IConfigurationManager>().SaveConfiguration("scanner", new ScannerOptions { UseNewScanner = UsesNewScanner });
     }
 
     public void AddFiles(params string[] relativePaths) => Array.ForEach(relativePaths, p => _media.AddFile(GetPath(p)));
@@ -84,6 +90,17 @@ public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
             request with { RefreshOptions = new ScanRefreshOptions { EnableRemoteProviders = false } },
             null,
             CancellationToken.None);
+
+    /// <summary>
+    /// Adds a media folder to a library.
+    /// </summary>
+    /// <param name="libraryName">The name of the library.</param>
+    /// <param name="relativePath">The path of the folder. The server refuses media folders that do not exist, so this does not use the API.</param>
+    public void AddMediaFolder(string libraryName, string relativePath)
+    {
+        var folder = Path.Combine(Services.GetRequiredService<IServerApplicationPaths>().DefaultUserViewsPath, libraryName);
+        Services.GetRequiredService<IFileSystem>().CreateShortcut(Path.Combine(folder, Path.GetFileName(relativePath) + ".mblink"), GetPath(relativePath));
+    }
 
     public async Task<T> GetAsync<T>(string url)
     {
@@ -109,12 +126,16 @@ public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
         _loggerProvider.Dispose();
     }
 
-    // The server refuses media folders that do not exist, so the link to the folder is added afterwards.
     private async Task AddLibraryAsync(string name, CollectionTypeOptions type)
     {
-        var options = new LibraryOptions { EnableRealtimeMonitor = false };
+        // Without these, every type gets its metadata from the internet.
+        string[] types = ["Movie", "Trailer", "Video", "Series", "Season", "Episode", "MusicArtist", "MusicAlbum", "Audio", "Person"];
+        var options = new LibraryOptions
+        {
+            EnableRealtimeMonitor = false,
+            TypeOptions = Array.ConvertAll(types, t => new TypeOptions { Type = t })
+        };
         await Services.GetRequiredService<ILibraryManager>().AddVirtualFolder(name, type, options, refreshLibrary: false);
-        var folder = Path.Combine(Services.GetRequiredService<IServerApplicationPaths>().DefaultUserViewsPath, name);
-        Services.GetRequiredService<IFileSystem>().CreateShortcut(Path.Combine(folder, name + ".mblink"), GetPath(name));
+        AddMediaFolder(name, name);
     }
 }

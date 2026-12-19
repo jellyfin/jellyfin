@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Emby.Server.Implementations.Playlists;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Persistence;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
+using MediaBrowser.Providers.Manager;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Orchestration;
+
+/// <summary>
+/// Refreshes through the provider manager while the new scanner is enabled.
+/// </summary>
+[Collection(LegacyScannerTests.Name)]
+public class RefreshQueueTests
+{
+    private const string Film = "Film (2000)/Film (2000).mkv";
+    private const string E1 = "Show/Season 1/Show S01E01.mkv";
+
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(20);
+
+    public static TheoryData<BaseItem, bool> Items => new()
+    {
+        { new Book(), true },
+        { new Person(), true },
+        { new CollectionFolder(), true },
+        { new UserView(), false },
+        { new AggregateFolder(), false },
+        { new UserRootFolder(), false },
+        { new PlaylistsFolder(), false },
+        { new LiveTvProgram(), false },
+        { new Book { ChannelId = Guid.NewGuid() }, false }
+    };
+
+    [Theory]
+    [MemberData(nameof(Items))]
+    public void Supports_OnlyWhatIsMadeFromFiles(BaseItem item, bool expected) => Assert.Equal(expected, ScannerRefreshQueue.Supports(item));
+
+    [Fact]
+    public async Task Movie_IsRefreshedWithTheOptions()
+    {
+        await using var host = await CreateAsync(CollectionType.movies, Film);
+
+        var request = Assert.Single(await RefreshAsync(host, host.GetItem<Movie>(Film).Id, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh, o => o.RegenerateTrickplay = true), RefreshPriority.High, 1));
+
+        Assert.Equal((ScanMode.MetadataOnly, RefreshPriority.High), (request.Mode, request.Priority));
+        Assert.Equal([host.GetItem<Movie>(Film).Id], request.ItemIds);
+        Assert.Equal(new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ImageRefreshMode = MetadataRefreshMode.FullRefresh, RegenerateTrickplay = true }, request.RefreshOptions);
+    }
+
+    [Fact]
+    public async Task Folder_IsAlsoSearched()
+    {
+        await using var host = await CreateAsync(CollectionType.tvshows, E1);
+        var series = host.GetItem<Series>("Show");
+
+        var requests = await RefreshAsync(host, series.Id, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh, o => o.ReplaceAllMetadata = true), RefreshPriority.Normal, 2);
+
+        Assert.Equal([ScanMode.Path, ScanMode.MetadataOnly], requests.Select(r => r.Mode));
+        Assert.Equal((ScanRefreshOptions.Default, series.Path), (requests[0].RefreshOptions, requests[0].RootPaths.Single()));
+        Assert.Equal((true, series.Id), (requests[1].RefreshOptions.ReplaceAllMetadata, requests[1].ItemIds.Single()));
+    }
+
+    [Theory]
+    [InlineData(MetadataRefreshMode.Default, false, ScanMode.Incremental)]
+    [InlineData(MetadataRefreshMode.None, false, ScanMode.Incremental)]
+    [InlineData(MetadataRefreshMode.Default, true, ScanMode.Full)]
+    [InlineData(MetadataRefreshMode.FullRefresh, false, ScanMode.Full)]
+    public async Task Library_IsScanned(MetadataRefreshMode refreshMode, bool replaceAllImages, ScanMode expected)
+    {
+        await using var host = await CreateAsync(CollectionType.movies, Film);
+
+        var request = Assert.Single(await RefreshAsync(host, host.LibraryId, CreateOptions(host.FileSystem, refreshMode, o => o.ReplaceAllImages = replaceAllImages), RefreshPriority.Low, 1));
+
+        Assert.Equal((expected, RefreshPriority.Low, host.LibraryId), (request.Mode, request.Priority, request.LibraryIds.Single()));
+        Assert.Equal((expected == ScanMode.Full, replaceAllImages), (request.RefreshOptions != ScanRefreshOptions.Default, request.RefreshOptions.ReplaceAllImages));
+    }
+
+    [Fact]
+    public async Task LibraryOfCollections_AlsoRefreshesTheCollections()
+    {
+        await using var host = await CreateAsync(CollectionType.boxsets, "Trilogy [boxset]/collection.xml");
+
+        var requests = await RefreshAsync(host, host.LibraryId, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh), RefreshPriority.Normal, 2);
+
+        Assert.Equal([ScanMode.Full, ScanMode.MetadataOnly], requests.Select(r => r.Mode));
+        Assert.Equal(((CollectionFolder)host.LibraryManager.GetItemById(host.LibraryId)!).PhysicalFolderIds, requests[1].ItemIds);
+        Assert.Single(requests[1].ItemIds);
+    }
+
+    [Fact]
+    public async Task WhileItRuns_ItIsShown()
+    {
+        using var isBusy = new ManualResetEventSlim();
+        using var canGoOn = new ManualResetEventSlim();
+        var library = new FixtureLibrary("Movies", CollectionType.movies, Film);
+        await using var host = await PersistenceHost.CreateAsync(library);
+        library.SetMetadata(Film, _ =>
+        {
+            isBusy.Set();
+            canGoOn.Wait(_timeout);
+        });
+        var providerManager = host.GetService<IProviderManager>();
+        var folder = ((CollectionFolder)host.LibraryManager.GetItemById(host.LibraryId)!).GetPhysicalFolders().Single();
+        var events = new ConcurrentQueue<string>();
+        var completed = new TaskCompletionSource();
+        providerManager.RefreshStarted += (_, e) => events.Enqueue($"Started {e.Argument.Id}");
+        providerManager.RefreshProgress += (_, e) => events.Enqueue($"Progress {e.Argument.Item1.Id}");
+        providerManager.RefreshCompleted += (_, e) =>
+        {
+            events.Enqueue($"Completed {e.Argument.Id}");
+            completed.TrySetResult();
+        };
+
+        // The library itself is refreshed first. Only then its folder is.
+        providerManager.QueueRefresh(host.LibraryId, CreateOptions(host.FileSystem, MetadataRefreshMode.Default), RefreshPriority.Normal);
+        Assert.Contains(host.LibraryId, providerManager.GetRefreshQueue());
+        var isStarted = isBusy.Wait(_timeout, TestContext.Current.CancellationToken);
+        Assert.Empty(host.Errors);
+        Assert.True(isStarted);
+        Assert.NotNull(host.LibraryManager.GetItemById(host.LibraryId)!.GetRefreshProgress());
+
+        canGoOn.Set();
+        await completed.Task.WaitAsync(_timeout, TestContext.Current.CancellationToken);
+        await WaitForAsync(() => providerManager.GetRefreshQueue().Count == 0);
+        Assert.Null(host.LibraryManager.GetItemById(host.LibraryId)!.GetRefreshProgress());
+        Assert.Equal([$"Started {folder.Id}", $"Progress {folder.Id}", $"Completed {folder.Id}"], events.Distinct());
+        Assert.Equal($"Completed {folder.Id}", events.Last());
+    }
+
+    [Theory]
+    [InlineData(ScanStatus.Completed, null)]
+    [InlineData(ScanStatus.Cancelled, typeof(OperationCanceledException))]
+    [InlineData(ScanStatus.Failed, typeof(InvalidOperationException))]
+    public async Task RefreshFullItem_TellsHowItEnded(ScanStatus status, Type? expected)
+    {
+        var scanner = new Mock<ILibraryScanner>();
+        scanner.Setup(s => s.RunAsync(It.IsAny<ScanRequest>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ScanRequest r, IProgress<double>? _, CancellationToken _) => new ScanResult { Request = r, Status = status });
+        var queue = new ScannerRefreshQueue(new Lazy<ILibraryScanner>(scanner.Object), Mock.Of<ILibraryManager>(), NullLogger.Instance);
+
+        var exception = await Record.ExceptionAsync(() => queue.RunAsync(new Movie { Id = Guid.NewGuid() }, CreateOptions(new InMemoryFileSystem(), MetadataRefreshMode.Default), TestContext.Current.CancellationToken));
+
+        Assert.Equal(expected, exception?.GetType());
+    }
+
+    private static MetadataRefreshOptions CreateOptions(IFileSystem fileSystem, MetadataRefreshMode mode, Action<MetadataRefreshOptions>? configure = null)
+    {
+        var options = new MetadataRefreshOptions(new DirectoryService(fileSystem)) { MetadataRefreshMode = mode, ImageRefreshMode = mode };
+        configure?.Invoke(options);
+        return options;
+    }
+
+    private static async Task<PersistenceHost> CreateAsync(CollectionType type, string files)
+    {
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, files));
+        await host.ScanAsync();
+        return host;
+    }
+
+    private static async Task<IReadOnlyList<ScanRequest>> RefreshAsync(PersistenceHost host, Guid id, MetadataRefreshOptions options, RefreshPriority priority, int expectedCount)
+    {
+        var results = new ConcurrentQueue<ScanResult>();
+        host.Scanner.ScanCompleted += (_, e) => results.Enqueue(e.Result);
+
+        var providerManager = host.GetService<IProviderManager>();
+        providerManager.QueueRefresh(id, options, priority);
+        await WaitForAsync(() => results.Count >= expectedCount && providerManager.GetRefreshQueue().Count == 0);
+
+        Assert.Empty(host.Errors);
+        return results.OrderBy(r => r.StartedUtc).Select(r => r.Request).ToList();
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(_timeout);
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+}

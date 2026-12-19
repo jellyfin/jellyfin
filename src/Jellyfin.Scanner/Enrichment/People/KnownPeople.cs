@@ -36,7 +36,8 @@ internal sealed class KnownPeople
     public IReadOnlyList<PersonInfo> Match(IReadOnlyList<PersonInfo> people)
     {
         var named = people.Where(p => !string.IsNullOrWhiteSpace(p.Name)).ToList();
-        FindByProviderIds(named.Where(p => FindByName(p.Name.Trim()) is null));
+        FindByNames(named);
+        FindByProviderIds(named.Where(p => _byName[p.Name.Trim()] is null));
 
         var result = new List<PersonInfo>(named.Count);
         foreach (var person in named)
@@ -77,7 +78,7 @@ internal sealed class KnownPeople
     private KnownPerson Find(PersonInfo person)
     {
         var name = person.Name.Trim();
-        var known = FindByName(name)
+        var known = _byName[name]
             ?? GetIds(person.ProviderIds).Select(i => _byProviderId.GetValueOrDefault(GetKey(i))).FirstOrDefault(p => p is not null)
             ?? new KnownPerson(name, new Dictionary<string, string>());
 
@@ -87,8 +88,26 @@ internal sealed class KnownPeople
         return known;
     }
 
-    private KnownPerson? FindByName(string name)
-        => _byName.GetOrAdd(name, n => _libraryManager.GetPerson(n) is { } person ? Remember(person) : null);
+    // The ID of a person follows from the name.
+    private void FindByNames(IEnumerable<PersonInfo> people)
+    {
+        var ids = people
+            .Select(p => p.Name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(n => !_byName.ContainsKey(n))
+            .ToDictionary(n => n, _libraryManager.GetPersonId);
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        var query = new InternalItemsQuery { ItemIds = ids.Values.Distinct().ToArray(), DtoOptions = new DtoOptions(true) };
+        var stored = _libraryManager.GetItemList(query).OfType<Person>().DistinctBy(p => p.Id).ToDictionary(p => p.Id);
+        foreach (var (name, id) in ids)
+        {
+            _byName.TryAdd(name, stored.TryGetValue(id, out var person) ? Remember(person) : null);
+        }
+    }
 
     private void FindByProviderIds(IEnumerable<PersonInfo> people)
     {

@@ -87,6 +87,11 @@ internal sealed class PersistenceHost : IAsyncDisposable
 
     public Guid LibraryId => _host.LibraryId;
 
+    /// <summary>
+    /// Gets what was read from the database in the last scan.
+    /// </summary>
+    public QueryCounter Queries => _host.Queries;
+
     public ScannerOptions ScannerOptions => _host.ScannerOptions;
 
     /// <summary>
@@ -157,6 +162,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
         Events.Clear();
         DeletedFolders.Clear();
         Plans.Clear();
+        Queries.Clear();
         LastScan = await GetService<ILibraryScanner>().RunAsync(request, null, CancellationToken.None);
 
         Assert.True(Errors.Count == 0, string.Join(Environment.NewLine, Errors));

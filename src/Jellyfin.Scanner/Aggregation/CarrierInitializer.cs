@@ -1,6 +1,6 @@
 using System;
 using System.Linq;
-using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Aggregation.Stored;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -21,19 +21,21 @@ internal sealed class CarrierInitializer
 {
     private const string LockMarker = "[dontfetchmeta]";
 
-    private readonly FolderCache<Folder> _rootFolders = new();
     private readonly ILibraryManager _libraryManager;
     private readonly IServerConfigurationManager _configurationManager;
+    private readonly LibraryStructures _structures;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CarrierInitializer"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
     /// <param name="configurationManager">The configuration manager.</param>
-    public CarrierInitializer(ILibraryManager libraryManager, IServerConfigurationManager configurationManager)
+    /// <param name="structures">Where everything is stored.</param>
+    public CarrierInitializer(ILibraryManager libraryManager, IServerConfigurationManager configurationManager, LibraryStructures structures)
     {
         _libraryManager = libraryManager;
         _configurationManager = configurationManager;
+        _structures = structures;
     }
 
     /// <summary>
@@ -63,19 +65,21 @@ internal sealed class CarrierInitializer
     /// <param name="parent">The parent, or <c>null</c> if it is the library root.</param>
     /// <param name="context">The scan context.</param>
     public void SetParent(BaseItem item, ContainerInfo? parent, ScanContext context)
-        => item.ParentId = parent?.Item.Id ?? GetRootFolder(context).Id;
+        => item.ParentId = parent?.Item.Id ?? GetRootFolderId(context);
 
-    private Folder GetRootFolder(ScanContext context)
-        => _rootFolders.GetOrCreate(
-            context,
-            context.Root.Path,
-            () => _libraryManager.FindByPath(context.Root.Path, true) as Folder
-                ?? new Folder { Id = _libraryManager.GetNewItemId(context.Root.Path, typeof(Folder)) });
-
-    private DateTime GetDateCreated(FileSystemMetadata? entry)
+    /// <summary>
+    /// Gets the date on which something was added to the library.
+    /// </summary>
+    /// <param name="entry">The file or folder, if there is one.</param>
+    /// <returns>The date.</returns>
+    public DateTime GetDateCreated(FileSystemMetadata? entry)
         => _configurationManager.GetMetadataConfiguration().UseFileCreationTimeForDateAdded
             && entry is not null
             && entry.CreationTimeUtc != DateTime.MinValue
                 ? entry.CreationTimeUtc
                 : DateTime.UtcNow;
+
+    private Guid GetRootFolderId(ScanContext context)
+        => _structures.Get(context).FindFolder(typeof(Folder), context.Root.Path)?.ItemId
+            ?? _libraryManager.GetNewItemId(context.Root.Path, typeof(Folder));
 }

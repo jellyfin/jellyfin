@@ -191,6 +191,20 @@ public interface IItemRepository
     Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Gets where everything in a library is, and all folders of the server, with a fixed number of queries.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <returns>The items.</returns>
+    IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId);
+
+    /// <summary>
+    /// Gets what is directly in some folders. This includes the episodes of a season, even if they are in another folder.
+    /// </summary>
+    /// <param name="folderIds">The IDs of the folders.</param>
+    /// <returns>The items.</returns>
+    IReadOnlyList<KnownItem> GetKnownChildren(IReadOnlyList<Guid> folderIds);
+
+    /// <summary>
     /// Gets the items with one of the given paths, whichever library and item they belong to.
     /// </summary>
     /// <param name="paths">The paths.</param>

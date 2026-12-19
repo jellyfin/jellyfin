@@ -33,6 +33,7 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly MetadataSaveQueue _savers;
     private readonly LegacyPostScanTaskRunner _postScanTasks;
     private readonly ScanLibraries _libraries;
+    private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
     private readonly IFileSystem _fileSystem;
     private readonly IServerConfigurationManager _configurationManager;
@@ -49,6 +50,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="savers">Writes metadata files.</param>
     /// <param name="postScanTasks">Runs the post-scan tasks of plugins.</param>
     /// <param name="libraries">The libraries.</param>
+    /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="configurationManager">The configuration manager.</param>
@@ -62,6 +64,7 @@ internal sealed class ScanPipeline : IScanRunner
         MetadataSaveQueue savers,
         LegacyPostScanTaskRunner postScanTasks,
         ScanLibraries libraries,
+        RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
         IFileSystem fileSystem,
         IServerConfigurationManager configurationManager,
@@ -75,6 +78,7 @@ internal sealed class ScanPipeline : IScanRunner
         _savers = savers;
         _postScanTasks = postScanTasks;
         _libraries = libraries;
+        _refreshReporter = refreshReporter;
         _scopes = scopes;
         _fileSystem = fileSystem;
         _configurationManager = configurationManager;
@@ -97,7 +101,15 @@ internal sealed class ScanPipeline : IScanRunner
         var scope = _scopes.Create(request.CorrelationId);
         await using (scope.ConfigureAwait(false))
         {
-            using var progress = new ScanProgressTracker(request.CorrelationId, report, _timeProvider);
+            var reportedItems = _refreshReporter.Start(request);
+            using var progress = new ScanProgressTracker(
+                request.CorrelationId,
+                p =>
+                {
+                    _refreshReporter.Report(reportedItems, p.Percent);
+                    report(p);
+                },
+                _timeProvider);
             var run = new ScanRun
             {
                 Request = request,
@@ -108,6 +120,7 @@ internal sealed class ScanPipeline : IScanRunner
             };
 
             var (status, error) = await RunAsync(run, cancellationToken).ConfigureAwait(false);
+            _refreshReporter.Complete(reportedItems);
             var result = run.Totals with
             {
                 Status = status,

@@ -39,6 +39,7 @@ using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Resolvers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Controller.TV;
 using MediaBrowser.Model.Configuration;
@@ -51,6 +52,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -117,6 +119,11 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
     public InMemoryFileSystem FileSystem => _fileSystem;
+
+    /// <summary>
+    /// Gets what was read from the database.
+    /// </summary>
+    public QueryCounter Queries { get; } = new();
 
     public T GetService<T>()
         where T : notnull
@@ -231,7 +238,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
             });
 
         var dbContextFactory = new Mock<IDbContextFactory<JellyfinDbContext>>();
-        var dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(_connection.ConnectionString).Options;
+        var dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(_connection.ConnectionString).AddInterceptors(Queries).Options;
         var databaseProvider = new SqliteDatabaseProvider(appPaths.Object, NullLogger<SqliteDatabaseProvider>.Instance);
         JellyfinDbContext CreateDbContext() => new(
             dbOptions,
@@ -299,6 +306,10 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         AddMock<IRecordingsManager>(services);
 
         configure?.Invoke(services);
+
+        // The legacy scanner only needs one that does nothing.
+        services.TryAddSingleton(Mock.Of<ILibraryScanner>());
+        services.TryAddSingleton(p => new Lazy<ILibraryScanner>(p.GetRequiredService<ILibraryScanner>));
         return services.BuildServiceProvider();
     }
 

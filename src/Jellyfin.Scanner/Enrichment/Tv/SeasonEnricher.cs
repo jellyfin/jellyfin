@@ -26,7 +26,7 @@ internal sealed class SeasonEnricher : MetadataEnricher<Season, SeasonInfo>
 
     /// <inheritdoc />
     protected override IReadOnlyList<BaseItem> GetChildren(Season item, EnrichmentRun run)
-        => Combine(run.Source.ExistingItemId is null ? [] : item.GetEpisodes(), run);
+        => Combine(run.Source.ExistingItemId is null ? [] : StoredItems.GetEpisodes(run, item), run);
 
     /// <inheritdoc />
     protected override ItemUpdateType UpdateFromChildren(Season item, IReadOnlyList<BaseItem> children)

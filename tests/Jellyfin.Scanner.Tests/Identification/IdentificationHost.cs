@@ -10,6 +10,7 @@ using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
@@ -55,7 +56,8 @@ internal sealed class IdentificationHost : IDisposable
         IEnumerable<string> files,
         ILibraryManager? libraryManager = null,
         ILocalizationManager? localization = null,
-        Guid? libraryId = null)
+        Guid? libraryId = null,
+        IKnownItemIndex? knownItems = null)
     {
         _rootPath = rootPath;
         FileSystem.AddDirectory(rootPath);
@@ -71,6 +73,7 @@ internal sealed class IdentificationHost : IDisposable
         services.AddSingleton(Mock.Of<IServerApplicationPaths>(p => p.RootFolderPath == "/server/root"));
         services.AddSingleton(Mock.Of<IImageProcessor>(p => p.SupportedInputFormats == new[] { "jpg", "jpeg", "png" }));
         services.AddSingleton(libraryManager ?? Library.Object);
+        services.AddSingleton(knownItems ?? Library.KnownItems);
         services.AddSingleton(localization ?? CreateLocalization());
         services.AddSingleton(Mock.Of<IServerConfigurationManager>(c => c.GetConfiguration("metadata") == MetadataConfiguration && c.GetConfiguration("scanner") == new ScannerOptions()));
         services.AddScanner();

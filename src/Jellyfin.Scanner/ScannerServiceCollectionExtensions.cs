@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Aggregation.Containers;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.Enrichment.Images;
@@ -23,6 +24,7 @@ using Jellyfin.Scanner.Identification.Tv;
 using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Orchestration.Modes;
 using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Orchestration.Progress;
 using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Deletion;
@@ -80,7 +82,8 @@ public static class ScannerServiceCollectionExtensions
         typeof(IPersistencePlanner),
         typeof(IPersistenceExecutor),
         typeof(IPostProcessingQueue),
-        typeof(IKnownFileIndex)
+        typeof(IKnownFileIndex),
+        typeof(IKnownItemIndex)
     ];
 
     /// <summary>
@@ -185,6 +188,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ExtraOwners>();
         services.AddSingleton<ContainerMetadataReader>();
         services.AddSingleton<ExistingContainerFinder>();
+        services.AddSingleton<LibraryStructures>();
     }
 
     private static void AddEnrichment(IServiceCollection services)
@@ -192,6 +196,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<EnrichmentRunner>();
         services.AddSingleton<EnrichmentServices>();
         services.AddSingleton<StoredItemLoader>();
+        services.AddSingleton<PreloadedItems>();
         services.AddSingleton<ProviderInvoker>();
         services.AddSingleton<ProviderThrottle>();
         services.AddSingleton<ImageEnricher>();
@@ -237,12 +242,15 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ScanQueue>();
         services.AddSingleton<IScanRunner, ScanPipeline>();
         services.AddSingleton<ScanLibraries>();
+        services.AddSingleton<RefreshReporter>();
         services.AddSingleton<SubtreeEnricher>();
+        services.AddSingleton<SubtreePreloader>();
         services.AddSingleton<SubtreeWriter>();
         services.AddSingleton<FileSource>();
         services.AddSingleton<FileWalker>();
         services.AddSingleton<PathScopes>();
         services.AddSingleton<OutdatedFolders>();
+        services.AddSingleton<MisplacedFiles>();
         services.AddSingleton<StoredItemSource>();
         services.AddSingleton<StoredItemReader>();
         services.AddHostedService<ScanQueueHost>();

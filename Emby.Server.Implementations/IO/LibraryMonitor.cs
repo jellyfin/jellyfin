@@ -11,7 +11,6 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
-using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -85,8 +84,6 @@ namespace Emby.Server.Implementations.IO
             appLifetime.ApplicationStopping.Register(Dispose);
         }
 
-        private bool UsesNewScanner => _configurationManager.GetConfiguration("scanner") is ScannerOptions { UseNewScanner: true };
-
         /// <inheritdoc />
         public void ReportFileSystemChangeBeginning(string path)
         {
@@ -140,6 +137,9 @@ namespace Emby.Server.Implementations.IO
                 return;
             }
 
+            // It can be running already.
+            _libraryManager.ItemAdded -= OnLibraryManagerItemAdded;
+            _libraryManager.ItemRemoved -= OnLibraryManagerItemRemoved;
             _libraryManager.ItemAdded += OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved += OnLibraryManagerItemRemoved;
 
@@ -373,7 +373,7 @@ namespace Emby.Server.Implementations.IO
                 ReportFileSystemChanged(e.FullPath);
 
                 // The legacy scanner finds what is gone from the old place because it looks at the parent folder.
-                if (e is RenamedEventArgs renamed && UsesNewScanner)
+                if (e is RenamedEventArgs renamed && _configurationManager.UsesNewScanner())
                 {
                     ReportFileSystemChanged(renamed.OldFullPath);
                 }
@@ -426,7 +426,7 @@ namespace Emby.Server.Implementations.IO
                 }
             }
 
-            if (UsesNewScanner)
+            if (_configurationManager.UsesNewScanner())
             {
                 _fileChangeQueue.Add(path);
                 return;

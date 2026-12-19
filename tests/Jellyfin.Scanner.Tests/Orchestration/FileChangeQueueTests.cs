@@ -20,18 +20,18 @@ public sealed class FileChangeQueueTests : IDisposable
     private readonly ManualClock _clock = new(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
     private readonly Mock<ILibraryManager> _libraryManager = new();
     private readonly List<ScanRequest> _requests = [];
+    private readonly Mock<ILibraryScanner> _scanner = new();
     private readonly FileChangeQueue _queue;
 
     public FileChangeQueueTests()
     {
-        var scanner = new Mock<ILibraryScanner>();
-        scanner.Setup(s => s.QueueScan(It.IsAny<ScanRequest>())).Returns((ScanRequest r) =>
+        _scanner.Setup(s => s.QueueScan(It.IsAny<ScanRequest>())).Returns((ScanRequest r) =>
         {
             _requests.Add(r);
             return _requests.Count == 1 ? Task.FromException<ScanResult>(new InvalidOperationException("Broken")) : Task.FromResult(new ScanResult { Request = r });
         });
         _queue = new FileChangeQueue(
-            new Lazy<ILibraryScanner>(scanner.Object),
+            new Lazy<ILibraryScanner>(_scanner.Object),
             _libraryManager.Object,
             Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration { LibraryMonitorDelay = 60 }),
             _clock,
@@ -104,6 +104,17 @@ public sealed class FileChangeQueueTests : IDisposable
         Advance(600);
         Assert.Empty(_requests);
         _libraryManager.Setup(m => m.IsScanRunning).Returns(false);
+        Advance(60);
+        Assert.Single(_requests);
+    }
+
+    [Fact]
+    public void ScanOfNewScanner_IsNotWaitedFor()
+    {
+        // The library manager reports it too, but the scanner has a queue.
+        _libraryManager.Setup(m => m.IsScanRunning).Returns(true);
+        _scanner.Setup(s => s.IsScanRunning).Returns(true);
+        _queue.Add("/media/a.mkv");
         Advance(60);
         Assert.Single(_requests);
     }

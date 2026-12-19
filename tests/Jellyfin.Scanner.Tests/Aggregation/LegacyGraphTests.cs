@@ -4,12 +4,15 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation.Stored;
+using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Identification;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
 using Moq;
 using Xunit;
 
@@ -55,7 +58,7 @@ public class LegacyGraphTests
         await using var legacy = new LegacyScannerHost(library);
         await legacy.ScanAsync(TestContext.Current.CancellationToken);
 
-        using var host = CreateHost(library, legacy, legacy.LibraryManager);
+        using var host = CreateHost(library, legacy, legacy.LibraryManager, new KnownItemIndex(legacy.GetService<IItemRepository>()));
         await host.BuildAsync();
         var containers = host.Context.Scope.GetContainers();
 
@@ -65,8 +68,8 @@ public class LegacyGraphTests
         Assert.All(containers, c => Assert.NotSame(legacy.LibraryManager.GetItemById(c.Item.Id), c.Item));
     }
 
-    private static IdentificationHost CreateHost(FixtureLibrary library, LegacyScannerHost legacy, ILibraryManager libraryManager)
-        => new(library.RootPath, library.CollectionType, library.Files, libraryManager, legacy.Localization, legacy.LibraryId);
+    private static IdentificationHost CreateHost(FixtureLibrary library, LegacyScannerHost legacy, ILibraryManager libraryManager, IKnownItemIndex? knownItems = null)
+        => new(library.RootPath, library.CollectionType, library.Files, libraryManager, legacy.Localization, legacy.LibraryId, knownItems);
 
     private static IEnumerable<BaseItem> GetLegacyItems(LegacyScannerHost legacy, FixtureLibrary library)
         => legacy.LibraryManager.GetItemList(new InternalItemsQuery { Recursive = true, DtoOptions = new DtoOptions(true) })

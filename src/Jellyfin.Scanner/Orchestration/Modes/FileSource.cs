@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.FileScan.Delta;
@@ -39,7 +40,9 @@ internal sealed class FileSource : ISubtreeSource
     private readonly AmbiguityResolver _ambiguityResolver;
     private readonly IdentifiedItemBuilder _builder;
     private readonly OutdatedFolders _outdatedFolders;
+    private readonly MisplacedFiles _misplacedFiles;
     private readonly StoredItemReader _storedItems;
+    private readonly LibraryStructures _structures;
     private readonly IServerConfigurationManager _configurationManager;
     private readonly ILogger<FileSource> _logger;
 
@@ -54,7 +57,9 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="ambiguityResolver">Decides about files that can be more than one thing.</param>
     /// <param name="builder">Stage 2.5.</param>
     /// <param name="outdatedFolders">Finds containers whose own metadata changed.</param>
+    /// <param name="misplacedFiles">Finds unchanged files that changes around them affect.</param>
     /// <param name="storedItems">Loads those containers.</param>
+    /// <param name="structures">The structure of the libraries.</param>
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="logger">The logger.</param>
     public FileSource(
@@ -66,7 +71,9 @@ internal sealed class FileSource : ISubtreeSource
         AmbiguityResolver ambiguityResolver,
         IdentifiedItemBuilder builder,
         OutdatedFolders outdatedFolders,
+        MisplacedFiles misplacedFiles,
         StoredItemReader storedItems,
+        LibraryStructures structures,
         IServerConfigurationManager configurationManager,
         ILogger<FileSource> logger)
     {
@@ -78,7 +85,9 @@ internal sealed class FileSource : ISubtreeSource
         _ambiguityResolver = ambiguityResolver;
         _builder = builder;
         _outdatedFolders = outdatedFolders;
+        _misplacedFiles = misplacedFiles;
         _storedItems = storedItems;
+        _structures = structures;
         _configurationManager = configurationManager;
         _logger = logger;
     }
@@ -104,6 +113,7 @@ internal sealed class FileSource : ISubtreeSource
         foreach (var library in libraries)
         {
             var (containers, items, removedFiles) = await SearchAsync(library, run, cancellationToken).ConfigureAwait(false);
+            _structures.Release(run.Scope, library.Id);
             run.Progress.AddSearchedLibrary(containers.Count + items.Count);
             _logger.LogInformation(
                 "Found {Items} new or changed items in {Containers} containers and {Removed} removed files in library {Library}",
@@ -184,6 +194,26 @@ internal sealed class FileSource : ISubtreeSource
                 if (!foundPaths.Contains(file.File.Path)
                     && await ClassifyAsync(file.File, file.Context, token).ConfigureAwait(false) is { Candidates: [{ } best, ..] } result
                     && best.Info.AlternateVersions.Concat(best.Info.AdditionalParts).Any(paths.Contains))
+                {
+                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
+        // What a file is can also depend on the number of files next to it.
+        var neighbours = contexts.SelectMany(c => siblings[c].GetAll().Select(f => (File: f, Context: c))).ToList();
+        foreach (var removed in removedFiles.GetAll().GroupBy(f => GetContext(f.Path, contexts)))
+        {
+            var remaining = await _misplacedFiles.GetNeighboursAsync(removed, removed.Key.Root, run, cancellationToken).ConfigureAwait(false);
+            neighbours.AddRange(remaining.Select(f => (f, removed.Key)));
+        }
+
+        foundPaths.UnionWith(items.Select(i => i.Source.Item.Path));
+        await Parallel.ForEachAsync(
+            neighbours.Where(n => !foundPaths.Contains(n.File.Path)).DistinctBy(n => n.File.Path),
+            CreateOptions(ScanStage.Identification),
+            async (file, token) =>
+            {
+                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, file.Context))
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }

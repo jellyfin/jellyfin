@@ -140,16 +140,16 @@ internal abstract class ContainerResolver<T> : IContainerResolver
     /// <returns>The item, or <c>null</c> if the database does not have it.</returns>
     protected virtual T? FindExisting(ContainerKey key, T item, ContainerInfo? parent, ScanContext context)
     {
-        var kind = item.GetBaseItemKind();
+        var type = typeof(T);
         if (key.Path is null)
         {
-            return Existing.FindByName(key, kind, item.Name, context) as T;
+            return Existing.FindByName(key, type, item.Name, context) as T;
         }
 
         var providerIds = item.ProviderIds
             .Where(i => IdentifyingProviders.Contains(i.Key, StringComparer.OrdinalIgnoreCase))
             .ToDictionary(i => i.Key, i => i.Value, StringComparer.OrdinalIgnoreCase);
-        return (Existing.FindByPath(key.Path, kind) ?? Existing.FindMoved(key, kind, providerIds, context)) as T;
+        return (Existing.FindByPath(key.Path, type, context) ?? Existing.FindMoved(key, type, providerIds, context)) as T;
     }
 
     /// <summary>

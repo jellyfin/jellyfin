@@ -13,14 +13,17 @@ internal sealed class PeopleEnricher
 {
     private readonly ConditionalWeakTable<FileScanScope, KnownPeople> _knownPeople = new();
     private readonly ILibraryManager _libraryManager;
+    private readonly PreloadedItems _preloadedItems;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PeopleEnricher"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
-    public PeopleEnricher(ILibraryManager libraryManager)
+    /// <param name="preloadedItems">The items that were loaded in advance.</param>
+    public PeopleEnricher(ILibraryManager libraryManager, PreloadedItems preloadedItems)
     {
         _libraryManager = libraryManager;
+        _preloadedItems = preloadedItems;
     }
 
     /// <summary>
@@ -43,6 +46,11 @@ internal sealed class PeopleEnricher
         }
 
         // The library knows these already.
-        return run.Source.ExistingItemId is null ? [] : _libraryManager.GetPeople(item);
+        if (run.Source.ExistingItemId is null)
+        {
+            return [];
+        }
+
+        return _preloadedItems.TryGet(run.Source, out var preloaded) ? preloaded.People : _libraryManager.GetPeople(item);
     }
 }

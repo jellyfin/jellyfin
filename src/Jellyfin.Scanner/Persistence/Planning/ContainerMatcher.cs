@@ -116,6 +116,13 @@ internal sealed class ContainerMatcher
         var movedFrom = state.Items
             .Where(i => i.Stored is not null && !i.StoredParentId.Equals(Guid.Empty))
             .ToLookup(i => i.Item.ParentId, i => i.StoredParentId);
+        if (movedFrom.Count == 0)
+        {
+            return;
+        }
+
+        // An outer container can follow an inner one, so the parents are needed as well.
+        var candidates = _storedItems.GetWithParents(movedFrom.SelectMany(g => g));
         var followed = new Dictionary<Guid, Guid>();
         foreach (var item in containers.Reverse().Where(i => i.IsNew))
         {
@@ -126,7 +133,6 @@ internal sealed class ContainerMatcher
                 .OrderByDescending(g => g.Count())
                 .Select(g => g.Key)
                 .ToList();
-            var candidates = _storedItems.GetByIds(oldParentIds);
             var match = oldParentIds
                 .Where(candidates.ContainsKey)
                 .Select(id => candidates[id])
@@ -142,10 +148,12 @@ internal sealed class ContainerMatcher
     // What is in a container that turned out to be a stored one is stored as well, for example its seasons.
     private void MatchByParent(PlanState state, IReadOnlyList<PlanItem> containers)
     {
-        var children = new Dictionary<Guid, IReadOnlyList<BaseItem>>();
+        var children = _storedItems
+            .GetChildren(containers.Where(i => i.IsNew).Select(GetStoredParent).Select(p => p?.Stored).OfType<BaseItem>())
+            .ToDictionary(g => g.Key, g => g.ToList());
         foreach (var item in containers.Where(i => i.IsNew))
         {
-            var parent = containers.FirstOrDefault(i => i.OriginalId.Equals(item.Item.ParentId) && !i.Id.Equals(i.OriginalId))?.Target;
+            var parent = GetStoredParent(item);
             if (parent is null)
             {
                 continue;
@@ -164,10 +172,11 @@ internal sealed class ContainerMatcher
                 continue;
             }
 
-            if (!children.TryGetValue(parent.Id, out var stored))
+            // It can have been matched just now.
+            if (!children.TryGetValue(parent.Stored.Id, out var stored))
             {
-                stored = _storedItems.GetChildren(parent.Stored);
-                children[parent.Id] = stored;
+                stored = _storedItems.GetChildren([parent.Stored])[parent.Stored.Id].ToList();
+                children[parent.Stored.Id] = stored;
             }
 
             if (stored.FirstOrDefault(c => IsSameChild(c, item.Item)) is not { } match)
@@ -188,6 +197,8 @@ internal sealed class ContainerMatcher
                 Merge(item, state.GetOrAdd(match));
             }
         }
+
+        PlanItem? GetStoredParent(PlanItem item) => containers.FirstOrDefault(i => i.OriginalId.Equals(item.Item.ParentId) && !i.Id.Equals(i.OriginalId))?.Target;
 
         Guid GetParentId(PlanItem item) => containers.FirstOrDefault(i => i.OriginalId.Equals(item.Item.ParentId))?.Id ?? item.Item.ParentId;
     }

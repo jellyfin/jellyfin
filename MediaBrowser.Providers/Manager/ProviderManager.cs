@@ -27,6 +27,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -68,6 +69,7 @@ namespace MediaBrowser.Providers.Manager
         private readonly IMemoryCache _memoryCache;
         private readonly IMediaSegmentManager _mediaSegmentManager;
         private readonly ISimilarItemsManager _similarItemsManager;
+        private readonly ScannerRefreshQueue _scannerRefreshQueue;
         private readonly AsyncKeyedLocker<string> _imageSaveLock = new(o =>
         {
             o.PoolSize = 20;
@@ -107,6 +109,7 @@ namespace MediaBrowser.Providers.Manager
         /// <param name="memoryCache">The memory cache.</param>
         /// <param name="mediaSegmentManager">The media segment manager.</param>
         /// <param name="similarItemsManager">The similar items manager.</param>
+        /// <param name="libraryScanner">The library scanner.</param>
         public ProviderManager(
             IHttpClientFactory httpClientFactory,
             ISubtitleManager subtitleManager,
@@ -120,7 +123,8 @@ namespace MediaBrowser.Providers.Manager
             ILyricManager lyricManager,
             IMemoryCache memoryCache,
             IMediaSegmentManager mediaSegmentManager,
-            ISimilarItemsManager similarItemsManager)
+            ISimilarItemsManager similarItemsManager,
+            Lazy<ILibraryScanner> libraryScanner)
         {
             _logger = logger;
             _httpClientFactory = httpClientFactory;
@@ -135,6 +139,7 @@ namespace MediaBrowser.Providers.Manager
             _memoryCache = memoryCache;
             _mediaSegmentManager = mediaSegmentManager;
             _similarItemsManager = similarItemsManager;
+            _scannerRefreshQueue = new ScannerRefreshQueue(libraryScanner, libraryManager, logger);
 
             CollectionFolder.LibraryOptionsUpdated += OnLibraryOptionsUpdated;
             _configurationManager.ConfigurationUpdated += OnConfigurationUpdated;
@@ -1078,7 +1083,7 @@ namespace MediaBrowser.Providers.Manager
         {
             lock (_refreshQueueLock)
             {
-                return _refreshQueue.UnorderedItems.Select(x => x.Element.ItemId).ToHashSet();
+                return _refreshQueue.UnorderedItems.Select(x => x.Element.ItemId).Concat(_scannerRefreshQueue.QueuedIds).ToHashSet();
             }
         }
 
@@ -1164,6 +1169,17 @@ namespace MediaBrowser.Providers.Manager
                 return;
             }
 
+            if (_configurationManager.UsesNewScanner())
+            {
+                _ = _scannerRefreshQueue.QueueAsync(itemId, options, priority, () => QueueLegacyRefresh(itemId, options, priority), _disposeCancellationTokenSource.Token);
+                return;
+            }
+
+            QueueLegacyRefresh(itemId, options, priority);
+        }
+
+        private void QueueLegacyRefresh(Guid itemId, MetadataRefreshOptions options, RefreshPriority priority)
+        {
             // PriorityQueue is not thread safe and the processor dequeues concurrently, so every
             // touch of the queue takes the lock.
             lock (_refreshQueueLock)
@@ -1311,7 +1327,9 @@ namespace MediaBrowser.Providers.Manager
         /// <inheritdoc/>
         public Task RefreshFullItem(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
         {
-            return RefreshItem(item, options, cancellationToken);
+            return _configurationManager.UsesNewScanner() && ScannerRefreshQueue.Supports(item)
+                ? _scannerRefreshQueue.RunAsync(item, options, cancellationToken)
+                : RefreshItem(item, options, cancellationToken);
         }
 
         /// <inheritdoc/>

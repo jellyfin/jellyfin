@@ -12,6 +12,7 @@ using Emby.Naming.Video;
 using Emby.Server.Implementations.Library;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.Identification;
@@ -103,6 +104,7 @@ internal sealed class EnrichmentHost : IDisposable
         services.AddSingleton(appPaths.Object);
         services.AddSingleton(configurationManager.Object);
         services.AddSingleton(Library.Object);
+        services.AddSingleton<IKnownItemIndex>(Library.KnownItems);
         services.AddSingleton(ItemRepository.Object);
         services.AddSingleton<NamingOptions>();
         services.AddSingleton<VideoListResolver>();
@@ -409,6 +411,7 @@ internal sealed class EnrichmentHost : IDisposable
         // Reads.
         mock.Setup(m => m.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Library.Cache.GetValueOrDefault(id) ?? Library.Items.Find(i => i.Id.Equals(id)));
         mock.Setup(m => m.GetPerson(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
+        mock.Setup(m => m.GetPersonId(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Id ?? Guid.NewGuid());
         mock.Setup(m => m.GetPeople(It.IsAny<BaseItem>())).Returns((BaseItem item) => Library.People.GetValueOrDefault(item.Id, []));
         mock.Setup(m => m.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(LibraryOptions);
         mock.Setup(m => m.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([]);

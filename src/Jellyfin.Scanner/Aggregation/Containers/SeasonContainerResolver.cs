@@ -68,7 +68,7 @@ internal sealed class SeasonContainerResolver : ContainerResolver<Season>
     /// <inheritdoc />
     protected override Season? FindExisting(ContainerKey key, Season item, ContainerInfo? parent, ScanContext context)
     {
-        if (key.Path is not null && Existing.FindByPath(key.Path, item.GetBaseItemKind()) is Season season)
+        if (key.Path is not null && Existing.FindByPath(key.Path, typeof(Season), context) is Season season)
         {
             return season;
         }

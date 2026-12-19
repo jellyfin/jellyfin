@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -13,14 +17,20 @@ namespace Jellyfin.Scanner.Enrichment;
 internal sealed class StoredItemLoader
 {
     private readonly ILibraryManager _libraryManager;
+    private readonly PreloadedItems _preloadedItems;
+    private readonly IServerConfigurationManager _configurationManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StoredItemLoader"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
-    public StoredItemLoader(ILibraryManager libraryManager)
+    /// <param name="preloadedItems">The items that were loaded in advance.</param>
+    /// <param name="configurationManager">The server configuration.</param>
+    public StoredItemLoader(ILibraryManager libraryManager, PreloadedItems preloadedItems, IServerConfigurationManager configurationManager)
     {
         _libraryManager = libraryManager;
+        _preloadedItems = preloadedItems;
+        _configurationManager = configurationManager;
     }
 
     /// <summary>
@@ -40,20 +50,39 @@ internal sealed class StoredItemLoader
             return (found, ItemUpdateType.None);
         }
 
-        // Not GetItemById, which returns the instance that the rest of the server uses at the same time.
-        var query = new InternalItemsQuery
-        {
-            ItemIds = [id],
-            IncludeOwnedItems = true,
-            IncludeAlternateVersions = true,
-            GroupByPresentationUniqueKey = false,
-            DtoOptions = new DtoOptions(true)
-        };
+        var item = _preloadedItems.TryGet(source, out var preloaded) ? preloaded.Item : Load(id);
 
         // The file can be something else than before, for example if the type of the library was changed.
-        return _libraryManager.GetItemList(query) is [T stored, ..] && stored.GetType() == found.GetType()
+        return item is T stored && stored.GetType() == found.GetType()
             ? (stored, Update(stored, found))
             : (found, ItemUpdateType.MetadataImport);
+    }
+
+    /// <summary>
+    /// Gets what is stored in a container that the database has already.
+    /// </summary>
+    /// <param name="source">The identified container.</param>
+    /// <returns>What is directly in it, loaded when it is read. <c>null</c> if the item has to load it itself.</returns>
+    public IEnumerable<BaseItem>? GetChildren(IdentifiedItem source)
+        => _preloadedItems.TryGet(source, out var preloaded) ? preloaded.Children : null;
+
+    /// <summary>
+    /// Gets the stored episodes of a season.
+    /// </summary>
+    /// <param name="run">The state of the enrichment.</param>
+    /// <param name="season">The season.</param>
+    /// <returns>The episodes, including specials that were aired in the season if it shows them.</returns>
+    public IEnumerable<BaseItem> GetEpisodes(EnrichmentRun run, Season season)
+    {
+        // Series that are grouped share their episodes, also with other libraries.
+        if (!run.Options.LibraryOptions.EnableAutomaticSeriesGrouping
+            && _preloadedItems.TryGet(run.Source, out var preloaded)
+            && preloaded.Episodes is { } episodes)
+        {
+            return Series.FilterEpisodesBySeason(episodes, season, _configurationManager.Configuration.DisplaySpecialsWithinSeasons);
+        }
+
+        return season.GetEpisodes();
     }
 
     /// <summary>
@@ -67,7 +96,18 @@ internal sealed class StoredItemLoader
         var changes = stored.UpdateFromResolvedItem(found);
 
         changes |= Update(stored.Path, found.Path, v => stored.Path = v);
-        changes |= Update(stored.ParentId, found.ParentId, v => stored.ParentId = v);
+        if (!stored.ParentId.Equals(found.ParentId))
+        {
+            // A book is named after its file or its folder, depending on what else is there. Any other name is from a provider.
+            if (!stored.IsLocked && IsNamedAfterPath(stored))
+            {
+                changes |= Update(stored.Name, found.Name, v => stored.Name = v);
+                changes |= Update(stored.IndexNumber, found.IndexNumber, v => stored.IndexNumber = v);
+            }
+
+            stored.ParentId = found.ParentId;
+            changes |= ItemUpdateType.MetadataImport;
+        }
 
         // The owner can still be unknown, because it is found after its extra.
         if (!found.OwnerId.Equals(default))
@@ -78,6 +118,10 @@ internal sealed class StoredItemLoader
         return changes;
     }
 
+    private static bool IsNamedAfterPath(BaseItem item)
+        => string.Equals(item.Name, Path.GetFileNameWithoutExtension(item.Path), StringComparison.Ordinal)
+            || string.Equals(item.Name, Path.GetFileName(Path.GetDirectoryName(item.Path)), StringComparison.Ordinal);
+
     private static ItemUpdateType Update<T>(T stored, T found, Action<T> setValue)
     {
         if (Equals(stored, found))
@@ -87,5 +131,20 @@ internal sealed class StoredItemLoader
 
         setValue(found);
         return ItemUpdateType.MetadataImport;
+    }
+
+    private BaseItem? Load(Guid id)
+    {
+        // Not GetItemById, which returns the instance that the rest of the server uses at the same time.
+        var query = new InternalItemsQuery
+        {
+            ItemIds = [id],
+            IncludeOwnedItems = true,
+            IncludeAlternateVersions = true,
+            GroupByPresentationUniqueKey = false,
+            DtoOptions = new DtoOptions(true)
+        };
+
+        return _libraryManager.GetItemList(query) is [var item, ..] ? item : null;
     }
 }

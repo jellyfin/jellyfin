@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Jellyfin.Scanner.Aggregation;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -20,6 +21,7 @@ internal sealed class VersionPlanner
     private readonly ILibraryManager _libraryManager;
     private readonly IFileSystem _fileSystem;
     private readonly StoredItems _storedItems;
+    private readonly CarrierInitializer _initializer;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VersionPlanner"/> class.
@@ -27,11 +29,13 @@ internal sealed class VersionPlanner
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="storedItems">The stored items.</param>
-    public VersionPlanner(ILibraryManager libraryManager, IFileSystem fileSystem, StoredItems storedItems)
+    /// <param name="initializer">Knows the date that a new item gets.</param>
+    public VersionPlanner(ILibraryManager libraryManager, IFileSystem fileSystem, StoredItems storedItems, CarrierInitializer initializer)
     {
         _libraryManager = libraryManager;
         _fileSystem = fileSystem;
         _storedItems = storedItems;
+        _initializer = initializer;
     }
 
     /// <summary>
@@ -268,9 +272,9 @@ internal sealed class VersionPlanner
         video.Id = _libraryManager.GetNewItemId(path, type);
         video.Path = path;
         video.VideoType = GetVideoType(path, primaryVideo);
-        video.DateCreated = DateTime.UtcNow;
 
         var info = _fileSystem.GetFileSystemInfo(path);
+        video.DateCreated = _initializer.GetDateCreated(info);
         if (info.Exists)
         {
             video.DateModified = info.LastWriteTimeUtc;

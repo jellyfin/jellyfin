@@ -97,6 +97,43 @@ public sealed partial class BaseItemRepository
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId)
+    {
+        using var context = _dbProvider.CreateDbContext();
+        var folders = context.BaseItems.AsNoTracking().Where(e => e.IsFolder);
+        var providerIds = context.BaseItemProviders
+            .AsNoTracking()
+            .Where(p => folders.Any(e => e.Id == p.ItemId))
+            .Select(p => new { p.ItemId, p.ProviderId, p.ProviderValue })
+            .AsEnumerable()
+            .ToLookup(p => p.ItemId, p => KeyValuePair.Create(p.ProviderId, p.ProviderValue));
+        var result = GetKnownItems(context, folders, libraryId, providerIds);
+        result.AddRange(GetKnownItems(
+            context,
+            context.BaseItems.AsNoTracking().Where(e => !e.IsFolder && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId)),
+            libraryId));
+        return result;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetKnownChildren(IReadOnlyList<Guid> folderIds)
+    {
+        ArgumentNullException.ThrowIfNull(folderIds);
+        if (folderIds.Count == 0)
+        {
+            return [];
+        }
+
+        // Two simple queries, each of which has its own index.
+        using var context = _dbProvider.CreateDbContext();
+        Guid?[] ids = folderIds.Distinct().Select(id => (Guid?)id).ToArray();
+        return GetKnownItems(context, context.BaseItems.AsNoTracking().WhereOneOrMany(ids, e => e.ParentId))
+            .Concat(GetKnownItems(context, context.BaseItems.AsNoTracking().WhereOneOrMany(ids, e => e.SeasonId)))
+            .DistinctBy(i => i.ItemId)
+            .ToList();
+    }
+
+    /// <inheritdoc />
     public IReadOnlyList<BaseItemDto> GetItemsByPath(IReadOnlyList<string> paths)
     {
         ArgumentNullException.ThrowIfNull(paths);
@@ -216,6 +253,42 @@ public sealed partial class BaseItemRepository
                 .ConfigureAwait(false);
         }
     }
+
+    private List<KnownItem> GetKnownItems(
+        JellyfinDbContext context,
+        IQueryable<BaseItemEntity> items,
+        Guid? libraryId = null,
+        ILookup<Guid, KeyValuePair<string, string>>? providerIds = null)
+        => items
+            .Select(e => new
+            {
+                e.Id,
+                e.Type,
+                e.Path,
+                e.ParentId,
+                e.OwnerId,
+                e.SeasonId,
+                e.IsVirtualItem,
+                e.IsFolder,
+                e.DateCreated,
+                e.IndexNumber,
+                CleanName = e.IsFolder ? e.CleanName : null,
+                IsInLibrary = libraryId != null && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId)
+            })
+            .AsEnumerable()
+            .Select(e => new KnownItem(e.Id, e.Type, string.IsNullOrEmpty(e.Path) ? null : _appHost.ExpandVirtualPath(e.Path), e.ParentId ?? Guid.Empty)
+            {
+                OwnerId = e.OwnerId ?? Guid.Empty,
+                SeasonId = e.SeasonId ?? Guid.Empty,
+                IsVirtualItem = e.IsVirtualItem,
+                IsFolder = e.IsFolder,
+                IsInLibrary = e.IsInLibrary,
+                DateCreated = e.DateCreated,
+                IndexNumber = e.IndexNumber,
+                CleanName = e.CleanName,
+                ProviderIds = providerIds is not null && providerIds.Contains(e.Id) ? providerIds[e.Id].ToList() : []
+            })
+            .ToList();
 
     private async Task<ILookup<Guid, string>> GetImagePathsAsync(JellyfinDbContext context, IQueryable<BaseItemEntity> items, CancellationToken cancellationToken)
     {

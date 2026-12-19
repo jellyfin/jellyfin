@@ -48,6 +48,16 @@ internal sealed class StoredItemReader
             .Where(i => !IsLibraryFolder(i.Value))
             .ToDictionary(i => i.Key, i => i.Value);
 
+        // What the items are in, if it is not refreshed itself.
+        var parents = _storedItems.GetWithParents(
+            loaded.Values
+                .SelectMany(i => i is Episode episode ? [i.ParentId, episode.SeasonId] : new[] { i.ParentId })
+                .Where(id => !loaded.ContainsKey(id)));
+        foreach (var (id, item) in loaded)
+        {
+            parents[id] = item;
+        }
+
         var containers = new List<ScanItem>();
         var items = new List<ScanItem>();
         foreach (var item in loaded.Values)
@@ -56,8 +66,8 @@ internal sealed class StoredItemReader
             var source = new IdentifiedItem
             {
                 Item = item,
-                Container = isContainer ? CreateContainer(item, GetParent(item, loaded)) : null,
-                Containers = GetContainers(item, loaded),
+                Container = isContainer ? CreateContainer(item, GetParent(item, parents)) : null,
+                Containers = GetContainers(item, parents),
                 ExistingItemId = item.Id
             };
             (isContainer ? containers : items).Add(new ScanItem(source, getContext(item)));
@@ -74,6 +84,7 @@ internal sealed class StoredItemReader
     public IReadOnlyCollection<Guid> AddDescendants(IEnumerable<Guid> ids)
     {
         var result = new HashSet<Guid>();
+        var folderIds = new HashSet<Guid>();
         foreach (var id in ids)
         {
             if (id.Equals(Guid.Empty) || !result.Add(id) || _libraryManager.GetItemById(id) is not Folder folder || folder is Playlist)
@@ -85,12 +96,17 @@ internal sealed class StoredItemReader
             {
                 var albums = _libraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.MusicAlbum], ArtistIds = [id] });
                 result.UnionWith(albums);
-                result.UnionWith(albums.Select(a => _libraryManager.GetItemById(a)).OfType<Folder>().SelectMany(GetDescendants));
+                folderIds.UnionWith(albums);
             }
             else
             {
-                result.UnionWith(GetDescendants(folder));
+                folderIds.UnionWith(folder.GetIdsForAncestorQuery());
             }
+        }
+
+        if (folderIds.Count > 0)
+        {
+            result.UnionWith(_libraryManager.GetItemIds(new InternalItemsQuery { AncestorIds = folderIds.ToArray(), Recursive = true, IsVirtualItem = false, GroupByPresentationUniqueKey = false }));
         }
 
         // Versions and parts come with their primary one in Stage 4.
@@ -129,30 +145,23 @@ internal sealed class StoredItemReader
             _ => ContainerKind.Folder
         };
 
-    private IReadOnlyList<Guid> GetDescendants(Folder folder)
-        => _libraryManager.GetItemIds(new InternalItemsQuery { AncestorIds = folder.GetIdsForAncestorQuery().ToArray(), Recursive = true, IsVirtualItem = false, GroupByPresentationUniqueKey = false });
-
-    private List<ContainerInfo> GetContainers(BaseItem item, Dictionary<Guid, BaseItem> loaded)
+    private static List<ContainerInfo> GetContainers(BaseItem item, Dictionary<Guid, BaseItem> stored)
     {
         var containers = new List<BaseItem>();
-        for (var parent = GetParent(item, loaded); parent is not null; parent = GetParent(parent, loaded))
+        for (var parent = GetParent(item, stored); parent is not null; parent = GetParent(parent, stored))
         {
             containers.Insert(0, parent);
         }
 
         // The season of an episode without a season folder is not its parent.
-        if (item is Episode episode && !containers.Exists(c => c is Season) && Get(episode.SeasonId, loaded) is Season season)
+        if (item is Episode episode && !containers.Exists(c => c is Season) && stored.GetValueOrDefault(episode.SeasonId) is Season season)
         {
             containers.Add(season);
         }
 
-        return containers.ConvertAll(c => CreateContainer(c, GetParent(c, loaded)));
+        return containers.ConvertAll(c => CreateContainer(c, GetParent(c, stored)));
     }
 
-    private BaseItem? GetParent(BaseItem item, Dictionary<Guid, BaseItem> loaded)
-        => Get(item.ParentId, loaded) is { } parent && IsContainer(parent) && !IsLibraryFolder(parent) ? parent : null;
-
-    // What is refreshed in the same scan comes first, because the stored one gets outdated.
-    private BaseItem? Get(Guid id, Dictionary<Guid, BaseItem> loaded)
-        => id.Equals(Guid.Empty) ? null : loaded.GetValueOrDefault(id) ?? _libraryManager.GetItemById(id);
+    private static BaseItem? GetParent(BaseItem item, Dictionary<Guid, BaseItem> stored)
+        => stored.GetValueOrDefault(item.ParentId) is { } parent && IsContainer(parent) && !IsLibraryFolder(parent) ? parent : null;
 }

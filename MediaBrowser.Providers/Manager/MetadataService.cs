@@ -177,7 +177,7 @@ namespace MediaBrowser.Providers.Manager
 
                     if (refreshOptions.SearchResult is not null)
                     {
-                        ApplySearchResult(id, refreshOptions.SearchResult);
+                        SearchResultHelper.Apply(id, refreshOptions.SearchResult);
                     }
 
                     id.IsAutomated = refreshOptions.IsAutomated;
@@ -268,46 +268,6 @@ namespace MediaBrowser.Providers.Manager
 
                 return updateType;
             }
-        }
-
-        private void ApplySearchResult(ItemLookupInfo lookupInfo, RemoteSearchResult result)
-        {
-            // Episode and Season do not support Identify, so the search results are the Series'
-            switch (lookupInfo)
-            {
-                case EpisodeInfo episodeInfo:
-                    episodeInfo.SeriesProviderIds = GetValidProviderIds(result.ProviderIds);
-                    episodeInfo.ProviderIds.Clear();
-                    break;
-                case SeasonInfo seasonInfo:
-                    seasonInfo.SeriesProviderIds = GetValidProviderIds(result.ProviderIds);
-                    seasonInfo.ProviderIds.Clear();
-                    break;
-                default:
-                    lookupInfo.SetProviderIds(result.ProviderIds);
-                    lookupInfo.Name = result.Name;
-                    lookupInfo.Year = result.ProductionYear;
-                    break;
-            }
-        }
-
-        private static Dictionary<string, string> GetValidProviderIds(IReadOnlyDictionary<string, string> providerIds)
-        {
-            var validProviderIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (providerIds is null)
-            {
-                return validProviderIds;
-            }
-
-            foreach (var (name, value) in providerIds)
-            {
-                if (ProviderIdsExtensions.IsValidProviderId(name, value))
-                {
-                    validProviderIds[name] = value;
-                }
-            }
-
-            return validProviderIds;
         }
 
         protected async Task SaveItemAsync(MetadataResult<TItemType> result, ItemUpdateType reason, bool reattachUserData, CancellationToken cancellationToken)

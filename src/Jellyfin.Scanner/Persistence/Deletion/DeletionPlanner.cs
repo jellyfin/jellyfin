@@ -56,9 +56,13 @@ internal sealed class DeletionPlanner
     public PlanState PlanAbandoned(Guid libraryId, IEnumerable<BaseItem> containers)
     {
         var state = new PlanState(new PersistenceInput { LibraryId = libraryId });
-        foreach (var container in containers.Where(c => !IsLibraryFolder(c) && IsAbandoned(c)))
+        var candidates = containers.Where(c => !IsLibraryFolder(c)).ToList();
+        var abandonedIds = GetAbandonedIds(candidates);
+        var abandoned = candidates.Where(c => abandonedIds.Contains(c.Id)).ToList();
+        var children = GetOtherChildren(state, abandoned);
+        foreach (var container in abandoned)
         {
-            DeleteContainer(state, container);
+            DeleteContainer(state, container, children);
         }
 
         DeleteEmptyContainers(state);
@@ -68,11 +72,42 @@ internal sealed class DeletionPlanner
     // The folders of the library itself always stay.
     private static bool IsLibraryFolder(BaseItem item) => item is not Folder || item is ICollectionFolder or AggregateFolder or UserRootFolder || item.IsTopParent;
 
+    // What is still in an empty container are items without a file, such as missing episodes.
+    private static void DeleteContainer(PlanState state, BaseItem container, ILookup<Guid, BaseItem> children)
+    {
+        foreach (var child in children[container.Id].Where(c => state.FindStored(c.Id) is null))
+        {
+            state.Delete(child);
+        }
+
+        state.Delete(container);
+    }
+
     // A container without items whose folder still has something in it stays, because the user put that there.
-    private bool IsAbandoned(BaseItem container)
-        => string.IsNullOrEmpty(container.Path)
-            || !_fileSystem.DirectoryExists(container.Path)
-            || !_fileSystem.GetFileSystemEntryPaths(container.Path).Any();
+    private HashSet<Guid> GetAbandonedIds(IEnumerable<BaseItem> containers)
+    {
+        var contents = containers.DistinctBy(c => c.Id).ToDictionary(
+            c => c,
+            c => string.IsNullOrEmpty(c.Path) || !_fileSystem.DirectoryExists(c.Path) ? [] : _fileSystem.GetFileSystemEntryPaths(c.Path).ToList());
+        var stored = _storedItems.GetByPaths(contents.Values.SelectMany(p => p));
+
+        // Unless it is an item that is stored somewhere else, such as an audiobook of which only one file is left.
+        return contents
+            .Where(c => c.Value.Count == 0 || c.Value.SelectMany(p => stored[p]).Any(i => i.OwnerId.Equals(Guid.Empty) && !PlanItem.GetContainerIds(i).Contains(c.Key.Id)))
+            .Select(c => c.Key.Id)
+            .ToHashSet();
+    }
+
+    private ILookup<Guid, BaseItem> GetOtherChildren(PlanState state, IReadOnlyCollection<BaseItem> containers)
+        => GetOtherChildren(state, _storedItems.GetKnownChildren(containers));
+
+    // What the plan knows already does not have to be loaded.
+    private ILookup<Guid, BaseItem> GetOtherChildren(PlanState state, IEnumerable<IGrouping<Guid, KnownItem>> children)
+    {
+        var others = children.SelectMany(g => g.Where(c => !state.IsGone(c.ItemId) && state.FindStored(c.ItemId) is null).Select(c => (ContainerId: g.Key, c.ItemId))).ToList();
+        var items = _storedItems.GetByIds(others.Select(c => c.ItemId));
+        return others.Where(c => items.ContainsKey(c.ItemId)).ToLookup(c => c.ContainerId, c => items[c.ItemId]);
+    }
 
     // What was given to another item is part of the plan.
     private void DeleteOwned(PlanState state)
@@ -89,17 +124,6 @@ internal sealed class DeletionPlanner
         }
     }
 
-    // What is still in it are items without a file, such as missing episodes.
-    private void DeleteContainer(PlanState state, BaseItem container)
-    {
-        foreach (var child in _storedItems.GetChildren(container).Where(c => state.FindStored(c.Id) is null))
-        {
-            state.Delete(child);
-        }
-
-        state.Delete(container);
-    }
-
     private void DeleteEmptyContainers(PlanState state)
     {
         var parents = state.Items.Where(i => i.IsWritten).SelectMany(i => PlanItem.GetContainerIds(i.Item)).ToHashSet();
@@ -112,13 +136,24 @@ internal sealed class DeletionPlanner
         while (ids.Count > 0)
         {
             var containers = _storedItems.GetByIds(ids.Where(id => !parents.Contains(id) && checkedIds.Add(id)));
+            var children = _storedItems.GetKnownChildren(containers.Values);
+
+            // One that only has others of them in it can be empty by the time it is its turn.
+            var candidates = containers.Values
+                .Where(c => !IsLibraryFolder(c) && !children[c.Id].Any(i => !i.IsVirtualItem && !containers.ContainsKey(i.ItemId) && IsLeft(i.ItemId, c.Id)))
+                .ToList();
+            var candidateIds = candidates.Select(c => c.Id).ToHashSet();
+
+            // A folder can also have become something else, such as a series, which has the same path.
+            var abandonedIds = GetAbandonedIds(candidates.Where(c => !paths.Contains(c.Path)));
+            var otherChildren = GetOtherChildren(state, children.Where(g => candidateIds.Contains(g.Key)));
             ids = [];
-            foreach (var container in containers.Values.Where(c => !IsLibraryFolder(c) && !state.IsGone(c.Id) && state.FindStored(c.Id)?.Source is null))
+            foreach (var container in candidates.Where(c => !state.IsGone(c.Id) && state.FindStored(c.Id)?.Source is null))
             {
-                // A folder can also have become something else, such as a series, which has the same path.
-                if ((paths.Contains(container.Path) || IsAbandoned(container)) && !_storedItems.GetChildIds(container).Any(id => IsLeft(id, container.Id)))
+                if ((paths.Contains(container.Path) || abandonedIds.Contains(container.Id))
+                    && !children[container.Id].Any(i => !i.IsVirtualItem && IsLeft(i.ItemId, container.Id)))
                 {
-                    DeleteContainer(state, container);
+                    DeleteContainer(state, container, otherChildren);
                     ids.Add(container.ParentId);
                 }
             }

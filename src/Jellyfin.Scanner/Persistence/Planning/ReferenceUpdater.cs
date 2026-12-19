@@ -140,12 +140,13 @@ internal sealed class ReferenceUpdater
     // Seasons and episodes that did not change are not part of the scan, but have the name and the key of their series.
     private void UpdateChildrenOfChangedSeries(PlanState state)
     {
-        foreach (var planItem in state.Items.Where(i => i is { IsWritten: true, Stored: not null, Source: not null }).ToList())
+        var changed = state.Items.Where(i => i is { IsWritten: true, Stored: not null, Source: not null } && (IsSeriesChanged(i) || IsSeasonChanged(i))).ToList();
+        var stored = _storedItems.GetOfSeries(changed.Select(i => i.Item is Season season ? season.SeriesId : i.Item.Id));
+        foreach (var planItem in changed)
         {
-            if (planItem is { Item: Series series, Stored: Series storedSeries }
-                && (series.Name != storedSeries.Name || series.PresentationUniqueKey != storedSeries.PresentationUniqueKey))
+            if (planItem.Item is Series series)
             {
-                foreach (var child in _storedItems.GetOfSeries(series.Id).Where(IsUnplanned).Select(state.GetOrAdd))
+                foreach (var child in stored[series.Id].Where(IsUnplanned).Select(state.GetOrAdd))
                 {
                     var item = (IHasSeries)child.Item;
                     child.Set(item.SeriesName, series.Name, v => item.SeriesName = v);
@@ -156,9 +157,9 @@ internal sealed class ReferenceUpdater
                     }
                 }
             }
-            else if (planItem is { Item: Season season, Stored: Season storedSeason } && season.Name != storedSeason.Name)
+            else if (planItem.Item is Season season)
             {
-                foreach (var episode in _storedItems.GetOfSeries(season.SeriesId).OfType<Episode>().Where(e => e.SeasonId.Equals(season.Id)))
+                foreach (var episode in stored[season.SeriesId].OfType<Episode>().Where(e => e.SeasonId.Equals(season.Id)))
                 {
                     if (state.FindStored(episode.Id) is not { Source: not null } && !state.IsGone(episode.Id))
                     {
@@ -168,6 +169,11 @@ internal sealed class ReferenceUpdater
                 }
             }
         }
+
+        static bool IsSeriesChanged(PlanItem item)
+            => item is { Item: Series series, Stored: Series stored } && (series.Name != stored.Name || series.PresentationUniqueKey != stored.PresentationUniqueKey);
+
+        static bool IsSeasonChanged(PlanItem item) => item is { Item: Season season, Stored: Season stored } && season.Name != stored.Name;
 
         bool IsUnplanned(BaseItem item) => state.FindStored(item.Id) is null && !state.IsGone(item.Id);
     }

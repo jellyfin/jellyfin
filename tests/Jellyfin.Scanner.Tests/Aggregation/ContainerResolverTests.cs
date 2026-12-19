@@ -163,8 +163,9 @@ public class ContainerResolverTests
         Assert.Equal(series.Id, GetContainer<Season>(host).ParentId);
         Assert.Equal("From NFO", host.Context.Scope.GetContainers().Single(c => c.Item is Series).Hints.Name);
 
-        // One query for each container, however many files there are.
-        Assert.Equal(2, host.Library.Queries.Count);
+        // Together, however many containers and files there are.
+        Assert.Equal(1, host.Library.KnownItems.Reads);
+        Assert.Equal(new[] { series.Id, season.Id }.Order(), Assert.Single(host.Library.Queries).ItemIds.Order());
     }
 
     [Fact]
@@ -219,9 +220,8 @@ public class ContainerResolverTests
         await host.BuildAsync();
 
         Assert.Equal([null, series.Id], host.Context.Scope.GetContainers().Where(c => c.Item is Series).Select(c => c.ExistingItemId).Order());
-        var searches = host.Library.Queries.Where(q => q.HasAnyProviderId is not null).ToList();
-        Assert.Equal(2, searches.Count);
-        Assert.All(searches, q => Assert.Equal((host.Context.Root.LibraryId, true), (q.ParentId, q.Recursive)));
+        Assert.Equal(1, host.Library.KnownItems.Reads);
+        Assert.Equal([series.Id], Assert.Single(host.Library.Queries).ItemIds);
     }
 
     [Theory]

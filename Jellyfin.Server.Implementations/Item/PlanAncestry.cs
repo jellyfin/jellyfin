@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Database.Implementations;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.EntityFrameworkCore;
 
@@ -60,7 +61,10 @@ internal sealed class PlanAncestry
             .WhereOneOrMany(idsToRead, e => e.Id)
             .Select(e => new { e.Id, e.TopParentId, e.Tags })
             .ToDictionary(e => e.Id);
-        var nodes = stored.Values.ToDictionary(
+
+        // An item of the plan can also lie around one that is stored. It gets its own row from the plan, not from here, where
+        // its ancestors are unknown.
+        var nodes = stored.Values.Where(e => !operationsById.ContainsKey(e.Id)).ToDictionary(
             e => e.Id,
             e => new Node(
                 ancestors[e.Id].ToList(),
@@ -113,8 +117,13 @@ internal sealed class PlanAncestry
             var parent = GetNode(item.ParentId);
             var parentIds = parent?.AncestorIds ?? [];
             var missingIds = _planLibraryIds.Where(l => !parentIds.Contains(l) && !l.Equals(item.ParentId)).ToList();
+
+            // Without a season folder, the season of an episode is not its parent.
+            Guid[] seasonIds = item is Episode episode && !episode.SeasonId.Equals(Guid.Empty) && !episode.SeasonId.Equals(item.ParentId) && !parentIds.Contains(episode.SeasonId)
+                ? [episode.SeasonId]
+                : [];
             return new Node(
-                [item.ParentId, .. parentIds.Where(a => !a.Equals(item.ParentId)), .. missingIds],
+                [item.ParentId, .. parentIds.Where(a => !a.Equals(item.ParentId)), .. missingIds, .. seasonIds],
                 parent?.TopParentId,
                 [.. item.Tags, .. parent?.Tags ?? [], .. missingIds.SelectMany(l => GetNode(l)?.Tags ?? [])]);
         }

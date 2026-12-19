@@ -5,9 +5,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Enrichment.Probe;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.Manager;
 using MediaBrowser.Providers.MediaInfo;
 using MediaBrowser.Providers.Plugins.Tmdb.TV;
@@ -80,6 +82,14 @@ internal sealed class ProviderInvoker
             .ToList();
 
         var result = new RefreshResult { UpdateType = ItemUpdateType.None };
+        var searchResult = run.RefreshOptions.SearchResult;
+        if (searchResult is not null && item is not (Season or Episode))
+        {
+            // Providers only add IDs, so a wrong one would stay.
+            item.SetProviderIds(searchResult.ProviderIds);
+            result.UpdateType |= ItemUpdateType.MetadataImport;
+        }
+
         if ((selected.Count > 0 || run.IsFirstRefresh || run.RequiresRefresh) && item.BeforeMetadataRefresh(run.RefreshOptions.ReplaceAllMetadata))
         {
             result.UpdateType |= ItemUpdateType.MetadataImport;
@@ -91,6 +101,11 @@ internal sealed class ProviderInvoker
         }
 
         var lookup = item.GetLookupInfo();
+        if (searchResult is not null)
+        {
+            SearchResultHelper.Apply(lookup, searchResult);
+        }
+
         var isSavingMetadata = _providerManager.GetMetadataSavers(item, run.Options.LibraryOptions).Any();
         var providerResult = await merger
             .RunProvidersAsync(metadata, lookup, run.RefreshOptions, selected, imageProvider, isSavingMetadata, cancellationToken)

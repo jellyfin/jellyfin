@@ -146,7 +146,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
         var delay = Delay;
 
         // The legacy scanner does not know about the queue of the new one.
-        if (_libraryManager.IsScanRunning)
+        if (_libraryManager.IsScanRunning && !_scanner.Value.IsScanRunning)
         {
             return ([], delay > TimeSpan.Zero ? delay : TimeSpan.FromSeconds(1));
         }

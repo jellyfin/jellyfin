@@ -118,8 +118,8 @@ public sealed class PeopleTests : IDisposable
         Assert.Equal(["Robert Downey Jr. | Actor | Sherlock", "Robert Downey Jr. | Actor | Self"], SampleMetadata.Describe(result.People));
 
         // Only the name that did not come up before is looked up, and its ID is known.
-        Assert.Equal(["Robert Downey Junior"], _host.Library.Mock.Invocations.Where(i => i.Method.Name == "GetPerson").Select(i => i.Arguments[0]));
-        Assert.Empty(_host.Library.Queries);
+        Assert.Equal(["Robert Downey Junior"], _host.Library.Mock.Invocations.Where(i => i.Method.Name == "GetPersonId").Select(i => i.Arguments[0]));
+        Assert.Single(_host.Library.Queries);
     }
 
     /// <summary>

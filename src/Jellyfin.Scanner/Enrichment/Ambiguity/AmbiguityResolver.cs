@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
-using MediaBrowser.Controller.Library;
+using Jellyfin.Scanner.Aggregation.Stored;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging;
@@ -26,7 +26,7 @@ internal sealed class AmbiguityResolver
     /// </summary>
     private const double RequiredLead = 0.22;
 
-    private readonly ILibraryManager _libraryManager;
+    private readonly LibraryStructures _structures;
     private readonly CarrierFactory _carriers;
     private readonly IReadOnlyList<IAmbiguityCheck> _checks;
     private readonly ILogger<AmbiguityResolver> _logger;
@@ -34,13 +34,13 @@ internal sealed class AmbiguityResolver
     /// <summary>
     /// Initializes a new instance of the <see cref="AmbiguityResolver"/> class.
     /// </summary>
-    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="structures">The structure of the libraries.</param>
     /// <param name="carriers">The carrier factory.</param>
     /// <param name="checks">The checks, the cheapest first.</param>
     /// <param name="logger">The logger.</param>
-    public AmbiguityResolver(ILibraryManager libraryManager, CarrierFactory carriers, IEnumerable<IAmbiguityCheck> checks, ILogger<AmbiguityResolver> logger)
+    public AmbiguityResolver(LibraryStructures structures, CarrierFactory carriers, IEnumerable<IAmbiguityCheck> checks, ILogger<AmbiguityResolver> logger)
     {
-        _libraryManager = libraryManager;
+        _structures = structures;
         _carriers = carriers;
         _checks = checks.ToList();
         _logger = logger;
@@ -111,11 +111,11 @@ internal sealed class AmbiguityResolver
     // The decision was made when the file was added, or by the user since then.
     private IdentificationCandidate? FindStored(IdentificationResult result, ScanContext context)
     {
-        if (result.File.KnownItemId is not { } id || _libraryManager.GetItemById(id)?.GetType() is not { } type)
+        if (result.File.KnownItemId is not { } id || _structures.Get(context).Find(id)?.Type is not { } type)
         {
             return null;
         }
 
-        return result.Candidates.FirstOrDefault(c => _carriers.Create(result.File, c, context)?.GetType() == type);
+        return result.Candidates.FirstOrDefault(c => _carriers.Create(result.File, c, context)?.GetType().FullName == type);
     }
 }

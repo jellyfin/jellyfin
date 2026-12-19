@@ -49,6 +49,11 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
     /// </summary>
     protected IFileSystem FileSystem => _services.FileSystem;
 
+    /// <summary>
+    /// Gets the loader of stored items.
+    /// </summary>
+    protected StoredItemLoader StoredItems => _services.StoredItems;
+
     /// <inheritdoc />
     public bool CanEnrich(IdentifiedItem item)
     {
@@ -72,7 +77,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         }
 
         var run = new EnrichmentRun(item, context, options);
-        var (target, changes) = _services.StoredItems.Load<TItem>(item);
+        var (target, changes) = StoredItems.Load<TItem>(item);
         run.IsFirstRefresh = target.DateLastRefreshed == default;
         run.RequiresRefresh = RequiresRefresh(target, run);
         SetChildren(target, run);
@@ -236,16 +241,21 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             || (run.RefreshOptions.MetadataRefreshMode != MetadataRefreshMode.None && item.RequiresRefresh());
     }
 
-    private static void SetChildren(TItem item, EnrichmentRun run)
+    private void SetChildren(TItem item, EnrichmentRun run)
     {
         if (item is not Folder folder || run.Source.Container is not { } container)
         {
             return;
         }
 
-        if (container.IsNew || run.Children.Count > 0)
+        var stored = container.IsNew ? [] : StoredItems.GetChildren(run.Source);
+        if (run.Children.Count > 0)
         {
-            folder.Children = Combine(container.IsNew ? [] : folder.Children, run);
+            folder.Children = Combine(stored ?? folder.Children, run);
+        }
+        else if (stored is not null)
+        {
+            folder.Children = stored;
         }
     }
 

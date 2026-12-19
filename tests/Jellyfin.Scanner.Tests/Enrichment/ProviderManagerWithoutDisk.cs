@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
@@ -37,7 +38,8 @@ internal sealed class ProviderManagerWithoutDisk(
     ILyricManager lyricManager,
     IMemoryCache memoryCache,
     IMediaSegmentManager mediaSegmentManager,
-    ISimilarItemsManager similarItemsManager)
+    ISimilarItemsManager similarItemsManager,
+    Lazy<ILibraryScanner> libraryScanner)
     : ProviderManager(
         httpClientFactory,
         subtitleManager,
@@ -51,7 +53,8 @@ internal sealed class ProviderManagerWithoutDisk(
         lyricManager,
         memoryCache,
         mediaSegmentManager,
-        similarItemsManager), IProviderManager
+        similarItemsManager,
+        libraryScanner), IProviderManager
 {
     /// <summary>
     /// Gets the images that were saved, with the URL or content they were saved from.

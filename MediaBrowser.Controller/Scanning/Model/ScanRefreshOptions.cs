@@ -1,4 +1,5 @@
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Providers;
 
 namespace MediaBrowser.Controller.Scanning.Model;
 
@@ -46,4 +47,9 @@ public sealed record ScanRefreshOptions
     /// When <c>false</c>, only local providers (sidecar files, embedded tags, probing) run.
     /// </summary>
     public bool EnableRemoteProviders { get; init; } = true;
+
+    /// <summary>
+    /// Gets the search result that somebody has chosen for the item in <see cref="ScanRequest.ItemIds"/>, if any.
+    /// </summary>
+    public RemoteSearchResult? SearchResult { get; init; }
 }
