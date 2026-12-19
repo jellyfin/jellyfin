@@ -8,7 +8,7 @@ namespace Jellyfin.Scanner.Tests.Baseline;
 /// <summary>
 /// Pins what the legacy scanner makes of each fixture library, as the reference the new scanner has to match.
 /// </summary>
-[Collection(LegacyScannerCollection.Name)]
+[Collection(LegacyScannerTests.Name)]
 public sealed class LegacyScannerBaselineTests
 {
     public static TheoryData<string> Libraries => new(FixtureLibrary.All.Select(l => l.Name));

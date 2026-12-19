@@ -24,7 +24,7 @@ namespace MediaBrowser.Providers.MediaInfo
     /// <summary>
     /// Uses <see cref="IMediaEncoder"/> to extract embedded images.
     /// </summary>
-    public class EmbeddedImageProvider : IDynamicImageProvider, IHasOrder
+    public class EmbeddedImageProvider : IStreamImageProvider, IHasOrder
     {
         private static readonly string[] _primaryImageFileNames =
         {
@@ -98,6 +98,23 @@ namespace MediaBrowser.Providers.MediaInfo
 
         /// <inheritdoc />
         public Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
+            => GetImage(item, type, _mediaSourceManager.GetMediaStreams, _mediaSourceManager.GetMediaAttachments, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<DynamicImageResponse> GetImage(
+            BaseItem item,
+            ImageType type,
+            IReadOnlyList<MediaStream> streams,
+            IReadOnlyList<MediaAttachment> attachments,
+            CancellationToken cancellationToken)
+            => GetImage(item, type, q => q.Filter(streams), _ => attachments, cancellationToken);
+
+        private Task<DynamicImageResponse> GetImage(
+            BaseItem item,
+            ImageType type,
+            Func<MediaStreamQuery, IReadOnlyList<MediaStream>> getStreams,
+            Func<Guid, IReadOnlyList<MediaAttachment>> getAttachments,
+            CancellationToken cancellationToken)
         {
             var video = (Video)item;
 
@@ -107,10 +124,15 @@ namespace MediaBrowser.Providers.MediaInfo
                 return Task.FromResult(new DynamicImageResponse { HasImage = false });
             }
 
-            return GetEmbeddedImage(video, type, cancellationToken);
+            return GetEmbeddedImage(video, type, getStreams, getAttachments, cancellationToken);
         }
 
-        private async Task<DynamicImageResponse> GetEmbeddedImage(Video item, ImageType type, CancellationToken cancellationToken)
+        private async Task<DynamicImageResponse> GetEmbeddedImage(
+            Video item,
+            ImageType type,
+            Func<MediaStreamQuery, IReadOnlyList<MediaStream>> getStreams,
+            Func<Guid, IReadOnlyList<MediaAttachment>> getAttachments,
+            CancellationToken cancellationToken)
         {
             MediaSourceInfo mediaSource = new MediaSourceInfo
             {
@@ -134,7 +156,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             // Try attachments first
-            var attachmentStream = _mediaSourceManager.GetMediaAttachments(item.Id)
+            var attachmentStream = getAttachments(item.Id)
                 .FirstOrDefault(attachment => !string.IsNullOrEmpty(attachment.FileName)
                     && imageFileNames.Any(name => attachment.FileName.Contains(name, StringComparison.OrdinalIgnoreCase)));
 
@@ -144,7 +166,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             // Fall back to EmbeddedImage streams
-            var imageStreams = _mediaSourceManager.GetMediaStreams(new MediaStreamQuery
+            var imageStreams = getStreams(new MediaStreamQuery
             {
                 ItemId = item.Id,
                 Type = MediaStreamType.EmbeddedImage

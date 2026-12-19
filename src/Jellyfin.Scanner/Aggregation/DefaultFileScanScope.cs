@@ -2,8 +2,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -18,6 +20,9 @@ internal sealed class DefaultFileScanScope : FileScanScope
     private readonly ConcurrentDictionary<ContainerKey, ContainerInfo> _resolvedContainers = new();
     private readonly ConcurrentDictionary<ContainerKey, ConcurrentQueue<IdentificationResult>> _itemsByContainer = new();
     private readonly ConcurrentQueue<IdentificationResult> _items = new();
+
+    // By the ID of the parent. Null once the parent has taken them, so that the rest does not stay in memory for nothing.
+    private readonly ConcurrentDictionary<Guid, ConcurrentQueue<BaseItem>?> _enrichedChildren = new();
     private readonly IReadOnlyDictionary<ContainerKind, IContainerResolver> _resolvers;
     private volatile bool _isDisposed;
 
@@ -120,6 +125,27 @@ internal sealed class DefaultFileScanScope : FileScanScope
     public override IReadOnlyCollection<IdentificationResult> GetAllItems() => _items.ToArray();
 
     /// <inheritdoc />
+    public override void AddEnrichedItem(EnrichedItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+        var parentId = item.Item.ParentId;
+        if (item.Source.Containers.Any(c => c.Item.Id.Equals(parentId)))
+        {
+            _enrichedChildren.GetOrAdd(parentId, _ => new ConcurrentQueue<BaseItem>())?.Enqueue(item.Item);
+        }
+    }
+
+    /// <inheritdoc />
+    public override IReadOnlyList<BaseItem> TakeEnrichedChildren(Guid containerId)
+    {
+        _enrichedChildren.TryGetValue(containerId, out var children);
+        _enrichedChildren[containerId] = null;
+        return children?.ToArray() ?? [];
+    }
+
+    /// <inheritdoc />
     protected override ValueTask DisposeAsyncCore()
     {
         _isDisposed = true;
@@ -127,6 +153,7 @@ internal sealed class DefaultFileScanScope : FileScanScope
         _resolvedContainers.Clear();
         _itemsByContainer.Clear();
         _items.Clear();
+        _enrichedChildren.Clear();
         return base.DisposeAsyncCore();
     }
 

@@ -1,0 +1,89 @@
+using System;
+using System.Collections.Generic;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+
+namespace Jellyfin.Scanner.Enrichment;
+
+/// <summary>
+/// The state of enriching one item.
+/// </summary>
+internal sealed class EnrichmentRun
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="EnrichmentRun"/> class.
+    /// </summary>
+    /// <param name="source">The identified item.</param>
+    /// <param name="context">The scan context.</param>
+    /// <param name="options">The options.</param>
+    public EnrichmentRun(IdentifiedItem source, ScanContext context, EnrichmentOptions options)
+    {
+        Source = source;
+        Context = context;
+        Options = options;
+        Children = source.IsContainer ? context.Scope.TakeEnrichedChildren(source.Item.Id) : [];
+
+        var refresh = options.RefreshOptions;
+        RefreshOptions = new MetadataRefreshOptions(context.DirectoryService)
+        {
+            MetadataRefreshMode = refresh.MetadataRefreshMode,
+            ImageRefreshMode = refresh.ImageRefreshMode,
+            ReplaceAllMetadata = refresh.ReplaceAllMetadata,
+            ReplaceAllImages = refresh.ReplaceAllImages,
+            RegenerateTrickplay = refresh.RegenerateTrickplay,
+            RemoveOldMetadata = refresh.ReplaceAllMetadata
+        };
+    }
+
+    /// <summary>
+    /// Gets the identified item.
+    /// </summary>
+    public IdentifiedItem Source { get; }
+
+    /// <summary>
+    /// Gets the scan context.
+    /// </summary>
+    public ScanContext Context { get; }
+
+    /// <summary>
+    /// Gets what is in the container and was enriched before it in this scan.
+    /// </summary>
+    public IReadOnlyList<BaseItem> Children { get; }
+
+    /// <summary>
+    /// Gets the options of the scan.
+    /// </summary>
+    public EnrichmentOptions Options { get; }
+
+    /// <summary>
+    /// Gets the same options in the form that providers receive. Every item has its own, because providers can change them.
+    /// </summary>
+    public MetadataRefreshOptions RefreshOptions { get; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the item was never refreshed successfully.
+    /// </summary>
+    public bool IsFirstRefresh { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the item is due for a refresh, although nobody asked for one.
+    /// </summary>
+    public bool RequiresRefresh { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether a refresh of everything was requested.
+    /// </summary>
+    public bool IsForced => RefreshOptions.ReplaceAllMetadata || RefreshOptions.MetadataRefreshMode == MetadataRefreshMode.FullRefresh;
+
+    /// <summary>
+    /// Gets a value indicating whether the item is refreshed as a whole, rather than only where something changed.
+    /// </summary>
+    public bool IsFullRefresh => IsForced || IsFirstRefresh || RequiresRefresh;
+
+    /// <summary>
+    /// Gets a value indicating whether the file is not stored as it is now.
+    /// </summary>
+    public bool IsFileNewOrChanged => Source.File is { ChangeKind: not FileChangeKind.Unchanged };
+}

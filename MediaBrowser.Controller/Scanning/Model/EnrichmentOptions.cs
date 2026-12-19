@@ -4,7 +4,7 @@ using MediaBrowser.Model.Configuration;
 namespace MediaBrowser.Controller.Scanning.Model;
 
 /// <summary>
-/// Per-scan settings handed to every <see cref="IMetadataEnricher"/>.
+/// Settings handed to every <see cref="IMetadataEnricher"/>.
 /// </summary>
 public sealed record EnrichmentOptions
 {
@@ -19,7 +19,8 @@ public sealed record EnrichmentOptions
     public required LibraryOptions LibraryOptions { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether media files may be probed (ffprobe). The orchestrator clears it for unchanged files unless a refresh is forced.
+    /// Gets a value indicating whether media files may be probed (ffprobe). Enrichers only
+    /// probe new and changed files, or all of them when a full refresh is requested.
     /// </summary>
     public bool AllowMediaProbe { get; init; } = true;
 

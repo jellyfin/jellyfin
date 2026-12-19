@@ -5,6 +5,10 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Aggregation.Containers;
+using Jellyfin.Scanner.Enrichment;
+using Jellyfin.Scanner.Enrichment.Ambiguity;
+using Jellyfin.Scanner.Enrichment.Images;
+using Jellyfin.Scanner.Enrichment.People;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Hosting;
@@ -113,6 +117,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ChangeDetector>();
         AddIdentification(services);
         AddAggregation(services);
+        AddEnrichment(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
@@ -168,6 +173,21 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ExtraOwners>();
         services.AddSingleton<ContainerMetadataReader>();
         services.AddSingleton<ExistingContainerFinder>();
+    }
+
+    private static void AddEnrichment(IServiceCollection services)
+    {
+        services.AddSingleton<EnrichmentRunner>();
+        services.AddSingleton<EnrichmentServices>();
+        services.AddSingleton<StoredItemLoader>();
+        services.AddSingleton<ProviderInvoker>();
+        services.AddSingleton<ImageEnricher>();
+        services.AddSingleton<PeopleEnricher>();
+        services.AddSingleton<AmbiguityResolver>();
+
+        // In the order they run.
+        services.AddSingleton<IAmbiguityCheck, FolderCheck>();
+        services.AddSingleton<IAmbiguityCheck, OnlineCheck>();
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

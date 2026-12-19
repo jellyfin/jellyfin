@@ -75,9 +75,10 @@ internal sealed class IdentifiedItemBuilder
             _initializer.InitializeNew(item, file.Path, parent, context);
         }
 
+        var containerItems = containers.Select(c => c.Item).ToList();
         foreach (var container in containers.Where(c => c.Key.Path is not null))
         {
-            _extraOwners.AddOwner(container.Key.Path!, container.Item.Id, context.Scope);
+            _extraOwners.AddOwner(container.Key.Path!, container.Item, containerItems, context.Scope);
         }
 
         var ownerPath = candidate.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path;
@@ -88,7 +89,9 @@ internal sealed class IdentifiedItemBuilder
         else
         {
             _initializer.SetParent(item, parent, context);
-            _extraOwners.AddOwner(file.Path, item.Id, context.Scope);
+
+            // The item of a known file has no metadata yet, so nobody may get it instead of the stored one.
+            _extraOwners.AddOwner(file.Path, item, file.KnownItemId is null ? [item, .. containerItems] : containerItems, context.Scope);
         }
 
         if (item is Episode episode)

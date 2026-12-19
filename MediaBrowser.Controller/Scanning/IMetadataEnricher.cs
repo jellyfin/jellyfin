@@ -18,6 +18,11 @@ namespace MediaBrowser.Controller.Scanning;
 /// and must not start its own parallel work; the orchestrator fans out over items and applies per-provider
 /// rate limits. It must be thread safe.
 /// </para>
+/// <para>
+/// Providers of an episode or a season look up the IDs of its series, so a series is enriched first, then its seasons,
+/// then its episodes. Music is the other way round: albums and artists derive their metadata from the songs in them, so the
+/// songs come first, and the album and artist get them from the <see cref="FileScanScope"/>.
+/// </para>
 /// </remarks>
 public interface IMetadataEnricher
 {
@@ -32,8 +37,9 @@ public interface IMetadataEnricher
     /// Enriches an item.
     /// </summary>
     /// <param name="item">The identified item.</param>
+    /// <param name="context">The scan context.</param>
     /// <param name="options">The enrichment options.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The enriched item.</returns>
-    ValueTask<EnrichedItem> EnrichAsync(IdentifiedItem item, EnrichmentOptions options, CancellationToken cancellationToken);
+    ValueTask<EnrichedItem> EnrichAsync(IdentifiedItem item, ScanContext context, EnrichmentOptions options, CancellationToken cancellationToken);
 }

@@ -1,6 +1,8 @@
 #pragma warning disable CS1591
 
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Configuration;
@@ -28,7 +30,7 @@ namespace Emby.Server.Implementations.Images
 
         protected override IReadOnlyList<BaseItem> GetItemsWithImages(BaseItem item)
         {
-            return _libraryManager.GetItemList(new InternalItemsQuery
+            var items = _libraryManager.GetItemList(new InternalItemsQuery
             {
                 Parent = item,
                 Recursive = true,
@@ -41,6 +43,16 @@ namespace Emby.Server.Implementations.Images
                 ],
                 Limit = 1
             });
+
+            // The scanner asks before it stores what is in a new folder.
+            return items.Count > 0 || item is not Folder folder
+                ? items
+                : folder.Children
+                    .Where(i => i.HasImage(ImageType.Primary))
+                    .OrderBy(i => i.IsFolder)
+                    .ThenBy(i => i.SortName, StringComparer.Ordinal)
+                    .Take(1)
+                    .ToList();
         }
 
         protected override string CreateImage(BaseItem item, IReadOnlyCollection<BaseItem> itemsWithImages, string outputPathWithoutExtension, ImageType imageType, int imageIndex)

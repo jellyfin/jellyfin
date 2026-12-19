@@ -1,0 +1,121 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Scanner.Enrichment.Ambiguity;
+
+/// <summary>
+/// Decides what a file is when the classifiers of Stage 2 found more than one answer.
+/// </summary>
+/// <remarks>
+/// It runs before Stage 2.5. A file that is taken for an episode at first would otherwise already have added a series to the
+/// library by the time it turns out to be a movie.
+/// </remarks>
+internal sealed class AmbiguityResolver
+{
+    /// <summary>
+    /// How far ahead a candidate must be. An NFO file (0.95) settles it against a file name that merely looks like that of an
+    /// episode (0.7), but the name alone does not settle it against a movie (0.5).
+    /// </summary>
+    private const double RequiredLead = 0.22;
+
+    private readonly ILibraryManager _libraryManager;
+    private readonly CarrierFactory _carriers;
+    private readonly IReadOnlyList<IAmbiguityCheck> _checks;
+    private readonly ILogger<AmbiguityResolver> _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AmbiguityResolver"/> class.
+    /// </summary>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="carriers">The carrier factory.</param>
+    /// <param name="checks">The checks, the cheapest first.</param>
+    /// <param name="logger">The logger.</param>
+    public AmbiguityResolver(ILibraryManager libraryManager, CarrierFactory carriers, IEnumerable<IAmbiguityCheck> checks, ILogger<AmbiguityResolver> logger)
+    {
+        _libraryManager = libraryManager;
+        _carriers = carriers;
+        _checks = checks.ToList();
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Picks one of the candidates.
+    /// </summary>
+    /// <param name="result">What Stage 2 found.</param>
+    /// <param name="context">The scan context.</param>
+    /// <param name="options">The enrichment options.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>
+    /// The result with only the right candidate. If it is still not clear which one that is, all of them with their new
+    /// confidence, and the item counts as unidentified.
+    /// </returns>
+    public async ValueTask<IdentificationResult> ResolveAsync(
+        IdentificationResult result,
+        ScanContext context,
+        EnrichmentOptions options,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(options);
+
+        var candidates = Sort(result.Candidates);
+        if (!IsDecided(candidates) && FindStored(result, context) is { } stored)
+        {
+            candidates = [stored];
+        }
+
+        foreach (var check in _checks)
+        {
+            if (IsDecided(candidates))
+            {
+                break;
+            }
+
+            var checkedCandidates = new List<IdentificationCandidate>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                var evidence = await check.GetEvidenceAsync(result.File, candidate, context, options, cancellationToken).ConfigureAwait(false);
+                checkedCandidates.Add(candidate with { Confidence = candidate.Confidence + evidence });
+            }
+
+            candidates = Sort(checkedCandidates);
+        }
+
+        if (IsDecided(candidates))
+        {
+            return result with { Candidates = candidates.Take(1).ToList() };
+        }
+
+        _logger.LogInformation(
+            "{Path} could be any of {Kinds}, adding it as unidentified",
+            result.File.Path,
+            string.Join(", ", candidates.Select(c => c.Kind)));
+        return result with { Candidates = candidates };
+    }
+
+    private static bool IsDecided(List<IdentificationCandidate> candidates)
+        => candidates.Count < 2 || candidates[0].Confidence - candidates[1].Confidence >= RequiredLead;
+
+    private static List<IdentificationCandidate> Sort(IEnumerable<IdentificationCandidate> candidates)
+        => candidates.OrderByDescending(c => c.Confidence).ToList();
+
+    // The decision was made when the file was added, or by the user since then.
+    private IdentificationCandidate? FindStored(IdentificationResult result, ScanContext context)
+    {
+        if (result.File.KnownItemId is not { } id || _libraryManager.GetItemById(id)?.GetType() is not { } type)
+        {
+            return null;
+        }
+
+        return result.Candidates.FirstOrDefault(c => _carriers.Create(result.File, c, context)?.GetType() == type);
+    }
+}

@@ -21,12 +21,14 @@ public sealed record EnrichedItem
     public required IdentifiedItem Source { get; init; }
 
     /// <summary>
-    /// Gets the carrier with merged metadata. Usually the same instance as <see cref="IdentifiedItem.Item"/>.
+    /// Gets the carrier with merged metadata. For a new file and for containers it is the same instance as
+    /// <see cref="IdentifiedItem.Item"/>, for a known file a copy of the stored item.
     /// </summary>
     public required BaseItem Item { get; init; }
 
     /// <summary>
-    /// Gets the people credited on the item.
+    /// Gets all people credited on the item: those named by the providers or in the file, or else the stored ones.
+    /// Somebody the library already knows has the name and the provider IDs from there.
     /// </summary>
     public IReadOnlyList<PersonInfo> People { get; init; } = [];
 
@@ -54,6 +56,12 @@ public sealed record EnrichedItem
     /// Gets a value indicating whether the file was probed in this scan. When <c>false</c>, Stage 4 keeps the stored streams, chapters and attachments.
     /// </summary>
     public bool WasProbed { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the file was modified since it was stored. Everything that was extracted from it
+    /// before, such as subtitles and trickplay images, is then out of date.
+    /// </summary>
+    public bool WasFileModified { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether any metadata field changed compared to the stored item.

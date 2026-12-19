@@ -19,6 +19,34 @@ public class FileScanScopeTests
     private static readonly ContainerKey _key = ContainerKey.FromPath(ContainerKind.Folder, "/media/A");
 
     [Fact]
+    public async Task EnrichedChildren_AreTakenOnceByTheirParent()
+    {
+        await using var scope = CreateScope();
+        var (album, otherAlbum) = (CreateContainer(_key), CreateContainer(ContainerKey.FromPath(ContainerKind.Folder, "/media/B")));
+        (album.Item.Id, otherAlbum.Item.Id) = (Guid.NewGuid(), Guid.NewGuid());
+        var song = AddChild(album.Item.Id, album);
+        AddChild(otherAlbum.Item.Id, otherAlbum);
+
+        // Its parent is not a container of the scan, such as a movie in the library folder.
+        var movieParentId = Guid.NewGuid();
+        AddChild(movieParentId, album);
+
+        Assert.Equal([song], scope.TakeEnrichedChildren(album.Item.Id));
+        Assert.Empty(scope.TakeEnrichedChildren(movieParentId));
+
+        // Nobody would ever ask for it again.
+        AddChild(album.Item.Id, album);
+        Assert.Empty(scope.TakeEnrichedChildren(album.Item.Id));
+
+        BaseItem AddChild(Guid parentId, ContainerInfo container)
+        {
+            var item = new Video { Id = Guid.NewGuid(), ParentId = parentId };
+            scope.AddEnrichedItem(new EnrichedItem { Item = item, Source = new IdentifiedItem { Item = item, Containers = [container] } });
+            return item;
+        }
+    }
+
+    [Fact]
     public async Task ParallelCallers_ResolveEachKeyOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

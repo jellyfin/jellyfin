@@ -6,7 +6,7 @@ namespace Jellyfin.Scanner.Tests.Baseline;
 /// Keeps tests that use a <see cref="LegacyScannerHost"/> from running at the same time.
 /// </summary>
 [CollectionDefinition(Name)]
-public sealed class LegacyScannerCollection
+public sealed class LegacyScannerTests
 {
     public const string Name = "Legacy scanner";
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace MediaBrowser.Controller.Scanning;
@@ -19,6 +20,9 @@ namespace MediaBrowser.Controller.Scanning;
 /// The scope also records every <see cref="IdentificationResult"/> by container, so later stages can tell
 /// when a container subtree is complete. It holds no database connection and is disposed by the
 /// orchestrator when the scan ends.
+/// </para>
+/// <para>
+/// Stage 3 leaves enriched items here for the container they are in, because the database does not have them until Stage 4.
 /// </para>
 /// </remarks>
 public abstract class FileScanScope : IAsyncDisposable
@@ -87,6 +91,20 @@ public abstract class FileScanScope : IAsyncDisposable
     /// </summary>
     /// <returns>The identified files.</returns>
     public abstract IReadOnlyCollection<IdentificationResult> GetAllItems();
+
+    /// <summary>
+    /// Records an enriched item for the container that is its parent. An item whose parent is not a container of this scan,
+    /// or has been enriched already, is not recorded.
+    /// </summary>
+    /// <param name="item">The enriched item.</param>
+    public abstract void AddEnrichedItem(EnrichedItem item);
+
+    /// <summary>
+    /// Gets the enriched items whose parent is a container, and stops recording them.
+    /// </summary>
+    /// <param name="containerId">The ID of the item of the container.</param>
+    /// <returns>The items.</returns>
+    public abstract IReadOnlyList<BaseItem> TakeEnrichedChildren(Guid containerId);
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()

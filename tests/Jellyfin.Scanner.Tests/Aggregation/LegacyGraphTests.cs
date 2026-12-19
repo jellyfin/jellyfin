@@ -18,7 +18,7 @@ namespace Jellyfin.Scanner.Tests.Aggregation;
 /// <summary>
 /// Compares the items of Stage 2.5 with the ones the legacy scanner saves for the same library.
 /// </summary>
-[Collection(LegacyScannerCollection.Name)]
+[Collection(LegacyScannerTests.Name)]
 public class LegacyGraphTests
 {
     public static TheoryData<string> LibraryNames => [.. FixtureLibrary.All.Select(l => l.Name)];

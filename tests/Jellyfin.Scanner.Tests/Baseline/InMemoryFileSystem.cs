@@ -3,22 +3,27 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using MediaBrowser.Model.IO;
+using MediaBrowser.Providers.Plugins;
 
 namespace Jellyfin.Scanner.Tests.Baseline;
 
 /// <summary>
 /// An <see cref="IFileSystem"/> that only knows the entries a test added to it. It never touches the disk, and
-/// every operation that would change files throws.
+/// every operation that would change files throws. The only files that can be written are the responses online providers keep.
 /// </summary>
-internal sealed class InMemoryFileSystem : IFileSystem
+internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 {
     private const string ShortcutExtension = ".mblnk";
 
-    private static readonly DateTime _timestamp = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private readonly Dictionary<string, FileSystemMetadata> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _shortcuts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MemoryStream> _responses = new(StringComparer.Ordinal);
     private readonly HashSet<string> _unreadableDirectories = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Gets the time at which every file was changed last.
+    /// </summary>
+    public static DateTime Timestamp { get; } = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     public IEnumerable<string> DirectoryPaths => _entries.Values.Where(e => e.IsDirectory).Select(e => e.FullName);
 
@@ -155,6 +160,18 @@ internal sealed class InMemoryFileSystem : IFileSystem
     public bool IsPathFile(string path)
         => !path.Contains("://", StringComparison.Ordinal) || path.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
 
+    Stream IResponseFileStore.OpenRead(string path)
+        => _responses.TryGetValue(path, out var content) ? new MemoryStream(content.ToArray(), writable: false) : throw new FileNotFoundException(path);
+
+    Stream IResponseFileStore.Create(string path)
+    {
+        AddFile(path);
+
+        // Responses that are too old are fetched again.
+        _entries[path].LastWriteTimeUtc = DateTime.UtcNow;
+        return _responses[path] = new MemoryStream();
+    }
+
     public string MakeAbsolutePath(string folderPath, string filePath) => throw Unsupported();
 
     public string GetValidFilename(string filename) => throw Unsupported();
@@ -186,8 +203,8 @@ internal sealed class InMemoryFileSystem : IFileSystem
             Length = length,
 
             // The server's file system does not report dates for directories.
-            CreationTimeUtc = isDirectory ? default : _timestamp,
-            LastWriteTimeUtc = isDirectory ? default : _timestamp
+            CreationTimeUtc = isDirectory ? default : Timestamp,
+            LastWriteTimeUtc = isDirectory ? default : Timestamp
         };
 
     private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path));

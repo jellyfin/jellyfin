@@ -20,7 +20,7 @@ namespace Jellyfin.Scanner.Aggregation.Containers;
 /// </summary>
 /// <remarks>
 /// The items come straight from the database and not from the cache of the library manager, so nobody else sees changes
-/// made to them.
+/// made to them before Stage 3 puts them there.
 /// <para>
 /// A container that is not found by its path can still be there under its old path. It is only taken over if its old
 /// folder is gone, because two folders can hold the same series, and only by one container per scan.
@@ -54,7 +54,7 @@ internal sealed class ExistingContainerFinder
         var query = CreateQuery(kind);
         query.Path = path;
         query.OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)];
-        return _libraryManager.GetItemList(query).FirstOrDefault();
+        return _libraryManager.GetItemList(query) is [var item, ..] ? item : null;
     }
 
     /// <summary>
