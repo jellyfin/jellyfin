@@ -56,9 +56,10 @@ Some things are not made from files, so no scan finds them: user views, channels
 | --- | --- |
 | All running and queued scans, and the post-processing queue | `GET /Library/Refresh` |
 | The scans that include an item | `GET /Items/{itemId}/Refresh` |
+| What the scan of each library has done so far | `RefreshDetails` in `GET /Library/VirtualFolders`, and the `RefreshProgress` websocket message |
 | The same on the server | `ILibraryScanner.GetScans`, `ProgressChanged` and `ScanCompleted` |
 
-Both endpoints need an administrator. The `POST` requests with the same addresses start a refresh. They answer right away, before it is done.
+All of them need an administrator. A `POST` to one of the two `Refresh` addresses starts a refresh. It answers right away, before it is done.
 
 - `State` is `Idle`, `Queued` or `Running`.
 - Each scan has its mode, stage, percentage and start time. It also has the number of files found and identified, of items enriched and stored, and of post-processing jobs queued.

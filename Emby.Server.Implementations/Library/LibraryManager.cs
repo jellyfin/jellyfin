@@ -1098,13 +1098,14 @@ namespace Emby.Server.Implementations.Library
 
             _logger.LogDebug("Getting refreshQueue");
             var refreshQueue = includeRefreshState ? ProviderManager.GetRefreshQueue() : null;
+            var scans = includeRefreshState ? _libraryScannerFactory.Value.GetScans() : [];
 
             return _fileSystem.GetDirectoryPaths(_configurationManager.ApplicationPaths.DefaultUserViewsPath)
-                .Select(dir => GetVirtualFolderInfo(dir, topLibraryFolders, refreshQueue))
+                .Select(dir => GetVirtualFolderInfo(dir, topLibraryFolders, refreshQueue, scans))
                 .ToList();
         }
 
-        private VirtualFolderInfo GetVirtualFolderInfo(string dir, List<BaseItem> allCollectionFolders, HashSet<Guid>? refreshQueue)
+        private VirtualFolderInfo GetVirtualFolderInfo(string dir, List<BaseItem> allCollectionFolders, HashSet<Guid>? refreshQueue, IReadOnlyList<ActiveScan> scans)
         {
             var info = new VirtualFolderInfo
             {
@@ -1132,6 +1133,20 @@ namespace Emby.Server.Implementations.Library
                     info.RefreshProgress = libraryFolder.GetRefreshProgress();
 
                     info.RefreshStatus = info.RefreshProgress.HasValue ? "Active" : refreshQueue.Contains(libraryFolder.Id) ? "Queued" : "Idle";
+
+                    if (libraryFolder is CollectionFolder library && scans.GetProgress(library) is { } progress)
+                    {
+                        info.RefreshDetails = new LibraryRefreshDetails
+                        {
+                            ScanId = progress.CorrelationId,
+                            Stage = progress.Stage.ToString(),
+                            FilesFound = progress.FilesFound,
+                            Identified = progress.Identified,
+                            Enriched = progress.Enriched,
+                            Persisted = progress.Persisted,
+                            QueuedForPostProcessing = progress.QueuedForPostProcessing
+                        };
+                    }
                 }
             }
 
@@ -3184,7 +3199,7 @@ namespace Emby.Server.Implementations.Library
         private void SyncLibraryOptionsToLocations(string virtualFolderPath, LibraryOptions options)
         {
             var topLibraryFolders = GetUserRootFolder().Children.ToList();
-            var info = GetVirtualFolderInfo(virtualFolderPath, topLibraryFolders, null);
+            var info = GetVirtualFolderInfo(virtualFolderPath, topLibraryFolders, null, []);
 
             if (info.Locations.Length > 0 && info.Locations.Length != options.PathInfos.Length)
             {

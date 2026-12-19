@@ -105,8 +105,9 @@ internal sealed class ScanPipeline : IScanRunner
                 request.CorrelationId,
                 p =>
                 {
-                    _refreshReporter.Report(reportedItems, p.Percent);
+                    // First, so that those who get the percentage can look up the details.
                     report(p);
+                    _refreshReporter.Report(reportedItems, p.Percent);
                 },
                 _timeProvider);
             var run = new ScanRun

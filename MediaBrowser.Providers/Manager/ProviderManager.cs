@@ -1115,10 +1115,11 @@ namespace MediaBrowser.Providers.Manager
             _logger.LogDebug("OnRefreshProgress {Id:N} {Progress}", id, progress);
 
             if (!_activeRefreshes.TryGetValue(id, out var current)
-                || progress <= current
+                || progress < current
                 || !_activeRefreshes.TryUpdate(id, progress, current))
             {
                 // Item isn't currently refreshing, or update was received out-of-order, so don't trigger event.
+                // The same percentage again is passed on, because the details of the scan can have changed.
                 return;
             }
 

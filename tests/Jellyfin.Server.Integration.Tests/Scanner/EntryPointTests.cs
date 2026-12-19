@@ -193,6 +193,40 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
+    [Fact]
+    public async Task VirtualFolders_HaveDetailsWhileRefreshed()
+    {
+        using var isBusy = new ManualResetEventSlim();
+        using var canGoOn = new ManualResetEventSlim();
+        void OnProgress(object? sender, ScanProgressEventArgs e)
+        {
+            isBusy.Set();
+            canGoOn.Wait(_timeout);
+        }
+
+        var library = (await GetItemsAsync("UserViews?userId={0}")).Single(v => v.Name == "Movies");
+        Scanner.ProgressChanged += OnProgress;
+        try
+        {
+            await SendAsync($"Items/{library.Id}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default");
+            Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
+
+            var folders = await _server.GetAsync<VirtualFolderInfo[]>("Library/VirtualFolders");
+            var movies = folders.Single(f => f.Name == "Movies");
+            Assert.Equal(("Active", Assert.Single(Scanner.GetScans()).Request.CorrelationId), (movies.RefreshStatus, movies.RefreshDetails.ScanId));
+            Assert.False(string.IsNullOrEmpty(movies.RefreshDetails.Stage));
+            Assert.All(folders.Where(f => f != movies), f => Assert.Equal(("Idle", null), (f.RefreshStatus, f.RefreshDetails)));
+        }
+        finally
+        {
+            canGoOn.Set();
+            Scanner.ProgressChanged -= OnProgress;
+        }
+
+        await WaitForAsync(() => Task.FromResult(true));
+        Assert.All(await _server.GetAsync<VirtualFolderInfo[]>("Library/VirtualFolders"), f => Assert.Null(f.RefreshDetails));
+    }
+
     private void OnScanCompleted(object? sender, ScanCompletedEventArgs e)
     {
         Assert.Null(e.Result.Error);

@@ -4,12 +4,17 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.EntryPoints;
+using Emby.Server.Implementations.Playlists;
+using Jellyfin.Data.Events;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -27,6 +32,7 @@ public class LibraryChangedNotifierTests
     private readonly Mock<ISessionManager> _sessionManager = new();
     private readonly Mock<IUserManager> _userManager = new();
     private readonly Mock<IProviderManager> _providerManager = new();
+    private readonly Mock<ILibraryScanner> _libraryScanner = new();
     private readonly ServerConfiguration _configuration = new();
 
     private int _flushCount;
@@ -89,6 +95,41 @@ public class LibraryChangedNotifierTests
         notifier.Dispose();
     }
 
+    [Fact]
+    public async Task RefreshProgress_HasDetailsOfTheScan_AndIsThrottled()
+    {
+        // Counts as the folder of a library without looking for its parent.
+        var folder = new PlaylistsFolder { Id = Guid.NewGuid() };
+        var library = new CollectionFolder { Id = Guid.NewGuid() };
+        var progress = new ScanProgress { CorrelationId = Guid.NewGuid(), FilesFound = 12, Identified = 3 };
+        _libraryManager.Setup(m => m.GetCollectionFolders(folder)).Returns([library]);
+        IReadOnlyList<ActiveScan> scans = [new ActiveScan { Request = new ScanRequest(), LibraryIds = [library.Id], StartedUtc = DateTime.UtcNow, Progress = progress }];
+        _libraryScanner.Setup(s => s.GetScans()).Returns([]);
+        var messages = new List<Dictionary<string, string>>();
+        _sessionManager.Setup(s => s.SendMessageToAdminSessions(SessionMessageType.RefreshProgress, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+            .Callback((SessionMessageType _, Dictionary<string, string> m, CancellationToken _) => messages.Add(m))
+            .Returns(Task.CompletedTask);
+        using var notifier = CreateNotifier();
+        await notifier.StartAsync(TestContext.Current.CancellationToken);
+
+        // Without a scan there is only what was always there.
+        _providerManager.Raise(p => p.RefreshStarted += null, _providerManager.Object, new GenericEventArgs<BaseItem>(folder));
+        Assert.Equal([folder.Id.ToString("N"), library.Id.ToString("N")], messages.ConvertAll(m => m["ItemId"]));
+        Assert.All(messages, m => Assert.Equal(["ItemId", "Progress"], m.Keys));
+
+        // Too soon after the last one, also while the percentage is still 0.
+        messages.Clear();
+        _libraryScanner.Setup(s => s.GetScans()).Returns(scans);
+        _providerManager.Raise(p => p.RefreshProgress += null, _providerManager.Object, new GenericEventArgs<Tuple<BaseItem, double>>(new(folder, 0)));
+        Assert.Empty(messages);
+
+        _providerManager.Raise(p => p.RefreshCompleted += null, _providerManager.Object, new GenericEventArgs<BaseItem>(folder));
+        Assert.Equal(2, messages.Count);
+        Assert.All(messages, m => Assert.Equal(
+            (progress.CorrelationId.ToString("N"), "FileScan", "12", "3", "0", "0", "0"),
+            (m["ScanId"], m["Stage"], m["FilesFound"], m["Identified"], m["Enriched"], m["Persisted"], m["QueuedForPostProcessing"])));
+    }
+
     private LibraryChangedNotifier CreateNotifier()
         => new(
             _libraryManager.Object,
@@ -96,7 +137,8 @@ public class LibraryChangedNotifierTests
             _sessionManager.Object,
             _userManager.Object,
             NullLogger<LibraryChangedNotifier>.Instance,
-            _providerManager.Object);
+            _providerManager.Object,
+            _libraryScanner.Object);
 
     // A folder passes the notifier's item filter without needing any of BaseItem's static services.
     private void RaiseItemUpdated()

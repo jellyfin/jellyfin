@@ -54,5 +54,10 @@ namespace MediaBrowser.Model.Entities
         public double? RefreshProgress { get; set; }
 
         public string RefreshStatus { get; set; }
+
+        /// <summary>
+        /// Gets or sets what the scan that refreshes the library has done so far, or <c>null</c> if there is none.
+        /// </summary>
+        public LibraryRefreshDetails RefreshDetails { get; set; }
     }
 }

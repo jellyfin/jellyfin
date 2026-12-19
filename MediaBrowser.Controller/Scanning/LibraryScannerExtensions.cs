@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 
@@ -11,6 +14,26 @@ namespace MediaBrowser.Controller.Scanning;
 /// </summary>
 public static class LibraryScannerExtensions
 {
+    /// <summary>
+    /// Gets the progress of the scan that refreshes a library. Scans of single paths or items in it do not count.
+    /// </summary>
+    /// <param name="scans">The scans, from <see cref="ILibraryScanner.GetScans"/>.</param>
+    /// <param name="library">The library.</param>
+    /// <returns>The progress, or <c>null</c> if the library is not being refreshed or nothing was reported yet.</returns>
+    public static ScanProgress? GetProgress(this IEnumerable<ActiveScan> scans, CollectionFolder library)
+    {
+        ArgumentNullException.ThrowIfNull(scans);
+        ArgumentNullException.ThrowIfNull(library);
+
+        // There is never more than one, because a library is only scanned once at a time.
+        return scans.FirstOrDefault(s => s.StartedUtc is not null && s.Request.Mode switch
+        {
+            ScanMode.Path => false,
+            ScanMode.MetadataOnly or ScanMode.ImagesOnly => s.Request.ItemIds.Any(library.PhysicalFolderIds.Contains),
+            _ => s.LibraryIds.Contains(library.Id)
+        })?.Progress;
+    }
+
     /// <summary>
     /// Throws if a scan did not finish, for callers that expect an exception instead of a result.
     /// </summary>

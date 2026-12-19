@@ -14,6 +14,8 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Session;
@@ -37,6 +39,7 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
     private readonly IProviderManager _providerManager;
     private readonly ISessionManager _sessionManager;
     private readonly IUserManager _userManager;
+    private readonly ILibraryScanner _libraryScanner;
     private readonly ILogger<LibraryChangedNotifier> _logger;
 
     private readonly Lock _libraryChangedSyncLock = new();
@@ -58,13 +61,15 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
     /// <param name="userManager">The <see cref="IUserManager"/>.</param>
     /// <param name="logger">The <see cref="ILogger"/>.</param>
     /// <param name="providerManager">The <see cref="IProviderManager"/>.</param>
+    /// <param name="libraryScanner">The <see cref="ILibraryScanner"/>.</param>
     public LibraryChangedNotifier(
         ILibraryManager libraryManager,
         IServerConfigurationManager configurationManager,
         ISessionManager sessionManager,
         IUserManager userManager,
         ILogger<LibraryChangedNotifier> logger,
-        IProviderManager providerManager)
+        IProviderManager providerManager,
+        ILibraryScanner libraryScanner)
     {
         _libraryManager = libraryManager;
         _configurationManager = configurationManager;
@@ -72,6 +77,7 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
         _userManager = userManager;
         _logger = logger;
         _providerManager = providerManager;
+        _libraryScanner = libraryScanner;
     }
 
     /// <inheritdoc />
@@ -103,66 +109,73 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
     }
 
     private void OnProviderRefreshProgress(object? sender, GenericEventArgs<Tuple<BaseItem, double>> e)
-    {
-        var item = e.Argument.Item1;
+        => SendRefreshProgress(e.Argument.Item1, e.Argument.Item2, e.Argument.Item2 >= 100);
 
+    private void OnProviderRefreshStarted(object? sender, GenericEventArgs<BaseItem> e)
+        => SendRefreshProgress(e.Argument, 0, true);
+
+    private void OnProviderRefreshCompleted(object? sender, GenericEventArgs<BaseItem> e)
+    {
+        SendRefreshProgress(e.Argument, 100, true);
+
+        _lastProgressMessageTimes.TryRemove(e.Argument.Id, out _);
+    }
+
+    private void SendRefreshProgress(BaseItem item, double progress, bool isAlwaysSent)
+    {
         if (!EnableRefreshMessage(item))
         {
             return;
         }
 
-        var progress = e.Argument.Item2;
-
-        if (_lastProgressMessageTimes.TryGetValue(item.Id, out var lastMessageSendTime))
+        if (!isAlwaysSent
+            && _lastProgressMessageTimes.TryGetValue(item.Id, out var lastMessageSendTime)
+            && (DateTime.UtcNow - lastMessageSendTime).TotalMilliseconds < 1000)
         {
-            if (progress > 0 && progress < 100 && (DateTime.UtcNow - lastMessageSendTime).TotalMilliseconds < 1000)
-            {
-                return;
-            }
+            return;
         }
 
-        _lastProgressMessageTimes.AddOrUpdate(item.Id, _ => DateTime.UtcNow, (_, _) => DateTime.UtcNow);
+        _lastProgressMessageTimes[item.Id] = DateTime.UtcNow;
 
-        var dict = new Dictionary<string, string>();
-        dict["ItemId"] = item.Id.ToString("N", CultureInfo.InvariantCulture);
-        dict["Progress"] = progress.ToString(CultureInfo.InvariantCulture);
+        var scans = _libraryScanner.GetScans();
+        var libraries = _libraryManager.GetCollectionFolders(item)
+            .Select(folder => (Folder: folder, Details: folder is CollectionFolder library ? scans.GetProgress(library) : null))
+            .ToList();
+
+        SendRefreshMessage(item, progress, libraries.Select(l => l.Details).FirstOrDefault(d => d is not null));
+        foreach (var (folder, details) in libraries)
+        {
+            SendRefreshMessage(folder, folder.GetRefreshProgress() ?? 0, details);
+        }
+    }
+
+    private void SendRefreshMessage(BaseItem item, double progress, ScanProgress? details)
+    {
+        var message = new Dictionary<string, string>
+        {
+            ["ItemId"] = item.Id.ToString("N", CultureInfo.InvariantCulture),
+            ["Progress"] = progress.ToString(CultureInfo.InvariantCulture)
+        };
+
+        if (details is not null)
+        {
+            // Named as in LibraryRefreshDetails.
+            message["ScanId"] = details.CorrelationId.ToString("N", CultureInfo.InvariantCulture);
+            message["Stage"] = details.Stage.ToString();
+            message["FilesFound"] = details.FilesFound.ToString(CultureInfo.InvariantCulture);
+            message["Identified"] = details.Identified.ToString(CultureInfo.InvariantCulture);
+            message["Enriched"] = details.Enriched.ToString(CultureInfo.InvariantCulture);
+            message["Persisted"] = details.Persisted.ToString(CultureInfo.InvariantCulture);
+            message["QueuedForPostProcessing"] = details.QueuedForPostProcessing.ToString(CultureInfo.InvariantCulture);
+        }
 
         try
         {
-            _sessionManager.SendMessageToAdminSessions(SessionMessageType.RefreshProgress, dict, CancellationToken.None);
+            _sessionManager.SendMessageToAdminSessions(SessionMessageType.RefreshProgress, message, CancellationToken.None);
         }
         catch
         {
         }
-
-        var collectionFolders = _libraryManager.GetCollectionFolders(item);
-
-        foreach (var collectionFolder in collectionFolders)
-        {
-            var collectionFolderDict = new Dictionary<string, string>
-            {
-                ["ItemId"] = collectionFolder.Id.ToString("N", CultureInfo.InvariantCulture),
-                ["Progress"] = (collectionFolder.GetRefreshProgress() ?? 0).ToString(CultureInfo.InvariantCulture)
-            };
-
-            try
-            {
-                _sessionManager.SendMessageToAdminSessions(SessionMessageType.RefreshProgress, collectionFolderDict, CancellationToken.None);
-            }
-            catch
-            {
-            }
-        }
-    }
-
-    private void OnProviderRefreshStarted(object? sender, GenericEventArgs<BaseItem> e)
-        => OnProviderRefreshProgress(sender, new GenericEventArgs<Tuple<BaseItem, double>>(new Tuple<BaseItem, double>(e.Argument, 0)));
-
-    private void OnProviderRefreshCompleted(object? sender, GenericEventArgs<BaseItem> e)
-    {
-        OnProviderRefreshProgress(sender, new GenericEventArgs<Tuple<BaseItem, double>>(new Tuple<BaseItem, double>(e.Argument, 100)));
-
-        _lastProgressMessageTimes.TryRemove(e.Argument.Id, out _);
     }
 
     private static bool EnableRefreshMessage(BaseItem item)
