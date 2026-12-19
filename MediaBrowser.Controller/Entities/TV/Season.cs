@@ -13,6 +13,7 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
 using MediaBrowser.Common;
 using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Querying;
 
@@ -269,6 +270,18 @@ namespace MediaBrowser.Controller.Entities.TV
             }
 
             return id;
+        }
+
+        internal override ItemUpdateType UpdateFromResolvedItem(BaseItem newItem)
+        {
+            var updateType = base.UpdateFromResolvedItem(newItem);
+            if (!IndexNumber.HasValue && newItem.IndexNumber.HasValue)
+            {
+                IndexNumber = newItem.IndexNumber;
+                updateType |= ItemUpdateType.MetadataImport;
+            }
+
+            return updateType;
         }
 
         /// <summary>

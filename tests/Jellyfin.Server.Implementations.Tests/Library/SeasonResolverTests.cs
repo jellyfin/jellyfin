@@ -1,3 +1,4 @@
+using System.IO;
 using Emby.Naming.Common;
 using Emby.Server.Implementations.Library.Resolvers.TV;
 using MediaBrowser.Controller;
@@ -28,6 +29,38 @@ namespace Jellyfin.Server.Implementations.Tests.Library
                 _namingOptions,
                 localizationMock.Object,
                 Mock.Of<ILogger<SeasonResolver>>());
+        }
+
+        [Theory]
+        [InlineData("The A-Team (1983)", "The A-Team - Season 01", 1)]
+        [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - Season 1", 1)]
+        [InlineData("Star Trek - The Next Generation (1987)", "Star Trek TNG - Staffel 02", 2)]
+        [InlineData("The A-Team (1983)", "The A-Team - 2", null)]
+        [InlineData("The A-Team (1983)", "The A-Team S01E02 - Season 2", null)]
+        public void Resolve_SeriesPrefixedFolder_UsesSeasonSuffix(string seriesName, string folderName, int? expectedNumber)
+        {
+            var root = Directory.CreateTempSubdirectory();
+            try
+            {
+                var seriesDirectory = root.CreateSubdirectory(seriesName);
+                var folder = seriesDirectory.CreateSubdirectory(folderName);
+                File.WriteAllText(Path.Combine(folder.FullName, "S01E01.mkv"), string.Empty);
+                var args = new MediaBrowser.Controller.Library.ItemResolveArgs(Mock.Of<IServerApplicationPaths>(), null)
+                {
+                    Parent = new Series { Path = seriesDirectory.FullName },
+                    LibraryOptions = new LibraryOptions(),
+                    FileInfo = new FileSystemMetadata { FullName = folder.FullName, IsDirectory = true }
+                };
+
+                var season = _resolver.Resolve(args);
+
+                Assert.Equal(expectedNumber, season?.IndexNumber);
+                Assert.Equal(expectedNumber.HasValue ? folder.FullName : null, season?.Path);
+            }
+            finally
+            {
+                root.Delete(true);
+            }
         }
 
         [Theory]
