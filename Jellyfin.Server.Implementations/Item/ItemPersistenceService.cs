@@ -58,8 +58,52 @@ public class ItemPersistenceService : IItemPersistenceService
         using var context = _dbProvider.CreateDbContext();
         using var transaction = context.Database.BeginTransaction();
 
-        var date = (DateTime?)DateTime.UtcNow;
+        DeleteItemsCore(context, ids);
 
+        transaction.Commit();
+    }
+
+    private static void DeleteItemsCore(JellyfinDbContext context, IReadOnlyList<Guid> ids)
+    {
+        var date = (DateTime?)DateTime.UtcNow;
+        var (relatedItems, deferredOwned) = CollectDeletionClosure(context, ids);
+
+        if (deferredOwned.Count > 0)
+        {
+            RepointStaleOwnedAlternates(context, deferredOwned);
+        }
+
+        DetachDeletedUserData(context, relatedItems, date);
+
+        context.AncestorIds.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.AncestorIds.WhereOneOrMany(relatedItems, e => e.ParentItemId).ExecuteDelete();
+        context.AttachmentStreamInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.BaseItemImageInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.BaseItemMetadataFields.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.BaseItemProviders.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.BaseItemTrailerTypes.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.Chapters.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.CustomItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.ItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.ItemValuesMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ParentId).ExecuteDelete();
+        context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ChildId).ExecuteDelete();
+        var peopleIds = context.PeopleBaseItemMap.WhereOneOrMany(relatedItems, e => e.ItemId).Select(f => f.PeopleId).Distinct().ToArray();
+        context.BaseItems.WhereOneOrMany(relatedItems, e => e.Id).ExecuteDelete();
+        context.ItemValues.Where(e => !e.BaseItemsMap!.Any()).ExecuteDelete();
+        context.KeyframeData.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.MediaSegments.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.MediaStreamInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.PeopleBaseItemMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.Peoples.WhereOneOrMany(peopleIds, e => e.Id).Where(e => !e.BaseItems!.Any()).ExecuteDelete();
+        context.TrickplayInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
+        context.SaveChanges();
+    }
+
+    private static (Guid[] RelatedItems, Dictionary<Guid, Guid> DeferredOwned) CollectDeletionClosure(
+        JellyfinDbContext context,
+        IReadOnlyList<Guid> ids)
+    {
         var descendantIds = DescendantQueryHelper.GetOwnedDescendantIdsBatch(context, ids);
         foreach (var id in ids)
         {
@@ -70,13 +114,33 @@ public class ItemPersistenceService : IItemPersistenceService
         // single parameter (json_each) rather than one SQL variable per id, which would otherwise
         // overflow SQLite's variable limit when deleting many items at once (e.g. migrations).
         var frontier = descendantIds.ToArray();
+        var deferredOwned = new Dictionary<Guid, Guid>();
         while (frontier.Length > 0)
         {
-            var ownedIds = context.BaseItems
+            var ownedCandidates = context.BaseItems
                 .Where(e => e.OwnerId.HasValue)
                 .WhereOneOrMany(frontier, e => e.OwnerId!.Value)
-                .Select(e => e.Id)
+                .Select(e => new { e.Id, OwnerId = e.OwnerId ?? Guid.Empty, e.PrimaryVersionId })
                 .ToArray();
+
+            var ownedIds = new List<Guid>(ownedCandidates.Length);
+            foreach (var candidate in ownedCandidates)
+            {
+                // Skip alternate versions whose PrimaryVersionId already points to another surviving primary
+                // (stale OwnerId left behind when PrimaryVersionId was reassigned).
+                if (candidate.PrimaryVersionId is not Guid primaryVersionId
+                    || primaryVersionId == candidate.OwnerId
+                    || descendantIds.Contains(primaryVersionId))
+                {
+                    ownedIds.Add(candidate.Id);
+                    deferredOwned.Remove(candidate.Id);
+                }
+                else if (!descendantIds.Contains(candidate.Id))
+                {
+                    deferredOwned.Remove(candidate.Id);
+                    deferredOwned.Add(candidate.Id, primaryVersionId);
+                }
+            }
 
             var childIds = context.BaseItems
                 .Where(e => e.ParentId.HasValue)
@@ -87,10 +151,62 @@ public class ItemPersistenceService : IItemPersistenceService
             // Only ids that were not already known become the next frontier, so ownership cycles
             // terminate instead of looping forever.
             frontier = [.. ownedIds.Concat(childIds).Where(e => descendantIds.Add(e))];
+
+            if (frontier.Length == 0)
+            {
+                frontier = PromoteMatchedDeferredOwned(descendantIds, deferredOwned);
+            }
         }
 
-        var relatedItems = descendantIds.ToArray();
+        return (descendantIds.ToArray(), deferredOwned);
+    }
 
+    private static Guid[] PromoteMatchedDeferredOwned(HashSet<Guid> descendantIds, Dictionary<Guid, Guid> deferredOwned)
+    {
+        var newlyMatched = deferredOwned
+            .Where(kvp => descendantIds.Contains(kvp.Value))
+            .Select(kvp => kvp.Key)
+            .ToArray();
+
+        foreach (var id in newlyMatched)
+        {
+            deferredOwned.Remove(id);
+        }
+
+        return [.. newlyMatched.Where(e => descendantIds.Add(e))];
+    }
+
+    private static void RepointStaleOwnedAlternates(JellyfinDbContext context, Dictionary<Guid, Guid> deferredOwned)
+    {
+        var targetPrimaryIds = deferredOwned.Values.Distinct().ToArray();
+        var survivingPrimaryIds = context.BaseItems
+            .WhereOneOrMany(targetPrimaryIds, e => e.Id)
+            .Select(e => e.Id)
+            .ToHashSet();
+
+        var localAlternateTargets = context.LinkedChildren
+            .Where(lc => lc.ChildType == DbLinkedChildType.LocalAlternateVersion)
+            .WhereOneOrMany(targetPrimaryIds, lc => lc.ParentId)
+            .Select(lc => new { lc.ParentId, lc.ChildId })
+            .ToList()
+            .Select(x => (x.ParentId, x.ChildId))
+            .ToHashSet();
+
+        foreach (var (staleItemId, targetPrimaryId) in deferredOwned)
+        {
+            Guid? newOwnerId = survivingPrimaryIds.Contains(targetPrimaryId)
+                && localAlternateTargets.Contains((targetPrimaryId, staleItemId))
+                ? targetPrimaryId
+                : null;
+
+            context.BaseItems
+                .Where(e => e.Id == staleItemId)
+                .ExecuteUpdate(s => s.SetProperty(e => e.OwnerId, newOwnerId));
+        }
+    }
+
+    private static void DetachDeletedUserData(JellyfinDbContext context, Guid[] relatedItems, DateTime? date)
+    {
         // When batch-deleting, multiple items may have UserData for the same (UserId, CustomDataKey).
         // Moving all of them to PlaceholderId would violate the UNIQUE constraint.
         // Deduplicate by loading keys client-side, keeping the best row per group.
@@ -130,31 +246,6 @@ public class ItemPersistenceService : IItemPersistenceService
             .ExecuteUpdate(e => e
                 .SetProperty(f => f.RetentionDate, date)
                 .SetProperty(f => f.ItemId, BaseItemRepository.PlaceholderId));
-
-        context.AncestorIds.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.AncestorIds.WhereOneOrMany(relatedItems, e => e.ParentItemId).ExecuteDelete();
-        context.AttachmentStreamInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.BaseItemImageInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.BaseItemMetadataFields.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.BaseItemProviders.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.BaseItemTrailerTypes.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.Chapters.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.CustomItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.ItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.ItemValuesMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ParentId).ExecuteDelete();
-        context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ChildId).ExecuteDelete();
-        var peopleIds = context.PeopleBaseItemMap.WhereOneOrMany(relatedItems, e => e.ItemId).Select(f => f.PeopleId).Distinct().ToArray();
-        context.BaseItems.WhereOneOrMany(relatedItems, e => e.Id).ExecuteDelete();
-        context.ItemValues.Where(e => !e.BaseItemsMap!.Any()).ExecuteDelete();
-        context.KeyframeData.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.MediaSegments.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.MediaStreamInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.PeopleBaseItemMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.Peoples.WhereOneOrMany(peopleIds, e => e.Id).Where(e => !e.BaseItems!.Any()).ExecuteDelete();
-        context.TrickplayInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.SaveChanges();
-        transaction.Commit();
     }
 
     /// <inheritdoc />
@@ -559,6 +650,8 @@ public class ItemPersistenceService : IItemPersistenceService
                 .ToHashSet()
             : [];
 
+        var orphanedIdsToDelete = new List<Guid>();
+
         foreach (var item in tuples)
         {
             if (item.Item is Folder { LinkedChildrenLoaded: true } folder && folder.LinkedChildren.Length > 0)
@@ -724,33 +817,60 @@ public class ItemPersistenceService : IItemPersistenceService
                     sortOrder++;
                 }
 
+                var localChildIds = newLinkedChildren
+                    .Where(c => c.Type == LinkedChildType.LocalAlternateVersion
+                        && existingChildIds.Contains(c.ChildId)
+                        && !c.ChildId.Equals(video.Id)
+                        && !c.ChildId.Equals(video.PrimaryVersionId))
+                    .Select(c => c.ChildId)
+                    .ToHashSet();
+
                 var linkedChildIds = newLinkedChildren
                     .Select(c => c.ChildId)
                     // A video listed among its own versions would be pointed at itself.
                     .Where(childId => existingChildIds.Contains(childId) && !childId.Equals(video.Id))
                     .Where(childId => !childId.Equals(video.PrimaryVersionId))
+                    .Distinct()
                     .ToList();
                 if (linkedChildIds.Count > 0)
                 {
-                    var demotedChildren = context.BaseItems
-                        .Where(e => linkedChildIds.Contains(e.Id)
-                            && (e.PrimaryVersionId == null || e.PrimaryVersionId != video.Id))
+                    var expectedPresentationKey = video.Id.ToString("N", CultureInfo.InvariantCulture);
+                    var candidateChildren = context.BaseItems
+                        .WhereOneOrMany(linkedChildIds, e => e.Id)
                         .ToList();
 
-                    foreach (var child in demotedChildren)
+                    var demotedCount = 0;
+                    foreach (var child in candidateChildren)
                     {
-                        child.PrimaryVersionId = video.Id;
+                        var needsPrimaryUpdate = child.PrimaryVersionId != video.Id;
+                        var needsOwnerUpdate = localChildIds.Contains(child.Id) && child.OwnerId != video.Id;
 
-                        // Mirrors Video.CreatePresentationUniqueKey, so presentation-key grouping
-                        // collapses the version onto its primary as well.
-                        child.PresentationUniqueKey = video.Id.ToString("N", CultureInfo.InvariantCulture);
+                        if (!needsPrimaryUpdate && !needsOwnerUpdate)
+                        {
+                            continue;
+                        }
+
+                        if (needsPrimaryUpdate)
+                        {
+                            child.PrimaryVersionId = video.Id;
+
+                            // Mirrors Video.CreatePresentationUniqueKey, so presentation-key grouping
+                            // collapses the version onto its primary as well.
+                            child.PresentationUniqueKey = expectedPresentationKey;
+                            demotedCount++;
+                        }
+
+                        if (needsOwnerUpdate)
+                        {
+                            child.OwnerId = video.Id;
+                        }
                     }
 
-                    if (demotedChildren.Count > 0)
+                    if (demotedCount > 0)
                     {
                         _logger.LogInformation(
                             "Set PrimaryVersionId on {Count} alternate versions of video {VideoName} ({VideoId})",
-                            demotedChildren.Count,
+                            demotedCount,
                             video.Name,
                             video.Id);
                     }
@@ -768,18 +888,20 @@ public class ItemPersistenceService : IItemPersistenceService
 
                     if (orphanedLocalVersionIds.Count > 0)
                     {
-                        var orphanedItems = context.BaseItems
-                            .Where(e => orphanedLocalVersionIds.Contains(e.Id) && e.OwnerId == video.Id)
+                        var orphanedIds = context.BaseItems
+                            .WhereOneOrMany(orphanedLocalVersionIds, e => e.Id)
+                            .Where(e => e.OwnerId == video.Id && !ids.Contains(e.Id))
+                            .Select(e => e.Id)
                             .ToList();
 
-                        if (orphanedItems.Count > 0)
+                        if (orphanedIds.Count > 0)
                         {
                             _logger.LogInformation(
                                 "Deleting {Count} orphaned LocalAlternateVersion items for video {VideoName} ({VideoId})",
-                                orphanedItems.Count,
+                                orphanedIds.Count,
                                 video.Name,
                                 video.Id);
-                            context.BaseItems.RemoveRange(orphanedItems);
+                            orphanedIdsToDelete.AddRange(orphanedIds);
                         }
                     }
                 }
@@ -787,6 +909,12 @@ public class ItemPersistenceService : IItemPersistenceService
         }
 
         context.SaveChanges();
+
+        if (orphanedIdsToDelete.Count > 0)
+        {
+            DeleteItemsCore(context, orphanedIdsToDelete.Distinct().ToArray());
+        }
+
         transaction.Commit();
     }
 

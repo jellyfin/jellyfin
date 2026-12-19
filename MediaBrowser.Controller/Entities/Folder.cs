@@ -577,20 +577,30 @@ namespace MediaBrowser.Controller.Entities
                         if (item is Video primaryVideo
                             && !primaryVideo.PrimaryVersionId.HasValue
                             && primaryVideo.OwnerId.IsEmpty()
-                            && (primaryVideo.LocalAlternateVersions ?? []).Any(p => alternateVersionPaths.Contains(p)))
+                            && alternateVersionPaths.Count > 0)
                         {
-                            var newPrimary = validChildren
-                                .OfType<Video>()
-                                .FirstOrDefault(v => (v.LocalAlternateVersions ?? [])
-                                    .Any(p => (primaryVideo.LocalAlternateVersions ?? [])
-                                        .Any(op => string.Equals(op, p, StringComparison.OrdinalIgnoreCase))));
-                            if (newPrimary is not null)
+                            var oldLocalPaths = primaryVideo.LocalAlternateVersions is { Length: > 0 }
+                                ? primaryVideo.LocalAlternateVersions
+                                : LibraryManager.GetLocalAlternateVersionIds(primaryVideo)
+                                    .Select(id => LibraryManager.GetItemById(id)?.Path)
+                                    .Where(p => !string.IsNullOrEmpty(p))
+                                    .ToArray();
+
+                            if (oldLocalPaths.Any(p => alternateVersionPaths.Contains(p)))
                             {
-                                Logger.LogDebug("Deferring deletion of replaced primary: {Path}", item.Path);
-                                replacedPrimaries.Add((primaryVideo, newPrimary));
-                                actuallyRemoved.Add(item);
-                                item.SetParent(null);
-                                continue;
+                                var newPrimary = validChildren
+                                    .OfType<Video>()
+                                    .FirstOrDefault(v => (v.LocalAlternateVersions ?? [])
+                                        .Any(p => oldLocalPaths
+                                            .Any(op => string.Equals(op, p, StringComparison.OrdinalIgnoreCase))));
+                                if (newPrimary is not null)
+                                {
+                                    Logger.LogDebug("Deferring deletion of replaced primary: {Path}", item.Path);
+                                    replacedPrimaries.Add((primaryVideo, newPrimary));
+                                    actuallyRemoved.Add(item);
+                                    item.SetParent(null);
+                                    continue;
+                                }
                             }
                         }
 
