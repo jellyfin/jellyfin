@@ -31,6 +31,19 @@ namespace Jellyfin.Controller.Tests.Entities;
 public class BaseItemTests
 {
     [Theory]
+    [InlineData(null, 1, 1, true)]
+    [InlineData(0, 1, 0, false)]
+    [InlineData(null, null, null, false)]
+    public void UpdateFromResolvedItem_Season_FillsMissingIndexNumber(int? existing, int? resolved, int? expected, bool changed)
+    {
+        var season = new Season { IndexNumber = existing };
+        var update = season.UpdateFromResolvedItem(new Season { IndexNumber = resolved });
+
+        Assert.Equal(expected, season.IndexNumber);
+        Assert.Equal(changed, update.HasFlag(ItemUpdateType.MetadataImport));
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]

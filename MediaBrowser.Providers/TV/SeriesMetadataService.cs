@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
@@ -85,7 +86,7 @@ public class SeriesMetadataService : MetadataService<Series, SeriesInfo>
         }
 
         RemoveObsoleteEpisodes(item);
-        RemoveObsoleteSeasons(item);
+        await RemoveObsoleteSeasonsAsync(item, cancellationToken).ConfigureAwait(false);
         await CreateSeasonsAsync(item, cancellationToken).ConfigureAwait(false);
     }
 
@@ -169,16 +170,16 @@ public class SeriesMetadataService : MetadataService<Series, SeriesInfo>
         }
     }
 
-    private void RemoveObsoleteSeasons(Series series)
+    private async Task RemoveObsoleteSeasonsAsync(Series series, CancellationToken cancellationToken)
     {
         // TODO Legacy. It's not really "physical" seasons as any virtual seasons are always converted to non-virtual in CreateSeasonsAsync.
-        var physicalSeasonNumbers = new HashSet<int>();
+        var physicalSeasons = new Dictionary<int, Season>();
         var virtualSeasons = new List<Season>();
         foreach (var existingSeason in series.Children.OfType<Season>())
         {
             if (existingSeason.LocationType != LocationType.Virtual && existingSeason.IndexNumber.HasValue)
             {
-                physicalSeasonNumbers.Add(existingSeason.IndexNumber.Value);
+                physicalSeasons.TryAdd(existingSeason.IndexNumber.Value, existingSeason);
             }
             else if (existingSeason.LocationType == LocationType.Virtual)
             {
@@ -189,22 +190,51 @@ public class SeriesMetadataService : MetadataService<Series, SeriesInfo>
         foreach (var virtualSeason in virtualSeasons)
         {
             var seasonNumber = virtualSeason.IndexNumber;
-            // If there's a physical season with the same number or no episodes in the season, delete it
-            if ((seasonNumber.HasValue && physicalSeasonNumbers.Contains(seasonNumber.Value))
-                || virtualSeason.GetEpisodes().Count == 0)
+            if (seasonNumber.HasValue && physicalSeasons.TryGetValue(seasonNumber.Value, out var physicalSeason))
             {
-                Logger.LogInformation("Removing virtual season {SeasonNumber} in series {SeriesName}", virtualSeason.IndexNumber, series.Name);
-
-                LibraryManager.DeleteItem(
-                    virtualSeason,
-                    new DeleteOptions
-                    {
-                        // Internal metadata paths are removed regardless of this.
-                        DeleteFileLocation = false
-                    },
-                    false);
+                await MoveEpisodesToPhysicalSeasonAsync(virtualSeason, physicalSeason, series, cancellationToken).ConfigureAwait(false);
             }
+            else if (virtualSeason.GetEpisodes().Count != 0)
+            {
+                continue;
+            }
+
+            Logger.LogInformation("Removing virtual season {SeasonNumber} in series {SeriesName}", virtualSeason.IndexNumber, series.Name);
+            LibraryManager.DeleteItem(virtualSeason, new DeleteOptions { DeleteFileLocation = false }, false);
         }
+    }
+
+    private async Task MoveEpisodesToPhysicalSeasonAsync(Season virtualSeason, Season physicalSeason, Series series, CancellationToken cancellationToken)
+    {
+        // SeasonId is a stored ancestor, even for episodes whose filesystem parent is elsewhere.
+        // Save the replacement link before deleting the virtual season and its descendants.
+        var episodes = LibraryManager.GetItemList(new InternalItemsQuery
+        {
+            AncestorIds = [virtualSeason.Id],
+            IncludeItemTypes = [BaseItemKind.Episode],
+            IncludeOwnedItems = true,
+            GroupByPresentationUniqueKey = false,
+            DtoOptions = new DtoOptions(true)
+        });
+
+        foreach (var episode in episodes.OfType<Episode>().Where(e => !e.IsMissingEpisode))
+        {
+            if (episode.ParentId.Equals(virtualSeason.Id))
+            {
+                var folder = LibraryManager.FindByPath(episode.ContainingFolderPath, true) as Folder;
+                episode.SetParent(folder ?? series);
+            }
+
+            var parentSeason = episode.FindParent<Season>();
+            var replacement = parentSeason is { LocationType: not LocationType.Virtual } && parentSeason.IndexNumber == physicalSeason.IndexNumber
+                ? parentSeason
+                : physicalSeason;
+            episode.SeasonId = replacement.Id;
+            episode.SeasonName = replacement.Name;
+            await episode.UpdateToRepositoryAsync(ItemUpdateType.MetadataImport, cancellationToken).ConfigureAwait(false);
+        }
+
+        virtualSeason.Children = null;
     }
 
     internal static HashSet<string> GetPresentEpisodeIds(IEnumerable<Episode> episodes)
