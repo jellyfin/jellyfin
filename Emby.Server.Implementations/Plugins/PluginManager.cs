@@ -382,6 +382,13 @@ namespace Emby.Server.Implementations.Plugins
                 _logger.LogWarning(e, "Unable to save plugin manifest due to invalid value. {Path}", path);
                 return false;
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A read-only or otherwise unwritable manifest must not abort startup:
+                // the plugin itself is already loaded, only persisting its state failed.
+                _logger.LogWarning(e, "Unable to save plugin manifest. {Path}", path);
+                return false;
+            }
         }
 
         /// <inheritdoc/>
