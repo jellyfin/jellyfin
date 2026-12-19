@@ -924,6 +924,13 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 {
                     process.Kill(true);
                     exitCode = -1;
+
+                    if (!cancellationToken.IsCancellationRequested)
+                    {
+                        _logger.LogError(
+                            "ffmpeg subtitle extraction timed out after {TimeoutMinutes} minutes and was stopped (SubtitleExtractionTimeoutMinutes)",
+                            timeoutMinutes);
+                    }
                 }
 
                 try
