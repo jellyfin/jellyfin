@@ -199,6 +199,7 @@ namespace Jellyfin.LiveTv.TunerHosts
                 }
             }
 
+            List<string> fullM3UTuners = null;
             foreach (var hostTuple in hostsWithChannel)
             {
                 var host = hostTuple.Item1;
@@ -213,10 +214,21 @@ namespace Jellyfin.LiveTv.TunerHosts
                     Logger.LogInformation("Live stream opened after {0}ms", (endTime - startTime).TotalMilliseconds);
                     return liveStream;
                 }
+                catch (M3UTunerLimitException ex)
+                {
+                    Logger.LogError(ex, "M3U simultaneous stream limit has been reached");
+                    fullM3UTuners ??= new List<string>();
+                    fullM3UTuners.AddRange(ex.TunerHostIds);
+                }
                 catch (Exception ex)
                 {
                     Logger.LogError(ex, "Error opening tuner");
                 }
+            }
+
+            if (fullM3UTuners is not null)
+            {
+                throw new M3UTunerLimitException(fullM3UTuners);
             }
 
             throw new LiveTvConflictException("Unable to find host to play channel");

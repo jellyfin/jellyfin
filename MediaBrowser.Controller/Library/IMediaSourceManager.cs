@@ -132,6 +132,33 @@ namespace MediaBrowser.Controller.Library
         /// <returns>Task.</returns>
         Task CloseLiveStream(string id);
 
+        /// <summary>
+        /// Registers playback using an already open consumer without adding a consumer.
+        /// </summary>
+        /// <param name="id">The live stream identifier.</param>
+        /// <param name="clientSessionId">The authenticated client session.</param>
+        /// <param name="playSessionId">The new playback session.</param>
+        /// <returns>A task representing the registration.</returns>
+        Task RegisterLiveStreamPlaybackReuse(string id, string clientSessionId, string playSessionId);
+
+        /// <summary>
+        /// Activates a consumer and releases earlier consumers of the same stream opened by the same client.
+        /// </summary>
+        /// <param name="id">The live stream identifier.</param>
+        /// <param name="clientSessionId">The authenticated client session.</param>
+        /// <param name="playSessionId">The playback session, if supplied by the client.</param>
+        /// <returns>True for accepted playback, false for stale or unmatched playback, and null for legacy streams.</returns>
+        Task<bool?> ActivateLiveStreamPlayback(string id, string clientSessionId, string playSessionId);
+
+        /// <summary>
+        /// Releases a live stream consumer identified by its playback session or owning client.
+        /// </summary>
+        /// <param name="id">The live stream identifier.</param>
+        /// <param name="sessionId">The client session, if known.</param>
+        /// <param name="playSessionId">The playback session, if known.</param>
+        /// <returns>The outcome of closing the playback reservation.</returns>
+        Task<LiveStreamCloseResult> CloseLiveStreamPlayback(string id, string sessionId, string playSessionId);
+
         Task<MediaSourceInfo> GetLiveStreamMediaInfo(string id, CancellationToken cancellationToken);
 
         bool SupportsDirectStream(string path, MediaProtocol protocol);
