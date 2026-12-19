@@ -50,6 +50,8 @@ public class BaseItemConfiguration : IEntityTypeConfiguration<BaseItemEntity>
         builder.HasIndex(e => new { e.Type, e.SeriesPresentationUniqueKey, e.IsFolder, e.IsVirtualItem });
         // live tv programs
         builder.HasIndex(e => new { e.Type, e.TopParentId, e.StartDate });
+        // live tv programs of a channel: WHERE Type = X AND ChannelId = Y (e.g. the guide refresh, once per channel)
+        builder.HasIndex(e => e.ChannelId);
         // covering index for getitemvalues
         builder.HasIndex(e => new { e.Type, e.TopParentId, e.Id });
         // used by movie suggestions

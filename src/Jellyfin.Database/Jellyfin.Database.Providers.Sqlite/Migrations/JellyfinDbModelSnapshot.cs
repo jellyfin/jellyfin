@@ -363,6 +363,8 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ChannelId");
+
                     b.HasIndex("Name");
 
                     b.HasIndex("OwnerId")
