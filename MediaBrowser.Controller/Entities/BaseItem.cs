@@ -1826,6 +1826,11 @@ namespace MediaBrowser.Controller.Entities
         {
             string lang = PreferredMetadataLanguage;
 
+            if (string.IsNullOrEmpty(lang) && this is Video { PrimaryVersionId: { } primaryId })
+            {
+                lang = LibraryManager.GetItemById(primaryId)?.PreferredMetadataLanguage;
+            }
+
             if (string.IsNullOrEmpty(lang))
             {
                 lang = GetParents()
@@ -1860,6 +1865,11 @@ namespace MediaBrowser.Controller.Entities
         public string GetPreferredMetadataCountryCode()
         {
             string lang = PreferredMetadataCountryCode;
+
+            if (string.IsNullOrEmpty(lang) && this is Video { PrimaryVersionId: { } primaryId })
+            {
+                lang = LibraryManager.GetItemById(primaryId)?.PreferredMetadataCountryCode;
+            }
 
             if (string.IsNullOrEmpty(lang))
             {
