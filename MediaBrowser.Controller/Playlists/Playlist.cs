@@ -235,39 +235,52 @@ namespace MediaBrowser.Controller.Playlists
         {
             if (!IsSharedItem)
             {
-                return base.IsVisible(user, skipAllowedTagsCheck) && HasParentalAllowedChild(user);
-            }
+                if (!base.IsVisible(user, skipAllowedTagsCheck: true))
+                {
+                    return false;
+                }
 
-            if (OpenAccess)
-            {
-                return HasParentalAllowedChild(user);
+                return HasAllowedChild(user, skipAllowedTagsCheck, isOwner: false);
             }
 
             var userId = user.Id;
-            if (userId.Equals(OwnerUserId))
-            {
-                return HasParentalAllowedChild(user);
-            }
-
-            var shares = Shares;
-            if (shares.Count == 0)
+            var isOwner = userId.Equals(OwnerUserId);
+            if (!OpenAccess && !isOwner && !Shares.Any(s => s.UserId.Equals(userId)))
             {
                 return false;
             }
 
-            return shares.Any(s => s.UserId.Equals(userId)) && HasParentalAllowedChild(user);
+            // Blocked tags on the playlist itself still hide it.
+            if (!IsVisibleViaTags(user, skipAllowedTagsCheck: true))
+            {
+                return false;
+            }
+
+            return HasAllowedChild(user, skipAllowedTagsCheck, isOwner);
         }
 
-        private bool HasParentalAllowedChild(User user)
+        private bool HasAllowedChild(User user, bool skipAllowedTagsCheck, bool isOwner)
         {
-            if (!user.MaxParentalRatingScore.HasValue)
+            var checkAllowedTags = !skipAllowedTagsCheck
+                && !isOwner
+                && user.GetPreference(PreferenceKind.AllowedTags).Length > 0
+                && !IsVisibleViaTags(user, skipAllowedTagsCheck: false);
+            var checkParentalRating = user.MaxParentalRatingScore.HasValue;
+
+            if (!checkAllowedTags && !checkParentalRating)
             {
                 return true;
             }
 
             var linkedItems = GetLinkedChildren();
+            if (linkedItems.Count == 0)
+            {
+                // An empty playlist has no children blocked by parental rating,
+                // but an untagged non-owner playlist cannot pass an allowed-tags filter.
+                return !checkAllowedTags;
+            }
 
-            return linkedItems.Count == 0 || linkedItems.Any(child => child.IsParentalAllowed(user, true));
+            return linkedItems.Any(child => child.IsParentalAllowed(user, !checkAllowedTags));
         }
 
         public override bool CanDelete(User user)

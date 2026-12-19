@@ -606,16 +606,26 @@ public sealed partial class BaseItemRepository
                 e.InheritedParentalRatingValue != null || !unratedItemTypes.Contains(e.UnratedType));
         }
 
-        // Apply excluded tags filtering (blocked tags).
-        // Pre-build the blocked-item-id set as a sub-select; then four index-seek Contains checks
-        // instead of one EXISTS over a 4-way OR predicate that defeats index seeks.
+        // Apply excluded and included tags filtering (blocked and allowed tags).
+        return ApplyInheritedTagFilters(context, baseQuery, filter);
+    }
+
+    private IQueryable<BaseItemEntity> ApplyInheritedTagFilters(
+        JellyfinDbContext context,
+        IQueryable<BaseItemEntity> baseQuery,
+        InternalItemsQuery filter)
+    {
+        IQueryable<Guid>? blockedTagItemIds = null;
+        IQueryable<Guid>? blockedByAncestor = null;
+
+        // Apply excluded tags filtering (blocked tags - item must not have any).
         if (filter.ExcludeInheritedTags.Length > 0)
         {
             var excludedTags = filter.ExcludeInheritedTags.Select(e => e.GetCleanValue()).ToArray();
-            var blockedTagItemIds = context.ItemValuesMap
+            blockedTagItemIds = context.ItemValuesMap
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && excludedTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
-            var blockedByAncestor = ItemsBelowTaggedAncestor(context, blockedTagItemIds);
+            blockedByAncestor = ItemsBelowTaggedAncestor(context, blockedTagItemIds);
 
             baseQuery = baseQuery.Where(e =>
                 !blockedTagItemIds.Contains(e.Id)
@@ -629,20 +639,64 @@ public sealed partial class BaseItemRepository
         {
             var includeTags = filter.IncludeInheritedTags.Select(e => e.GetCleanValue()).ToArray();
             var personTypeName = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Person];
+            var playlistTypeName = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Playlist];
             var allowedTagItemIds = context.ItemValuesMap
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && includeTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
 
             var allowedByAncestor = ItemsBelowTaggedAncestor(context, allowedTagItemIds);
 
-            baseQuery = baseQuery.Where(e =>
-                allowedTagItemIds.Contains(e.Id)
-                || (e.SeriesId.HasValue && allowedTagItemIds.Contains(e.SeriesId.Value))
-                || allowedByAncestor.Contains(e.Id)
-                || (e.TopParentId.HasValue && allowedTagItemIds.Contains(e.TopParentId.Value))
+            // A playlist passes the allowed-tags filter if at least one manually linked item
+            // passes the user's tag rules (matching how max parental rating handles containers).
+            var allowedPlaylistMembers = context.LinkedChildren
+                .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual
+                    && (allowedTagItemIds.Contains(lc.ChildId)
+                        || (lc.Child!.SeriesId.HasValue && allowedTagItemIds.Contains(lc.Child.SeriesId.Value))
+                        || allowedByAncestor.Contains(lc.ChildId)
+                        || (lc.Child.TopParentId.HasValue && allowedTagItemIds.Contains(lc.Child.TopParentId.Value))));
 
-                // People don't carry the tags of the media they appear in and would never match
-                || e.Type == personTypeName);
+            if (blockedTagItemIds is not null && blockedByAncestor is not null)
+            {
+                allowedPlaylistMembers = allowedPlaylistMembers
+                    .Where(lc => !blockedTagItemIds.Contains(lc.ChildId)
+                        && !(lc.Child!.SeriesId.HasValue && blockedTagItemIds.Contains(lc.Child.SeriesId.Value))
+                        && !blockedByAncestor.Contains(lc.ChildId)
+                        && !(lc.Child.TopParentId.HasValue && blockedTagItemIds.Contains(lc.Child.TopParentId.Value)));
+            }
+
+            var playlistsWithAllowedMember = allowedPlaylistMembers.Select(lc => lc.ParentId);
+
+            if (filter.User is not null)
+            {
+                var ownerPattern = $"OwnerUserId\":\"{filter.User.Id:N}\"";
+                baseQuery = baseQuery.Where(e =>
+                    allowedTagItemIds.Contains(e.Id)
+                    || (e.SeriesId.HasValue && allowedTagItemIds.Contains(e.SeriesId.Value))
+                    || allowedByAncestor.Contains(e.Id)
+                    || (e.TopParentId.HasValue && allowedTagItemIds.Contains(e.TopParentId.Value))
+
+                    // People don't carry the tags of the media they appear in and would never match
+                    || e.Type == personTypeName
+
+                    // A playlist is visible when it contains an allowed item or belongs to the requesting user
+                    || (e.Type == playlistTypeName
+                        && (playlistsWithAllowedMember.Contains(e.Id)
+                            || (e.Data != null && e.Data.Contains(ownerPattern)))));
+            }
+            else
+            {
+                baseQuery = baseQuery.Where(e =>
+                    allowedTagItemIds.Contains(e.Id)
+                    || (e.SeriesId.HasValue && allowedTagItemIds.Contains(e.SeriesId.Value))
+                    || allowedByAncestor.Contains(e.Id)
+                    || (e.TopParentId.HasValue && allowedTagItemIds.Contains(e.TopParentId.Value))
+
+                    // People don't carry the tags of the media they appear in and would never match
+                    || e.Type == personTypeName
+
+                    // A playlist is visible when it contains at least one allowed item
+                    || (e.Type == playlistTypeName && playlistsWithAllowedMember.Contains(e.Id)));
+            }
         }
 
         return baseQuery;
