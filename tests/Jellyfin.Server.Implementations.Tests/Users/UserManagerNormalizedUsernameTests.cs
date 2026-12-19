@@ -145,6 +145,38 @@ namespace Jellyfin.Server.Implementations.Tests.Users
             Assert.Null(result);
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        [InlineData("\t")]
+        public void GetUserByName_BlankName_ReturnsNull(string name)
+        {
+            Assert.Null(_userManager.GetUserByName(name));
+        }
+
+        [Fact]
+        public void GetUserByName_NullName_ReturnsNull()
+        {
+            Assert.Null(_userManager.GetUserByName(null!));
+        }
+
+        [Fact]
+        public async Task GetUserByName_NameWithTrailingWhitespace_DoesNotFindTrimmedUser()
+        {
+            await _userManager.CreateUserAsync("Bob");
+
+            Assert.Null(_userManager.GetUserByName("Bob "));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        public async Task AuthenticateUser_BlankName_ThrowsAuthenticationException(string name)
+        {
+            await Assert.ThrowsAsync<AuthenticationException>(
+                () => _userManager.AuthenticateUser(name, "pw", "127.0.0.1", true));
+        }
+
         // ----- CreateUserAsync duplicate detection tests -----
 
         [Theory]

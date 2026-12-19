@@ -118,6 +118,29 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        [InlineData("no-such-user")]
+        [Priority(0)]
+        public async Task AuthenticateByName_BlankOrUnknownUsername_Unauthorized(string username)
+        {
+            var client = _factory.CreateClient();
+
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/Users/AuthenticateByName");
+            httpRequest.Headers.TryAddWithoutValidation(AuthHelper.AuthHeaderName, AuthHelper.DummyAuthHeader);
+            httpRequest.Content = JsonContent.Create(
+                new AuthenticateUserByName()
+                {
+                    Username = username,
+                    Pw = "password",
+                },
+                options: _jsonOptions);
+
+            using var response = await client.SendAsync(httpRequest, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
         [Fact]
         [Priority(0)]
         public async Task Delete_DoesntExist_NotFound()

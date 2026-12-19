@@ -54,10 +54,10 @@ namespace MediaBrowser.Controller.Library
         User? GetFirstUser();
 
         /// <summary>
-        /// Gets the name of the user by.
+        /// Gets the user with the given name.
         /// </summary>
         /// <param name="name">The name.</param>
-        /// <returns>User.</returns>
+        /// <returns>The user, or <c>null</c> if the name is null, empty, whitespace or does not belong to a user.</returns>
         User? GetUserByName(string name);
 
         /// <summary>
