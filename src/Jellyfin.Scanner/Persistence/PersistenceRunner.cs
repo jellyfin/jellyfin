@@ -15,7 +15,7 @@ namespace Jellyfin.Scanner.Persistence;
 internal sealed class PersistenceRunner
 {
     private readonly IPersistencePlanner _planner;
-    private readonly IPersistenceExecutor _executor;
+    private readonly PlanWriter _writer;
     private readonly IReadOnlyList<IScanAggregator> _aggregators;
     private readonly ILogger<PersistenceRunner> _logger;
 
@@ -23,13 +23,13 @@ internal sealed class PersistenceRunner
     /// Initializes a new instance of the <see cref="PersistenceRunner"/> class.
     /// </summary>
     /// <param name="planner">The planner.</param>
-    /// <param name="executor">The executor.</param>
+    /// <param name="writer">Writes the plans.</param>
     /// <param name="aggregators">The aggregators.</param>
     /// <param name="logger">The logger.</param>
-    public PersistenceRunner(IPersistencePlanner planner, IPersistenceExecutor executor, IEnumerable<IScanAggregator> aggregators, ILogger<PersistenceRunner> logger)
+    public PersistenceRunner(IPersistencePlanner planner, PlanWriter writer, IEnumerable<IScanAggregator> aggregators, ILogger<PersistenceRunner> logger)
     {
         _planner = planner;
-        _executor = executor;
+        _writer = writer;
         _aggregators = aggregators.OrderBy(a => a.Order).ToList();
         _logger = logger;
     }
@@ -68,7 +68,7 @@ internal sealed class PersistenceRunner
             };
         }
 
-        return await _executor.ExecuteAsync(plan, cancellationToken).ConfigureAwait(false);
+        return await _writer.WriteAsync(plan, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -87,7 +87,7 @@ internal sealed class PersistenceRunner
                 // Each sees what the ones before it wrote.
                 if (await aggregator.CompleteScanAsync(result, cancellationToken).ConfigureAwait(false) is { } plan)
                 {
-                    results.Add(await _executor.ExecuteAsync(plan, cancellationToken).ConfigureAwait(false));
+                    results.Add(await _writer.WriteAsync(plan, cancellationToken).ConfigureAwait(false));
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

@@ -67,6 +67,27 @@ internal sealed class ScanQueue : IDisposable
     }
 
     /// <summary>
+    /// Gets the scans that are running, followed by those that are waiting, with the next one first.
+    /// </summary>
+    /// <returns>The scans.</returns>
+    public IReadOnlyList<ActiveScan> GetScans()
+    {
+        using (_lock.Read())
+        {
+            return _running.Keys.OrderBy(s => s.StartedUtc)
+                .Concat(GetWaitingInOrder())
+                .Select(s => new ActiveScan
+                {
+                    Request = s.Request,
+                    LibraryIds = s.LibraryIds.Where(id => !id.Equals(Guid.Empty)).ToList(),
+                    StartedUtc = s.StartedUtc,
+                    Progress = s.LatestProgress
+                })
+                .ToList();
+        }
+    }
+
+    /// <summary>
     /// Queues a request.
     /// </summary>
     /// <param name="request">The request.</param>
@@ -171,15 +192,19 @@ internal sealed class ScanQueue : IDisposable
         return scan;
     }
 
+    private IEnumerable<QueuedScan> GetWaitingInOrder()
+        => _waiting.OrderBy(s => s.IsDirect ? 0 : 1).ThenBy(s => s.Request.Priority).ThenBy(s => s.Sequence);
+
     private void StartReady()
     {
         // One that has to wait keeps its libraries, so that less urgent ones do not get ahead of it all the time.
         var blocking = _running.Keys.ToList();
-        foreach (var scan in _waiting.OrderBy(s => s.IsDirect ? 0 : 1).ThenBy(s => s.Request.Priority).ThenBy(s => s.Sequence).ToList())
+        foreach (var scan in GetWaitingInOrder().ToList())
         {
             if (!blocking.Exists(scan.ConflictsWith))
             {
                 _waiting.Remove(scan);
+                scan.StartedUtc = DateTime.UtcNow;
                 _running[scan] = Task.Run(() => RunAsync(scan), CancellationToken.None);
             }
 
@@ -215,6 +240,7 @@ internal sealed class ScanQueue : IDisposable
 
     private void Report(QueuedScan scan, ScanProgress progress)
     {
+        scan.LatestProgress = progress;
         scan.Progress?.Report(progress.Percent);
         Raise(() => ProgressChanged?.Invoke(this, new ScanProgressEventArgs(progress)));
     }

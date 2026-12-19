@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Library;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -67,7 +68,7 @@ public class LibraryAggregatorTests
         var database = new Mock<IJellyfinDatabaseProvider>();
         var runner = new PersistenceRunner(
             Mock.Of<IPersistencePlanner>(),
-            Mock.Of<IPersistenceExecutor>(),
+            new PlanWriter(Mock.Of<IPersistenceExecutor>(), new InterceptorChain<IPersistenceInterceptor>([], NullLogger<InterceptorChain<IPersistenceInterceptor>>.Instance)),
             [new DatabaseStatisticsAggregator(database.Object), broken.Object],
             NullLogger<PersistenceRunner>.Instance);
 

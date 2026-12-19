@@ -11,6 +11,8 @@ namespace Jellyfin.Scanner.Orchestration.Queue;
 /// </summary>
 internal sealed class QueuedScan
 {
+    private ScanProgress? _latestProgress;
+
     /// <summary>
     /// Gets the request that runs.
     /// </summary>
@@ -41,6 +43,20 @@ internal sealed class QueuedScan
     /// Gets the receiver of the progress, if somebody wants it.
     /// </summary>
     public IProgress<double>? Progress { get; init; }
+
+    /// <summary>
+    /// Gets or sets the time at which it started. Only the queue uses it, under its lock.
+    /// </summary>
+    public DateTime? StartedUtc { get; set; }
+
+    /// <summary>
+    /// Gets or sets the latest progress, if there is any. The scan reports it while others read it.
+    /// </summary>
+    public ScanProgress? LatestProgress
+    {
+        get => Volatile.Read(ref _latestProgress);
+        set => Volatile.Write(ref _latestProgress, value);
+    }
 
     /// <summary>
     /// Gets the source that stops the scan. It has no timer and is not linked to another one, so there is nothing to dispose,

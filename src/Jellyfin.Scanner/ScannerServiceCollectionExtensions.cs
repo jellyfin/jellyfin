@@ -22,6 +22,7 @@ using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
 using Jellyfin.Scanner.Identification.Tv;
 using Jellyfin.Scanner.Identification.Video;
+using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Modes;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Progress;
@@ -60,15 +61,35 @@ public static class ScannerServiceCollectionExtensions
     /// <summary>
     /// Gets the interfaces that can have any number of implementations, including from plugins.
     /// </summary>
+    /// <remarks>
+    /// The server has to pass the types that implement them to <see cref="AddScanner"/>, so a new one has to be added there too.
+    /// </remarks>
     public static IReadOnlyList<Type> ExtensionPoints { get; } =
     [
+        // Stage 1: file scan.
         typeof(IScanIgnoreRule),
         typeof(IFileScanProvider),
+        typeof(IFileScanInterceptor),
+
+        // Stage 2: identification.
         typeof(IFileClassificationProvider),
+        typeof(IIdentificationInterceptor),
+
+        // Stage 2.5: aggregation.
         typeof(IContainerResolver),
+        typeof(IAggregationInterceptor),
+
+        // Stage 3: enrichment.
         typeof(IMetadataEnricher),
+        typeof(IEnrichmentInterceptor),
+
+        // Stage 4: persistence.
         typeof(IScanAggregator),
-        typeof(IPostProcessingJobHandler)
+        typeof(IPersistenceInterceptor),
+
+        // Stage 5: post-processing.
+        typeof(IPostProcessingJobHandler),
+        typeof(IPostProcessingInterceptor)
     ];
 
     /// <summary>
@@ -89,6 +110,11 @@ public static class ScannerServiceCollectionExtensions
     /// <summary>
     /// Adds the scanner services.
     /// </summary>
+    /// <remarks>
+    /// A plugin extends a stage with a public class that implements one of the interfaces named at that stage below. The server
+    /// finds the class, so the plugin does not register it itself. There are two kinds of interfaces: some do a part of the work
+    /// of a stage, and the interceptors see and change what the stage has produced.
+    /// </remarks>
     /// <param name="services">The service collection.</param>
     /// <param name="exportedTypes">Extension point implementations found outside this assembly, for example in plugins.</param>
     /// <returns>The same <paramref name="services"/>, for chaining.</returns>
@@ -127,13 +153,47 @@ public static class ScannerServiceCollectionExtensions
             }
         }
 
-        services.AddSingleton<ScanIgnoreRuleSet>();
-        services.AddSingleton<ChangeDetector>();
+        // Calls the interceptors of any stage, in the order of their Order.
+        services.AddSingleton(typeof(InterceptorChain<>));
+
+        // Stage 1: file scan. Plugins can implement
+        // - IScanIgnoreRule: keeps files and folders out of the library. One rule is enough to exclude something.
+        // - IFileScanProvider: finds files. All providers run.
+        // - IFileScanInterceptor: sees each file after it was compared with the database. Can leave it out of the scan, or have
+        //   an unchanged file scanned again.
+        AddFileScan(services);
+
+        // Stage 2: identification. Plugins can implement
+        // - IFileClassificationProvider: says what a file is, such as a movie or an episode.
+        // - IIdentificationInterceptor: sees what a file was identified as. Can correct it, or leave the file out of the scan.
         AddIdentification(services);
+
+        // Stage 2.5: aggregation. Plugins can implement
+        // - IContainerResolver: describes a kind of container, such as a series or an album. Replaces the built-in one.
+        // - IAggregationInterceptor: sees each new or changed item and container before it gets its metadata.
         AddAggregation(services);
+
+        // Stage 3: enrichment. Plugins can implement
+        // - IMetadataEnricher: gets the metadata of the items it handles. Replaces the built-in one for them.
+        // - IEnrichmentInterceptor: sees each item with all its metadata, images and streams. Can change them.
+        // - The metadata, image and NFO providers outside the scanner, such as IRemoteMetadataProvider. The built-in enrichers
+        //   call them, so they are the usual way to add a source of metadata.
         AddEnrichment(services);
+
+        // Stage 4: persistence. Plugins can implement
+        // - IScanAggregator: adds changes that follow from others to a plan, and runs once at the end of each scan.
+        // - IPersistenceInterceptor: sees each plan right before it is written, and the result after it was committed. Can
+        //   change the plan.
         AddPersistence(services);
+
+        // Stage 5: post-processing. Plugins can implement
+        // - IPostProcessingJobHandler: does slow work on single items. Replaces the built-in one for the same type of job.
+        // - IPostProcessingInterceptor: sees each job before and after it runs. Can skip it.
         AddPostProcessing(services);
+
+        // Connects the stages. Plugins cannot replace this, but can use ILibraryScanner to start scans, to list the active ones,
+        // and to listen to their progress and their end. An extension has to ask for a Lazy<ILibraryScanner>, because the scanner
+        // creates the extensions.
         AddOrchestration(services);
 
         return services;
@@ -155,6 +215,12 @@ public static class ScannerServiceCollectionExtensions
         }
 
         return implementations.FirstOrDefault();
+    }
+
+    private static void AddFileScan(IServiceCollection services)
+    {
+        services.AddSingleton<ScanIgnoreRuleSet>();
+        services.AddSingleton<ChangeDetector>();
     }
 
     private static void AddIdentification(IServiceCollection services)
@@ -211,6 +277,7 @@ public static class ScannerServiceCollectionExtensions
     private static void AddPersistence(IServiceCollection services)
     {
         services.AddSingleton<PersistenceRunner>();
+        services.AddSingleton<PlanWriter>();
         services.AddSingleton<StoredItems>();
         services.AddSingleton<MoveMatcher>();
         services.AddSingleton<MovedItemUpdater>();

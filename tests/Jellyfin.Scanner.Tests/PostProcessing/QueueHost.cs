@@ -7,6 +7,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
+using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.PostProcessing.Queue;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
@@ -61,6 +62,8 @@ internal sealed class QueueHost : IAsyncDisposable
 
     public List<FakeHandler> Handlers { get; } = [new(AnyType)];
 
+    public List<IPostProcessingInterceptor> Interceptors { get; } = [];
+
     public Mock<IServerApplicationHost> ApplicationHost { get; } = new();
 
     public Mock<ILibraryManager> LibraryManager { get; } = new();
@@ -96,7 +99,7 @@ internal sealed class QueueHost : IAsyncDisposable
         Worker = new PostProcessingWorker(
             store,
             schedule,
-            new JobRunner(Handlers, store, progress, Clock, NullLogger<JobRunner>.Instance),
+            new JobRunner(Handlers, new InterceptorChain<IPostProcessingInterceptor>(Interceptors, NullLogger<InterceptorChain<IPostProcessingInterceptor>>.Instance), store, progress, Clock, NullLogger<JobRunner>.Instance),
             signal,
             progress,
             ApplicationHost.Object,

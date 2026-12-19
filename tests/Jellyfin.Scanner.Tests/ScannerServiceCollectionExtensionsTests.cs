@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -31,6 +32,17 @@ public class ScannerServiceCollectionExtensionsTests
         var services = new ServiceCollection().AddScanner([typeof(PluginClassifier), typeof(PluginClassifier), typeof(string)]);
 
         Assert.Single(services, d => d.ServiceType == typeof(IFileClassificationProvider) && d.ImplementationType == typeof(PluginClassifier));
+    }
+
+    [Fact]
+    public void EveryInterceptorInterface_IsAnExtensionPoint()
+    {
+        var interfaces = typeof(IScanInterceptor).Assembly.GetTypes()
+            .Where(t => t.IsInterface && t != typeof(IScanInterceptor) && typeof(IScanInterceptor).IsAssignableFrom(t))
+            .ToList();
+
+        Assert.Equal(6, interfaces.Count);
+        Assert.Subset(ScannerServiceCollectionExtensions.ExtensionPoints.ToHashSet(), interfaces.ToHashSet());
     }
 
     [Fact]
@@ -105,6 +117,8 @@ public class ScannerServiceCollectionExtensionsTests
         }
 
         public bool IsScanRunning => false;
+
+        public IReadOnlyList<ActiveScan> GetScans() => [];
 
         public Task<ScanResult> QueueScan(ScanRequest request) => throw new NotSupportedException();
 

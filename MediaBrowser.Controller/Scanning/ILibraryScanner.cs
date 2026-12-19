@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Scanning.Model;
@@ -28,6 +29,12 @@ public interface ILibraryScanner
     /// Gets a value indicating whether a scan is running.
     /// </summary>
     bool IsScanRunning { get; }
+
+    /// <summary>
+    /// Gets the scans that are running, followed by those that are waiting, each with its latest progress.
+    /// </summary>
+    /// <returns>The scans. Empty if nothing is going on.</returns>
+    IReadOnlyList<ActiveScan> GetScans();
 
     /// <summary>
     /// Queues a request behind the scans that are running or queued. Overlapping requests may be merged.

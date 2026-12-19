@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Orchestration.Modes;
+using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Persistence.Savers;
 using MediaBrowser.Controller.Entities;
@@ -25,7 +26,7 @@ internal sealed class ItemRefresher : IItemRefresher
     private readonly FileScanScopeFactory _scopes;
     private readonly StoredItemReader _storedItems;
     private readonly EnrichmentRunner _enricher;
-    private readonly IPersistenceExecutor _executor;
+    private readonly PlanWriter _writer;
     private readonly MetadataSaveQueue _savers;
 
     /// <summary>
@@ -35,21 +36,21 @@ internal sealed class ItemRefresher : IItemRefresher
     /// <param name="scopes">Creates the cache of a scan.</param>
     /// <param name="storedItems">Describes stored items.</param>
     /// <param name="enricher">Stage 3.</param>
-    /// <param name="executor">Stage 4.</param>
+    /// <param name="writer">Stage 4.</param>
     /// <param name="savers">Writes metadata files.</param>
     public ItemRefresher(
         ILibraryManager libraryManager,
         FileScanScopeFactory scopes,
         StoredItemReader storedItems,
         EnrichmentRunner enricher,
-        IPersistenceExecutor executor,
+        PlanWriter writer,
         MetadataSaveQueue savers)
     {
         _libraryManager = libraryManager;
         _scopes = scopes;
         _storedItems = storedItems;
         _enricher = enricher;
-        _executor = executor;
+        _writer = writer;
         _savers = savers;
     }
 
@@ -88,7 +89,7 @@ internal sealed class ItemRefresher : IItemRefresher
             }
         ];
 
-        var result = await _executor.ExecuteAsync(
+        var result = await _writer.WriteAsync(
             new PersistencePlan
             {
                 LibraryId = libraryId,

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Interception;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
@@ -18,6 +19,7 @@ namespace Jellyfin.Scanner.Enrichment;
 internal sealed class EnrichmentRunner
 {
     private readonly IReadOnlyList<IMetadataEnricher> _enrichers;
+    private readonly InterceptorChain<IEnrichmentInterceptor> _interceptors;
     private readonly ILibraryManager _libraryManager;
     private readonly ExtraOwners _extraOwners;
     private readonly ILogger<EnrichmentRunner> _logger;
@@ -26,19 +28,26 @@ internal sealed class EnrichmentRunner
     /// Initializes a new instance of the <see cref="EnrichmentRunner"/> class.
     /// </summary>
     /// <param name="enrichers">The enrichers.</param>
+    /// <param name="interceptors">The interceptors.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="extraOwners">The links between extras and owners.</param>
     /// <param name="logger">The logger.</param>
-    public EnrichmentRunner(IEnumerable<IMetadataEnricher> enrichers, ILibraryManager libraryManager, ExtraOwners extraOwners, ILogger<EnrichmentRunner> logger)
+    public EnrichmentRunner(
+        IEnumerable<IMetadataEnricher> enrichers,
+        InterceptorChain<IEnrichmentInterceptor> interceptors,
+        ILibraryManager libraryManager,
+        ExtraOwners extraOwners,
+        ILogger<EnrichmentRunner> logger)
     {
         _enrichers = enrichers.ToList();
+        _interceptors = interceptors;
         _libraryManager = libraryManager;
         _extraOwners = extraOwners;
         _logger = logger;
     }
 
     /// <summary>
-    /// Enriches an item with the first enricher that handles it.
+    /// Enriches an item with the last enricher that handles it, which is the one of a plugin if there is one.
     /// </summary>
     /// <param name="item">The item.</param>
     /// <param name="context">The scan context.</param>
@@ -57,6 +66,7 @@ internal sealed class EnrichmentRunner
         var result = await TryEnrichAsync(item, context, options, cancellationToken).ConfigureAwait(false);
         if (result is not null)
         {
+            result = await _interceptors.ChangeAsync(result, async (i, r) => await i.InterceptAsync(r, context, options, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false) ?? result;
             context.Scope.AddEnrichedItem(result);
         }
 
@@ -68,7 +78,7 @@ internal sealed class EnrichmentRunner
         try
         {
             RegisterParents(item, context);
-            if (_enrichers.FirstOrDefault(e => e.CanEnrich(item)) is { } enricher)
+            if (_enrichers.LastOrDefault(e => e.CanEnrich(item)) is { } enricher)
             {
                 return await enricher.EnrichAsync(item, context, options, cancellationToken).ConfigureAwait(false);
             }

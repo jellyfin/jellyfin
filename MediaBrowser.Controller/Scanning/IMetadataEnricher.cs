@@ -23,6 +23,10 @@ namespace MediaBrowser.Controller.Scanning;
 /// then its episodes. Music is the other way round: albums and artists derive their metadata from the songs in them, so the
 /// songs come first, and the album and artist get them from the <see cref="FileScanScope"/>.
 /// </para>
+/// <para>
+/// Each item has one enricher. If several handle it, the one registered last is used, so a plugin can replace a built-in one.
+/// To change or add to what the built-in one finds, use an <see cref="IEnrichmentInterceptor"/>.
+/// </para>
 /// </remarks>
 public interface IMetadataEnricher
 {

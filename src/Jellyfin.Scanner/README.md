@@ -4,6 +4,7 @@ The staged library scanner. It finds the media files of a library, works out wha
 
 - [How a scan works](#how-a-scan-works)
 - [Refreshing a single item](#refreshing-a-single-item)
+- [Progress](#progress)
 - [Settings](#settings)
 - [Excluding files and folders](#excluding-files-and-folders)
 - [Extending it from a plugin](#extending-it-from-a-plugin)
@@ -48,6 +49,23 @@ Some things are not made from files, so no scan finds them: user views, channels
 | Refresh an item some time soon | `IProviderManager.QueueRefresh` |
 | Refresh an item, and everything in it, and wait for it | `IProviderManager.RefreshFullItem` |
 | Refresh only this item, without waiting for a running scan | `IProviderManager.RefreshSingleItem` |
+
+## Progress
+
+| To get | Use |
+| --- | --- |
+| All running and queued scans, and the post-processing queue | `GET /Library/Refresh` |
+| The scans that include an item | `GET /Items/{itemId}/Refresh` |
+| The same on the server | `ILibraryScanner.GetScans`, `ProgressChanged` and `ScanCompleted` |
+
+Both endpoints need an administrator. The `POST` requests with the same addresses start a refresh. They answer right away, before it is done.
+
+- `State` is `Idle`, `Queued` or `Running`.
+- Each scan has its mode, stage, percentage and start time. It also has the number of files found and identified, of items enriched and stored, and of post-processing jobs queued.
+- The stages run at the same time for different items, so `Stage` is the furthest one that has started.
+- An item is also `Running` while its whole library is scanned, even if nobody asked for a refresh of the item itself.
+- Requests that overlap are merged. The result is shown as one scan.
+- A finished scan is no longer listed.
 
 ## Settings
 
@@ -138,15 +156,28 @@ Unsorted/
 
 Implement one of these interfaces from `MediaBrowser.Controller.Scanning` in a public class. The server finds it and creates one instance, with its dependencies injected.
 
-| Interface | Use it to |
-| --- | --- |
-| `IFileScanProvider` | Find files |
-| `IScanIgnoreRule` | Exclude files and folders |
-| `IFileClassificationProvider` | Decide what a file is |
-| `IContainerResolver` | Describe a container such as a series or an album |
-| `IMetadataEnricher` | Add metadata to an item before it is stored |
-| `IScanAggregator` | Change what is stored about a whole library, or do something at the end of a scan |
-| `IPostProcessingJobHandler` | Do slow work on single items after they are stored |
+There are two kinds. Some interfaces do a part of the work of a stage. The interceptors see what the stage has produced, and can change it before the next stage gets it.
+
+| Stage | Do the work | See and change the result |
+| --- | --- | --- |
+| 1. File scan | `IFileScanProvider` finds files, `IScanIgnoreRule` excludes them | `IFileScanInterceptor`: each file, also unchanged ones |
+| 2. Identification | `IFileClassificationProvider` decides what a file is | `IIdentificationInterceptor`: what each file was identified as |
+| 2.5. Aggregation | `IContainerResolver` describes a container such as a series or an album | `IAggregationInterceptor`: each new or changed item and container, without metadata |
+| 3. Enrichment | `IMetadataEnricher` gets the metadata of an item | `IEnrichmentInterceptor`: each item with its metadata, images and streams |
+| 4. Persistence | `IScanAggregator` adds changes to a plan, or does something at the end of a scan | `IPersistenceInterceptor`: each plan before it is written, and what was written |
+| 5. Post-processing | `IPostProcessingJobHandler` does slow work on single items after they are stored | `IPostProcessingInterceptor`: each job before and after it runs |
+
+A plugin's `IContainerResolver`, `IMetadataEnricher` or `IPostProcessingJobHandler` replaces the built-in one for the same container, item or job. Use the interceptor to change only a part of the result.
+
+About interceptors:
+
+- They run in the order of `Order`, and each sees the changes of those before it.
+- If one fails, the error is logged and the scan goes on without its change.
+- The first two can return `null` to leave a file out of the scan. If the file is already in the library, its item stays as it is.
+- `IEnrichmentInterceptor` has to set `MetadataChanged` or `ImagesChanged` after a change. Otherwise the item may not be stored.
+- They are called for many items at once, so they must be thread safe, and the scan waits for them.
+
+The scanner creates all of these, so a class that needs `ILibraryScanner` has to ask for `Lazy<ILibraryScanner>`.
 
 To run something after a scan, implement `IScanAggregator.CompleteScanAsync`:
 

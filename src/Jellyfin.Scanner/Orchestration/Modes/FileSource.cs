@@ -12,6 +12,7 @@ using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Scanning;
@@ -43,6 +44,9 @@ internal sealed class FileSource : ISubtreeSource
     private readonly MisplacedFiles _misplacedFiles;
     private readonly StoredItemReader _storedItems;
     private readonly LibraryStructures _structures;
+    private readonly InterceptorChain<IFileScanInterceptor> _fileInterceptors;
+    private readonly InterceptorChain<IIdentificationInterceptor> _identificationInterceptors;
+    private readonly InterceptorChain<IAggregationInterceptor> _aggregationInterceptors;
     private readonly IServerConfigurationManager _configurationManager;
     private readonly ILogger<FileSource> _logger;
 
@@ -60,6 +64,9 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="misplacedFiles">Finds unchanged files that changes around them affect.</param>
     /// <param name="storedItems">Loads those containers.</param>
     /// <param name="structures">The structure of the libraries.</param>
+    /// <param name="fileInterceptors">The interceptors of Stage 1.</param>
+    /// <param name="identificationInterceptors">The interceptors of Stage 2.</param>
+    /// <param name="aggregationInterceptors">The interceptors of Stage 2.5.</param>
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="logger">The logger.</param>
     public FileSource(
@@ -74,6 +81,9 @@ internal sealed class FileSource : ISubtreeSource
         MisplacedFiles misplacedFiles,
         StoredItemReader storedItems,
         LibraryStructures structures,
+        InterceptorChain<IFileScanInterceptor> fileInterceptors,
+        InterceptorChain<IIdentificationInterceptor> identificationInterceptors,
+        InterceptorChain<IAggregationInterceptor> aggregationInterceptors,
         IServerConfigurationManager configurationManager,
         ILogger<FileSource> logger)
     {
@@ -88,6 +98,9 @@ internal sealed class FileSource : ISubtreeSource
         _misplacedFiles = misplacedFiles;
         _storedItems = storedItems;
         _structures = structures;
+        _fileInterceptors = fileInterceptors;
+        _identificationInterceptors = identificationInterceptors;
+        _aggregationInterceptors = aggregationInterceptors;
         _configurationManager = configurationManager;
         _logger = logger;
     }
@@ -149,11 +162,16 @@ internal sealed class FileSource : ISubtreeSource
                 CreateOptions(ScanStage.FileScan),
                 async (context, token) =>
                 {
-                    await foreach (var file in _changeDetector.DetectAsync(_walker.WalkAsync(context, token), context, token).ConfigureAwait(false))
+                    await foreach (var found in _changeDetector.DetectAsync(_walker.WalkAsync(context, token), context, token).ConfigureAwait(false))
                     {
-                        if (file.ChangeKind == FileChangeKind.Removed)
+                        if (found.ChangeKind == FileChangeKind.Removed)
                         {
-                            removedFiles.Add(file);
+                            removedFiles.Add(found);
+                            continue;
+                        }
+
+                        if (await _fileInterceptors.ChangeAsync(found, (i, f) => i.InterceptAsync(f, context, token), token).ConfigureAwait(false) is not { } file)
+                        {
                             continue;
                         }
 
@@ -220,6 +238,11 @@ internal sealed class FileSource : ISubtreeSource
             }).ConfigureAwait(false);
 
         var containers = GetContainers(items, run.Scope);
+        for (var i = 0; i < containers.Count; i++)
+        {
+            containers[i] = new ScanItem(await InterceptAsync(containers[i].Source, containers[i].Context, cancellationToken).ConfigureAwait(false), containers[i].Context);
+        }
+
         var outdatedIds = await _outdatedFolders.FindAsync(library, contexts, cancellationToken).ConfigureAwait(false);
         var foundIds = containers.Select(c => c.Source.Item.Id).ToHashSet();
         containers.AddRange(_storedItems.Read(outdatedIds.Where(id => !foundIds.Contains(id)), i => GetContext(i.Path, contexts)).Containers);
@@ -278,7 +301,10 @@ internal sealed class FileSource : ISubtreeSource
     {
         try
         {
-            return await _classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } result ? result : null;
+            return await _classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } result
+                && await _identificationInterceptors.ChangeAsync(result, (i, r) => i.InterceptAsync(r, context, cancellationToken), cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } changed
+                    ? changed
+                    : null;
         }
 #pragma warning disable CA1031 // One file must not stop the scan.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -294,7 +320,9 @@ internal sealed class FileSource : ISubtreeSource
         try
         {
             result = await _ambiguityResolver.ResolveAsync(result, context, EnrichmentSettings.Create(context), cancellationToken).ConfigureAwait(false);
-            return await _builder.BuildAsync(result, context, cancellationToken).ConfigureAwait(false);
+            return await _builder.BuildAsync(result, context, cancellationToken).ConfigureAwait(false) is { } item
+                ? await InterceptAsync(item, context, cancellationToken).ConfigureAwait(false)
+                : null;
         }
 #pragma warning disable CA1031 // One file must not stop the scan.
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -304,4 +332,7 @@ internal sealed class FileSource : ISubtreeSource
             return null;
         }
     }
+
+    private async ValueTask<IdentifiedItem> InterceptAsync(IdentifiedItem item, ScanContext context, CancellationToken cancellationToken)
+        => await _aggregationInterceptors.ChangeAsync(item, async (i, v) => await i.InterceptAsync(v, context, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false) ?? item;
 }

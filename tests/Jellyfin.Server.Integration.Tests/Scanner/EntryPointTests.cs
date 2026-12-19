@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
 using System.Net.Http.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.ScheduledTasks.Tasks;
+using Jellyfin.Api.Models.ScannerDtos;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
@@ -142,6 +144,53 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
             // Its scan must not end up in another test.
             await WaitForAsync(async () => _scans.Count > 1 && (await GetItemsAsync("UserViews?userId={0}")).Any(v => v.Name == "Shows"));
         }
+    }
+
+    [Fact]
+    public async Task RefreshProgress_WhileItRunsAndAfter()
+    {
+        var movies = await FindAsync("Movie", "Alien (1979)");
+        var series = (await FindAsync("Series", "Farscape")).Single();
+        var library = (await GetItemsAsync("UserViews?userId={0}")).Single(v => v.Name == "Movies");
+
+        // The scan waits for its listeners, so it stays where it is.
+        using var isBusy = new ManualResetEventSlim();
+        using var canGoOn = new ManualResetEventSlim();
+        void OnProgress(object? sender, ScanProgressEventArgs e)
+        {
+            isBusy.Set();
+            canGoOn.Wait(_timeout);
+        }
+
+        Scanner.ProgressChanged += OnProgress;
+        try
+        {
+            await SendAsync($"Items/{movies.Single().Id}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default");
+            Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
+
+            var scan = Assert.Single((await _server.GetAsync<ItemRefreshProgressDto>($"Items/{movies.Single().Id}/Refresh")).Scans);
+            Assert.Equal((ScanState.Running, ScanMode.MetadataOnly), (scan.State, scan.Mode));
+            Assert.Equal([movies.Single().Id], scan.ItemIds);
+            Assert.Equal([library.Id], scan.LibraryIds);
+            Assert.NotNull(scan.StartedAt);
+            Assert.NotNull(scan.Stage);
+
+            var all = await _server.GetAsync<LibraryRefreshProgressDto>("Library/Refresh");
+            Assert.Equal((ScanState.Running, scan.Id), (all.State, Assert.Single(all.Scans).Id));
+            Assert.Equal(ScanState.Idle, (await _server.GetAsync<ItemRefreshProgressDto>($"Items/{series.Id}/Refresh")).State);
+        }
+        finally
+        {
+            canGoOn.Set();
+            Scanner.ProgressChanged -= OnProgress;
+        }
+
+        await WaitForAsync(() => Task.FromResult(true));
+        var after = await _server.GetAsync<ItemRefreshProgressDto>($"Items/{movies.Single().Id}/Refresh");
+        Assert.Equal(ScanState.Idle, after.State);
+        Assert.Empty(after.Scans);
+        using var unknown = await _server.Client.GetAsync($"Items/{Guid.NewGuid()}/Refresh", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
     private void OnScanCompleted(object? sender, ScanCompletedEventArgs e)

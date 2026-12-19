@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Configuration;
@@ -50,6 +51,9 @@ internal sealed class LibraryScanner : ILibraryScanner, IDisposable
 
     /// <inheritdoc />
     public bool IsScanRunning => _queue.IsRunning;
+
+    /// <inheritdoc />
+    public IReadOnlyList<ActiveScan> GetScans() => _queue.GetScans();
 
     /// <inheritdoc />
     public Task<ScanResult> QueueScan(ScanRequest request)

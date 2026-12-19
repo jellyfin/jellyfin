@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Scanner.Interception;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,7 @@ namespace Jellyfin.Scanner.PostProcessing.Queue;
 /// </summary>
 internal sealed class JobRunner
 {
+    private readonly InterceptorChain<IPostProcessingInterceptor> _interceptors;
     private readonly JobStore _store;
     private readonly JobProgress _progress;
     private readonly TimeProvider _timeProvider;
@@ -24,12 +26,20 @@ internal sealed class JobRunner
     /// Initializes a new instance of the <see cref="JobRunner"/> class.
     /// </summary>
     /// <param name="handlers">The handlers.</param>
+    /// <param name="interceptors">The interceptors.</param>
     /// <param name="store">Stores the jobs.</param>
     /// <param name="progress">The progress of the queue.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
-    public JobRunner(IEnumerable<IPostProcessingJobHandler> handlers, JobStore store, JobProgress progress, TimeProvider timeProvider, ILogger<JobRunner> logger)
+    public JobRunner(
+        IEnumerable<IPostProcessingJobHandler> handlers,
+        InterceptorChain<IPostProcessingInterceptor> interceptors,
+        JobStore store,
+        JobProgress progress,
+        TimeProvider timeProvider,
+        ILogger<JobRunner> logger)
     {
+        _interceptors = interceptors;
         _store = store;
         _progress = progress;
         _timeProvider = timeProvider;
@@ -64,7 +74,18 @@ internal sealed class JobRunner
         using var timer = stopAt is null ? new CancellationTokenSource() : new CancellationTokenSource(GetTimeLeft(stopAt.Value), _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, cancellationToken);
 
-        var outcome = await HandleAsync(job, linked.Token).ConfigureAwait(false);
+        var description = new PostProcessingJob
+        {
+            Id = job.Id,
+            ItemId = job.ItemId,
+            JobType = job.JobType,
+            Priority = job.Priority,
+            Attempts = job.Attempts,
+            State = job.State,
+            IgnoresSchedule = job.IgnoresSchedule,
+            CorrelationId = job.CorrelationId
+        };
+        var outcome = await HandleAsync(description, linked.Token).ConfigureAwait(false);
         if (outcome is null)
         {
             _logger.LogDebug("{JobType} for {ItemId} was stopped and continues later", job.JobType, job.ItemId);
@@ -89,6 +110,7 @@ internal sealed class JobRunner
                 break;
         }
 
+        await _interceptors.NotifyAsync(i => i.AfterRunAsync(description, outcome.Value, cancellationToken)).ConfigureAwait(false);
         _progress.AddFinished(outcome is PostProcessingJobOutcome.Retry or PostProcessingJobOutcome.Failed);
     }
 
@@ -98,23 +120,16 @@ internal sealed class JobRunner
         return left > TimeSpan.Zero ? left : TimeSpan.Zero;
     }
 
-    private async Task<PostProcessingJobOutcome?> HandleAsync(PostProcessingJobEntity job, CancellationToken cancellationToken)
+    private async Task<PostProcessingJobOutcome?> HandleAsync(PostProcessingJob job, CancellationToken cancellationToken)
     {
         try
         {
-            var outcome = await _handlers[job.JobType].HandleAsync(
-                new PostProcessingJob
-                {
-                    Id = job.Id,
-                    ItemId = job.ItemId,
-                    JobType = job.JobType,
-                    Priority = job.Priority,
-                    Attempts = job.Attempts,
-                    State = job.State,
-                    IgnoresSchedule = job.IgnoresSchedule,
-                    CorrelationId = job.CorrelationId
-                },
-                cancellationToken).ConfigureAwait(false);
+            if (await _interceptors.ChangeAsync(job, async (i, j) => await i.ShouldRunAsync(j, cancellationToken).ConfigureAwait(false) ? j : null, cancellationToken).ConfigureAwait(false) is null)
+            {
+                return PostProcessingJobOutcome.Skipped;
+            }
+
+            var outcome = await _handlers[job.JobType].HandleAsync(job, cancellationToken).ConfigureAwait(false);
 
             // Much of what handlers call reports being stopped as a failure.
             return cancellationToken.IsCancellationRequested && outcome is PostProcessingJobOutcome.Retry or PostProcessingJobOutcome.Failed ? null : outcome;

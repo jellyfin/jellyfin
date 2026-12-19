@@ -54,6 +54,41 @@ public sealed class ScanQueueTests : IDisposable
         Assert.False(_queue.IsRunning);
     }
 
+    [Fact]
+    public async Task GetScans_RunningThenWaitingInOrder()
+    {
+        Assert.Empty(_queue.GetScans());
+        var running = await StartAsync(_movies);
+        var normal = Paths("/movies/a");
+        var urgent = Walk(_movies) with { Mode = ScanMode.Full, Priority = RefreshPriority.High, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } };
+        _ = _queue.AddAsync(normal with { RefreshOptions = new ScanRefreshOptions { EnableRemoteProviders = false } });
+        _ = _queue.AddAsync(urgent);
+
+        // It is started before it reports anything.
+        while (_queue.GetScans()[0].Progress is null)
+        {
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+
+        var scans = _queue.GetScans();
+        Assert.Equal([running.CorrelationId, urgent.CorrelationId, normal.CorrelationId], scans.Select(s => s.Request.CorrelationId));
+        Assert.Equal([true, false, false], scans.Select(s => s.StartedUtc is not null));
+        Assert.Equal([50d, null, null], scans.Select(s => s.Progress?.Percent));
+        Assert.All(scans, s => Assert.Equal([_movies], s.LibraryIds));
+
+        for (var i = 1; i <= 3; i++)
+        {
+            _runner.End(await _runner.WaitForStartAsync(i));
+        }
+
+        while (_queue.IsRunning)
+        {
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Empty(_queue.GetScans());
+    }
+
     [Theory]
     [InlineData(ScanMode.Full)]
     [InlineData(ScanMode.Incremental)]
