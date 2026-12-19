@@ -113,6 +113,44 @@ public class MovieResolverTests
     }
 
     [Fact]
+    public void ResolveMultiple_GivenEpisodeWithSampleInTitle_KeepsEpisode()
+    {
+        var movieResolver = new MovieResolver(Mock.Of<IImageProcessor>(), Mock.Of<ILogger<MovieResolver>>(), _namingOptions, Mock.Of<IDirectoryService>(), _videoListResolver);
+
+        var parent = new Folder { Path = "/TV/Show/Season 1" };
+        var files = new List<FileSystemMetadata>
+        {
+            new() { FullName = "/TV/Show/Season 1/Show - S01E04 - Product Review.mkv", Name = "Show - S01E04 - Product Review.mkv", IsDirectory = false },
+            new() { FullName = "/TV/Show/Season 1/Show - S01E05 - Product Review with Sample Clips.mkv", Name = "Show - S01E05 - Product Review with Sample Clips.mkv", IsDirectory = false }
+        };
+
+        var result = movieResolver.ResolveMultiple(parent, files, CollectionType.tvshows, Mock.Of<IDirectoryService>());
+
+        Assert.NotNull(result);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Contains(result.Items, item => item.Path == files[1].FullName);
+    }
+
+    [Fact]
+    public void ResolveMultiple_GivenMovieWithSampleInTitle_KeepsMovieAndIgnoresSampleExtra()
+    {
+        var movieResolver = new MovieResolver(Mock.Of<IImageProcessor>(), Mock.Of<ILogger<MovieResolver>>(), _namingOptions, Mock.Of<IDirectoryService>(), _videoListResolver);
+
+        var parent = new Folder { Path = "/movies/The DNA Sample (2026)" };
+        var files = new List<FileSystemMetadata>
+        {
+            new() { FullName = "/movies/The DNA Sample (2026)/The DNA Sample.mkv", Name = "The DNA Sample.mkv", IsDirectory = false },
+            new() { FullName = "/movies/The DNA Sample (2026)/The DNA Sample-sample.mkv", Name = "The DNA Sample-sample.mkv", IsDirectory = false }
+        };
+
+        var result = movieResolver.ResolveMultiple(parent, files, CollectionType.movies, Mock.Of<IDirectoryService>());
+
+        Assert.NotNull(result);
+        var movie = Assert.Single(result.Items);
+        Assert.Equal(files[0].FullName, movie.Path);
+    }
+
+    [Fact]
     public void AllExtrasTypesFolderNames_ContainsSampleSingularAndPlural()
     {
         Assert.True(_namingOptions.AllExtrasTypesFolderNames.ContainsKey("sample"));
