@@ -359,6 +359,58 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
+        /// Finds the new item that a removed item was most likely renamed to.
+        /// A file is only considered renamed when exactly one removed item and exactly one new item
+        /// of the same type have the same, non-zero, file size, so the match is never a guess.
+        /// </summary>
+        /// <param name="removed">The item that is no longer on disk.</param>
+        /// <param name="itemsRemoved">All items removed from this folder by the current validation.</param>
+        /// <param name="newItems">All items newly found in this folder by the current validation.</param>
+        /// <returns>The item <paramref name="removed"/> was renamed to, or <c>null</c> if there is no unambiguous match.</returns>
+        internal static BaseItem FindRenamedItem(BaseItem removed, IReadOnlyList<BaseItem> itemsRemoved, IReadOnlyList<BaseItem> newItems)
+        {
+            if (removed is Folder || removed.Size is not > 0)
+            {
+                return null;
+            }
+
+            var type = removed.GetType();
+            var size = removed.Size;
+
+            BaseItem match = null;
+            foreach (var candidate in newItems)
+            {
+                if (candidate is Folder || candidate.GetType() != type || candidate.Size != size)
+                {
+                    continue;
+                }
+
+                if (match is not null)
+                {
+                    return null;
+                }
+
+                match = candidate;
+            }
+
+            if (match is null)
+            {
+                return null;
+            }
+
+            var removedWithSameSize = 0;
+            foreach (var other in itemsRemoved)
+            {
+                if (other is not Folder && other.GetType() == type && other.Size == size)
+                {
+                    removedWithSameSize++;
+                }
+            }
+
+            return removedWithSameSize == 1 ? match : null;
+        }
+
+        /// <summary>
         /// Validates the children internal.
         /// </summary>
         /// <param name="progress">The progress.</param>
@@ -542,6 +594,10 @@ namespace MediaBrowser.Controller.Entities
                 // Collect replaced primaries for deferred deletion (after CreateItems)
                 var replacedPrimaries = new List<(Video OldPrimary, Video NewPrimary)>();
 
+                // Items that look like a renamed file. Their deletion is deferred until the new item
+                // exists so collection/playlist references can be carried over instead of dropped.
+                var renamedItems = new List<(BaseItem OldItem, BaseItem NewItem)>();
+
                 // Build a set of paths that are alternate versions of valid children
                 // These items should not be deleted - they're managed by their primary video
                 var alternateVersionPaths = validChildren
@@ -592,6 +648,16 @@ namespace MediaBrowser.Controller.Entities
                                 item.SetParent(null);
                                 continue;
                             }
+                        }
+
+                        var renamedTo = FindRenamedItem(item, itemsRemoved, newItems);
+                        if (renamedTo is not null)
+                        {
+                            Logger.LogDebug("Deferring deletion of renamed item: {OldPath} -> {NewPath}", item.Path, renamedTo.Path);
+                            renamedItems.Add((item, renamedTo));
+                            actuallyRemoved.Add(item);
+                            item.SetParent(null);
+                            continue;
                         }
 
                         if (item.IsFileProtocol)
@@ -649,6 +715,18 @@ namespace MediaBrowser.Controller.Entities
 
                     // Safe to delete now — no promotion will happen
                     LibraryManager.DeleteItem(oldPrimary, new DeleteOptions { DeleteFileLocation = false }, this, false);
+                }
+
+                // Carry collection/playlist references over to renamed items, then drop the old items.
+                foreach (var (oldItem, newItem) in renamedItems)
+                {
+                    Logger.LogInformation(
+                        "Detected renamed item {OldPath} -> {NewPath}, moving collection and playlist references",
+                        oldItem.Path,
+                        newItem.Path);
+
+                    await LibraryManager.RerouteLinkedChildReferencesAsync(oldItem.Id, newItem.Id).ConfigureAwait(false);
+                    LibraryManager.DeleteItem(oldItem, new DeleteOptions { DeleteFileLocation = false }, this, false);
                 }
 
                 // Demote old primaries that are now alternate versions of another primary.
