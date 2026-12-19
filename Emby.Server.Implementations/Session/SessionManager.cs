@@ -996,14 +996,6 @@ namespace Emby.Server.Implementations.Session
             if (changed)
             {
                 _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackProgress, CancellationToken.None);
-
-                // A completed version marks every alternate version played and clears their resume points, so the
-                // whole movie leaves Continue Watching and reads as watched everywhere. (Per-version resume positions
-                // only persist while nothing has been completed yet.)
-                if (data.Played == true && item is Video playedVideo)
-                {
-                    playedVideo.PropagatePlayedState(user, true);
-                }
             }
 
             if ((!user.RememberAudioSelections && info.AudioStreamIndex.HasValue)
@@ -1201,14 +1193,6 @@ namespace Emby.Server.Implementations.Session
             }
 
             _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackFinished, CancellationToken.None);
-
-            // A completed version marks every alternate version played and clears their resume points, so the
-            // whole movie leaves Continue Watching and reads as watched everywhere. (Per-version resume positions
-            // only persist while nothing has been completed yet.)
-            if (data.Played == true && item is Video playedVideo)
-            {
-                playedVideo.PropagatePlayedState(user, true);
-            }
 
             return playedToCompletion;
         }
