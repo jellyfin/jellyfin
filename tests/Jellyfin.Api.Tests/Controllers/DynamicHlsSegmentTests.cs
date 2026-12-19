@@ -86,7 +86,7 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         library.Setup(x => x.GetItemById<BaseItem>(_item.Id)).Returns(_item);
         _fixture.Inject(library.Object);
         var sources = new Mock<IMediaSourceManager>();
-        sources.Setup(x => x.GetPlaybackMediaSources(_item, null, false, false, It.IsAny<CancellationToken>()))
+        sources.Setup(x => x.GetPlaybackMediaSources(_item, null, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { source });
         _fixture.Inject(sources.Object);
         _fixture.Inject(_fixture.Create<EncodingHelper>());

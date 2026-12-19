@@ -315,7 +315,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
         try
         {
             var allMediaSources = await _mediaSourceManager
-                .GetPlaybackMediaSources(channel, null, true, false, CancellationToken.None).ConfigureAwait(false);
+                .GetPlaybackMediaSources(channel, null, true, CancellationToken.None).ConfigureAwait(false);
 
             var mediaStreamInfo = allMediaSources[0];
             IDirectStreamProvider? directStreamProvider = null;
