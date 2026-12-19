@@ -543,6 +543,14 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             _logger.LogDebug("Starting {ProcessFileName} with args {ProcessArgs}", _ffprobePath, args);
 
+            // A probe that never ends would otherwise stall a library scan forever.
+            var timeoutMinutes = _configurationManager.GetEncodingOptions().ProbeTimeoutMinutes;
+            using var probeCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (timeoutMinutes > 0)
+            {
+                probeCancellation.CancelAfter(TimeSpan.FromMinutes(timeoutMinutes));
+            }
+
             var memoryStream = new MemoryStream();
             await using (memoryStream.ConfigureAwait(false))
             using (var processWrapper = new ProcessWrapper(process, this))
@@ -552,7 +560,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 InternalMediaInfoResult result;
                 try
                 {
-                    await reader.BaseStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+                    await reader.BaseStream.CopyToAsync(memoryStream, probeCancellation.Token).ConfigureAwait(false);
                     memoryStream.Seek(0, SeekOrigin.Begin);
                     result = await JsonSerializer.DeserializeAsync<InternalMediaInfoResult>(
                                         memoryStream,
@@ -562,6 +570,17 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     {
                         throw new FfmpegException("ffprobe failed - streams and format are both null.");
                     }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    StopProcess(processWrapper, 100);
+
+                    _logger.LogError(
+                        "ffprobe timed out after {TimeoutMinutes} minutes and was stopped (ProbeTimeoutMinutes): {Path}",
+                        timeoutMinutes,
+                        inputPath);
+                    throw new FfmpegException(
+                        string.Format(CultureInfo.InvariantCulture, "ffprobe timed out after {0} minutes for {1}", timeoutMinutes, inputPath));
                 }
                 catch
                 {
