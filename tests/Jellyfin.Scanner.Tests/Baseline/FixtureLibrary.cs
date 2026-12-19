@@ -66,7 +66,6 @@ internal sealed class FixtureLibrary
                 """,
             expectedItems: """
                 BoxSet | Path: Star Wars [boxset] | Name: Star Wars
-                Folder | Path: Partial Download (2022) | Name: Partial Download (2022)
                 Movie | Path: Avatar (2009)/Avatar (2009).3d.hsbs.mkv | Name: Avatar (2009) | Year: 2009 | 3D: HalfSideBySide
                 Movie | Path: Blade Runner (1982)/Blade Runner (1982) - Final Cut.mkv | Name: Blade Runner (1982) | Year: 1982 | Versions: Blade Runner (1982)/Blade Runner (1982) - Theatrical.mkv
                 Movie | Path: Dune (2021) | Name: Dune (2021) | Year: 2021 | VideoType: BluRay
@@ -78,11 +77,11 @@ internal sealed class FixtureLibrary
                 Movie | Path: Star Wars [boxset]/The Empire Strikes Back (1980)/The Empire Strikes Back (1980).mkv | Name: The Empire Strikes Back (1980) | Parent: Star Wars [boxset] | Year: 1980
                 Movie | Path: Stub Movie (2005)/Stub Movie (2005).dvd.disc | Name: Stub Movie (2005) | Year: 2005 | VideoType: Dvd
                 Movie | Path: The Matrix (1999) | Name: The Matrix (1999) | Year: 1999 | VideoType: Dvd
-                Trailer | Path: Inception (2010)/Inception (2010)-trailer.mkv | Name: Trailer | Owner: Inception (2010)/Inception (2010).mkv | Extra: Trailer | Year: 2010
-                Trailer | Path: Inception (2010)/trailers/Teaser.mkv | Name: Teaser | Owner: Inception (2010)/Inception (2010).mkv | Extra: Trailer | Year: 2010
-                Video | Path: Inception (2010)/Inception (2010)-sample.mkv | Name: Sample | Owner: Inception (2010)/Inception (2010).mkv | Extra: Sample | Year: 2010
-                Video | Path: Inception (2010)/extras/Behind the Scenes.mkv | Name: Behind the Scenes | Owner: Inception (2010)/Inception (2010).mkv | Extra: Unknown | Year: 2010
-                Video | Path: Inception (2010)/featurettes/Dream Levels.mkv | Name: Dream Levels | Owner: Inception (2010)/Inception (2010).mkv | Extra: Featurette | Year: 2010
+                Trailer | Path: Inception (2010)/Inception (2010)-trailer.mkv | Name: Trailer | Owner: Inception (2010)/Inception (2010).mkv | Extra: Trailer | Year: 2010 | Genres: Science Fiction | Studios: Fixture Studios
+                Trailer | Path: Inception (2010)/trailers/Teaser.mkv | Name: Teaser | Owner: Inception (2010)/Inception (2010).mkv | Extra: Trailer | Year: 2010 | Genres: Science Fiction | Studios: Fixture Studios
+                Video | Path: Inception (2010)/Inception (2010)-sample.mkv | Name: Sample | Owner: Inception (2010)/Inception (2010).mkv | Extra: Sample | Year: 2010 | Genres: Science Fiction | Studios: Fixture Studios
+                Video | Path: Inception (2010)/extras/Behind the Scenes.mkv | Name: Behind the Scenes | Owner: Inception (2010)/Inception (2010).mkv | Extra: Unknown | Year: 2010 | Genres: Science Fiction | Studios: Fixture Studios
+                Video | Path: Inception (2010)/featurettes/Dream Levels.mkv | Name: Dream Levels | Owner: Inception (2010)/Inception (2010).mkv | Extra: Featurette | Year: 2010 | Genres: Science Fiction | Studios: Fixture Studios
                 """,
             metadata: new()
             {
@@ -136,7 +135,7 @@ internal sealed class FixtureLibrary
                 Series | Path: Daily Show | Name: Daily Show
                 Series | Path: Firefly | Name: Firefly
                 Series | Path: One Piece | Name: One Piece
-                Video | Path: Breaking Bad (2008)/extras/Cast Interview.mkv | Name: Cast Interview | Owner: Breaking Bad (2008) | Extra: Unknown | Year: 2008
+                Video | Path: Breaking Bad (2008)/extras/Cast Interview.mkv | Name: Cast Interview | Owner: Breaking Bad (2008) | Extra: Unknown | Year: 2008 | Genres: Drama | Studios: AMC
                 """,
             metadata: new()
             {
@@ -219,8 +218,8 @@ internal sealed class FixtureLibrary
                 J. R. R. Tolkien/The Hobbit/The Hobbit.epub
                 """,
             expectedItems: """
-                AudioBook | Path: Audiobooks/Dune Audiobook/Dune Audiobook - Chapter 01.mp3 | Name: Dune Audiobook - Chapter 01 | Parent: Audiobooks/Dune Audiobook
-                AudioBook | Path: Audiobooks/Dune Audiobook/Dune Audiobook - Chapter 02.mp3 | Name: Dune Audiobook - Chapter 02 | Parent: Audiobooks/Dune Audiobook
+                AudioBook | Path: Audiobooks/Dune Audiobook/Dune Audiobook - Chapter 01.mp3 | Name: Dune Audiobook - Chapter 01 | Parent: Audiobooks/Dune Audiobook | Index: 1
+                AudioBook | Path: Audiobooks/Dune Audiobook/Dune Audiobook - Chapter 02.mp3 | Name: Dune Audiobook - Chapter 02 | Parent: Audiobooks/Dune Audiobook | Index: 2
                 AudioBook | Path: Audiobooks/Single File Book/Single File Book.m4b | Name: Single File Book | Parent: Audiobooks
                 Book | Path: Comics/Fixture Comic 001.cbz | Name: Comics
                 Book | Path: Frank Herbert/Dune/Dune.pdf | Name: Dune | Parent: Frank Herbert

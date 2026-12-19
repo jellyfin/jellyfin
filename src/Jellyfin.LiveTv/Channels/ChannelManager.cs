@@ -510,7 +510,8 @@ namespace Jellyfin.LiveTv.Channels
                 _libraryManager.CreateItem(item, null);
             }
 
-            await item.RefreshMetadata(
+            await _providerManager.RefreshSingleItem(
+                item,
                 new MetadataRefreshOptions(new DirectoryService(_fileSystem))
                 {
                     ForceSave = !isNew && forceUpdate

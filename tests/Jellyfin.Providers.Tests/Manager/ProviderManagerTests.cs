@@ -40,85 +40,18 @@ namespace Jellyfin.Providers.Tests.Manager
     {
         private static readonly ILogger<ProviderManager> _logger = new NullLogger<ProviderManager>();
 
-        public static TheoryData<Mock<IMetadataService>[], int> RefreshSingleItemOrderData()
-            => new()
-            {
-                // no order set, uses provided order
-                {
-                    new[]
-                    {
-                        MockIMetadataService(true, true),
-                        MockIMetadataService(true, true)
-                    },
-                    0
-                },
-                // sort order sets priority when all match
-                {
-                    new[]
-                    {
-                        MockIMetadataService(true, true, 1),
-                        MockIMetadataService(true, true, 0),
-                        MockIMetadataService(true, true, 2)
-                    },
-                    1
-                },
-                // CanRefreshPrimary prioritized
-                {
-                    new[]
-                    {
-                        MockIMetadataService(false, true),
-                        MockIMetadataService(true, true),
-                    },
-                    1
-                },
-                // falls back to CanRefresh
-                {
-                    new[]
-                    {
-                        MockIMetadataService(false, false),
-                        MockIMetadataService(false, true)
-                    },
-                    1
-                },
-            };
-
-        [Theory]
-        [MemberData(nameof(RefreshSingleItemOrderData))]
-        public async Task RefreshSingleItem_ServiceOrdering_FollowsPriority(Mock<IMetadataService>[] servicesList, int expectedIndex)
+        [Fact]
+        public async Task RefreshSingleItem_UsesItemRefresher()
         {
             var item = new Movie();
-
-            using var providerManager = GetProviderManager();
-            AddParts(providerManager, metadataServices: servicesList.Select(s => s.Object).ToArray());
-
             var refreshOptions = new MetadataRefreshOptions(Mock.Of<IDirectoryService>(MockBehavior.Strict));
-            var actual = await providerManager.RefreshSingleItem(item, refreshOptions, CancellationToken.None);
+            var refresher = new Mock<IItemRefresher>(MockBehavior.Strict);
+            refresher.Setup(r => r.RefreshAsync(item, refreshOptions, TestContext.Current.CancellationToken)).ReturnsAsync(ItemUpdateType.MetadataDownload);
+            using var providerManager = GetProviderManager(itemRefresher: refresher.Object);
+
+            var actual = await providerManager.RefreshSingleItem(item, refreshOptions, TestContext.Current.CancellationToken);
 
             Assert.Equal(ItemUpdateType.MetadataDownload, actual);
-            for (var i = 0; i < servicesList.Length; i++)
-            {
-                var times = i == expectedIndex ? Times.Once() : Times.Never();
-                servicesList[i].Verify(mock => mock.RefreshMetadata(It.IsAny<BaseItem>(), It.IsAny<MetadataRefreshOptions>(), It.IsAny<CancellationToken>()), times);
-            }
-        }
-
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task RefreshSingleItem_RefreshMetadata_WhenServiceFound(bool serviceFound)
-        {
-            var item = new Movie();
-
-            var servicesList = new[] { MockIMetadataService(false, serviceFound) };
-
-            using var providerManager = GetProviderManager();
-            AddParts(providerManager, metadataServices: servicesList.Select(s => s.Object).ToArray());
-
-            var refreshOptions = new MetadataRefreshOptions(Mock.Of<IDirectoryService>(MockBehavior.Strict));
-            var actual = await providerManager.RefreshSingleItem(item, refreshOptions, CancellationToken.None);
-
-            var expectedResult = serviceFound ? ItemUpdateType.MetadataDownload : ItemUpdateType.None;
-            Assert.Equal(expectedResult, actual);
         }
 
         public static TheoryData<int, int[]?, int[]?, int?[]?, int[]> GetImageProvidersOrderData()
@@ -424,6 +357,12 @@ namespace Jellyfin.Providers.Tests.Manager
             try
             {
                 await allProcessed.Task.WaitAsync(timeout.Token);
+
+                // An item leaves the queue shortly after it was processed.
+                while (providerManager.GetRefreshQueue().Count > 0)
+                {
+                    await Task.Delay(10, timeout.Token);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -445,16 +384,14 @@ namespace Jellyfin.Providers.Tests.Manager
             var processed = new ConcurrentBag<Guid>();
             var allProcessed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var allQueued = new ManualResetEventSlim(false);
-            var cancelledOnce = false;
+            var cancelled = 0;
 
             var libraryManager = new Mock<ILibraryManager>();
             libraryManager.Setup(i => i.GetItemById(It.IsAny<Guid>()))
                 .Returns((Guid id) =>
                 {
-                    if (!cancelledOnce)
+                    if (Interlocked.Exchange(ref cancelled, 1) == 0)
                     {
-                        cancelledOnce = true;
-
                         // Hold the first entry until the whole batch is queued.
                         allQueued.Wait(TimeSpan.FromSeconds(30));
                         throw new OperationCanceledException("provider timed out");
@@ -484,6 +421,12 @@ namespace Jellyfin.Providers.Tests.Manager
             try
             {
                 await allProcessed.Task.WaitAsync(timeout.Token);
+
+                // An item leaves the queue shortly after it was processed.
+                while (providerManager.GetRefreshQueue().Count > 0)
+                {
+                    await Task.Delay(10, timeout.Token);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -553,20 +496,6 @@ namespace Jellyfin.Providers.Tests.Manager
             var actualProviders = providerManager.GetMetadataProviders<MetadataTestItem>(item, new LibraryOptions()).ToArray();
 
             Assert.Equal(expected ? 1 : 0, actualProviders.Length);
-        }
-
-        private static Mock<IMetadataService> MockIMetadataService(bool refreshPrimary, bool canRefresh, int order = 0)
-        {
-            var service = new Mock<IMetadataService>(MockBehavior.Strict);
-            service.Setup(s => s.Order)
-                .Returns(order);
-            service.Setup(s => s.CanRefreshPrimary(It.IsAny<Type>()))
-                .Returns(refreshPrimary);
-            service.Setup(s => s.CanRefresh(It.IsAny<BaseItem>()))
-                .Returns(canRefresh);
-            service.Setup(s => s.RefreshMetadata(It.IsAny<BaseItem>(), It.IsAny<MetadataRefreshOptions>(), It.IsAny<CancellationToken>()))
-                .Returns(Task.FromResult(ItemUpdateType.MetadataDownload));
-            return service;
         }
 
         private static IImageProvider MockIImageProvider<TProviderType>(string name, BaseItem expectedType, bool supports = true, int? order = null, bool errorOnSupported = false)
@@ -703,7 +632,8 @@ namespace Jellyfin.Providers.Tests.Manager
             LibraryOptions? libraryOptions = null,
             IBaseItemManager? baseItemManager = null,
             ILibraryManager? libraryManager = null,
-            IHttpClientFactory? httpClientFactory = null)
+            IHttpClientFactory? httpClientFactory = null,
+            IItemRefresher? itemRefresher = null)
         {
             var serverConfigurationManager = new Mock<IServerConfigurationManager>(MockBehavior.Strict);
             serverConfigurationManager.Setup(i => i.Configuration)
@@ -735,7 +665,8 @@ namespace Jellyfin.Providers.Tests.Manager
                 Mock.Of<IMemoryCache>(),
                 Mock.Of<IMediaSegmentManager>(),
                 Mock.Of<ISimilarItemsManager>(),
-                new Lazy<ILibraryScanner>(Mock.Of<ILibraryScanner>()));
+                new Lazy<ILibraryScanner>(Mock.Of<ILibraryScanner>()),
+                new Lazy<IItemRefresher>(itemRefresher ?? Mock.Of<IItemRefresher>()));
 
             return providerManager;
         }
@@ -743,20 +674,18 @@ namespace Jellyfin.Providers.Tests.Manager
         private static void AddParts(
             ProviderManager providerManager,
             IEnumerable<IImageProvider>? imageProviders = null,
-            IEnumerable<IMetadataService>? metadataServices = null,
             IEnumerable<IMetadataProvider>? metadataProviders = null,
             IEnumerable<IMetadataSaver>? metadataSavers = null,
             IEnumerable<IExternalId>? externalIds = null,
             IEnumerable<IExternalUrlProvider>? externalUrlProviders = null)
         {
             imageProviders ??= Array.Empty<IImageProvider>();
-            metadataServices ??= Array.Empty<IMetadataService>();
             metadataProviders ??= Array.Empty<IMetadataProvider>();
             metadataSavers ??= Array.Empty<IMetadataSaver>();
             externalIds ??= Array.Empty<IExternalId>();
             externalUrlProviders ??= Array.Empty<IExternalUrlProvider>();
 
-            providerManager.AddParts(imageProviders, metadataServices, metadataProviders, metadataSavers, externalIds, externalUrlProviders);
+            providerManager.AddParts(imageProviders, metadataProviders, metadataSavers, externalIds, externalUrlProviders);
         }
 
         /// <summary>

@@ -271,20 +271,16 @@ public class QueueTests
         Assert.Equal([5, 5], host.Handlers.Select(h => h.Jobs.Count));
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task NothingStartsDuringAScan(bool legacy, bool staged)
+    [Fact]
+    public async Task NothingStartsDuringAScan()
     {
         await using var host = new QueueHost();
-        host.LibraryManager.Setup(l => l.IsScanRunning).Returns(legacy);
-        host.Scanner.Setup(s => s.IsScanRunning).Returns(staged);
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(true);
         await host.EnqueueAsync(host.AddItem());
 
         await host.RunAsync();
         Assert.Empty(host.Handlers[0].Jobs);
 
-        host.LibraryManager.Setup(l => l.IsScanRunning).Returns(false);
         host.Scanner.Setup(s => s.IsScanRunning).Returns(false);
         await host.RunAsync();
         Assert.Single(host.Handlers[0].Jobs);

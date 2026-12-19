@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Scanner.Tests.Baseline;
 
 /// <summary>
-/// Keeps logged errors. The legacy scanner logs most exceptions and carries on, so without this a broken harness
+/// Keeps logged errors. The scanner logs most exceptions and carries on, so without this a broken harness
 /// would only show up as missing items.
 /// </summary>
 internal sealed class ErrorCollectingLoggerProvider : ILoggerProvider

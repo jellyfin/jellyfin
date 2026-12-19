@@ -23,7 +23,7 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// <summary>
 /// The scheduled tasks only queue jobs, for everything that is in the library.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class BackfillTaskTests
 {
     private static readonly string[] _movies = ["A (2000)/A (2000).mkv", "A (2000)/trailers/Trailer.mkv", "B (2000)/B (2000).mkv"];

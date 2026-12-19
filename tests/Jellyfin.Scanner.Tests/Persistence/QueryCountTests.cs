@@ -14,7 +14,7 @@ namespace Jellyfin.Scanner.Tests.Persistence;
 /// A scan loads what it needs together. The number of queries depends on how many subtrees are stored, but not on the number
 /// of items in them.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class QueryCountTests
 {
     [Fact]

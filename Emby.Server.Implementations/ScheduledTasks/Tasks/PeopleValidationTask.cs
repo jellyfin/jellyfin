@@ -32,6 +32,7 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
     private readonly ILogger<PeopleValidationTask> _logger;
     private readonly ILogger<PeopleValidator> _validatorLogger;
     private readonly IItemTypeLookup _itemTypeLookup;
+    private readonly IProviderManager _providerManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PeopleValidationTask" /> class.
@@ -43,6 +44,7 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
     /// <param name="logger">Instance of the <see cref="ILogger{PeopleValidationTask}"/> interface.</param>
     /// <param name="validatorLogger">Instance of the <see cref="ILogger{PeopleValidator}"/> interface.</param>
     /// <param name="itemTypeLookup">Instance of the <see cref="IItemTypeLookup"/> interface.</param>
+    /// <param name="providerManager">Instance of the <see cref="IProviderManager"/> interface.</param>
     public PeopleValidationTask(
         ILibraryManager libraryManager,
         ILocalizationManager localization,
@@ -50,8 +52,10 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
         IFileSystem fileSystem,
         ILogger<PeopleValidationTask> logger,
         ILogger<PeopleValidator> validatorLogger,
-        IItemTypeLookup itemTypeLookup)
+        IItemTypeLookup itemTypeLookup,
+        IProviderManager providerManager)
     {
+        _providerManager = providerManager;
         _libraryManager = libraryManager;
         _localization = localization;
         _dbContextFactory = dbContextFactory;
@@ -170,7 +174,7 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
         // Phase 2: Validate people (33-66%). Runs after orphaned PeopleBaseItemMap entries are
         // cleaned up above, so dead people are removed in a single pass instead of requiring a second run.
         IProgress<double> validateProgress = new Progress<double>((val) => progress.Report((val / 3) + 33));
-        await new PeopleValidator(_libraryManager, _validatorLogger)
+        await new PeopleValidator(_libraryManager, _providerManager, _fileSystem, _validatorLogger)
             .Run(validateProgress, cancellationToken)
             .ConfigureAwait(false);
 
@@ -251,7 +255,7 @@ public class PeopleValidationTask : IScheduledTask, IConfigurableScheduledTask
                 MetadataRefreshMode = hasOverview ? MetadataRefreshMode.ValidationOnly : MetadataRefreshMode.FullRefresh
             };
 
-            await item.RefreshMetadata(options, cancellationToken).ConfigureAwait(false);
+            await _providerManager.RefreshSingleItem(item, options, cancellationToken).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)

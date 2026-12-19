@@ -6,12 +6,11 @@ using MediaBrowser.Controller.Scanning.Model;
 namespace MediaBrowser.Controller.Scanning;
 
 /// <summary>
-/// The scan orchestrator: the single entry point for library scans in the new scanner.
+/// The scan orchestrator: the single entry point for library scans.
 /// </summary>
 /// <remarks>
 /// The orchestrator connects the stages, decides how much each stage fans out, runs one scan per library
 /// at a time and merges requests that overlap. It is the only component that decides on parallelism.
-/// Only available when <c>UseNewScanner</c> is enabled.
 /// </remarks>
 public interface ILibraryScanner
 {

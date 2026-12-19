@@ -9,7 +9,7 @@ namespace Jellyfin.Scanner.Identification.Folders;
 internal interface IFolderRule
 {
     /// <summary>
-    /// Gets the order, which follows the resolver priorities of the legacy scanner.
+    /// Gets the order. The first rule that matches a folder decides.
     /// </summary>
     int Order { get; }
 

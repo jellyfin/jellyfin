@@ -19,7 +19,7 @@ using MediaBrowser.Providers.Manager;
 namespace Jellyfin.Scanner.Enrichment;
 
 /// <summary>
-/// Enriches items of one type. Does what the legacy scanner does when it refreshes an item, but stores nothing.
+/// Enriches items of one type, but stores nothing.
 /// </summary>
 /// <typeparam name="TItem">The type of the items.</typeparam>
 /// <typeparam name="TLookup">The type of the lookup info that online providers receive.</typeparam>
@@ -55,7 +55,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
     protected StoredItemLoader StoredItems => _services.StoredItems;
 
     /// <inheritdoc />
-    public bool CanEnrich(IdentifiedItem item)
+    public virtual bool CanEnrich(IdentifiedItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
 
@@ -126,7 +126,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             failures += result.Failures;
         }
 
-        // The legacy scanner only notices in the next scan that its providers changed what these are derived from.
+        // The providers may have changed what these are derived from.
         if (changes > ItemUpdateType.None)
         {
             changes |= UpdateDerivedValues(target, run);

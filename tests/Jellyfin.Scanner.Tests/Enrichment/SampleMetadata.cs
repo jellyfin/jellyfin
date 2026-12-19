@@ -76,6 +76,28 @@ internal static class SampleMetadata
             .Where(p => p.Name is not (nameof(BaseItem.DateLastRefreshed) or nameof(BaseItem.DateLastSaved) or "DateLastMediaAdded"))
             .Select(p => $"{p.Name}: {Format(p.GetValue(item))}");
 
+    /// <summary>
+    /// Describes which sources each value of an item has come from.
+    /// </summary>
+    /// <typeparam name="T">The type of the item.</typeparam>
+    /// <param name="item">The item.</param>
+    /// <returns>
+    /// The properties in alphabetical order, with the sum of 1, 2, 4 and 8 for the first four sources in hexadecimal. Zero is for a
+    /// value that no source has, and a hyphen for none. If sources have the same value, all of them count.
+    /// </returns>
+    public static IReadOnlyList<(string Property, char Sources)> DescribeSources<T>(T item)
+        where T : BaseItem, new()
+    {
+        var sources = Enumerable.Range(1, 4).Select(s => Fill(new T(), s)).ToList();
+        return GetProperties(typeof(T)).Where(p => !_identity.Contains(p.Name)).Select(p => (p.Name, Find(p))).ToList();
+
+        char Find(PropertyInfo property)
+        {
+            var values = Split(property, item);
+            return values.Length == 0 ? '-' : "0123456789ABCDEF"[Enumerable.Range(0, 4).Where(s => Split(property, sources[s]).Intersect(values).Any()).Sum(s => 1 << s)];
+        }
+    }
+
     public static IEnumerable<string> Describe(IEnumerable<PersonInfo> people)
         => people.Select(p => $"{p.Name} | {p.Type} | {p.Role}");
 
@@ -106,6 +128,8 @@ internal static class SampleMetadata
             _ => null
         };
     }
+
+    private static string[] Split(PropertyInfo property, BaseItem item) => Format(property.GetValue(item)).Split(", ", StringSplitOptions.RemoveEmptyEntries);
 
     private static string Format(object? value)
         => value switch

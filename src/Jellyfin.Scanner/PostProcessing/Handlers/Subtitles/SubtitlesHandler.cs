@@ -8,6 +8,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
@@ -24,8 +25,10 @@ namespace Jellyfin.Scanner.PostProcessing.Handlers.Subtitles;
 /// </summary>
 internal sealed class SubtitlesHandler : ItemJobHandler<Video>
 {
+    private readonly IFileSystem _fileSystem;
     private readonly ISubtitleEncoder _subtitleEncoder;
     private readonly ISubtitleManager _subtitleManager;
+    private readonly IProviderManager _providerManager;
     private readonly ILocalizationManager _localization;
     private readonly IServerConfigurationManager _configurationManager;
     private readonly ILogger<SubtitlesHandler> _logger;
@@ -37,6 +40,7 @@ internal sealed class SubtitlesHandler : ItemJobHandler<Video>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="subtitleEncoder">Extracts subtitles.</param>
     /// <param name="subtitleManager">Downloads subtitles.</param>
+    /// <param name="providerManager">The provider manager.</param>
     /// <param name="localization">The localization manager.</param>
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="logger">The logger.</param>
@@ -45,13 +49,16 @@ internal sealed class SubtitlesHandler : ItemJobHandler<Video>
         IFileSystem fileSystem,
         ISubtitleEncoder subtitleEncoder,
         ISubtitleManager subtitleManager,
+        IProviderManager providerManager,
         ILocalizationManager localization,
         IServerConfigurationManager configurationManager,
         ILogger<SubtitlesHandler> logger)
         : base(libraryManager, fileSystem)
     {
+        _fileSystem = fileSystem;
         _subtitleEncoder = subtitleEncoder;
         _subtitleManager = subtitleManager;
+        _providerManager = providerManager;
         _localization = localization;
         _configurationManager = configurationManager;
         _logger = logger;
@@ -122,7 +129,7 @@ internal sealed class SubtitlesHandler : ItemJobHandler<Video>
         }
 
         // Adds the new files to the streams of the video.
-        await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
+        await _providerManager.RefreshSingleItem(item, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), cancellationToken).ConfigureAwait(false);
         return true;
     }
 }

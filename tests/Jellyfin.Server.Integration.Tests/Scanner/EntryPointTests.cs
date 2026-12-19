@@ -22,22 +22,18 @@ using Xunit;
 namespace Jellyfin.Server.Integration.Tests.Scanner;
 
 /// <summary>
-/// Everything in the API that scans or refreshes something, which has to work with both scanners.
+/// Everything in the API that scans or refreshes something.
 /// </summary>
-/// <typeparam name="TServer">The server.</typeparam>
-public abstract class EntryPointTests<TServer>
-    where TServer : ScannedServer
+public sealed class EntryPointTests : IClassFixture<ScannedServer>
 {
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(15);
 
-    private readonly TServer _server;
-    private readonly bool _usesNewScanner;
+    private readonly ScannedServer _server;
     private readonly List<ScanRequest> _scans = [];
 
-    protected EntryPointTests(TServer server, bool usesNewScanner)
+    public EntryPointTests(ScannedServer server)
     {
         _server = server;
-        _usesNewScanner = usesNewScanner;
         Scanner.ScanCompleted += OnScanCompleted;
     }
 
@@ -96,7 +92,7 @@ public abstract class EntryPointTests<TServer>
         using var response = await _server.Client.PostAsJsonAsync($"Items/RemoteSearch/Apply/{movie.Id}?replaceAllImages=false", searchResult, JsonDefaults.Options, TestContext.Current.CancellationToken);
         response.EnsureSuccessStatusCode();
 
-        // Not from memory, which the legacy scanner changes right away.
+        // Not from memory.
         LibraryManager.UnregisterItem(movie.Id);
         Assert.Equal("tt0088846", LibraryManager.GetItemById(movie.Id)!.ProviderIds["Imdb"]);
         AssertScans(ScanMode.MetadataOnly);
@@ -136,19 +132,15 @@ public abstract class EntryPointTests<TServer>
             var library = (await GetItemsAsync("UserViews?userId={0}")).Single(v => v.Name == "Series");
             var items = await GetItemsAsync($"Items?userId={{0}}&recursive=true&includeItemTypes=Episode&enableUserData=true&parentId={library.Id}");
             Assert.True(items.Single(i => i.Id.Equals(episode.Id)).UserData.Played);
-
-            // With the legacy scanner, the old name stays in memory until the next scan.
-            if (_usesNewScanner)
-            {
-                Assert.DoesNotContain(await GetItemsAsync("UserViews?userId={0}"), v => v.Name == "Shows");
-            }
-
+            Assert.DoesNotContain(await GetItemsAsync("UserViews?userId={0}"), v => v.Name == "Shows");
             AssertScans(ScanMode.Incremental);
         }
         finally
         {
             await SendAsync("Library/VirtualFolders/Name?name=Series&newName=Shows&refreshLibrary=true");
-            await WaitForAsync(async () => (await GetItemsAsync("UserViews?userId={0}")).Any(v => v.Name == "Shows"));
+
+            // Its scan must not end up in another test.
+            await WaitForAsync(async () => _scans.Count > 1 && (await GetItemsAsync("UserViews?userId={0}")).Any(v => v.Name == "Shows"));
         }
     }
 
@@ -158,7 +150,7 @@ public abstract class EntryPointTests<TServer>
         _scans.Add(e.Result.Request);
     }
 
-    private void AssertScans(params ScanMode[] modes) => Assert.Equal(_usesNewScanner ? modes : [], _scans.Select(s => s.Mode));
+    private void AssertScans(params ScanMode[] modes) => Assert.Equal(modes, _scans.Select(s => s.Mode));
 
     private async Task SendAsync(string url)
     {
@@ -177,7 +169,7 @@ public abstract class EntryPointTests<TServer>
         return (await FindAsync(type, name)).Single();
     }
 
-    // Both scanners store items before they are done.
+    // A scan stores items before it is done.
     private async Task WaitForAsync(Func<Task<bool>> condition)
     {
         var task = _server.Services.GetRequiredService<ITaskManager>().ScheduledTasks.Single(t => t.ScheduledTask is RefreshMediaLibraryTask);

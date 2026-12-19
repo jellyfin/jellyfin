@@ -11,7 +11,7 @@ using MediaBrowser.Model.Entities;
 namespace MediaBrowser.Providers.MediaInfo;
 
 /// <summary>
-/// Stores probe results right away, as the legacy scanner does.
+/// Stores probe results right away.
 /// </summary>
 internal sealed class DatabaseProbeResultSink : IProbeResultSink
 {

@@ -79,12 +79,10 @@ internal static class ScannerArchitectureRules
         nameof(ILibraryManager.GetYear)
     ];
 
-    // BaseItem members that persist the item (directly or through a metadata refresh).
+    // BaseItem members that persist the item.
     private static readonly HashSet<string> _baseItemWriteMembers =
     [
-        nameof(BaseItem.UpdateToRepositoryAsync),
-        nameof(BaseItem.RefreshMetadata),
-        nameof(Folder.ValidateChildren)
+        nameof(BaseItem.UpdateToRepositoryAsync)
     ];
 
     // IProviderManager members that refresh and save items.

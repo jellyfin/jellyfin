@@ -23,7 +23,7 @@ namespace Jellyfin.Scanner.PostProcessing.Queue;
 /// </summary>
 internal sealed class PostProcessingWorker : BackgroundService
 {
-    // Windows that open, backoffs that end and scans of the legacy scanner that finish do not wake the worker, so it looks from time to time.
+    // Windows that open and backoffs that end do not wake the worker, so it looks from time to time.
     private static readonly TimeSpan _pollInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan _startupPollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan _progressInterval = TimeSpan.FromSeconds(1);
@@ -34,7 +34,6 @@ internal sealed class PostProcessingWorker : BackgroundService
     private readonly JobSignal _signal;
     private readonly JobProgress _progress;
     private readonly IServerApplicationHost _applicationHost;
-    private readonly ILibraryManager _libraryManager;
     private readonly ILibraryScanner _scanner;
     private readonly IConfigurationManager _configurationManager;
     private readonly TimeProvider _timeProvider;
@@ -52,7 +51,6 @@ internal sealed class PostProcessingWorker : BackgroundService
     /// <param name="signal">Wakes the worker.</param>
     /// <param name="progress">The progress of the queue.</param>
     /// <param name="applicationHost">Knows when the server has started.</param>
-    /// <param name="libraryManager">Knows whether the legacy scanner is running.</param>
     /// <param name="scanner">Knows whether the scanner is running.</param>
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="timeProvider">The clock.</param>
@@ -64,7 +62,6 @@ internal sealed class PostProcessingWorker : BackgroundService
         JobSignal signal,
         JobProgress progress,
         IServerApplicationHost applicationHost,
-        ILibraryManager libraryManager,
         ILibraryScanner scanner,
         IConfigurationManager configurationManager,
         TimeProvider timeProvider,
@@ -76,7 +73,6 @@ internal sealed class PostProcessingWorker : BackgroundService
         _signal = signal;
         _progress = progress;
         _applicationHost = applicationHost;
-        _libraryManager = libraryManager;
         _scanner = scanner;
         _configurationManager = configurationManager;
         _timeProvider = timeProvider;
@@ -98,7 +94,7 @@ internal sealed class PostProcessingWorker : BackgroundService
             _hasCleanedUp = true;
         }
 
-        if (_libraryManager.IsScanRunning || _scanner.IsScanRunning)
+        if (_scanner.IsScanRunning)
         {
             return;
         }

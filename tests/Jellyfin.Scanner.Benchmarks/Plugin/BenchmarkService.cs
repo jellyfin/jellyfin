@@ -130,9 +130,6 @@ public sealed class BenchmarkService : BackgroundService
             _itemTypes,
             t => new MetadataOptions { ItemType = t, DisabledMetadataFetchers = metadataFetchers, DisabledImageFetchers = imageFetchers });
         _configurationManager.SaveConfiguration();
-#if NEW_SCANNER
-        _configurationManager.SaveConfiguration("scanner", new ScannerOptions { UseNewScanner = true });
-#endif
 
         await AddLibraryAsync("Shows", CollectionTypeOptions.tvshows, mediaPath).ConfigureAwait(false);
         await AddLibraryAsync("Music", CollectionTypeOptions.music, mediaPath).ConfigureAwait(false);

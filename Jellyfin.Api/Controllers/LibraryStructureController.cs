@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Api.Models.LibraryStructureDto;
@@ -16,7 +15,6 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
@@ -38,7 +36,6 @@ namespace Jellyfin.Api.Controllers;
 [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
 public class LibraryStructureController : BaseJellyfinApiController
 {
-    private readonly IServerConfigurationManager _configurationManager;
     private readonly IServerApplicationPaths _appPaths;
     private readonly ILibraryManager _libraryManager;
     private readonly ILibraryMonitor _libraryMonitor;
@@ -49,22 +46,21 @@ public class LibraryStructureController : BaseJellyfinApiController
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructureController"/> class.
     /// </summary>
-    /// <param name="serverConfigurationManager">Instance of <see cref="IServerConfigurationManager"/> interface.</param>
     /// <param name="libraryManager">Instance of <see cref="ILibraryManager"/> interface.</param>
     /// <param name="libraryMonitor">Instance of <see cref="ILibraryMonitor"/> interface.</param>
     /// <param name="directoryService">Instance of <see cref="IDirectoryService"/> interface.</param>
     /// <param name="userManager">Instance of <see cref="IUserManager"/> interface.</param>
     /// <param name="libraryScanner">Instance of <see cref="ILibraryScanner"/> interface.</param>
+    /// <param name="appPaths">Instance of <see cref="IServerApplicationPaths"/> interface.</param>
     public LibraryStructureController(
-        IServerConfigurationManager serverConfigurationManager,
         ILibraryManager libraryManager,
         ILibraryMonitor libraryMonitor,
         IDirectoryService directoryService,
         IUserManager userManager,
-        ILibraryScanner libraryScanner)
+        ILibraryScanner libraryScanner,
+        IServerApplicationPaths appPaths)
     {
-        _configurationManager = serverConfigurationManager;
-        _appPaths = serverConfigurationManager.ApplicationPaths;
+        _appPaths = appPaths;
         _libraryManager = libraryManager;
         _libraryMonitor = libraryMonitor;
         _directoryService = directoryService;
@@ -230,34 +226,14 @@ public class LibraryStructureController : BaseJellyfinApiController
 
     private async Task RefreshAfterRenameAsync(string newPath, bool refreshLibrary)
     {
-        // No need to start if scanning the library because it will handle it
         if (refreshLibrary)
         {
-            await _libraryManager.ValidateTopLibraryFolders(CancellationToken.None, true).ConfigureAwait(false);
+            await _libraryManager.ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
             var newLib = _libraryManager.GetUserRootFolder().Children.FirstOrDefault(f => f.Path.Equals(newPath, StringComparison.OrdinalIgnoreCase));
-            if (_configurationManager.UsesNewScanner())
-            {
-                // The library monitor can run during a scan, so nothing else starts it again.
-                _libraryMonitor.Start();
-                await _libraryScanner.QueueScan(new ScanRequest { LibraryIds = newLib is null ? [] : [newLib.Id] }).ConfigureAwait(false);
-            }
-            else if (newLib is CollectionFolder folder)
-            {
-                _libraryManager.ClearIgnoreRuleCache();
-                foreach (var child in folder.GetPhysicalFolders())
-                {
-                    await child.RefreshMetadata(CancellationToken.None).ConfigureAwait(false);
-                    await child.ValidateChildren(new Progress<double>(), CancellationToken.None).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                _libraryManager.ClearIgnoreRuleCache();
-                // We don't know if this one can be validated individually, trigger a new validation
-                _libraryManager.QueueLibraryScan();
-            }
 
-            _libraryManager.ClearIgnoreRuleCache();
+            // The library monitor can run during a scan, so nothing else starts it again.
+            _libraryMonitor.Start();
+            await _libraryScanner.QueueScan(new ScanRequest { LibraryIds = newLib is null ? [] : [newLib.Id] }).ConfigureAwait(false);
         }
         else
         {
@@ -393,7 +369,6 @@ public class LibraryStructureController : BaseJellyfinApiController
         {
             Task.Run(async () =>
             {
-                // No need to start if scanning the library because it will handle it
                 if (refreshLibrary)
                 {
                     _libraryManager.QueueLibraryScan();
@@ -460,7 +435,6 @@ public class LibraryStructureController : BaseJellyfinApiController
         {
             Task.Run(async () =>
             {
-                // No need to start if scanning the library because it will handle it
                 if (refreshLibrary)
                 {
                     _libraryManager.QueueLibraryScan();

@@ -2,11 +2,10 @@
 
   <!--
     Build it once for each server:
-    dotnet build -p:ServerDir=<published server> [-p:NewScanner=true] -o <output>
+    dotnet build -p:ServerDir=<published server> -o <output>
   -->
   <PropertyGroup>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <DefineConstants Condition="'$(NewScanner)' == 'true'">$(DefineConstants);NEW_SCANNER</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

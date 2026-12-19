@@ -25,7 +25,7 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// <summary>
 /// The handlers of the jobs for videos: what they do, and when they do nothing.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class VideoHandlerTests
 {
     private const string File = "A (2000)/A (2000).mkv";

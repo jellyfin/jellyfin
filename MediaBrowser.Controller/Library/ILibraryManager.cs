@@ -11,7 +11,6 @@ using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
@@ -52,52 +51,6 @@ namespace MediaBrowser.Controller.Library
         AggregateFolder RootFolder { get; }
 
         bool IsScanRunning { get; }
-
-        /// <summary>
-        /// Resolves the path.
-        /// </summary>
-        /// <param name="fileInfo">The file information.</param>
-        /// <param name="parent">The parent.</param>
-        /// <param name="directoryService">An instance of <see cref="IDirectoryService"/>.</param>
-        /// <param name="collectionType">The collection type of the library containing this item.</param>
-        /// <returns>BaseItem.</returns>
-        BaseItem? ResolvePath(
-            FileSystemMetadata fileInfo,
-            Folder? parent = null,
-            IDirectoryService? directoryService = null,
-            CollectionType? collectionType = null);
-
-        /// <summary>
-        /// Resolves a video file as an alternate version of a primary video, ensuring the result
-        /// has the same concrete type as the primary (e.g. Movie instead of generic Video).
-        /// Also cleans up any existing item with the wrong type from a previous scan.
-        /// </summary>
-        /// <param name="path">The file path of the alternate version.</param>
-        /// <param name="expectedVideoType">The expected concrete type (same as the primary video).</param>
-        /// <param name="parent">The parent folder.</param>
-        /// <param name="collectionType">The collection type of the library.</param>
-        /// <returns>A correctly-typed Video, or null if resolution fails.</returns>
-        Video? ResolveAlternateVersion(
-            string path,
-            Type expectedVideoType,
-            Folder? parent,
-            CollectionType? collectionType);
-
-        /// <summary>
-        /// Resolves a set of files into a list of BaseItem.
-        /// </summary>
-        /// <param name="files">The list of tiles.</param>
-        /// <param name="directoryService">Instance of the <see cref="IDirectoryService"/> interface.</param>
-        /// <param name="parent">The parent folder.</param>
-        /// <param name="libraryOptions">The library options.</param>
-        /// <param name="collectionType">The collection type.</param>
-        /// <returns>The items resolved from the paths.</returns>
-        IEnumerable<BaseItem> ResolvePaths(
-            IEnumerable<FileSystemMetadata> files,
-            IDirectoryService directoryService,
-            Folder parent,
-            LibraryOptions libraryOptions,
-            CollectionType? collectionType = null);
 
         /// <summary>
         /// Gets a Person.
@@ -171,16 +124,8 @@ namespace MediaBrowser.Controller.Library
         /// Reloads the root media folder.
         /// </summary>
         /// <param name="cancellationToken">The cancellation token.</param>
-        /// <param name="removeRoot">Is remove the library itself allowed.</param>
         /// <returns>Task.</returns>
-        Task ValidateTopLibraryFolders(CancellationToken cancellationToken, bool removeRoot = false);
-
-        /// <summary>
-        /// Clears the cached ignore rule directory lookups.
-        /// Call this before triggering a library scan or item refresh to ensure
-        /// any changes to .ignore files are picked up.
-        /// </summary>
-        void ClearIgnoreRuleCache();
+        Task ValidateTopLibraryFolders(CancellationToken cancellationToken);
 
         Task UpdateImagesAsync(BaseItem item, bool forceUpdate = false);
 
@@ -272,19 +217,9 @@ namespace MediaBrowser.Controller.Library
         /// <summary>
         /// Adds the parts.
         /// </summary>
-        /// <param name="rules">The rules.</param>
-        /// <param name="resolvers">The resolvers.</param>
         /// <param name="introProviders">The intro providers.</param>
         /// <param name="itemComparers">The item comparers.</param>
-        /// <param name="postScanTasks">The post scan tasks.</param>
-        void AddParts(
-            IEnumerable<IResolverIgnoreRule> rules,
-            IEnumerable<IItemResolver> resolvers,
-            IEnumerable<IIntroProvider> introProviders,
-            IEnumerable<IBaseItemComparer> itemComparers,
-#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
-            IEnumerable<ILibraryPostScanTask> postScanTasks);
-#pragma warning restore CS0618
+        void AddParts(IEnumerable<IIntroProvider> introProviders, IEnumerable<IBaseItemComparer> itemComparers);
 
         /// <summary>
         /// Sorts the specified items.
@@ -381,13 +316,6 @@ namespace MediaBrowser.Controller.Library
         /// <param name="path">The path.</param>
         /// <returns>System.String.</returns>
         CollectionType? GetConfiguredContentType(string path);
-
-        /// <summary>
-        /// Normalizes the root path list.
-        /// </summary>
-        /// <param name="paths">The paths.</param>
-        /// <returns>IEnumerable{System.String}.</returns>
-        List<FileSystemMetadata> NormalizeRootPathList(IEnumerable<FileSystemMetadata> paths);
 
         /// <summary>
         /// Registers the item.
@@ -575,15 +503,6 @@ namespace MediaBrowser.Controller.Library
         Guid GetNewItemId(string key, Type type);
 
         /// <summary>
-        /// Finds the extras.
-        /// </summary>
-        /// <param name="owner">The owner.</param>
-        /// <param name="fileSystemChildren">The file system children.</param>
-        /// <param name="directoryService">An instance of <see cref="IDirectoryService"/>.</param>
-        /// <returns>IEnumerable&lt;BaseItem&gt;.</returns>
-        IEnumerable<BaseItem> FindExtras(BaseItem owner, IReadOnlyList<FileSystemMetadata> fileSystemChildren, IDirectoryService directoryService);
-
-        /// <summary>
         /// Gets the collection folders.
         /// </summary>
         /// <param name="item">The item.</param>
@@ -746,14 +665,6 @@ namespace MediaBrowser.Controller.Library
         /// <param name="query">The query.</param>
         /// <returns>QueryResult&lt;BaseItem&gt;.</returns>
         QueryResult<BaseItem> GetItemsResult(InternalItemsQuery query);
-
-        /// <summary>
-        /// Checks if the file is ignored.
-        /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="parent">The parent.</param>
-        /// <returns><c>true</c> if ignored, <c>false</c> otherwise.</returns>
-        bool IgnoreFile(FileSystemMetadata file, BaseItem parent);
 
         /// <summary>
         /// Gets the id a <see cref="Person"/> item for the name would have, without looking it up

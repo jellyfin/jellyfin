@@ -21,7 +21,7 @@ namespace Jellyfin.Scanner.Tests.PluginCompat;
 /// <summary>
 /// The providers of the TMDb, OMDb, MusicBrainz and TheAudioDB plugins work without changes, on items that are not in the database.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class BundledProviderTests
 {
     private static readonly Type[] _itemTypes =
@@ -179,6 +179,5 @@ public sealed class BundledProviderTests
     {
         Assert.True(host.Server.UnexpectedRequests.IsEmpty, string.Join(Environment.NewLine, host.Server.UnexpectedRequests));
         Assert.True(host.Enrichment.Errors.Count == 0, string.Join(Environment.NewLine, host.Enrichment.Errors));
-        Assert.Empty(host.Enrichment.Writes);
     }
 }

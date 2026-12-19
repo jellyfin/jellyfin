@@ -22,7 +22,7 @@ namespace Jellyfin.Scanner.Tests.Persistence;
 /// <summary>
 /// What happens around the transaction: events, savers, follow-up jobs and errors.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class CommitTests
 {
     private const string A = "A (2000)/A (2000).mkv";

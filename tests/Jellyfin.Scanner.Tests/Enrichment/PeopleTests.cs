@@ -16,7 +16,7 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 /// <summary>
 /// An enriched item always has all of its people, and they are the ones that the library knows.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class PeopleTests : IDisposable
 {
     private readonly Dictionary<string, List<PersonInfo>> _found = [];

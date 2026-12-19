@@ -35,6 +35,7 @@ internal sealed class EnrichmentRun
             ReplaceAllMetadata = refresh.ReplaceAllMetadata,
             ReplaceAllImages = refresh.ReplaceAllImages,
             RegenerateTrickplay = refresh.RegenerateTrickplay,
+            EnableRemoteContentProbe = options.AllowRemoteProbe,
             RemoveOldMetadata = refresh.ReplaceAllMetadata,
 
             // Seasons and episodes are looked up by the IDs of the series. Nothing else in a folder is what somebody has chosen.

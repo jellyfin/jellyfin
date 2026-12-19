@@ -21,7 +21,7 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// <summary>
 /// What a scan leaves in the queue.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class ScanTests
 {
     private const string A = "A (2000)/A (2000).mkv";

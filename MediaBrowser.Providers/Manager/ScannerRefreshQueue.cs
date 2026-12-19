@@ -16,12 +16,15 @@ using Microsoft.Extensions.Logging;
 namespace MediaBrowser.Providers.Manager;
 
 /// <summary>
-/// Turns metadata refreshes into requests to the new scanner.
+/// Turns metadata refreshes into requests to the scanner.
 /// </summary>
-internal sealed class ScannerRefreshQueue
+internal sealed class ScannerRefreshQueue : IDisposable
 {
+    // A channel queues all its items at once, and each can download something.
+    private readonly SemaphoreSlim _singleItems = new(1, 1);
     private readonly ConcurrentDictionary<Guid, Guid> _queuedItems = new();
     private readonly Lazy<ILibraryScanner> _scanner;
+    private readonly Lazy<IItemRefresher> _refresher;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger _logger;
 
@@ -29,11 +32,13 @@ internal sealed class ScannerRefreshQueue
     /// Initializes a new instance of the <see cref="ScannerRefreshQueue"/> class.
     /// </summary>
     /// <param name="scanner">The scanner. It needs the provider manager, which needs this class.</param>
+    /// <param name="refresher">Refreshes items that the scanner does not know.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="logger">The logger.</param>
-    public ScannerRefreshQueue(Lazy<ILibraryScanner> scanner, ILibraryManager libraryManager, ILogger logger)
+    public ScannerRefreshQueue(Lazy<ILibraryScanner> scanner, Lazy<IItemRefresher> refresher, ILibraryManager libraryManager, ILogger logger)
     {
         _scanner = scanner;
+        _refresher = refresher;
         _libraryManager = libraryManager;
         _logger = logger;
     }
@@ -44,10 +49,10 @@ internal sealed class ScannerRefreshQueue
     public IEnumerable<Guid> QueuedIds => _queuedItems.Values;
 
     /// <summary>
-    /// Checks whether the scanner knows an item. Views, channels and Live TV are not made from files, so it has no use for them.
+    /// Checks whether the scanner knows an item. Views, channels and Live TV are not made from files, so a scan does not find them.
     /// </summary>
     /// <param name="item">The item.</param>
-    /// <returns><c>false</c> if the item still has to be refreshed the old way.</returns>
+    /// <returns><c>false</c> if the item is refreshed on its own.</returns>
     public static bool Supports(BaseItem item)
         => item.SourceType == SourceType.Library && item is not (UserView or AggregateFolder or UserRootFolder or BasePluginFolder or Channel);
 
@@ -57,10 +62,9 @@ internal sealed class ScannerRefreshQueue
     /// <param name="itemId">The ID of the item.</param>
     /// <param name="options">The options.</param>
     /// <param name="priority">The priority.</param>
-    /// <param name="queueUnsupported">Is called instead if the scanner does not know the item.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that completes with the refresh. It never fails.</returns>
-    public async Task QueueAsync(Guid itemId, MetadataRefreshOptions options, RefreshPriority priority, Action queueUnsupported, CancellationToken cancellationToken)
+    public async Task QueueAsync(Guid itemId, MetadataRefreshOptions options, RefreshPriority priority, CancellationToken cancellationToken)
     {
         var queueId = Guid.NewGuid();
         _queuedItems[queueId] = itemId;
@@ -75,7 +79,16 @@ internal sealed class ScannerRefreshQueue
 
             if (!Supports(item))
             {
-                queueUnsupported();
+                await _singleItems.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await _refresher.Value.RefreshAsync(item, options, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _singleItems.Release();
+                }
+
                 return;
             }
 
@@ -101,12 +114,18 @@ internal sealed class ScannerRefreshQueue
     /// <summary>
     /// Refreshes an item now.
     /// </summary>
-    /// <param name="item">The item. The scanner stores a new instance and leaves this one as it is.</param>
+    /// <param name="item">The item. A scan stores a new instance and leaves this one as it is.</param>
     /// <param name="options">The options.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task that completes with the refresh.</returns>
     public async Task RunAsync(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
     {
+        if (!Supports(item))
+        {
+            await _refresher.Value.RefreshAsync(item, options, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         await RefreshLibraryItemAsync(item, options, cancellationToken).ConfigureAwait(false);
         foreach (var request in CreateRequests(item, options, RefreshPriority.High))
         {
@@ -115,20 +134,8 @@ internal sealed class ScannerRefreshQueue
         }
     }
 
-    // The scanner finds what is in a library. The library itself only has a name and images.
-    private static Task RefreshLibraryItemAsync(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        => item is CollectionFolder ? item.RefreshMetadata(options, cancellationToken) : Task.CompletedTask;
-
-    private static ScanRefreshOptions Convert(MetadataRefreshOptions options)
-        => new()
-        {
-            MetadataRefreshMode = options.MetadataRefreshMode,
-            ImageRefreshMode = options.ImageRefreshMode,
-            ReplaceAllMetadata = options.ReplaceAllMetadata,
-            ReplaceAllImages = options.ReplaceAllImages,
-            RegenerateTrickplay = options.RegenerateTrickplay,
-            SearchResult = options.SearchResult
-        };
+    /// <inheritdoc />
+    public void Dispose() => _singleItems.Dispose();
 
     private static bool IncludesMoreThanDefault(MetadataRefreshOptions options)
         => options.MetadataRefreshMode > MetadataRefreshMode.Default
@@ -147,14 +154,14 @@ internal sealed class ScannerRefreshQueue
             {
                 Mode = isFull ? ScanMode.Full : ScanMode.Incremental,
                 LibraryIds = [library.Id],
-                RefreshOptions = isFull ? Convert(options) : ScanRefreshOptions.Default,
+                RefreshOptions = isFull ? ScanRefreshOptions.Create(options) : ScanRefreshOptions.Default,
                 Priority = priority
             };
 
             // There are no media files in collections.
             if (isFull && library.CollectionType == CollectionType.boxsets)
             {
-                yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = library.PhysicalFolderIds, RefreshOptions = Convert(options), Priority = priority };
+                yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = library.PhysicalFolderIds, RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
             }
 
             yield break;
@@ -165,6 +172,10 @@ internal sealed class ScannerRefreshQueue
             yield return new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], Priority = priority };
         }
 
-        yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = Convert(options), Priority = priority };
+        yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
     }
+
+    // The scanner finds what is in a library. The library itself only has a name and images.
+    private Task RefreshLibraryItemAsync(BaseItem item, MetadataRefreshOptions options, CancellationToken cancellationToken)
+        => item is CollectionFolder ? _refresher.Value.RefreshAsync(item, options, cancellationToken) : Task.CompletedTask;
 }

@@ -25,9 +25,9 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.Orchestration;
 
 /// <summary>
-/// Refreshes through the provider manager while the new scanner is enabled.
+/// Refreshes through the provider manager that are passed to the scanner.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class RefreshQueueTests
 {
     private const string Film = "Film (2000)/Film (2000).mkv";
@@ -153,9 +153,9 @@ public class RefreshQueueTests
         var scanner = new Mock<ILibraryScanner>();
         scanner.Setup(s => s.RunAsync(It.IsAny<ScanRequest>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync((ScanRequest r, IProgress<double>? _, CancellationToken _) => new ScanResult { Request = r, Status = status });
-        var queue = new ScannerRefreshQueue(new Lazy<ILibraryScanner>(scanner.Object), Mock.Of<ILibraryManager>(), NullLogger.Instance);
+        using var queue = new ScannerRefreshQueue(new Lazy<ILibraryScanner>(scanner.Object), new Lazy<IItemRefresher>(Mock.Of<IItemRefresher>()), Mock.Of<ILibraryManager>(), NullLogger.Instance);
 
-        var exception = await Record.ExceptionAsync(() => queue.RunAsync(new Movie { Id = Guid.NewGuid() }, CreateOptions(new InMemoryFileSystem(), MetadataRefreshMode.Default), TestContext.Current.CancellationToken));
+        var exception = await Record.ExceptionAsync(() => queue.RunAsync(new Book { Id = Guid.NewGuid() }, CreateOptions(new InMemoryFileSystem(), MetadataRefreshMode.Default), TestContext.Current.CancellationToken));
 
         Assert.Equal(expected, exception?.GetType());
     }

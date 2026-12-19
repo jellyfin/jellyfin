@@ -15,7 +15,7 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 /// <summary>
 /// The library manager has the parents of an item in its cache while the item is enriched.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class ParentCacheTests : IDisposable
 {
     private readonly EnrichmentHost _host = new();

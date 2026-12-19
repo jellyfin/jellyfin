@@ -51,7 +51,7 @@ internal sealed class StoredItemReader
         // What the items are in, if it is not refreshed itself.
         var parents = _storedItems.GetWithParents(
             loaded.Values
-                .SelectMany(i => i is Episode episode ? [i.ParentId, episode.SeasonId] : new[] { i.ParentId })
+                .SelectMany(GetParentIds)
                 .Where(id => !loaded.ContainsKey(id)));
         foreach (var (id, item) in loaded)
         {
@@ -62,19 +62,20 @@ internal sealed class StoredItemReader
         var items = new List<ScanItem>();
         foreach (var item in loaded.Values)
         {
-            var isContainer = IsContainer(item);
-            var source = new IdentifiedItem
-            {
-                Item = item,
-                Container = isContainer ? CreateContainer(item, GetParent(item, parents)) : null,
-                Containers = GetContainers(item, parents),
-                ExistingItemId = item.Id
-            };
-            (isContainer ? containers : items).Add(new ScanItem(source, getContext(item)));
+            var source = Describe(item, parents);
+            (source.IsContainer ? containers : items).Add(new ScanItem(source, getContext(item)));
         }
 
         return (containers, items);
     }
+
+    /// <summary>
+    /// Describes one item. Unlike <see cref="Read"/>, this keeps the instance, and it can be a library or a view.
+    /// </summary>
+    /// <param name="item">The item.</param>
+    /// <returns>The description.</returns>
+    public IdentifiedItem Describe(BaseItem item)
+        => Describe(item, _storedItems.GetWithParents(GetParentIds(item).Where(id => !id.Equals(Guid.Empty))));
 
     /// <summary>
     /// Adds the IDs of everything in the items.
@@ -113,6 +114,17 @@ internal sealed class StoredItemReader
         result.UnionWith(_storedItems.GetOwned(result).Where(i => i.ExtraType is not null).Select(i => i.Id).ToList());
         return result;
     }
+
+    private static Guid[] GetParentIds(BaseItem item) => item is Episode episode ? [item.ParentId, episode.SeasonId] : [item.ParentId];
+
+    private static IdentifiedItem Describe(BaseItem item, Dictionary<Guid, BaseItem> parents)
+        => new()
+        {
+            Item = item,
+            Container = IsContainer(item) ? CreateContainer(item, GetParent(item, parents)) : null,
+            Containers = GetContainers(item, parents),
+            ExistingItemId = item.Id
+        };
 
     private static bool IsLibraryFolder(BaseItem item) => item is AggregateFolder or UserRootFolder or ICollectionFolder || (item.GetType() == typeof(Folder) && item.IsTopParent);
 

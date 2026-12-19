@@ -15,7 +15,7 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 /// <summary>
 /// Files of a library without a type, which can be movies as well as episodes.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class AmbiguityTests : IDisposable
 {
     private readonly FakeRemoteProvider<Movie, MovieInfo> _movies = new("Movies", _ => null);

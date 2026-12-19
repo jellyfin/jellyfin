@@ -9,7 +9,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Tests.Baseline;
 using Microsoft.EntityFrameworkCore;
 
-namespace Jellyfin.Scanner.Tests.Parity;
+namespace Jellyfin.Scanner.Tests.Persistence;
 
 /// <summary>
 /// Describes everything a scan left in the database, so that a column nobody thought of is compared as well.
@@ -49,8 +49,8 @@ internal static partial class DatabaseSnapshot
         {
             foreach (var row in await ReadAsync(context, table))
             {
-                // The IDs of rows that nothing refers to are random.
-                lines.Add($"{table} | " + string.Join(" | ", row.Where(c => c.Value.Length > 0 && (c.Key != "Id" || names.ContainsKey(c.Value))).Select(c => $"{c.Key}: {Resolve(c.Value)}")));
+                // The IDs of rows that nothing refers to and of scans are random.
+                lines.Add($"{table} | " + string.Join(" | ", row.Where(c => c.Value.Length > 0 && c.Key != "CorrelationId" && (c.Key != "Id" || names.ContainsKey(c.Value))).Select(c => $"{c.Key}: {Resolve(c.Value)}")));
             }
         }
 

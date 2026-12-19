@@ -38,21 +38,21 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.Persistence;
 
 /// <summary>
-/// Runs all stages of the new scanner on the real library manager and repositories, with files and a database in memory.
+/// Runs all stages of the scanner on the real library manager and repositories, with files and a database in memory.
 /// </summary>
 /// <remarks>
-/// Entities reach their services through static properties, so tests that use this belong to the <see cref="LegacyScannerTests"/>
+/// Entities reach their services through static properties, so tests that use this belong to the <see cref="ServerHostTests"/>
 /// collection.
 /// </remarks>
 internal sealed class PersistenceHost : IAsyncDisposable
 {
     private readonly FixtureLibrary _library;
-    private readonly LegacyScannerHost _host;
+    private readonly ServerHost _host;
 
     private PersistenceHost(FixtureLibrary library, Action<IServiceCollection>? configure)
     {
         _library = library;
-        _host = new LegacyScannerHost(library, services =>
+        _host = new ServerHost(library, services =>
         {
             services.AddSingleton(ImageEncoder.Object);
             services.AddSingleton(Mock.Of<MediaBrowser.Model.MediaInfo.IBlurayExaminer>());
@@ -71,15 +71,15 @@ internal sealed class PersistenceHost : IAsyncDisposable
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
 
-        ScannerOptions.UseNewScanner = true;
-
-        // The real one looks for the folders on the disk.
+        // They do not change, and would be in the way of what a test looks for in the plans and events.
         GetService<ScanLibraries>().UpdateLibraryFolders = _ => Task.CompletedTask;
 
         LibraryManager.ItemAdded += (_, e) => Events.Add($"Added {GetName(e.Item)}");
         LibraryManager.ItemUpdated += (_, e) => Events.Add($"Updated {GetName(e.Item)}");
         LibraryManager.ItemRemoved += (_, e) => Events.Add($"Removed {GetName(e.Item)}");
     }
+
+    public FixtureLibrary Library => _library;
 
     public ILibraryManager LibraryManager => _host.LibraryManager;
 
@@ -128,6 +128,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
         var host = new PersistenceHost(library, configure);
         await host._host.AddLibraryFoldersAsync(CancellationToken.None);
         host.Events.Clear();
+        host.Plans.Clear();
         return host;
     }
 

@@ -6,13 +6,11 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Enrichment;
-using Jellyfin.Scanner.Tests.Aggregation;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
-using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -23,7 +21,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class EnrichmentTests
 {
     [Fact]
@@ -36,7 +34,6 @@ public class EnrichmentTests
         Assert.Equal(["Shared Actor", "Actor 1"], result.People.Select(p => p.Name));
         Assert.NotEmpty(result.Item.Genres);
         Assert.NotEmpty(result.Item.Studios);
-        Assert.Empty(host.Writes);
     }
 
     [Fact]
@@ -274,20 +271,18 @@ public class EnrichmentTests
         var songs = new[] { CreateSong(1, "Guest"), CreateSong(2, "Band"), CreateSong(3, "Band") };
         var album = host.CreateItem<MusicAlbum>("Band/Folder");
 
-        var legacy = InMemoryLibraryManager.Clone(album);
-        legacy.Children = songs;
-        await host.RefreshLegacyAsync(legacy);
-        host.Writes.Clear();
-
         var result = await host.EnrichAsync(EnrichmentHost.Identify(album), context: await EnrichChildrenAsync(host, album, songs));
 
-        Assert.Equal(SampleMetadata.Describe(legacy), SampleMetadata.Describe(result.Item));
         Assert.Equal("The Album", result.Item.Name);
         Assert.Equal(["Band | AlbumArtist | ", "Band | Artist | ", "Guest | Artist | "], SampleMetadata.Describe(result.People));
-        Assert.Equal(SampleMetadata.Describe(host.StoredPeople!), SampleMetadata.Describe(result.People));
+        var found = Assert.IsType<MusicAlbum>(result.Item);
+        Assert.Equal(["Band"], found.AlbumArtists);
+        Assert.Equal(["Band", "Guest"], found.Artists.Order());
+        Assert.Equal(["Genre 1", "Genre 2", "Genre 3", "Rock"], found.Genres.Order());
+        Assert.Equal(["Label"], found.Studios);
+        Assert.Equal((1991, new DateTime(1991, 1, 1, 0, 0, 0, DateTimeKind.Utc)), (found.ProductionYear, found.PremiereDate));
         Assert.Equal(ReleaseGroupId, result.Item.GetProviderId(MetadataProvider.MusicBrainzReleaseGroup));
         Assert.Equal(3 * TimeSpan.TicksPerMinute, result.Item.RunTimeTicks);
-        Assert.Empty(host.Writes);
 
         Audio CreateSong(int number, string artist) => host.CreateItem<Audio>($"Band/Folder/{number}.mp3", s =>
         {

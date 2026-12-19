@@ -22,7 +22,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class ProbeTests : IDisposable
 {
     private readonly EnrichmentHost _host = new([], [typeof(ProbeProvider)]);
@@ -58,7 +58,6 @@ public sealed class ProbeTests : IDisposable
         Assert.Equal((TimeSpan.TicksPerHour, 1920, 1080, "mkv"), (movie.RunTimeTicks, movie.Width, movie.Height, movie.Container));
         Assert.Equal([EnrichmentHost.LibraryPath + "/Movie/Movie.de.srt"], movie.SubtitleFiles);
         Assert.True(movie.HasSubtitles);
-        Assert.Empty(_host.Writes);
         Assert.Empty(_host.Errors);
     }
 
@@ -103,7 +102,6 @@ public sealed class ProbeTests : IDisposable
         var result = await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Movie>("Movie/Movie.mkv")));
 
         Assert.Equal("From the file", Assert.Single(result.People).Name);
-        Assert.Empty(_host.Writes);
     }
 
     [Fact]
@@ -155,7 +153,6 @@ public sealed class ProbeTests : IDisposable
         var song = Assert.IsType<Audio>(result.Item);
         Assert.True(song.HasLyrics);
         Assert.Equal([EnrichmentHost.LibraryPath + "/Album/Song.lrc"], song.LyricFiles);
-        Assert.Empty(_host.Writes);
     }
 
     /// <summary>

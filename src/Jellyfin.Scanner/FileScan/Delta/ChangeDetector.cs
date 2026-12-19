@@ -24,7 +24,7 @@ namespace Jellyfin.Scanner.FileScan.Delta;
 /// </remarks>
 internal sealed class ChangeDetector
 {
-    // File systems and the database store times with different precision. The legacy scanner allows the same difference.
+    // File systems and the database store times with different precision.
     private static readonly TimeSpan _timeTolerance = TimeSpan.FromSeconds(1);
 
     private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;

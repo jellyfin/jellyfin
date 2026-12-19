@@ -7,22 +7,10 @@ using MediaBrowser.Model.Configuration;
 namespace MediaBrowser.Controller.Scanning;
 
 /// <summary>
-/// Helps those who used to scan with the legacy scanner to use an <see cref="ILibraryScanner"/> instead.
+/// Helps to use an <see cref="ILibraryScanner"/>.
 /// </summary>
 public static class LibraryScannerExtensions
 {
-    /// <summary>
-    /// Checks whether libraries are scanned by <see cref="ILibraryScanner"/>. Can change while the server runs.
-    /// </summary>
-    /// <param name="configurationManager">The configuration manager.</param>
-    /// <returns><c>false</c> if the legacy scanner is used.</returns>
-    public static bool UsesNewScanner(this IConfigurationManager configurationManager)
-    {
-        ArgumentNullException.ThrowIfNull(configurationManager);
-
-        return configurationManager.GetConfiguration("scanner") is ScannerOptions { UseNewScanner: true };
-    }
-
     /// <summary>
     /// Throws if a scan did not finish, for callers that expect an exception instead of a result.
     /// </summary>

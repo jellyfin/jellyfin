@@ -19,36 +19,10 @@ namespace Jellyfin.Server.Implementations.Tests.Library;
 
 public class LibraryManagerScanTests
 {
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task StartScanInBackground_QueuesOnlyWhenIdle(bool scanRunning)
-    {
-        var fixture = new Fixture().Customize(new AutoMoqCustomization());
-        fixture.Register(() => new NamingOptions());
-        var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
-        var tasks = fixture.Freeze<Mock<ITaskManager>>();
-        var manager = fixture.Create<ServerLibraryManager>();
-        typeof(ServerLibraryManager).GetProperty(nameof(ServerLibraryManager.IsScanRunning))!.SetValue(manager, scanRunning);
-
-        await manager.StartScanInBackground().ConfigureAwait(true);
-
-        tasks.Verify(t => t.QueueScheduledTask<RefreshMediaLibraryTask>(), scanRunning ? Times.Never() : Times.Once());
-        tasks.Verify(t => t.CancelIfRunningAndQueue<RefreshMediaLibraryTask>(), Times.Never());
-    }
-
     [Fact]
     public async Task ValidateMediaLibrary_RestartsScheduledScan()
     {
-        var fixture = new Fixture().Customize(new AutoMoqCustomization());
-        fixture.Register(() => new NamingOptions());
-        var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
-        var tasks = fixture.Freeze<Mock<ITaskManager>>();
-        var manager = fixture.Create<ServerLibraryManager>();
+        var (manager, _, _, tasks) = Create();
 
         await manager.ValidateMediaLibrary(new Progress<double>(), CancellationToken.None).ConfigureAwait(true);
 
@@ -60,9 +34,9 @@ public class LibraryManagerScanTests
     [InlineData(ScanStatus.Completed, null)]
     [InlineData(ScanStatus.Cancelled, typeof(OperationCanceledException))]
     [InlineData(ScanStatus.Failed, typeof(InvalidOperationException))]
-    public async Task NewScanner_RunsTheScan(ScanStatus status, Type? expectedException)
+    public async Task ValidateMediaLibraryInternal_RunsTheScanner(ScanStatus status, Type? expectedException)
     {
-        var (manager, scanner, monitor, _) = CreateWithNewScanner();
+        var (manager, scanner, monitor, _) = Create();
         var progress = new Progress<double>();
         scanner.Setup(s => s.RunAsync(It.IsAny<ScanRequest>(), It.IsAny<IProgress<double>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ScanRequest r, IProgress<double>? _, CancellationToken _) => new ScanResult { Request = r, Status = status });
@@ -77,9 +51,9 @@ public class LibraryManagerScanTests
     }
 
     [Fact]
-    public async Task NewScanner_WhileItRuns_ScansAgainAfterwards()
+    public async Task StartScanInBackground_DuringAScan_ScansAgainAfterwards()
     {
-        var (manager, scanner, monitor, tasks) = CreateWithNewScanner();
+        var (manager, scanner, monitor, tasks) = Create();
         Assert.False(manager.IsScanRunning);
         scanner.Setup(s => s.IsScanRunning).Returns(true);
         Assert.True(manager.IsScanRunning);
@@ -91,14 +65,13 @@ public class LibraryManagerScanTests
         monitor.Verify(m => m.Start(), Times.Once);
     }
 
-    private static (ServerLibraryManager Manager, Mock<ILibraryScanner> Scanner, Mock<ILibraryMonitor> Monitor, Mock<ITaskManager> Tasks) CreateWithNewScanner()
+    private static (ServerLibraryManager Manager, Mock<ILibraryScanner> Scanner, Mock<ILibraryMonitor> Monitor, Mock<ITaskManager> Tasks) Create()
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
         var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
         configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
         configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
-        configuration.Setup(c => c.GetConfiguration("scanner")).Returns(new ScannerOptions { UseNewScanner = true });
         var scanner = new Mock<ILibraryScanner>();
         var monitor = new Mock<ILibraryMonitor>();
         fixture.Inject(new Lazy<ILibraryScanner>(scanner.Object));

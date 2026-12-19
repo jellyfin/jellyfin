@@ -22,7 +22,7 @@ namespace Jellyfin.Scanner.Tests.Persistence;
 /// <summary>
 /// What the aggregators add to a plan and do at the end of a scan.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class ByNameTests
 {
     private const string A = "A (2000)/A (2000).mkv";
@@ -41,7 +41,7 @@ public class ByNameTests
         Assert.Equal(["Comedy", "Drama"], GetNames<Genre>(host));
         Assert.Equal(["Studio"], GetNames<Studio>(host));
         Assert.Equal(["Actor", "Director"], GetNames<Person>(host));
-        AssertNamesLikeLegacy(host);
+        AssertAllNamesHaveItems(host);
 
         var genre = host.GetItems().OfType<Genre>().First(g => g.Name == "Drama");
         Assert.Equal((host.LibraryManager.GetGenreId("Drama"), Genre.GetPath("Drama"), genre.CreatePresentationUniqueKey()), (genre.Id, genre.Path, genre.PresentationUniqueKey));
@@ -176,7 +176,7 @@ public class ByNameTests
         Assert.Equal(host.LibraryManager.GetArtistId("Guest"), artists["Guest"].Id);
         Assert.Equal(["Rock"], GetNames<MusicGenre>(host));
         Assert.Empty(GetNames<Genre>(host));
-        AssertNamesLikeLegacy(host);
+        AssertAllNamesHaveItems(host);
 
         // Nobody has the guest any more, but the artist has a folder.
         host.Remove(Track);
@@ -260,8 +260,8 @@ public class ByNameTests
         where T : BaseItem
         => host.GetItems().OfType<T>().Select(i => i.Name).Order(StringComparer.Ordinal).ToList();
 
-    // The validators that run after a legacy scan create an item for each of these names.
-    private static void AssertNamesLikeLegacy(PersistenceHost host)
+    // Each name that an item has needs an item of its own.
+    private static void AssertAllNamesHaveItems(PersistenceHost host)
     {
         var repository = host.GetService<IItemRepository>();
         Assert.Equal(repository.GetGenreNames().Order(StringComparer.Ordinal), GetNames<Genre>(host));

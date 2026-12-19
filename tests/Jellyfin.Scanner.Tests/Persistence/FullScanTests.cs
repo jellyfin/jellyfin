@@ -1,7 +1,6 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
@@ -14,30 +13,23 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.Persistence;
 
 /// <summary>
-/// Compares what the new scanner leaves in the database with what the legacy scanner does.
+/// Scans whole libraries, and looks at what is in the database afterwards.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class FullScanTests
 {
     public static TheoryData<string> LibraryNames => [.. FixtureLibrary.All.Select(l => l.Name)];
 
     [Theory]
     [MemberData(nameof(LibraryNames))]
-    public async Task NewLibrary_IsStoredLikeByLegacyScanner(string libraryName)
+    public async Task NewLibrary_IsStored(string libraryName)
     {
         var library = FixtureLibrary.All.Single(l => l.Name == libraryName);
         await using var host = await PersistenceHost.CreateAsync(library);
 
         await host.ScanAsync();
 
-        // The folder has no media in it, and the new scanner starts with the media. The legacy scanner does not number the
-        // chapters of an audiobook, and copies the genres of a movie to its extras before the movie has any.
-        var expected = library.ExpectedItems
-            .Where(i => !i.StartsWith("Folder | Path: Partial Download", StringComparison.Ordinal))
-            .Select(i => i.StartsWith("AudioBook", StringComparison.Ordinal) && i.Contains("Chapter 0", StringComparison.Ordinal) ? $"{i} | Index: {(i.Contains("Chapter 01", StringComparison.Ordinal) ? 1 : 2)}" : i)
-            .Select(i => i.Contains("| Extra:", StringComparison.Ordinal) && i.Contains("Inception", StringComparison.Ordinal) ? i + " | Genres: Science Fiction | Studios: Fixture Studios" : i)
-            .Select(i => i.Contains("| Extra:", StringComparison.Ordinal) && i.Contains("Breaking Bad", StringComparison.Ordinal) ? i + " | Genres: Drama | Studios: AMC" : i);
-        Assert.Equal(expected.Order(StringComparer.Ordinal), host.GetSnapshot().Where(i => !IsByName(i)));
+        Assert.Equal(library.ExpectedItems.Order(StringComparer.Ordinal), host.GetSnapshot().Where(i => !IsByName(i)));
     }
 
     [Theory]
@@ -65,6 +57,37 @@ public class FullScanTests
 
         Assert.Equal(before, host.GetSnapshot());
         Assert.DoesNotContain(result.Plan.Operations, o => o.Kind != PersistenceOperationKind.Update);
+    }
+
+    /// <summary>
+    /// It does not matter whether files are there from the start or added later, down to the last column.
+    /// </summary>
+    /// <param name="libraryName">The name of the library.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [MemberData(nameof(LibraryNames))]
+    public async Task AddedFiles_LeaveTheSameAsANewLibrary(string libraryName)
+    {
+        var library = FixtureLibrary.All.Single(l => l.Name == libraryName);
+        var added = GetSomeFiles(library);
+
+        var expected = await ScanAsync(library);
+        var actual = await ScanAsync(library, host => added.ForEach(host.Remove), host => added.ForEach(f => host.AddFile(f)));
+
+        AssertSame(expected, actual);
+    }
+
+    [Theory]
+    [MemberData(nameof(LibraryNames))]
+    public async Task RemovedFiles_LeaveTheSameAsALibraryWithoutThem(string libraryName)
+    {
+        var library = FixtureLibrary.All.Single(l => l.Name == libraryName);
+        var removed = GetSomeFiles(library);
+
+        var expected = await ScanAsync(library, host => Remove(host, library, removed));
+        var actual = await ScanAsync(library, _ => { }, host => Remove(host, library, removed));
+
+        AssertSame(expected, actual);
     }
 
     [Fact]
@@ -114,6 +137,47 @@ public class FullScanTests
 
         Assert.Equal((first.ParentId, "The Beginning"), (host.GetItem<AudioBook>(First).ParentId, host.GetItem<AudioBook>(First).Name));
         Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath("Author/Book"));
+    }
+
+    // Some of everything: media, metadata files, whole folders and parts of folders.
+    private static List<string> GetSomeFiles(FixtureLibrary library) => library.Files.Where((_, i) => i % 3 == 1).ToList();
+
+    // With the folders that have nothing in them any more. A container whose folder still has something in it would stay.
+    private static void Remove(PersistenceHost host, FixtureLibrary library, List<string> files)
+    {
+        files.ForEach(host.Remove);
+        var left = library.Files.Except(files).ToList();
+        foreach (var file in files)
+        {
+            for (var i = file.LastIndexOf('/'); i > 0 && !left.Exists(f => f.StartsWith(file[..(i + 1)], StringComparison.Ordinal)); i = file.LastIndexOf('/', i - 1))
+            {
+                host.Remove(file[..i]);
+            }
+        }
+    }
+
+    private static async Task<IReadOnlySet<string>> ScanAsync(FixtureLibrary library, params Action<PersistenceHost>[] changes)
+    {
+        await using var host = await PersistenceHost.CreateAsync(library);
+        if (changes.Length == 0)
+        {
+            await host.ScanAsync();
+        }
+
+        foreach (var change in changes)
+        {
+            change(host);
+            await host.ScanAsync();
+        }
+
+        await using var context = host.CreateDbContext();
+        return await DatabaseSnapshot.CreateAsync(context, library);
+    }
+
+    private static void AssertSame(IReadOnlySet<string> expected, IReadOnlySet<string> actual)
+    {
+        var differences = expected.Except(actual).Select(l => "- " + l).Concat(actual.Except(expected).Select(l => "+ " + l)).OrderBy(l => l[2..], StringComparer.Ordinal);
+        Assert.True(!differences.Any(), string.Join('\n', differences));
     }
 
     private static Guid[] GetAncestorIds(PersistenceHost host, Guid itemId)

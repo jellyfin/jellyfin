@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
+using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning.Model;
@@ -22,13 +24,15 @@ internal sealed class PlanAncestry
     private readonly Dictionary<Guid, PersistenceOperation> _operations;
     private readonly Dictionary<Guid, Node> _nodes;
     private readonly HashSet<Guid> _libraryIds;
+    private readonly HashSet<Guid> _rootIds;
     private readonly IReadOnlyList<Guid> _planLibraryIds;
 
-    private PlanAncestry(Dictionary<Guid, PersistenceOperation> operations, Dictionary<Guid, Node> nodes, HashSet<Guid> libraryIds, IReadOnlyList<Guid> planLibraryIds)
+    private PlanAncestry(Dictionary<Guid, PersistenceOperation> operations, Dictionary<Guid, Node> nodes, HashSet<Guid> libraryIds, HashSet<Guid> rootIds, IReadOnlyList<Guid> planLibraryIds)
     {
         _operations = operations;
         _nodes = nodes;
         _libraryIds = libraryIds;
+        _rootIds = rootIds;
         _planLibraryIds = planLibraryIds;
     }
 
@@ -59,7 +63,7 @@ internal sealed class PlanAncestry
         var stored = context.BaseItems
             .AsNoTracking()
             .WhereOneOrMany(idsToRead, e => e.Id)
-            .Select(e => new { e.Id, e.TopParentId, e.Tags })
+            .Select(e => new { e.Id, e.Type, e.TopParentId, e.Tags })
             .ToDictionary(e => e.Id);
 
         // An item of the plan can also lie around one that is stored. It gets its own row from the plan, not from here, where
@@ -71,7 +75,12 @@ internal sealed class PlanAncestry
                 e.TopParentId,
                 SplitTags(e.Tags).Concat(ancestors[e.Id].Where(stored.ContainsKey).SelectMany(a => SplitTags(stored[a].Tags))).ToList()));
 
-        var ancestry = new PlanAncestry(operationsById, nodes, libraryIds, planLibraryIds);
+        var rootType = typeof(AggregateFolder).FullName;
+        var rootIds = stored.Values.Where(e => e.Type == rootType).Select(e => e.Id)
+            .Concat(operations.Where(o => o.Item is AggregateFolder).Select(o => o.ItemId))
+            .ToHashSet();
+
+        var ancestry = new PlanAncestry(operationsById, nodes, libraryIds, rootIds, planLibraryIds);
         return operations.Select(ancestry.CreateRow).ToList();
     }
 
@@ -124,15 +133,19 @@ internal sealed class PlanAncestry
                 : [];
             return new Node(
                 [item.ParentId, .. parentIds.Where(a => !a.Equals(item.ParentId)), .. missingIds, .. seasonIds],
-                parent?.TopParentId,
+                IsTopParent(item) ? item.Id : parent?.TopParentId,
                 [.. item.Tags, .. parent?.Tags ?? [], .. missingIds.SelectMany(l => GetNode(l)?.Tags ?? [])]);
         }
 
         // An extra is not in a folder, but belongs to the same libraries as its owner.
         var ownerAncestors = item.OwnerId.Equals(Guid.Empty) ? [] : GetNode(item.OwnerId)?.AncestorIds ?? [];
         var libraries = ownerAncestors.Where(_libraryIds.Contains).ToList();
-        return new Node(libraries, null, [.. item.Tags, .. libraries.SelectMany(l => GetNode(l)?.Tags ?? [])]);
+        return new Node(libraries, IsTopParent(item) ? item.Id : null, [.. item.Tags, .. libraries.SelectMany(l => GetNode(l)?.Tags ?? [])]);
     }
+
+    // The same as BaseItem.IsTopParent, but without loading the parent.
+    private bool IsTopParent(BaseItem item)
+        => item is BasePluginFolder or Channel or IHasCollectionType { CollectionType: CollectionType.livetv } || _rootIds.Contains(item.ParentId);
 
     /// <summary>
     /// What an item passes on to the items in it.

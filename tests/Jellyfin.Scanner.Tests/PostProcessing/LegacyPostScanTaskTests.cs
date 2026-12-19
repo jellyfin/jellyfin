@@ -3,7 +3,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
@@ -11,7 +10,7 @@ using Emby.Server.Implementations.Library.Validators;
 using Jellyfin.Scanner.PostProcessing.Legacy;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
-using Microsoft.Extensions.Logging;
+using MediaBrowser.Providers.Plugins.Tmdb.TV;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -19,38 +18,31 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.PostProcessing;
 
 /// <summary>
-/// The post-scan tasks of plugins run after a scan. Those of the server do not, except for two.
+/// The post-scan tasks of plugins and the server run after a scan.
 /// </summary>
 public class LegacyPostScanTaskTests
 {
-    private static readonly Type[] _keptTasks = [typeof(CollectionPosterVerifyPostScanTask), typeof(RefreshDatabaseStatisticsPostScanTask)];
-
-    private static IReadOnlyList<Type> CoreTasks { get; } = typeof(CollectionPosterVerifyPostScanTask).Assembly.GetTypes()
-        .Where(t => t is { IsClass: true, IsAbstract: false } && t.IsAssignableTo(typeof(ILibraryPostScanTask)))
-        .ToList();
-
+    /// <summary>
+    /// What the server does itself belongs into Stage 4 or Stage 5, so nothing may be added here without a reason.
+    /// </summary>
     [Fact]
-    public void EveryTaskOfTheServer_IsReplacedOrKept()
+    public void Server_HasFewTasks()
         => Assert.Equal(
-            CoreTasks.Except(_keptTasks).Select(t => t.FullName).Order(),
-            LegacyPostScanTaskRunner.ReplacedTasks.Order());
+            [nameof(CollectionPosterVerifyPostScanTask), nameof(RefreshDatabaseStatisticsPostScanTask), nameof(TmdbMissingEpisodesPostScanTask)],
+            new[] { typeof(CollectionPosterVerifyPostScanTask), typeof(TmdbMissingEpisodesPostScanTask) }
+                .SelectMany(t => t.Assembly.GetTypes())
+                .Where(t => t is { IsClass: true, IsAbstract: false } && t.IsAssignableTo(typeof(ILibraryPostScanTask)))
+                .Select(t => t.Name)
+                .Order());
 
     [Fact]
-    public async Task TaskOfPlugin_RunsAndThoseOfTheServerDoNot()
+    public async Task FailingTask_DoesNotStopTheOthers()
     {
-        // They have no services, so each of them that runs fails.
-        var tasks = CoreTasks.Select(t => (ILibraryPostScanTask)RuntimeHelpers.GetUninitializedObject(t)).ToList();
-        var plugin = new PluginTask();
-        tasks.Add(plugin);
-        var logger = new Mock<ILogger<LegacyPostScanTaskRunner>>();
+        var last = new PluginTask();
 
-        await CreateRunner(tasks, logger.Object).RunAsync(new Progress<double>(), TestContext.Current.CancellationToken);
+        await CreateRunner([new PluginTask { OnRun = () => throw new InvalidOperationException("Broken") }, last]).RunAsync(new Progress<double>(), TestContext.Current.CancellationToken);
 
-        Assert.Equal(1, plugin.Runs);
-        var failed = logger.Invocations
-            .Where(i => i.Method.Name == nameof(ILogger.Log) && (LogLevel)i.Arguments[0] == LogLevel.Error)
-            .Select(i => i.Arguments[2].ToString()!.Split(' ')[^1]);
-        Assert.Equal(_keptTasks.Select(t => t.FullName).Order(), failed.Order());
+        Assert.Equal(1, last.Runs);
     }
 
     [Fact]
@@ -77,11 +69,11 @@ public class LegacyPostScanTaskTests
         Assert.Equal((1, 0), (first.Runs, second.Runs));
     }
 
-    private static LegacyPostScanTaskRunner CreateRunner(IReadOnlyCollection<ILibraryPostScanTask> tasks, ILogger<LegacyPostScanTaskRunner>? logger = null)
+    private static LegacyPostScanTaskRunner CreateRunner(IReadOnlyCollection<ILibraryPostScanTask> tasks)
     {
         var applicationHost = new Mock<IServerApplicationHost>();
         applicationHost.Setup(h => h.GetExports<ILibraryPostScanTask>(It.IsAny<bool>())).Returns(tasks);
-        return new LegacyPostScanTaskRunner(applicationHost.Object, logger ?? NullLogger<LegacyPostScanTaskRunner>.Instance);
+        return new LegacyPostScanTaskRunner(applicationHost.Object, NullLogger<LegacyPostScanTaskRunner>.Instance);
     }
 
     private sealed class PluginTask : ILibraryPostScanTask

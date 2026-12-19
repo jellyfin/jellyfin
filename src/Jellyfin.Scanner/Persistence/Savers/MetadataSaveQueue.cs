@@ -61,11 +61,25 @@ internal sealed class MetadataSaveQueue
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
-    public async Task SaveAsync(CancellationToken cancellationToken)
+    public Task SaveAsync(CancellationToken cancellationToken) => SaveAsync(_waiting.Keys, cancellationToken);
+
+    /// <summary>
+    /// Writes the files of one item, if it is waiting.
+    /// </summary>
+    /// <param name="itemId">The ID of the item.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    public Task SaveAsync(Guid itemId, CancellationToken cancellationToken) => SaveAsync([itemId], cancellationToken);
+
+    private static bool HasNewMetadata(PersistenceOperation operation)
+        => operation.Kind == PersistenceOperationKind.Insert
+            || (operation.Kind != PersistenceOperationKind.Delete && operation.Source is { MetadataChanged: true } or { ImagesChanged: true });
+
+    private async Task SaveAsync(IEnumerable<Guid> ids, CancellationToken cancellationToken)
     {
         // One that is added again from here on waits for the next call.
         var items = new Dictionary<Guid, (BaseItem Item, ItemUpdateType Reason)>();
-        foreach (var id in _waiting.Keys)
+        foreach (var id in ids)
         {
             if (_waiting.TryRemove(id, out var item))
             {
@@ -101,8 +115,4 @@ internal sealed class MetadataSaveQueue
             }
         }
     }
-
-    private static bool HasNewMetadata(PersistenceOperation operation)
-        => operation.Kind == PersistenceOperationKind.Insert
-            || (operation.Kind != PersistenceOperationKind.Delete && operation.Source is { MetadataChanged: true } or { ImagesChanged: true });
 }

@@ -677,7 +677,7 @@ public class UserLibraryController : BaseJellyfinApiController
             _providerManager.QueueRefresh(item.Id, options, RefreshPriority.High);
         }
 
-        // The new scanner stores a new instance.
+        // The scanner stores a new instance.
         return _libraryManager.GetItemById(item.Id) ?? item;
     }
 

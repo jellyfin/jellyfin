@@ -10,7 +10,6 @@ using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Lyrics;
-using MediaBrowser.Model.Providers;
 using Moq;
 using Xunit;
 
@@ -19,7 +18,7 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// <summary>
 /// The handlers of the jobs for songs and albums.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class AudioHandlerTests
 {
     private const string First = "Artist/Album/01 - First.mp3";

@@ -23,7 +23,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Orchestration;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class ScanModeTests
 {
     private const string E1 = "Show/Season 1/Show S01E01.mkv";
@@ -69,7 +69,7 @@ public class ScanModeTests
         Assert.Equal(3, identified);
         Assert.Empty(seen);
 
-        // Like in the legacy scanner, the options decide about the metadata of known files.
+        // The options decide about the metadata of known files.
         await host.ScanAsync(new ScanRequest { Mode = ScanMode.Full, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } });
         Assert.Equal([Other, E2], seen.Order(StringComparer.Ordinal));
         Assert.Equal("New", host.GetItem<Episode>(E1).Overview);

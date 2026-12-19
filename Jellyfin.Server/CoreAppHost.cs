@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Emby.Server.Implementations;
-using Emby.Server.Implementations.Library;
 using Emby.Server.Implementations.Session;
 using Jellyfin.Api.WebSocketListeners;
 using Jellyfin.Database.Implementations;
@@ -32,7 +31,6 @@ using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Security;
 using MediaBrowser.Controller.Trickplay;
 using MediaBrowser.Model.Activity;
-using MediaBrowser.Providers.Lyric;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -113,9 +111,7 @@ namespace Jellyfin.Server
                 serviceCollection.AddSingleton(typeof(ILyricParser), type);
             }
 
-            // New staged scanner. Plugins can contribute extension points. It is only used if ScannerOptions.UseNewScanner
-            // is set, otherwise the legacy scanner does the work. The server's own legacy ignore
-            // rules are left out because the new scanner has its own versions of them.
+            // Plugins can contribute extension points.
             serviceCollection.AddScanner(
                 GetExportTypes<IScanIgnoreRule>()
                     .Concat(GetExportTypes<IFileScanProvider>())
@@ -124,7 +120,7 @@ namespace Jellyfin.Server
                     .Concat(GetExportTypes<IMetadataEnricher>())
                     .Concat(GetExportTypes<IScanAggregator>())
                     .Concat(GetExportTypes<IPostProcessingJobHandler>())
-                    .Concat(GetExportTypes<IResolverIgnoreRule>().Where(t => t.Assembly != typeof(CoreResolutionIgnoreRule).Assembly)));
+                    .Concat(GetExportTypes<IResolverIgnoreRule>()));
 
             base.RegisterServices(serviceCollection);
         }

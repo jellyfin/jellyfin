@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Orchestration;
-using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
@@ -65,12 +64,9 @@ public class ScannerServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void ScannerOptions_Defaults_KeepLegacyScannerAndMonitor()
+    public void ScannerOptions_Defaults_KeepMonitor()
     {
-        var options = new ScannerOptions();
-
-        Assert.False(options.UseNewScanner);
-        Assert.True(options.KeepLibraryMonitorRunning);
+        Assert.True(new ScannerOptions().KeepLibraryMonitorRunning);
     }
 
     [Fact]

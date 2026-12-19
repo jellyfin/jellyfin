@@ -39,7 +39,8 @@ internal sealed class ProviderManagerWithoutDisk(
     IMemoryCache memoryCache,
     IMediaSegmentManager mediaSegmentManager,
     ISimilarItemsManager similarItemsManager,
-    Lazy<ILibraryScanner> libraryScanner)
+    Lazy<ILibraryScanner> libraryScanner,
+    Lazy<IItemRefresher> itemRefresher)
     : ProviderManager(
         httpClientFactory,
         subtitleManager,
@@ -54,7 +55,8 @@ internal sealed class ProviderManagerWithoutDisk(
         memoryCache,
         mediaSegmentManager,
         similarItemsManager,
-        libraryScanner), IProviderManager
+        libraryScanner,
+        itemRefresher), IProviderManager
 {
     /// <summary>
     /// Gets the images that were saved, with the URL or content they were saved from.

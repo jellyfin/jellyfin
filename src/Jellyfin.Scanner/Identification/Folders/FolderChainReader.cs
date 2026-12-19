@@ -12,7 +12,7 @@ namespace Jellyfin.Scanner.Identification.Folders;
 /// Works out what each folder between the library root and a file stands for.
 /// </summary>
 /// <remarks>
-/// The legacy scanner gets this by resolving folders from the top down before it looks at any file. Here it starts with
+/// A scan starts with
 /// the file, so the folders above it are classified when the first file below them is, and the result is kept for the others.
 /// </remarks>
 internal sealed class FolderChainReader

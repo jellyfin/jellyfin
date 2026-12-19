@@ -107,7 +107,7 @@ internal sealed class SidecarHintReader
             return hints;
         }
 
-        // Links come last in the file and are what the user added by hand, so they win, as in the legacy parser.
+        // Links come last in the file and are what the user added by hand, so they win.
         hints ??= new SidecarHints(null, ParsedMediaInfo.Empty);
         foreach (var (provider, id) in hints.Info.ProviderIds)
         {

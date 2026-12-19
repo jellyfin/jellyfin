@@ -15,7 +15,7 @@ namespace Jellyfin.Scanner.Aggregation;
 /// Sets on a carrier what does not depend on its type: the ID, the parent, the dates and the lock.
 /// </summary>
 /// <remarks>
-/// IDs are derived from path and type the same way as in the legacy scanner, so both scanners give an item the same one.
+/// IDs are derived from path and type the way they always were, so items stored by older servers keep theirs.
 /// </remarks>
 internal sealed class CarrierInitializer
 {

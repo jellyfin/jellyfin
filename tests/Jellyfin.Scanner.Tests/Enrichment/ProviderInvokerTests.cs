@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class ProviderInvokerTests
 {
     /// <summary>
@@ -37,7 +37,7 @@ public class ProviderInvokerTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void GetProviders_LibraryOptions_SameAsLegacy(string name, string[] expected)
+    public void GetProviders_LibraryOptions(string name, string[] expected)
     {
         using var host = new EnrichmentHost(CreateProviders());
         var movie = host.CreateItem<Movie>("Movie/Movie.mkv");
@@ -196,7 +196,6 @@ public class ProviderInvokerTests
         Assert.Equal((series.Id, season.Id), (enriched.SeriesId, enriched.SeasonId));
         Assert.Equal("The Show", enriched.SeriesName);
         Assert.Equal(series.PresentationUniqueKey, enriched.SeriesPresentationUniqueKey);
-        Assert.Empty(host.Writes);
     }
 
     [Fact]

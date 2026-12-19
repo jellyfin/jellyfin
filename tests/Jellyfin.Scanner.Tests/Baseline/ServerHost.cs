@@ -6,12 +6,10 @@ using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
-using BitFaster.Caching.Lru;
 using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Library;
-using Emby.Server.Implementations.Library.Resolvers;
 using Emby.Server.Implementations.Localization;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Locking;
@@ -31,15 +29,12 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.LibraryTaskScheduler;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Resolvers;
-using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Controller.TV;
 using MediaBrowser.Model.Configuration;
@@ -61,19 +56,18 @@ using Moq;
 namespace Jellyfin.Scanner.Tests.Baseline;
 
 /// <summary>
-/// The legacy scanner without a server or a disk: the real library manager, resolvers, metadata services and
-/// repositories, on an <see cref="InMemoryFileSystem"/> and an in-memory database.
+/// The services that a scan needs, without a server or a disk: the real library manager, provider manager and repositories, on an <see cref="InMemoryFileSystem"/> and an in-memory database.
 /// </summary>
 /// <remarks>
 /// Entities reach their services through static properties, so only one host can be in use at a time.
 /// </remarks>
-internal sealed class LegacyScannerHost : IAsyncDisposable
+internal sealed class ServerHost : IAsyncDisposable
 {
     private readonly FixtureLibrary _library;
     private readonly InMemoryFileSystem _fileSystem = new();
     private readonly ErrorCollectingLoggerProvider _loggerProvider = new();
 
-    // Every context has its own connection to the same database, because the new scanner reads and writes at the same time.
+    // Every context has its own connection to the same database, because the scanner reads and writes at the same time.
     // The database is gone when the last connection closes, and this one stays open.
     private readonly SqliteConnection _connection = new($"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
     private readonly string _rootFolderPath = Path.Combine(FixtureLibrary.MemoryRoot, "config", "root");
@@ -82,11 +76,11 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     private readonly LibraryManager _libraryManager;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="LegacyScannerHost"/> class.
+    /// Initializes a new instance of the <see cref="ServerHost"/> class.
     /// </summary>
     /// <param name="library">The library.</param>
     /// <param name="configure">Adds or replaces services.</param>
-    public LegacyScannerHost(FixtureLibrary library, Action<IServiceCollection>? configure = null)
+    public ServerHost(FixtureLibrary library, Action<IServiceCollection>? configure = null)
     {
         _library = library;
         AddLibraryToFileSystem();
@@ -99,7 +93,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         }
 
         _libraryManager = _services.GetRequiredService<LibraryManager>();
-        KeepIgnoreRuleOffTheDisk();
         SetStaticProperties();
         AddParts();
         AddRootFolders();
@@ -130,39 +123,11 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         => _services.GetRequiredService<T>();
 
     /// <summary>
-    /// Does what <see cref="Emby.Server.Implementations.Library.LibraryManager.ValidateMediaLibraryInternal"/> does,
-    /// except for its check that every library folder exists on disk and the post-scan tasks, which create folders.
-    /// </summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task.</returns>
-    public async Task ScanAsync(CancellationToken cancellationToken)
-    {
-        await AddLibraryFoldersAsync(cancellationToken);
-        await _libraryManager.RootFolder.ValidateChildren(new Progress<double>(), CreateRefreshOptions(), recursive: true, cancellationToken: cancellationToken);
-    }
-
-    /// <summary>
     /// Stores the library itself, without anything in it.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
-    public async Task AddLibraryFoldersAsync(CancellationToken cancellationToken)
-    {
-        var root = _libraryManager.RootFolder;
-        var userRoot = _libraryManager.GetUserRootFolder();
-
-        foreach (var folder in new Folder[] { root, userRoot })
-        {
-            folder.Children = null;
-            await folder.RefreshMetadata(cancellationToken);
-            await folder.ValidateChildren(new Progress<double>(), CreateRefreshOptions(), recursive: false, cancellationToken: cancellationToken);
-        }
-
-        foreach (var child in userRoot.Children.OfType<Folder>())
-        {
-            await child.RefreshMetadata(cancellationToken);
-        }
-    }
+    public Task AddLibraryFoldersAsync(CancellationToken cancellationToken) => _libraryManager.ValidateTopLibraryFolders(cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
@@ -177,11 +142,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     private static FieldInfo GetPrivateField(object target, string name)
         => target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new MissingFieldException(target.GetType().FullName, name);
-
-    private static IEnumerable<Type> GetImplementations<T>(Assembly assembly)
-        => assembly.GetExportedTypes().Where(t => t is { IsClass: true, IsAbstract: false, IsGenericType: false } && t.IsAssignableTo(typeof(T)));
-
-    private MetadataRefreshOptions CreateRefreshOptions() => new(new DirectoryService(_fileSystem));
 
     private void AddLibraryToFileSystem()
     {
@@ -206,8 +166,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         appPaths.Setup(p => p.RootFolderPath).Returns(_rootFolderPath);
         appPaths.Setup(p => p.DefaultUserViewsPath).Returns(_userViewsPath);
 
-        // One worker, so that the items are always found in the same order.
-        var configuration = new ServerConfiguration { LibraryScanFanoutConcurrency = 1, LibraryMetadataRefreshConcurrency = 1 };
+        var configuration = new ServerConfiguration();
         var configurationManager = new Mock<IServerConfigurationManager>();
         configurationManager.Setup(c => c.Configuration).Returns(configuration);
         configurationManager.Setup(c => c.CommonConfiguration).Returns(configuration);
@@ -274,10 +233,8 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         services.AddSingleton<ILinkedChildrenService, LinkedChildrenService>();
         services.AddSingleton<IPeopleRepository, PeopleRepository>();
         services.AddSingleton<IMediaStreamRepository, MediaStreamRepository>();
-        services.AddSingleton<ILimitedConcurrencyLibraryScheduler, LimitedConcurrencyLibraryScheduler>();
         services.AddSingleton<IBaseItemManager, BaseItemManager>();
         services.AddSingleton<IMemoryCache>(_ => new MemoryCache(new MemoryCacheOptions()));
-        services.AddSingleton<DotIgnoreIgnoreRule>();
         services.AddSingleton<LibraryManager>();
         services.AddSingleton<ILibraryManager>(p => p.GetRequiredService<LibraryManager>());
         services.AddSingleton<IProviderManager, ProviderManager>();
@@ -307,9 +264,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
 
         configure?.Invoke(services);
 
-        // The legacy scanner only needs one that does nothing.
-        services.TryAddSingleton(Mock.Of<ILibraryScanner>());
-        services.TryAddSingleton(p => new Lazy<ILibraryScanner>(p.GetRequiredService<ILibraryScanner>));
         return services.BuildServiceProvider();
     }
 
@@ -318,22 +272,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     {
         services.AddSingleton(Mock.Of<T>());
         services.AddSingleton(p => new Lazy<T>(p.GetRequiredService<T>));
-    }
-
-    /// <summary>
-    /// The library manager also asks the <c>.ignore</c> rule directly, and that rule probes the disk for every folder
-    /// it has not cached. So cache every folder as having no <c>.ignore</c> file.
-    /// </summary>
-    private void KeepIgnoreRuleOffTheDisk()
-    {
-        var rule = _services.GetRequiredService<DotIgnoreIgnoreRule>();
-        var cache = GetPrivateField(rule, "_directoryCache").GetValue(rule)!;
-        var addOrUpdate = cache.GetType().GetMethod(nameof(FastConcurrentLru<string, string>.AddOrUpdate))!;
-        var noIgnoreFile = Activator.CreateInstance(addOrUpdate.GetParameters()[1].ParameterType, [null]);
-        foreach (var directory in _fileSystem.DirectoryPaths)
-        {
-            addOrUpdate.Invoke(cache, [directory, noIgnoreFile]);
-        }
     }
 
     private void SetStaticProperties()
@@ -355,7 +293,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         CollectionFolder.ApplicationHost = _services.GetRequiredService<IServerApplicationHost>();
         Folder.UserViewManager = _services.GetRequiredService<IUserViewManager>();
         Folder.CollectionManager = _services.GetRequiredService<ICollectionManager>();
-        Folder.LimitedConcurrencyLibraryScheduler = _services.GetRequiredService<ILimitedConcurrencyLibraryScheduler>();
         Episode.MediaEncoder = _services.GetRequiredService<IMediaEncoder>();
         UserView.TVSeriesManager = _services.GetRequiredService<ITVSeriesManager>();
         Video.RecordingsManager = _services.GetRequiredService<IRecordingsManager>();
@@ -366,14 +303,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
 
     private void AddParts()
     {
-        // Playlists bypass the file system abstraction: the resolver and the entity both probe the disk directly.
-        var resolvers = GetImplementations<IItemResolver>(typeof(LibraryManager).Assembly)
-            .Where(t => t != typeof(PlaylistResolver))
-            .Select(t => (IItemResolver)ActivatorUtilities.CreateInstance(_services, t));
-        _libraryManager.AddParts([ActivatorUtilities.CreateInstance<CoreResolutionIgnoreRule>(_services)], resolvers, [], [], []);
-
-        var metadataServices = GetImplementations<IMetadataService>(typeof(ProviderManager).Assembly)
-            .Select(t => (IMetadataService)ActivatorUtilities.CreateInstance(_services, t));
         IMetadataProvider[] metadataProviders =
         [
             new InMemoryMetadataProvider<Movie>(_library),
@@ -383,22 +312,20 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
             new InMemoryMetadataProvider<MusicAlbum>(_library),
             new InMemoryMetadataProvider<Audio>(_library)
         ];
-        _services.GetRequiredService<IProviderManager>().AddParts(_services.GetServices<IImageProvider>(), metadataServices, metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
+        _services.GetRequiredService<IProviderManager>().AddParts(_services.GetServices<IImageProvider>(), metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
     }
 
     /// <summary>
-    /// Resolves the two root folders the way the library manager does on first use, minus creating them on disk.
+    /// Creates the two root folders, as the library manager does on first use, except that it also creates them on the disk.
     /// </summary>
     private void AddRootFolders()
     {
-        var root = ResolveFolder(_rootFolderPath).DeepCopy<Folder, AggregateFolder>();
-        SetPrivateField(_libraryManager, "_rootFolder", root);
+        _fileSystem.AddDirectory(_rootFolderPath);
+        SetPrivateField(_libraryManager, "_rootFolder", CreateFolder<AggregateFolder>(_rootFolderPath));
+        SetPrivateField(_libraryManager, "_userRootFolder", CreateFolder<UserRootFolder>(_userViewsPath));
 
-        var userRoot = ResolveFolder(_userViewsPath).DeepCopy<Folder, UserRootFolder>();
-        SetPrivateField(_libraryManager, "_userRootFolder", userRoot);
-
-        Folder ResolveFolder(string path)
-            => _libraryManager.ResolvePath(_fileSystem.GetDirectoryInfo(path)) as Folder
-                ?? throw new InvalidOperationException($"Could not resolve {path}");
+        T CreateFolder<T>(string path)
+            where T : Folder, new()
+            => new() { Id = _libraryManager.GetNewItemId(path, typeof(T)), Path = path, Name = Path.GetFileName(path), DateCreated = InMemoryFileSystem.Timestamp, DateModified = InMemoryFileSystem.Timestamp };
     }
 }

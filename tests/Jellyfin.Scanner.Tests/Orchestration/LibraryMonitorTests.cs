@@ -4,12 +4,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.IO;
-using Emby.Server.Implementations.Library;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using Jellyfin.Scanner.Tests.PostProcessing;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -24,7 +22,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Orchestration;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class LibraryMonitorTests
 {
     private const string A = "A (2000)/A (2000).mkv";
@@ -93,17 +91,6 @@ public class LibraryMonitorTests
     }
 
     [Fact]
-    public async Task WithoutTheNewScanner_NothingIsQueued()
-    {
-        var queue = new Mock<IFileChangeQueue>();
-        await using var host = await CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, A), queue.Object);
-        host.ScannerOptions.UseNewScanner = false;
-
-        host.GetService<LibraryMonitor>().ReportFileSystemChanged(host.GetPath(A));
-        Assert.Empty(queue.Invocations);
-    }
-
-    [Fact]
     public void Start_WhileItRuns_DoesNotListenTwice()
     {
         var libraryManager = new Mock<ILibraryManager>();
@@ -111,11 +98,9 @@ public class LibraryMonitorTests
         var monitor = new LibraryMonitor(
             NullLogger<LibraryMonitor>.Instance,
             libraryManager.Object,
-            Mock.Of<IServerConfigurationManager>(),
             new InMemoryFileSystem(),
             Mock.Of<IDirectoryService>(),
             Mock.Of<IHostApplicationLifetime>(),
-            new DotIgnoreIgnoreRule(),
             Mock.Of<IFileChangeQueue>());
 
         monitor.Start();

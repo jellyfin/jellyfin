@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Baseline;
-using Jellyfin.Scanner.Tests.FileScan;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -17,7 +16,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Persistence;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class MoveTests
 {
     private const string OldPath = "Alien (1979)/Alien (1979).mkv";

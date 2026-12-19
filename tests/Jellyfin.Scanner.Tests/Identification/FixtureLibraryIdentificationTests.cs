@@ -11,7 +11,7 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.Identification;
 
 /// <summary>
-/// Compares what Stage 2 finds in the fixture libraries with the items the legacy scanner creates for them.
+/// Compares what Stage 2 finds in the fixture libraries with the items that are stored in the end.
 /// </summary>
 public class FixtureLibraryIdentificationTests
 {
@@ -24,7 +24,7 @@ public class FixtureLibraryIdentificationTests
 
     [Theory]
     [MemberData(nameof(LibraryNames))]
-    public async Task Items_MatchLegacyScanner(string libraryName)
+    public async Task Items_AreFound(string libraryName)
     {
         var library = FixtureLibrary.All.Single(l => l.Name == libraryName);
         using var host = CreateHost(library);
@@ -42,7 +42,7 @@ public class FixtureLibraryIdentificationTests
 
     [Theory]
     [MemberData(nameof(LibraryNames))]
-    public async Task Containers_MatchLegacyScanner(string libraryName)
+    public async Task Containers_AreFound(string libraryName)
     {
         var library = FixtureLibrary.All.Single(l => l.Name == libraryName);
         using var host = CreateHost(library);
@@ -55,12 +55,9 @@ public class FixtureLibraryIdentificationTests
 
         var expected = library.ExpectedItems
             .Where(l => _containerTypes.Contains(l.Split(" | ")[0]))
-
-            // The folder has no media in it, and the new scanner starts with the media.
-            .Where(l => !l.Contains("Path: Partial Download (2022)", StringComparison.Ordinal))
             .Select(FormatContainer)
 
-            // The legacy scanner cannot put the files of an audiobook together.
+            // Stored as a folder, because the chapters are items of their own.
             .Select(c => c == "Folder Audiobooks/Dune Audiobook" ? "AudioBook Audiobooks/Dune Audiobook" : c);
 
         Assert.Equal(expected.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
@@ -106,7 +103,6 @@ public class FixtureLibraryIdentificationTests
     {
         var info = candidate.Info;
         var isExtra = candidate.Kind == MediaKind.Extra;
-        var isAudioBook = candidate.Kind == MediaKind.AudioBook;
         var type = !isExtra ? candidate.Kind.ToString() : info.ExtraType == ExtraType.Trailer ? "Trailer" : "Video";
         var parent = candidate.Containers.LastOrDefault(c => !c.Key.Contains('\u001F', StringComparison.Ordinal));
 
@@ -118,9 +114,7 @@ public class FixtureLibraryIdentificationTests
         Add("Versions", JoinPaths(info.AlternateVersions));
         Add("3D", info.Video3DFormat?.ToString());
         Add("Season", info.ParentIndexNumber?.ToString(CultureInfo.InvariantCulture));
-
-        // The legacy scanner does not number the chapters of an audiobook.
-        Add("Index", isAudioBook ? null : info.IndexNumber?.ToString(CultureInfo.InvariantCulture));
+        Add("Index", info.IndexNumber?.ToString(CultureInfo.InvariantCulture));
         Add("IndexEnd", info.IndexNumberEnd?.ToString(CultureInfo.InvariantCulture));
         Add("Ids", string.Join(", ", info.ProviderIds.OrderBy(i => i.Key, StringComparer.Ordinal).Select(i => $"{i.Key}={i.Value}")));
         return string.Join(" | ", fields);

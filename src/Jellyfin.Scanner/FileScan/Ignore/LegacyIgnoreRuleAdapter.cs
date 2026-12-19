@@ -7,7 +7,7 @@ using MediaBrowser.Model.IO;
 namespace Jellyfin.Scanner.FileScan.Ignore;
 
 /// <summary>
-/// Lets an <see cref="IResolverIgnoreRule"/> from a plugin take part in the new scanner.
+/// Lets an <see cref="IResolverIgnoreRule"/> from a plugin take part in a scan.
 /// </summary>
 /// <remarks>
 /// The parent handed to the plugin rule is a plain <see cref="Folder"/> that only has a path and a name: no item

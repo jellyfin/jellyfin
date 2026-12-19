@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -56,10 +55,10 @@ using Xunit;
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
 /// <summary>
-/// Runs Stage 3 as the server registers it, and the metadata services of the legacy scanner, with the same providers and files.
+/// Runs Stage 3 as the server registers it, with the given providers and files in memory.
 /// </summary>
 /// <remarks>
-/// Entities reach their services through static properties, so tests that use this belong to the <see cref="LegacyScannerTests"/>
+/// Entities reach their services through static properties, so tests that use this belong to the <see cref="ServerHostTests"/>
 /// collection.
 /// </remarks>
 internal sealed class EnrichmentHost : IDisposable
@@ -94,8 +93,6 @@ internal sealed class EnrichmentHost : IDisposable
         configurationManager.Setup(c => c.GetConfiguration("scanner")).Returns(ScannerOptions);
         configurationManager.Setup(c => c.ApplicationPaths).Returns(appPaths.Object);
 
-        // Used by the legacy scanner only.
-        ItemRepository.Setup(r => r.ItemExistsAsync(It.IsAny<Guid>())).ReturnsAsync(true);
         ItemRepository.Setup(r => r.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
 
         var services = new ServiceCollection();
@@ -137,11 +134,8 @@ internal sealed class EnrichmentHost : IDisposable
         _providerManager = _services.GetRequiredService<IProviderManager>();
         SetStaticProperties();
 
-        var metadataServices = typeof(ProviderManager).Assembly.GetExportedTypes()
-            .Where(t => t is { IsClass: true, IsAbstract: false } && t.IsAssignableTo(typeof(IMetadataService)))
-            .Select(t => (IMetadataService)ActivatorUtilities.CreateInstance(_services, t));
         var allProviders = (providers ?? []).Concat((providerTypes ?? []).Select(t => ActivatorUtilities.CreateInstance(_services, t))).ToList();
-        _providerManager.AddParts(allProviders.OfType<IImageProvider>(), metadataServices, allProviders.OfType<IMetadataProvider>(), [], [], []);
+        _providerManager.AddParts(allProviders.OfType<IImageProvider>(), allProviders.OfType<IMetadataProvider>(), [], [], []);
     }
 
     public InMemoryFileSystem FileSystem { get; } = new();
@@ -162,28 +156,9 @@ internal sealed class EnrichmentHost : IDisposable
 
     public LibraryOptions LibraryOptions { get; } = new() { SeasonZeroDisplayName = "Specials" };
 
-    /// <summary>
-    /// Gets everything that was written to the database.
-    /// </summary>
-    public ConcurrentQueue<string> Writes { get; } = new();
-
-    /// <summary>
-    /// Gets the people that the legacy scanner stored last.
-    /// </summary>
-    public IReadOnlyList<PersonInfo>? StoredPeople { get; private set; }
-
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
     public IReadOnlyList<(ImageType Type, string Source)> SavedImages => ((ProviderManagerWithoutDisk)_providerManager).SavedImages;
-
-    /// <summary>
-    /// Forgets what the legacy scanner has written so far.
-    /// </summary>
-    public void ClearWrites()
-    {
-        Writes.Clear();
-        StoredPeople = null;
-    }
 
     public T GetService<T>()
         where T : notnull
@@ -368,28 +343,6 @@ internal sealed class EnrichmentHost : IDisposable
         }
     }
 
-    /// <summary>
-    /// Runs the metadata service of the legacy scanner.
-    /// </summary>
-    /// <param name="item">The item, which is updated.</param>
-    /// <param name="refreshOptions">The options, or <c>null</c> for those of a normal scan.</param>
-    /// <returns>A task.</returns>
-    public async Task RefreshLegacyAsync(BaseItem item, ScanRefreshOptions? refreshOptions = null)
-    {
-        refreshOptions ??= ScanRefreshOptions.Default;
-        await _providerManager.RefreshSingleItem(
-            item,
-            new MetadataRefreshOptions(new DirectoryService(FileSystem))
-            {
-                MetadataRefreshMode = refreshOptions.MetadataRefreshMode,
-                ImageRefreshMode = refreshOptions.ImageRefreshMode,
-                ReplaceAllMetadata = refreshOptions.ReplaceAllMetadata,
-                ReplaceAllImages = refreshOptions.ReplaceAllImages,
-                RemoveOldMetadata = refreshOptions.ReplaceAllMetadata
-            },
-            CancellationToken.None);
-    }
-
     private static ILocalizationManager CreateLocalization()
     {
         var localization = new Mock<ILocalizationManager>();
@@ -408,7 +361,7 @@ internal sealed class EnrichmentHost : IDisposable
     {
         var mock = Library.Mock;
 
-        // Reads.
+        // Only what reads. Everything that writes fails.
         mock.Setup(m => m.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Library.Cache.GetValueOrDefault(id) ?? Library.Items.Find(i => i.Id.Equals(id)));
         mock.Setup(m => m.GetPerson(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         mock.Setup(m => m.GetPersonId(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Id ?? Guid.NewGuid());
@@ -429,24 +382,6 @@ internal sealed class EnrichmentHost : IDisposable
 
         // Not a write. The real one ignores everything else.
         mock.Setup(m => m.RegisterItem(It.Is<BaseItem>(i => i.IsFolder || i is Video || i is MusicArtist))).Callback((BaseItem item) => Library.Cache[item.Id] = item);
-
-        // Writes, which only the legacy scanner may do.
-        mock.Setup(m => m.UpdateItemAsync(It.IsAny<BaseItem>(), It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>(), It.IsAny<CancellationToken>()))
-            .Callback((BaseItem item, BaseItem _, ItemUpdateType _, CancellationToken _) => Writes.Enqueue($"Item {item.Name}"))
-            .Returns(Task.CompletedTask);
-        mock.Setup(m => m.UpdatePeopleAsync(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
-            .Callback((BaseItem item, IReadOnlyList<PersonInfo> people, CancellationToken _) => StorePeople(item, people))
-            .Returns(Task.CompletedTask);
-        mock.Setup(m => m.UpdatePeople(It.IsAny<BaseItem>(), It.IsAny<List<PersonInfo>>()))
-            .Callback((BaseItem item, List<PersonInfo> people) => StorePeople(item, people));
-
-        mock.Setup(m => m.ReattachUserDataAsync(It.IsAny<BaseItem>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-
-        void StorePeople(BaseItem item, IReadOnlyList<PersonInfo> people)
-        {
-            Writes.Enqueue($"People of {item.Name}");
-            StoredPeople = people;
-        }
     }
 
     private void SetStaticProperties()

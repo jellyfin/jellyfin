@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public sealed class ImageEnricherTests
 {
     private const string PosterPath = EnrichmentHost.LibraryPath + "/Movie/poster.jpg";
@@ -30,7 +30,6 @@ public sealed class ImageEnricherTests
             [(ImageType.Primary, PosterPath), (ImageType.Thumb, GetSavedPath(result, ImageType.Thumb)), (ImageType.Logo, GetSavedPath(result, ImageType.Logo))],
             result.Images.Select(i => (i.Type, i.Path)));
         Assert.True(result.ImagesChanged);
-        Assert.Empty(host.Writes);
         Assert.Empty(host.Errors);
     }
 

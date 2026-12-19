@@ -12,9 +12,7 @@ namespace Jellyfin.Scanner.FileScan.Ignore;
 /// folders of NAS systems and other tools.
 /// </summary>
 /// <remarks>
-/// The legacy <c>CoreResolutionIgnoreRule</c> also ignores extras folders and theme songs, because the legacy
-/// scanner lists those folders a second time to find extras. This scanner sees every file once, so they are not
-/// excluded here; identification links them to their owner.
+/// Extras folders and theme songs are not excluded. Identification links them to their owner.
 /// </remarks>
 internal sealed class BuiltInPatternIgnoreRule : IScanIgnoreRule
 {

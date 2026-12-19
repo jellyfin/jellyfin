@@ -16,7 +16,7 @@ namespace Jellyfin.Scanner.Orchestration.Modes;
 
 /// <summary>
 /// <see cref="ScanMode.MetadataOnly"/> and <see cref="ScanMode.ImagesOnly"/>: takes the items from the database instead of the disk.
-/// Like a refresh by the legacy scanner, this includes everything in a requested container.
+/// Includes everything in a requested container.
 /// </summary>
 internal sealed class StoredItemSource : ISubtreeSource
 {

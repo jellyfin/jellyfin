@@ -14,25 +14,14 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Scanner.PostProcessing.Legacy;
 
 /// <summary>
-/// Runs the <see cref="ILibraryPostScanTask"/>s after Stage 4, except those of the server whose work Stage 4 does itself.
+/// Runs the <see cref="ILibraryPostScanTask"/>s after Stage 4.
 /// </summary>
 /// <remarks>
-/// Of the server's own tasks, two are left: the one that gives libraries without an image one, and the one that refreshes the
-/// statistics of the database.
+/// Those of the server itself give libraries without an image one, refresh the statistics of the database, and add upcoming and
+/// missing episodes. What has to do with single items is part of Stage 4 or Stage 5.
 /// </remarks>
 internal sealed class LegacyPostScanTaskRunner
 {
-    private static readonly HashSet<string> _replacedTasks = new(StringComparer.Ordinal)
-    {
-        "Emby.Server.Implementations.Data.CleanDatabaseScheduledTask",
-        "Emby.Server.Implementations.Library.SplashscreenPostScanTask",
-        "Emby.Server.Implementations.Library.Validators.ArtistsPostScanTask",
-        "Emby.Server.Implementations.Library.Validators.CollectionPostScanTask",
-        "Emby.Server.Implementations.Library.Validators.GenresPostScanTask",
-        "Emby.Server.Implementations.Library.Validators.MusicGenresPostScanTask",
-        "Emby.Server.Implementations.Library.Validators.StudiosPostScanTask"
-    };
-
     private readonly Lazy<IReadOnlyList<ILibraryPostScanTask>> _tasks;
     private readonly ILogger<LegacyPostScanTaskRunner> _logger;
 
@@ -43,14 +32,9 @@ internal sealed class LegacyPostScanTaskRunner
     /// <param name="logger">The logger.</param>
     public LegacyPostScanTaskRunner(IServerApplicationHost applicationHost, ILogger<LegacyPostScanTaskRunner> logger)
     {
-        _tasks = new(() => applicationHost.GetExports<ILibraryPostScanTask>().Where(t => !IsReplaced(t.GetType())).ToList());
+        _tasks = new(() => applicationHost.GetExports<ILibraryPostScanTask>().ToList());
         _logger = logger;
     }
-
-    /// <summary>
-    /// Gets the full names of the tasks of the server that do not run.
-    /// </summary>
-    internal static IReadOnlySet<string> ReplacedTasks => _replacedTasks;
 
     /// <summary>
     /// Runs the tasks one after the other. An error in one does not keep the others from running.
@@ -86,8 +70,6 @@ internal sealed class LegacyPostScanTaskRunner
             progress.Report(100d * (i + 1) / tasks.Count);
         }
     }
-
-    private static bool IsReplaced(Type type) => type.FullName is { } name && _replacedTasks.Contains(name);
 
     private sealed class TaskProgress(IProgress<double> total, int index, int count) : IProgress<double>
     {

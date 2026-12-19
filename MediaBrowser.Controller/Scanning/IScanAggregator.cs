@@ -10,7 +10,7 @@ namespace MediaBrowser.Controller.Scanning;
 /// Stage 4: derives data from what is being persisted, such as artists, genres, studios, people and automatic collections.
 /// </summary>
 /// <remarks>
-/// Aggregators replace the post-scan sweeps of the legacy scanner. They see each subtree's plan before it
+/// Aggregators see each subtree's plan before it
 /// is applied and may add operations to it, so derived items are written in the same transaction as the
 /// items they come from. At the end of the scan they may add a final set of operations (for example
 /// deleting by-name items nothing refers to any more).

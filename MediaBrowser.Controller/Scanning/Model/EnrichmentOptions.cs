@@ -25,6 +25,12 @@ public sealed record EnrichmentOptions
     public bool AllowMediaProbe { get; init; } = true;
 
     /// <summary>
+    /// Gets a value indicating whether something that is not a local file may be probed too. That takes long, so it is only
+    /// done when somebody plays it.
+    /// </summary>
+    public bool AllowRemoteProbe { get; init; }
+
+    /// <summary>
     /// Gets the correlation ID of the scan.
     /// </summary>
     public Guid CorrelationId { get; init; }

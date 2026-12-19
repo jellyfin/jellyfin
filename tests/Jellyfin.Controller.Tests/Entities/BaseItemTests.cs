@@ -6,7 +6,6 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -30,50 +29,6 @@ namespace Jellyfin.Controller.Tests.Entities;
 [Collection("LibraryManagerTests")]
 public class BaseItemTests
 {
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task ValidateChildren_FailedEnumeration_DoesNotReconcileOrDeleteChildren(bool failAfterFirstChild, bool accessDenied)
-    {
-        var previousLibrary = BaseItem.LibraryManager;
-        var previousRepository = BaseItem.ItemRepository;
-        var previousLogger = BaseItem.Logger;
-        var previousMediaSourceManager = BaseItem.MediaSourceManager;
-        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
-        var repository = new Mock<MediaBrowser.Controller.Persistence.IItemRepository>(MockBehavior.Strict);
-        var directory = new Mock<IDirectoryService>();
-        directory.Setup(d => d.IsAccessible(It.IsAny<string>())).Returns(true);
-
-        // IsLibraryFolderAccessible reads FileNameWithoutExtension, which resolves the path protocol
-        var mediaSourceManager = new Mock<IMediaSourceManager>();
-        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
-        try
-        {
-            BaseItem.LibraryManager = library.Object;
-            BaseItem.ItemRepository = repository.Object;
-            BaseItem.Logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<BaseItem>.Instance;
-            BaseItem.MediaSourceManager = mediaSourceManager.Object;
-            var folder = new FailingEnumerationFolder(failAfterFirstChild, accessDenied)
-            {
-                Id = Guid.NewGuid(),
-                Path = "/media/review-folder"
-            };
-            await folder.ValidateChildren(new Progress<double>(), new MetadataRefreshOptions(directory.Object), recursive: false, cancellationToken: TestContext.Current.CancellationToken).ConfigureAwait(true);
-            Assert.True(folder.EnumerationAttempted);
-            repository.VerifyNoOtherCalls();
-            library.VerifyNoOtherCalls();
-        }
-        finally
-        {
-            BaseItem.LibraryManager = previousLibrary;
-            BaseItem.ItemRepository = previousRepository;
-            BaseItem.Logger = previousLogger;
-            BaseItem.MediaSourceManager = previousMediaSourceManager;
-        }
-    }
-
     [Fact]
     public void SetPrimaryVersionId_Null_RestoresTheItemsOwnPresentationKey()
     {
@@ -465,85 +420,6 @@ public class BaseItemTests
             Times.Never);
     }
 
-    [Theory]
-    // A version file the scan just found beside the episode is not linked yet, so it does not count
-    // towards MediaSourceCount. The episode still has to refresh its owned items, as that is what
-    // creates the item for the version and links it.
-    [InlineData(true, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(false, false, false)]
-    public void SupportsOwnedItems_EpisodeWithResolvedVersionOrPart_IsTrue(bool hasLocalVersion, bool isStacked, bool expected)
-    {
-        var libraryManager = new Mock<ILibraryManager>();
-        libraryManager.Setup(x => x.GetLinkedAlternateVersions(It.IsAny<Video>())).Returns(Array.Empty<Video>());
-        libraryManager.Setup(x => x.GetLocalAlternateVersionIds(It.IsAny<Video>())).Returns(Array.Empty<Guid>());
-        BaseItem.LibraryManager = libraryManager.Object;
-
-        var episode = new Episode
-        {
-            Id = Guid.NewGuid(),
-            Path = "/TV/Show/Season 1/S01E01 - 1080p.mkv",
-            LocalAlternateVersions = hasLocalVersion ? ["/TV/Show/Season 1/S01E01 - 720p.mkv"] : [],
-            AdditionalParts = isStacked ? ["/TV/Show/Season 1/S01E01 - 1080p-part2.mkv"] : []
-        };
-
-        var property = typeof(Episode).GetProperty("SupportsOwnedItems", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(property);
-
-        Assert.Equal(expected, (bool)property!.GetValue(episode)!);
-    }
-
-    [Theory]
-    // The season folder is the season's own, so the extras that sit in it are the season's. Whether
-    // the season holds one episode or two must not decide where its extras show up.
-    [InlineData(false, false)]
-    // An episode with a folder of its own keeps the extras in it, as nothing else searches there
-    [InlineData(true, true)]
-    public async Task RefreshedOwnedItems_EpisodeInAContainersOwnFolder_LeavesExtrasToTheContainer(bool episodeHasOwnFolder, bool expectSearch)
-    {
-        var seasonPath = Path.Combine("TV", "Show", "Season 1");
-        var episodeFolder = episodeHasOwnFolder ? Path.Combine(seasonPath, "S01E01") : seasonPath;
-        var episodePath = Path.Combine(episodeFolder, "S01E01 - 1080p.mkv");
-
-        // The season needs a parent of its own, as an item without one maintains no owned items
-        var season = new Season { Id = Guid.NewGuid(), ParentId = Guid.NewGuid(), Path = seasonPath };
-        var episode = new Episode
-        {
-            Id = Guid.NewGuid(),
-            ParentId = season.Id,
-            Path = episodePath,
-            // A version file is what makes an episode maintain owned items at all
-            LocalAlternateVersions = [Path.Combine(episodeFolder, "S01E01 - 720p.mkv")]
-        };
-
-        var mediaSourceManager = new Mock<IMediaSourceManager>();
-        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
-        BaseItem.MediaSourceManager = mediaSourceManager.Object;
-
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.FileExists(It.IsAny<string>())).Returns(true);
-        BaseItem.FileSystem = fileSystem.Object;
-
-        var libraryManager = new Mock<ILibraryManager>();
-        libraryManager.Setup(x => x.GetItemById(season.Id)).Returns(season);
-        libraryManager.Setup(x => x.GetLinkedAlternateVersions(It.IsAny<Video>())).Returns(Array.Empty<Video>());
-        libraryManager.Setup(x => x.GetLocalAlternateVersionIds(It.IsAny<Video>())).Returns(Array.Empty<Guid>());
-        libraryManager.Setup(x => x.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Array.Empty<BaseItem>());
-        libraryManager.Setup(x => x.FindExtras(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()))
-            .Returns(Array.Empty<BaseItem>());
-        BaseItem.LibraryManager = libraryManager.Object;
-
-        var method = typeof(BaseItem).GetMethod("RefreshedOwnedItems", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-
-        var options = new MetadataRefreshOptions(Mock.Of<IDirectoryService>());
-        await (Task<bool>)method!.Invoke(episode, [options, Array.Empty<FileSystemMetadata>(), CancellationToken.None])!;
-
-        libraryManager.Verify(
-            x => x.FindExtras(episode, It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()),
-            expectSearch ? Times.Once() : Times.Never());
-    }
-
     private static (Video Primary, Video Alt1, Video Alt2) SetupVersionGroup()
     {
         var primary = new Video { Id = Guid.NewGuid(), Path = "/Movies/Movie/Movie.mkv" };
@@ -620,111 +496,6 @@ public class BaseItemTests
     }
 
     [Fact]
-    public void InheritDatesFromOwner_OwnerHasDates_OverwritesOwnedItemDates()
-    {
-        var owner = new Movie
-        {
-            ProductionYear = 1982,
-            PremiereDate = new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc)
-        };
-
-        // 2016 is what the container creation date of a re-encoded trailer would have yielded.
-        var trailer = new Trailer
-        {
-            ExtraType = ExtraType.Trailer,
-            ProductionYear = 2016,
-            PremiereDate = new DateTime(2016, 5, 4, 0, 0, 0, DateTimeKind.Utc)
-        };
-
-        Assert.True(BaseItem.InheritDatesFromOwner(owner, trailer));
-        Assert.Equal(owner.ProductionYear, trailer.ProductionYear);
-        Assert.Equal(owner.PremiereDate, trailer.PremiereDate);
-    }
-
-    [Fact]
-    public void InheritDatesFromOwner_OwnerHasNoDates_KeepsOwnedItemDates()
-    {
-        var owner = new Movie();
-        var trailer = new Trailer
-        {
-            ExtraType = ExtraType.Trailer,
-            ProductionYear = 1982,
-            PremiereDate = new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc)
-        };
-
-        Assert.False(BaseItem.InheritDatesFromOwner(owner, trailer));
-        Assert.Equal(1982, trailer.ProductionYear);
-        Assert.Equal(new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc), trailer.PremiereDate);
-    }
-
-    [Fact]
-    public void InheritDatesFromOwner_DatesAlreadyMatch_ReportsNoChange()
-    {
-        var owner = new Movie
-        {
-            ProductionYear = 1982,
-            PremiereDate = new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc)
-        };
-
-        var trailer = new Trailer
-        {
-            ExtraType = ExtraType.Trailer,
-            ProductionYear = owner.ProductionYear,
-            PremiereDate = owner.PremiereDate
-        };
-
-        Assert.False(BaseItem.InheritDatesFromOwner(owner, trailer));
-    }
-
-    [Fact]
-    public void InheritDatesFromOwner_OwnedItemHasNoDates_TakesOwnerDates()
-    {
-        var owner = new Movie
-        {
-            ProductionYear = 1982,
-            PremiereDate = new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc)
-        };
-
-        var trailer = new Trailer
-        {
-            ExtraType = ExtraType.Trailer
-        };
-
-        Assert.True(BaseItem.InheritDatesFromOwner(owner, trailer));
-        Assert.Equal(1982, trailer.ProductionYear);
-        Assert.Equal(new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc), trailer.PremiereDate);
-    }
-
-    [Theory]
-    // An extra named after a version belongs to that version, not to the primary whose name it
-    // also starts with
-    [InlineData("/Movies/Movie/Movie - 4K-trailer.mkv", 2)]
-    [InlineData("/Movies/Movie/Movie - 1080p-behindthescenes.mkv", 1)]
-    // Named after the movie rather than one of its versions
-    [InlineData("/Movies/Movie/Movie-trailer.mkv", 0)]
-    // In an extras folder, so named after nothing in particular
-    [InlineData("/Movies/Movie/trailers/Official.mkv", 0)]
-    // A version name is only a match when it is followed by the extra's own suffix
-    [InlineData("/Movies/Movie/Movie - 4Kish-trailer.mkv", 0)]
-    public void GetOwnerIdForExtra_AssignsExtraToItsVersion(string extraPath, int expectedVersion)
-    {
-        var (primary, alt1, alt2) = SetupVersionGroup();
-        var expectedId = expectedVersion switch
-        {
-            1 => alt1.Id,
-            2 => alt2.Id,
-            _ => primary.Id
-        };
-
-        var method = typeof(Video).GetMethod("GetOwnerIdForExtra", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-
-        var ownerId = (Guid)method!.Invoke(primary, [new Video { Id = Guid.NewGuid(), Path = extraPath }])!;
-
-        Assert.Equal(expectedId, ownerId);
-    }
-
-    [Fact]
     public void GetExtraOwnerIds_FromAnyVersion_CoversEveryVersion()
     {
         var (primary, alt1, alt2) = SetupVersionGroup();
@@ -742,41 +513,6 @@ public class BaseItemTests
             Assert.Contains(primary.Id, ids);
             Assert.Contains(alt1.Id, ids);
             Assert.Contains(alt2.Id, ids);
-        }
-    }
-
-    [Fact]
-    public void GetOwnedVersionIds_CoversEveryLocalVersion()
-    {
-        var (primary, alt1, alt2) = SetupVersionGroup();
-
-        var method = typeof(Video).GetMethod("GetOwnedVersionIds", BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(method);
-
-        // The extras of all versions are maintained together, so all of them have to be read back
-        var ids = (Guid[])method!.Invoke(primary, null)!;
-
-        Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
-    }
-
-    private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
-    {
-        public bool EnumerationAttempted { get; private set; }
-
-        protected override IEnumerable<BaseItem> GetNonCachedChildren(IDirectoryService directoryService)
-        {
-            EnumerationAttempted = true;
-            if (failAfterFirstChild)
-            {
-                yield return new Movie { Id = Guid.NewGuid(), Path = "/media/review-folder/movie.mkv" };
-            }
-
-            if (accessDenied)
-            {
-                throw new System.Security.SecurityException("Simulated access failure");
-            }
-
-            throw new IOException("Simulated directory read failure");
         }
     }
 }

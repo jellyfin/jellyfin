@@ -4,7 +4,7 @@ namespace MediaBrowser.Controller.Scanning;
 /// Receives changes that were noticed in the file system and has the affected folders scanned once they settle.
 /// </summary>
 /// <remarks>
-/// Unlike the legacy library monitor, nothing is lost while a scan runs: the changes are scanned after it.
+/// Nothing is lost while a scan runs: the changes are scanned after it.
 /// </remarks>
 public interface IFileChangeQueue
 {

@@ -16,7 +16,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Persistence;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class DeletionTests
 {
     [Fact]

@@ -1,4 +1,3 @@
-using Emby.Server.Implementations.Library;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller;
@@ -42,11 +41,7 @@ public class BuiltInPatternIgnoreRuleTests
     [InlineData("/media/music/Foo B.A.R", false)]
     [InlineData("/media/music/Foo B.A.R.", false)]
     [InlineData("/movies/.zfs/snapshot/AutoM-2023-09", true)]
-    public void ShouldIgnore_MatchesLegacyPatterns(string path, bool expected)
-    {
-        Assert.Equal(expected, ShouldIgnore(path));
-        Assert.Equal(expected, IgnorePatterns.ShouldIgnore(path));
-    }
+    public void ShouldIgnore_KnownPatterns(string path, bool expected) => Assert.Equal(expected, ShouldIgnore(path));
 
     [Theory]
     [InlineData("/server/root/small.jpg", false)]
@@ -54,8 +49,7 @@ public class BuiltInPatternIgnoreRuleTests
     public void ShouldIgnore_ServerFolder_IsNeverExcluded(string path, bool isDirectory)
         => Assert.False(ShouldIgnore(path, isDirectory));
 
-    // The legacy rule excludes these because the legacy scanner looks for extras separately. Here they have to
-    // reach identification, which links them to their owner.
+    // They have to reach identification, which links them to their owner.
     [Theory]
     [InlineData("/media/movies/Up/extras", true)]
     [InlineData("/media/movies/Up/trailers", true)]

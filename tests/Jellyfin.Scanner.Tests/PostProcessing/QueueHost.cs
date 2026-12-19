@@ -100,7 +100,6 @@ internal sealed class QueueHost : IAsyncDisposable
             signal,
             progress,
             ApplicationHost.Object,
-            LibraryManager.Object,
             Scanner.Object,
             configurationManager.Object,
             Clock,

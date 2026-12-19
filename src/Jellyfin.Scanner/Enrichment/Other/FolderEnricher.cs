@@ -1,5 +1,7 @@
+using System;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Enrichment.Other;
 
@@ -15,5 +17,14 @@ internal sealed class FolderEnricher : MetadataEnricher<Folder, ItemLookupInfo>
     public FolderEnricher(EnrichmentServices services)
         : base(services)
     {
+    }
+
+    /// <inheritdoc />
+    public override bool CanEnrich(IdentifiedItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        // Each of these has a type of its own, and plugins can have more of them.
+        return item.Item is BasePluginFolder || base.CanEnrich(item);
     }
 }

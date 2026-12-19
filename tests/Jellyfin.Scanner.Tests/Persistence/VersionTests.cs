@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Persistence;
 
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class VersionTests
 {
     private const string First = "Dune (1984)/Dune (1984) - A.mkv";

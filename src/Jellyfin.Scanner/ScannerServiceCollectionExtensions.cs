@@ -12,7 +12,6 @@ using Jellyfin.Scanner.Enrichment.Images;
 using Jellyfin.Scanner.Enrichment.People;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
-using Jellyfin.Scanner.Hosting;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Book;
 using Jellyfin.Scanner.Identification.Folders;
@@ -53,7 +52,7 @@ namespace Jellyfin.Scanner;
 /// <item><description>For each of <see cref="SingleServices"/>, the one concrete implementation in this assembly is
 /// registered. Two implementations of the same service fail at startup.</description></item>
 /// <item><description>Every <see cref="IResolverIgnoreRule"/> in <c>exportedTypes</c> is wrapped so that it also
-/// applies to the new scanner.</description></item>
+/// applies.</description></item>
 /// </list>
 /// </remarks>
 public static class ScannerServiceCollectionExtensions
@@ -78,6 +77,7 @@ public static class ScannerServiceCollectionExtensions
     public static IReadOnlyList<Type> SingleServices { get; } =
     [
         typeof(ILibraryScanner),
+        typeof(IItemRefresher),
         typeof(IFileChangeQueue),
         typeof(IPersistencePlanner),
         typeof(IPersistenceExecutor),
@@ -135,7 +135,6 @@ public static class ScannerServiceCollectionExtensions
         AddPersistence(services);
         AddPostProcessing(services);
         AddOrchestration(services);
-        services.AddHostedService<ScannerStatusHost>();
 
         return services;
     }
@@ -257,6 +256,9 @@ public static class ScannerServiceCollectionExtensions
 
         // The library monitor reports changes to the scanner, and the scanner needs the library monitor.
         services.AddTransient(provider => new Lazy<ILibraryScanner>(provider.GetRequiredService<ILibraryScanner>));
+
+        // The provider manager refreshes items, and that needs the provider manager.
+        services.AddTransient(provider => new Lazy<IItemRefresher>(provider.GetRequiredService<IItemRefresher>));
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

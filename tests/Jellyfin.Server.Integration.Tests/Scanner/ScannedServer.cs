@@ -25,9 +25,9 @@ using Xunit;
 namespace Jellyfin.Server.Integration.Tests.Scanner;
 
 /// <summary>
-/// A server with libraries that were scanned by the new scanner. The media only exists in memory.
+/// A server with libraries that were scanned. The media only exists in memory.
 /// </summary>
-public class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
+public sealed class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
 {
     private readonly InMemoryFileSystem _media = new();
     private readonly ErrorCollectingLoggerProvider _loggerProvider = new();
@@ -47,11 +47,6 @@ public class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
     public ScanResult Result { get; private set; } = null!;
-
-    /// <summary>
-    /// Gets a value indicating whether the new scanner does the work after the first scan.
-    /// </summary>
-    protected virtual bool UsesNewScanner => true;
 
     public static string GetPath(string relativePath) => Path.GetFullPath(Path.Combine(MediaPath, relativePath));
 
@@ -73,12 +68,10 @@ public class ScannedServer : JellyfinApplicationFactory, IAsyncLifetime
         Client.DefaultRequestHeaders.AddAuthHeader(await AuthHelper.CompleteStartupAsync(Client));
         UserId = (await AuthHelper.GetUserDtoAsync(Client)).Id;
 
-        Services.GetRequiredService<IConfigurationManager>().SaveConfiguration("scanner", new ScannerOptions { UseNewScanner = true });
         await AddLibraryAsync("Movies", CollectionTypeOptions.movies);
         await AddLibraryAsync("Shows", CollectionTypeOptions.tvshows);
         await AddLibraryAsync("Music", CollectionTypeOptions.music);
         Result = await ScanAsync(new ScanRequest());
-        Services.GetRequiredService<IConfigurationManager>().SaveConfiguration("scanner", new ScannerOptions { UseNewScanner = UsesNewScanner });
     }
 
     public void AddFiles(params string[] relativePaths) => Array.ForEach(relativePaths, p => _media.AddFile(GetPath(p)));

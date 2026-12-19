@@ -24,7 +24,7 @@ namespace Jellyfin.Scanner.Tests.Orchestration;
 /// <summary>
 /// What only shows with more than one subtree. How the fixtures are stored is checked in <see cref="FullScanTests"/>.
 /// </summary>
-[Collection(LegacyScannerTests.Name)]
+[Collection(ServerHostTests.Name)]
 public class ScanPipelineTests
 {
     private const int EpisodesPerSeries = 30;

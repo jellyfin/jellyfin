@@ -22,21 +22,14 @@ namespace Emby.Server.Implementations.IO
     {
         private readonly ILogger<LibraryMonitor> _logger;
         private readonly ILibraryManager _libraryManager;
-        private readonly IServerConfigurationManager _configurationManager;
         private readonly IFileSystem _fileSystem;
         private readonly IDirectoryService _directoryService;
-        private readonly DotIgnoreIgnoreRule _dotIgnoreIgnoreRule;
         private readonly IFileChangeQueue _fileChangeQueue;
 
         /// <summary>
         /// The file system watchers.
         /// </summary>
         private readonly ConcurrentDictionary<string, FileSystemWatcher> _fileSystemWatchers = new(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// The affected paths.
-        /// </summary>
-        private readonly List<FileRefresher> _activeRefreshers = [];
 
         /// <summary>
         /// A dynamic list of paths that should be ignored.  Added to during our own file system modifications.
@@ -56,28 +49,22 @@ namespace Emby.Server.Implementations.IO
         /// </summary>
         /// <param name="logger">The logger.</param>
         /// <param name="libraryManager">The library manager.</param>
-        /// <param name="configurationManager">The configuration manager.</param>
         /// <param name="fileSystem">The filesystem.</param>
         /// <param name="directoryService">The directory service.</param>
         /// <param name="appLifetime">The <see cref="IHostApplicationLifetime"/>.</param>
-        /// <param name="dotIgnoreIgnoreRule">The .ignore rule handler.</param>
-        /// <param name="fileChangeQueue">The queue that passes changes to the new scanner.</param>
+        /// <param name="fileChangeQueue">The queue that passes changes to the scanner.</param>
         public LibraryMonitor(
             ILogger<LibraryMonitor> logger,
             ILibraryManager libraryManager,
-            IServerConfigurationManager configurationManager,
             IFileSystem fileSystem,
             IDirectoryService directoryService,
             IHostApplicationLifetime appLifetime,
-            DotIgnoreIgnoreRule dotIgnoreIgnoreRule,
             IFileChangeQueue fileChangeQueue)
         {
             _libraryManager = libraryManager;
             _logger = logger;
-            _configurationManager = configurationManager;
             _fileSystem = fileSystem;
             _directoryService = directoryService;
-            _dotIgnoreIgnoreRule = dotIgnoreIgnoreRule;
             _fileChangeQueue = fileChangeQueue;
 
             appLifetime.ApplicationStarted.Register(Start);
@@ -372,8 +359,7 @@ namespace Emby.Server.Implementations.IO
             {
                 ReportFileSystemChanged(e.FullPath);
 
-                // The legacy scanner finds what is gone from the old place because it looks at the parent folder.
-                if (e is RenamedEventArgs renamed && _configurationManager.UsesNewScanner())
+                if (e is RenamedEventArgs renamed)
                 {
                     ReportFileSystemChanged(renamed.OldFullPath);
                 }
@@ -390,17 +376,6 @@ namespace Emby.Server.Implementations.IO
             ArgumentException.ThrowIfNullOrEmpty(path);
 
             if (_disposed)
-            {
-                return;
-            }
-
-            if (IgnorePatterns.ShouldIgnore(path))
-            {
-                return;
-            }
-
-            var fileInfo = _fileSystem.GetFileSystemInfo(path);
-            if (_dotIgnoreIgnoreRule.ShouldIgnore(fileInfo, null))
             {
                 return;
             }
@@ -426,68 +401,7 @@ namespace Emby.Server.Implementations.IO
                 }
             }
 
-            if (_configurationManager.UsesNewScanner())
-            {
-                _fileChangeQueue.Add(path);
-                return;
-            }
-
-            CreateRefresher(path);
-        }
-
-        private void CreateRefresher(string path)
-        {
-            var parentPath = Path.GetDirectoryName(path);
-
-            lock (_activeRefreshers)
-            {
-                foreach (var refresher in _activeRefreshers)
-                {
-                    // Path is already being refreshed
-                    if (_fileSystem.AreEqual(path, refresher.Path))
-                    {
-                        refresher.RestartTimer();
-                        return;
-                    }
-
-                    // Parent folder is already being refreshed
-                    if (_fileSystem.ContainsSubPath(refresher.Path, path))
-                    {
-                        refresher.AddPath(path);
-                        return;
-                    }
-
-                    // New path is a parent
-                    if (_fileSystem.ContainsSubPath(path, refresher.Path))
-                    {
-                        refresher.ResetPath(path, null);
-                        return;
-                    }
-
-                    // They are siblings. Rebase the refresher to the parent folder.
-                    if (parentPath is not null
-                        && Path.GetDirectoryName(refresher.Path.AsSpan()).Equals(parentPath, StringComparison.Ordinal))
-                    {
-                        refresher.ResetPath(parentPath, path);
-                        return;
-                    }
-                }
-
-                var newRefresher = new FileRefresher(path, _configurationManager, _libraryManager, _logger);
-                newRefresher.Completed += OnNewRefresherCompleted;
-                _activeRefreshers.Add(newRefresher);
-            }
-        }
-
-        private void OnNewRefresherCompleted(object? sender, EventArgs e)
-        {
-            if (sender is null)
-            {
-                return;
-            }
-
-            var refresher = (FileRefresher)sender;
-            DisposeRefresher(refresher);
+            _fileChangeQueue.Add(path);
         }
 
         /// <summary>
@@ -506,31 +420,6 @@ namespace Emby.Server.Implementations.IO
             }
 
             _fileSystemWatchers.Clear();
-            DisposeRefreshers();
-        }
-
-        private void DisposeRefresher(FileRefresher refresher)
-        {
-            lock (_activeRefreshers)
-            {
-                refresher.Completed -= OnNewRefresherCompleted;
-                refresher.Dispose();
-                _activeRefreshers.Remove(refresher);
-            }
-        }
-
-        private void DisposeRefreshers()
-        {
-            lock (_activeRefreshers)
-            {
-                foreach (var refresher in _activeRefreshers)
-                {
-                    refresher.Completed -= OnNewRefresherCompleted;
-                    refresher.Dispose();
-                }
-
-                _activeRefreshers.Clear();
-            }
         }
 
         /// <inheritdoc />

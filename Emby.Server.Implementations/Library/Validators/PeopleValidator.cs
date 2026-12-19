@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.Library.Validators;
@@ -21,6 +23,10 @@ public class PeopleValidator
     /// </summary>
     private readonly ILibraryManager _libraryManager;
 
+    private readonly IProviderManager _providerManager;
+
+    private readonly IFileSystem _fileSystem;
+
     /// <summary>
     /// The logger.
     /// </summary>
@@ -30,10 +36,14 @@ public class PeopleValidator
     /// Initializes a new instance of the <see cref="PeopleValidator" /> class.
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
+    /// <param name="providerManager">The provider manager.</param>
+    /// <param name="fileSystem">The file system.</param>
     /// <param name="logger">The logger.</param>
-    public PeopleValidator(ILibraryManager libraryManager, ILogger<PeopleValidator> logger)
+    public PeopleValidator(ILibraryManager libraryManager, IProviderManager providerManager, IFileSystem fileSystem, ILogger<PeopleValidator> logger)
     {
         _libraryManager = libraryManager;
+        _providerManager = providerManager;
+        _fileSystem = fileSystem;
         _logger = logger;
     }
 
@@ -77,7 +87,7 @@ public class PeopleValidator
 
                 if (isNew || neverRefreshed)
                 {
-                    await item.RefreshMetadata(cancellationToken).ConfigureAwait(false);
+                    await _providerManager.RefreshSingleItem(item, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), cancellationToken).ConfigureAwait(false);
                     refreshed++;
                 }
             }

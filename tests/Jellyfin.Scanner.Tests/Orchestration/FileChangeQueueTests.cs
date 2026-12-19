@@ -1,14 +1,21 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Orchestration.Monitor;
+using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.PostProcessing;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -19,6 +26,8 @@ public sealed class FileChangeQueueTests : IDisposable
 {
     private readonly ManualClock _clock = new(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
     private readonly Mock<ILibraryManager> _libraryManager = new();
+    private readonly InMemoryFileSystem _fileSystem = new();
+    private readonly Dictionary<string, string> _ignoreFiles = [];
     private readonly List<ScanRequest> _requests = [];
     private readonly Mock<ILibraryScanner> _scanner = new();
     private readonly FileChangeQueue _queue;
@@ -30,9 +39,19 @@ public sealed class FileChangeQueueTests : IDisposable
             _requests.Add(r);
             return _requests.Count == 1 ? Task.FromException<ScanResult>(new InvalidOperationException("Broken")) : Task.FromResult(new ScanResult { Request = r });
         });
+        _libraryManager.Setup(m => m.GetUserRootFolder()).Returns(new UserRootFolder
+        {
+            Children = [new CollectionFolder { Id = Guid.NewGuid(), Name = "Media", PhysicalLocationsList = ["/media"] }]
+        });
+        _libraryManager.Setup(m => m.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
+        var rule = new Mock<IScanIgnoreRule>();
+        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) => f.Extension == ".ignored");
         _queue = new FileChangeQueue(
             new Lazy<ILibraryScanner>(_scanner.Object),
-            _libraryManager.Object,
+            new ScanLibraries(_libraryManager.Object, _fileSystem),
+            new FileScanScopeFactory([]),
+            new ScanIgnoreRuleSet([rule.Object, new DotIgnoreFileRule(_fileSystem, p => _ignoreFiles.TryGetValue(p, out var text) ? text : throw new IOException("Unreadable"))], NullLogger<ScanIgnoreRuleSet>.Instance),
+            _fileSystem,
             Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration { LibraryMonitorDelay = 60 }),
             _clock,
             NullLogger<FileChangeQueue>.Instance);
@@ -97,19 +116,48 @@ public sealed class FileChangeQueueTests : IDisposable
     }
 
     [Fact]
-    public void LegacyScan_IsWaitedFor()
+    public void IgnoredFiles_AreNotScannedAndHoldUpNothing()
     {
-        _libraryManager.Setup(m => m.IsScanRunning).Returns(true);
-        _queue.Add("/media/a.mkv");
+        _queue.Add("/media/Show/1.mkv");
+        for (var i = 0; i < 6; i++)
+        {
+            Advance(10);
+            _queue.Add("/media/Show/2.ignored");
+        }
+
+        Assert.Equal(["/media/Show/1.mkv"], Assert.Single(_requests).RootPaths);
         Advance(600);
+        Assert.Single(_requests);
+    }
+
+    [Fact]
+    public void IgnoreFile_IsReadAgainForEveryChange()
+    {
+        _fileSystem.AddFile("/media/Show/1.mkv");
+        _fileSystem.AddFile("/media/Show/.ignore");
+        _ignoreFiles["/media/Show/.ignore"] = "*.mkv";
+        _queue.Add("/media/Show/1.mkv");
+        Advance(60);
         Assert.Empty(_requests);
-        _libraryManager.Setup(m => m.IsScanRunning).Returns(false);
+
+        _ignoreFiles["/media/Show/.ignore"] = "*.avi";
+        _queue.Add("/media/Show/1.mkv");
         Advance(60);
         Assert.Single(_requests);
     }
 
     [Fact]
-    public void ScanOfNewScanner_IsNotWaitedFor()
+    public void UnreadableIgnoreFile_LeavesItToTheScan()
+    {
+        _fileSystem.AddFile("/media/Show/1.mkv");
+        _fileSystem.AddFile("/media/Show/.ignore");
+        _queue.Add("/media/Show/1.mkv");
+        Advance(60);
+        Assert.Single(_requests);
+    }
+
+    [Fact]
+    public void RunningScan_IsNotWaitedFor()
     {
         // The library manager reports it too, but the scanner has a queue.
         _libraryManager.Setup(m => m.IsScanRunning).Returns(true);

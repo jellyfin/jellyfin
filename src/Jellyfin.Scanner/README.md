@@ -2,31 +2,12 @@
 
 The staged library scanner. It finds the media files of a library, works out what they are, gets their metadata, and stores the result.
 
-It is **experimental and off by default**. The legacy scanner runs unless you enable this one.
-
-- [Enabling it](#enabling-it)
 - [How a scan works](#how-a-scan-works)
-- [Parallelism](#parallelism)
+- [Refreshing a single item](#refreshing-a-single-item)
+- [Settings](#settings)
 - [Excluding files and folders](#excluding-files-and-folders)
 - [Extending it from a plugin](#extending-it-from-a-plugin)
-- [Deprecated plugin interfaces](#deprecated-plugin-interfaces)
-
-## Enabling it
-
-Set `UseNewScanner` to `true` in `scanner.xml`, in the server's configuration folder, and restart the server. Create the file if it does not exist:
-
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<ScannerOptions>
-  <UseNewScanner>true</UseNewScanner>
-</ScannerOptions>
-```
-
-Settings that are not in the file keep their defaults. The same settings can be read and written without a restart through the API, at `/System/Configuration/scanner`. A `POST` replaces all of them, so send the complete object.
-
-While the scanner is enabled, the server logs a warning at startup. To go back to the legacy scanner, set `UseNewScanner` to `false`.
-
-The setting applies to scheduled and manual library scans, changes reported by the library monitor, and metadata refreshes. Some things are refreshed the legacy way even when it is on: user views, channels, Live TV, and the name and images of a library itself.
+- [Deprecated and removed plugin interfaces](#deprecated-and-removed-plugin-interfaces)
 
 ## How a scan works
 
@@ -51,9 +32,24 @@ A request has one of these modes:
 | `MetadataOnly` | No files. The given items get their metadata again |
 | `ImagesOnly` | No files. The given items get their images again |
 
-## Parallelism
+## Refreshing a single item
 
-These settings are in `scanner.xml` too. A value of zero or less means the default.
+A refresh of something that is made from files goes through the scan queue: `MetadataOnly` for an item, with a `Path` scan before it for a folder, and a scan of the whole library for a library.
+
+Some things are not made from files, so no scan finds them: user views, channels, Live TV, and the libraries themselves. `IItemRefresher` refreshes one such item right away, with the same enrichment and persistence stages. It also probes an item that is about to be played, because that cannot wait for a scan.
+
+| To do this | Call |
+| --- | --- |
+| Scan libraries or paths | `ILibraryScanner.QueueScan` or `RunAsync` |
+| Refresh an item some time soon | `IProviderManager.QueueRefresh` |
+| Refresh an item, and everything in it, and wait for it | `IProviderManager.RefreshFullItem` |
+| Refresh only this item, without waiting for a running scan | `IProviderManager.RefreshSingleItem` |
+
+## Settings
+
+The settings are in `scanner.xml`, in the server's configuration folder. Create the file if it does not exist. Settings that are not in it keep their defaults. They can also be read and written through the API, at `/System/Configuration/scanner`. A `POST` replaces all of them, so send the complete object.
+
+A value of zero or less means the default.
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
@@ -72,8 +68,8 @@ When to change them:
 - **Faster post-processing:** raise `PostProcessingMaxDegreeOfParallelism`. To run several jobs of the same type at once, raise the limit of that type as well.
 
 ```xml
+<?xml version="1.0" encoding="utf-8"?>
 <ScannerOptions>
-  <UseNewScanner>true</UseNewScanner>
   <MetadataProviderLimits>
     <MetadataProviderLimit>
       <ProviderName>TheMovieDb</ProviderName>
@@ -93,7 +89,7 @@ When to change them:
 
 In a provider limit, a `MaxDegreeOfParallelism` of zero means no limit. The job types are `ChapterImages`, `Trickplay`, `MediaSegments`, `Subtitles`, `Keyframes`, `Lyrics` and `AudioNormalization`.
 
-One more setting matters during a scan. `KeepLibraryMonitorRunning` (default `true`) keeps watching for file changes while a scan runs. Set it to `false` if a network share cannot handle both at once. The legacy scanner always stops the monitor.
+One more setting matters during a scan. `KeepLibraryMonitorRunning` (default `true`) keeps watching for file changes while a scan runs. Set it to `false` if a network share cannot handle both at once.
 
 ## Excluding files and folders
 
@@ -125,7 +121,7 @@ Put a file named `.ignore` into a library folder to exclude things in that folde
 - Files above the library folder have no effect.
 - Patterns are compared with the **full path**. A pattern that starts with `/` therefore starts at the root of the file system, not at the folder of the `.ignore` file.
 
-Changes to the file apply from the next scan.
+Changes to the file apply from the next scan. The library monitor leaves out the same files and folders.
 
 ```gitignore
 # Folders named "Unsorted"
@@ -150,12 +146,22 @@ Implement one of these interfaces from `MediaBrowser.Controller.Scanning` in a p
 
 Existing metadata, image and NFO providers keep working without changes.
 
-## Deprecated plugin interfaces
+## Deprecated and removed plugin interfaces
 
-| Interface | With the new scanner | Use instead |
+These still work, but will be removed:
+
+| Interface | Now | Use instead |
 | --- | --- | --- |
-| `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>` | Not used for media files | `IFileClassificationProvider`, and `IContainerResolver` for containers |
-| `ILibraryPostScanTask` | Still runs after each full or incremental scan, if it comes from a plugin | `IPostProcessingJobHandler` for single items, `IScanAggregator` for a whole library |
-| `IResolverIgnoreRule` | Still applies | `IScanIgnoreRule` |
+| `ILibraryPostScanTask` | Runs after each full or incremental scan | `IPostProcessingJobHandler` for single items, `IScanAggregator` for a whole library |
+| `IResolverIgnoreRule` | Applies to every scan | `IScanIgnoreRule` |
 
-The resolver interfaces will be removed together with the legacy scanner. Plugins that use them should move to the replacements before that.
+These are gone. A plugin that uses one of them has to be changed and built again:
+
+| Removed | Use instead |
+| --- | --- |
+| `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>`, `ItemResolveArgs` | `IFileClassificationProvider`, and `IContainerResolver` for containers |
+| `IMetadataService`, `MetadataService<TItem, TLookup>` | `IMetadataEnricher` |
+| `ILibraryManager.ResolvePath`, `ResolvePaths`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `Path` for new ones |
+| `ILibraryManager.IgnoreFile`, `ClearIgnoreRuleCache` | Nothing. Rules are read again for each scan |
+| `BaseItem.RefreshMetadata` | `IProviderManager.RefreshSingleItem` |
+| `Folder.ValidateChildren` | `ILibraryScanner.QueueScan` with the mode `Path` |

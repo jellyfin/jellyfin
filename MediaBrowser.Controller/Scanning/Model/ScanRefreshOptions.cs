@@ -1,3 +1,4 @@
+using System;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Providers;
 
@@ -52,4 +53,24 @@ public sealed record ScanRefreshOptions
     /// Gets the search result that somebody has chosen for the item in <see cref="ScanRequest.ItemIds"/>, if any.
     /// </summary>
     public RemoteSearchResult? SearchResult { get; init; }
+
+    /// <summary>
+    /// Takes over the settings of a metadata refresh.
+    /// </summary>
+    /// <param name="options">The options of the refresh.</param>
+    /// <returns>The settings.</returns>
+    public static ScanRefreshOptions Create(MetadataRefreshOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        return new ScanRefreshOptions
+        {
+            MetadataRefreshMode = options.MetadataRefreshMode,
+            ImageRefreshMode = options.ImageRefreshMode,
+            ReplaceAllMetadata = options.ReplaceAllMetadata,
+            ReplaceAllImages = options.ReplaceAllImages,
+            RegenerateTrickplay = options.RegenerateTrickplay,
+            SearchResult = options.SearchResult
+        };
+    }
 }
