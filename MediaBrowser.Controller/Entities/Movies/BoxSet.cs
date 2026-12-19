@@ -114,19 +114,34 @@ namespace MediaBrowser.Controller.Entities.Movies
             return true;
         }
 
+        private ItemSortBy GetDisplaySort()
+        {
+            return Enum.TryParse<ItemSortBy>(DisplayOrder, out var sortBy) ? sortBy : ItemSortBy.PremiereDate;
+        }
+
         private IEnumerable<BaseItem> Sort(IEnumerable<BaseItem> items, User user)
         {
-            if (!Enum.TryParse<ItemSortBy>(DisplayOrder, out var sortBy))
-            {
-                sortBy = ItemSortBy.PremiereDate;
-            }
-
+            var sortBy = GetDisplaySort();
             if (sortBy == ItemSortBy.Default)
             {
                 return items;
             }
 
             return LibraryManager.Sort(items, user, new[] { sortBy }, SortOrder.Ascending);
+        }
+
+        protected override QueryResult<BaseItem> GetItemsInternal(InternalItemsQuery query)
+        {
+            if (query.Recursive && query.OrderBy.All(order => order.OrderBy == ItemSortBy.Default))
+            {
+                var sortBy = GetDisplaySort();
+                if (sortBy is ItemSortBy.PremiereDate or ItemSortBy.SortName)
+                {
+                    query.OrderBy = [(sortBy, SortOrder.Ascending)];
+                }
+            }
+
+            return base.GetItemsInternal(query);
         }
 
         public override IReadOnlyList<BaseItem> GetChildren(User user, bool includeLinkedChildren, InternalItemsQuery query)
