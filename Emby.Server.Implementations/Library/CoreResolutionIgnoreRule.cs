@@ -31,8 +31,13 @@ namespace Emby.Server.Implementations.Library
         /// <inheritdoc />
         public bool ShouldIgnore(FileSystemMetadata fileInfo, BaseItem? parent)
         {
-            // Don't ignore application folders
-            if (fileInfo.FullName.Contains(_serverApplicationPaths.RootFolderPath, StringComparison.InvariantCulture))
+            // Don't ignore application folders.
+            // The collections and playlists libraries live under the data path,
+            // so a data directory whose own path contains an ignored segment
+            // (for example a directory named "metadata") must not cause them
+            // to be dropped from the root folder's children.
+            if (IsPathUnderDirectory(fileInfo.FullName, _serverApplicationPaths.RootFolderPath)
+                || IsPathUnderDirectory(fileInfo.FullName, _serverApplicationPaths.DataPath))
             {
                 return false;
             }
@@ -64,6 +69,24 @@ namespace Emby.Server.Implementations.Library
             // Don't resolve theme songs
             return Path.GetFileNameWithoutExtension(fileInfo.Name.AsSpan()).Equals(BaseItem.ThemeSongFileName, StringComparison.Ordinal)
                 && AudioFileParser.IsAudioFile(fileInfo.Name, _namingOptions);
+        }
+
+        /// <summary>
+        /// Checks whether a path is the given directory or inside it.
+        /// A plain substring check would also match sibling directories
+        /// (for example "/data2" would match the data path "/data").
+        /// </summary>
+        private static bool IsPathUnderDirectory(string path, string directory)
+        {
+            if (string.IsNullOrEmpty(directory))
+            {
+                return false;
+            }
+
+            return path.StartsWith(directory, StringComparison.OrdinalIgnoreCase)
+                && (path.Length == directory.Length
+                    || path[directory.Length] is '/' or '\\'
+                    || directory[^1] is '/' or '\\');
         }
     }
 }
