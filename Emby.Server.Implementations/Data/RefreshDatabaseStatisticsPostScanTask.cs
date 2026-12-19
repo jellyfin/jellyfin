@@ -13,7 +13,9 @@ namespace Emby.Server.Implementations.Data;
 /// The scheduled optimization skips itself while a scan runs, so without this the first scan of a new server
 /// leaves every query planned for an empty library until the next scheduled run.
 /// </remarks>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class RefreshDatabaseStatisticsPostScanTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     private readonly IJellyfinDatabaseProvider _databaseProvider;
 

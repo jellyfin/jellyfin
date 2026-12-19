@@ -1,4 +1,5 @@
 using System;
+using Jellyfin.Database.Implementations.Enums;
 
 namespace MediaBrowser.Controller.Scanning.Model;
 
@@ -38,7 +39,13 @@ public sealed record PostProcessingJob
     public PostProcessingJobState State { get; init; } = PostProcessingJobState.Pending;
 
     /// <summary>
-    /// Gets the correlation ID of the scan that enqueued the job, if any.
+    /// Gets a value indicating whether the job may run outside the times that are set for the scheduled task of its type.
+    /// </summary>
+    public bool IgnoresSchedule { get; init; }
+
+    /// <summary>
+    /// Gets the correlation ID of the scan that enqueued the job, if any. It means that the file is new or was modified,
+    /// so what was made from the file before is out of date and earlier failures no longer count.
     /// </summary>
     public Guid? CorrelationId { get; init; }
 }

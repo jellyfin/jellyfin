@@ -50,7 +50,9 @@ public sealed class ResolveAlternateVersionTests : IDisposable
                 [],
                 fixture.Create<IEnumerable<IIntroProvider>>(),
                 fixture.Create<IEnumerable<IBaseItemComparer>>(),
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
                 fixture.Create<IEnumerable<ILibraryPostScanTask>>()))
+#pragma warning restore CS0618
             .Create();
 
         // BaseItem resolves these through process-wide statics; restored in Dispose.

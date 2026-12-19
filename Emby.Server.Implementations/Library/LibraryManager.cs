@@ -242,7 +242,9 @@ namespace Emby.Server.Implementations.Library
         /// Gets or sets the postscan tasks.
         /// </summary>
         /// <value>The postscan tasks.</value>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
         private ILibraryPostScanTask[] PostScanTasks { get; set; } = [];
+#pragma warning restore CS0618
 
         /// <summary>
         /// Gets or sets the intro providers.
@@ -285,7 +287,9 @@ namespace Emby.Server.Implementations.Library
             IEnumerable<IItemResolver> resolvers,
             IEnumerable<IIntroProvider> introProviders,
             IEnumerable<IBaseItemComparer> itemComparers,
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
             IEnumerable<ILibraryPostScanTask> postScanTasks)
+#pragma warning restore CS0618
         {
             EntityResolutionIgnoreRules = rules.ToArray();
             EntityResolvers = resolvers.OrderBy(i => i.Priority).ToArray();

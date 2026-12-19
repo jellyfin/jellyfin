@@ -16,7 +16,9 @@ namespace Emby.Server.Implementations.Library.Validators;
 /// <summary>
 /// Class CollectionPostScanTask.
 /// </summary>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class CollectionPostScanTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     private readonly ILibraryManager _libraryManager;
     private readonly ICollectionManager _collectionManager;

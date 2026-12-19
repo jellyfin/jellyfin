@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.PostProcessing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -181,19 +182,6 @@ public class CommitTests
     {
         using var context = host.CreateDbContext();
         context.Database.ExecuteSqlRaw(sql);
-    }
-
-    private sealed class RecordingQueue : IPostProcessingQueue
-    {
-        public List<PostProcessingJob> Jobs { get; } = [];
-
-        public ValueTask EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
-        {
-            Jobs.AddRange(jobs);
-            return ValueTask.CompletedTask;
-        }
-
-        public ValueTask<int> GetPendingCountAsync(string? jobType, CancellationToken cancellationToken) => ValueTask.FromResult(Jobs.Count);
     }
 
     private sealed class RecordingSaver : IMetadataSaver

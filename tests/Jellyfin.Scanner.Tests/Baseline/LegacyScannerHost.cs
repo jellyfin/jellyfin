@@ -268,7 +268,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         services.AddSingleton(p => new Lazy<IProviderManager>(p.GetRequiredService<IProviderManager>));
 
         // Not part of what a scan without probing, images and users does.
-        AddMock<ITaskManager>(services);
+        services.AddSingleton(Mock.Of<ITaskManager>(t => t.ScheduledTasks == Array.Empty<IScheduledTaskWorker>()));
         AddMock<IUserManager>(services);
         AddMock<IUserDataManager>(services);
         AddMock<IUserViewManager>(services);

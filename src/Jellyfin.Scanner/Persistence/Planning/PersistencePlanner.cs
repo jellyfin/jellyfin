@@ -8,6 +8,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Scanner.Persistence.Planning;
@@ -85,7 +86,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             CorrelationId = request.CorrelationId,
             SubtreeRoot = input.SubtreeRoot,
             Operations = operations,
-            FollowUpJobs = FollowUpJobs.Create(operations, request.CorrelationId)
+            FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request.CorrelationId)
         });
     }
 
@@ -143,6 +144,9 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
         };
     }
+
+    private LibraryOptions GetLibraryOptions(Guid libraryId)
+        => _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
 
     private List<Guid> GetLibraryIds(Guid libraryId, PlanState state)
     {

@@ -10,7 +10,9 @@ namespace Emby.Server.Implementations.Library.Validators;
 /// <summary>
 /// Class MusicGenresPostScanTask.
 /// </summary>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class MusicGenresPostScanTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     /// <summary>
     /// The library manager.

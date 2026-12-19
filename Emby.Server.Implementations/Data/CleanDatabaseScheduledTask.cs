@@ -16,7 +16,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.Data;
 
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class CleanDatabaseScheduledTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<CleanDatabaseScheduledTask> _logger;

@@ -99,7 +99,15 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
         _savers.Enqueue(plan);
         if (_postProcessing is not null && plan.FollowUpJobs.Count > 0)
         {
-            await _postProcessing.EnqueueAsync(plan.FollowUpJobs, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await _postProcessing.EnqueueAsync(plan.FollowUpJobs, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                // The items are saved. The scheduled tasks find out later what is missing.
+                _logger.LogError(ex, "The follow-up work for {Container} in library {LibraryId} was not queued", plan.SubtreeRoot, plan.LibraryId);
+            }
         }
 
         return new PersistenceResult

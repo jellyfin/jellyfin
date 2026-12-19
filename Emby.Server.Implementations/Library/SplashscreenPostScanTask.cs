@@ -18,7 +18,9 @@ namespace Emby.Server.Implementations.Library;
 /// <summary>
 /// The splashscreen post scan task.
 /// </summary>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class SplashscreenPostScanTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     private readonly IItemRepository _itemRepository;
     private readonly IImageEncoder _imageEncoder;

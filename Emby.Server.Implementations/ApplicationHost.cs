@@ -732,7 +732,9 @@ namespace Emby.Server.Implementations
                 GetExports<IItemResolver>(),
                 GetExports<IIntroProvider>(),
                 GetExports<IBaseItemComparer>(),
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
                 GetExports<ILibraryPostScanTask>());
+#pragma warning restore CS0618
 
             Resolve<IProviderManager>().AddParts(
                 GetExports<IImageProvider>(),

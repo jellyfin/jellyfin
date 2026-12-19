@@ -15,7 +15,9 @@ namespace Emby.Server.Implementations.Library.Validators;
 /// empty at that point, no poster can be extracted. This post-scan task reruns
 /// metadata extraction for top-level folders that are still missing images.
 /// </summary>
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
 public class CollectionPosterVerifyPostScanTask : ILibraryPostScanTask
+#pragma warning restore CS0618
 {
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<CollectionPosterVerifyPostScanTask> _logger;

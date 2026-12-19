@@ -1,0 +1,532 @@
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Database.Implementations.Enums;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.PostProcessing;
+
+/// <summary>
+/// What the queue stores and when the worker runs it.
+/// </summary>
+public class QueueTests
+{
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(20);
+
+    private static readonly TaskTriggerInfo _nightly = new()
+    {
+        Type = TaskTriggerInfoType.DailyTrigger,
+        TimeOfDayTicks = TimeSpan.FromHours(2).Ticks,
+        MaxRuntimeTicks = TimeSpan.FromHours(4).Ticks
+    };
+
+    [Fact]
+    public async Task Job_RunsOnceAndIsGone()
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+        var scan = Guid.NewGuid();
+
+        await host.EnqueueAsync(item, priority: 7, scan: scan);
+        Assert.Equal(1, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
+        await host.RunAsync();
+
+        var job = Assert.Single(host.Handlers[0].Jobs);
+        Assert.Equal(item, job.ItemId);
+        Assert.Equal(7, job.Priority);
+        Assert.Equal(1, job.Attempts);
+        Assert.Equal(scan, job.CorrelationId);
+        Assert.Empty(host.GetStored());
+        Assert.Equal(0, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Restart_ContinuesWithWhatWasWaitingAndWhatWasRunning()
+    {
+        await using var host = new QueueHost();
+        var running = host.AddItem();
+        var waiting = host.AddItem();
+        await host.EnqueueAsync(running, priority: 1);
+        await host.EnqueueAsync(waiting);
+        host.Handlers[0].Handle = (_, _) => new TaskCompletionSource<PostProcessingJobOutcome>().Task;
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([PostProcessingJobState.Pending, PostProcessingJobState.Running], host.GetStored().Select(j => j.State).Order());
+
+        // The server was killed.
+        host.Handlers[0] = new FakeHandler(QueueHost.AnyType);
+        host.Start();
+        await host.RunAsync();
+
+        Assert.Equal([running, waiting], host.Handlers[0].Jobs.Select(j => j.ItemId));
+        Assert.Equal([2, 1], host.Handlers[0].Jobs.Select(j => j.Attempts));
+        Assert.Empty(host.GetStored());
+    }
+
+    [Fact]
+    public async Task JobThatTakesTheServerDown_IsGivenUp()
+    {
+        await using var host = new QueueHost();
+        await host.EnqueueAsync(host.AddItem(), priority: 1);
+        await host.EnqueueAsync(host.AddItem());
+        await using (var context = host.CreateDbContext())
+        {
+            await context.PostProcessingJobs.Where(j => j.Priority == 1).ExecuteUpdateAsync(
+                s => s.SetProperty(j => j.State, PostProcessingJobState.Running).SetProperty(j => j.Attempts, 5),
+                TestContext.Current.CancellationToken);
+        }
+
+        await host.RunAsync();
+
+        Assert.Equal(0, Assert.Single(host.Handlers[0].Jobs).Priority);
+        Assert.Equal(PostProcessingJobState.Abandoned, Assert.Single(host.GetStored()).State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedJob_IsTriedAgainLaterAndLaterUntilItIsGivenUp(bool throws)
+    {
+        await using var host = new QueueHost();
+        await host.EnqueueAsync(host.AddItem());
+        host.Handlers[0].Handle = (_, _) => throws ? throw new InvalidOperationException("Broken") : Task.FromResult(PostProcessingJobOutcome.Retry);
+        await host.RunAsync();
+
+        var attempts = 1;
+        foreach (var minutes in new[] { 5, 20, 80, 320 })
+        {
+            Assert.Equal(attempts, host.Handlers[0].Jobs.Count);
+            Assert.Equal(PostProcessingJobState.Failed, Assert.Single(host.GetStored()).State);
+            Assert.Equal(1, await host.Queue.GetPendingCountAsync(QueueHost.AnyType, TestContext.Current.CancellationToken));
+
+            host.Clock.Advance(TimeSpan.FromMinutes(minutes) - TimeSpan.FromSeconds(1));
+            await host.RunAsync();
+            Assert.Equal(attempts, host.Handlers[0].Jobs.Count);
+
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await host.RunAsync();
+            Assert.Equal(++attempts, host.Handlers[0].Jobs.Count);
+        }
+
+        host.Clock.Advance(TimeSpan.FromDays(30));
+        await host.RunAsync();
+        Assert.Equal(5, host.Handlers[0].Jobs.Count);
+        Assert.Equal(PostProcessingJobState.Abandoned, Assert.Single(host.GetStored()).State);
+        Assert.Equal(0, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task AbandonedJob_ComesBackWhenTheFileChangesOrAfterSomeDays()
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+        await host.EnqueueAsync(item);
+        host.Handlers[0].Handle = (_, _) => Task.FromResult(PostProcessingJobOutcome.Failed);
+        await host.RunAsync();
+        Assert.Equal(PostProcessingJobState.Abandoned, Assert.Single(host.GetStored()).State);
+
+        host.Clock.Advance(TimeSpan.FromDays(6));
+        await host.EnqueueAsync(item, ignoresSchedule: true);
+        await host.RunAsync();
+        Assert.Single(host.Handlers[0].Jobs);
+
+        await host.EnqueueAsync(item, scan: Guid.NewGuid());
+        await host.RunAsync();
+        Assert.Equal(2, host.Handlers[0].Jobs.Count);
+        Assert.Equal(1, host.Handlers[0].Jobs[1].Attempts);
+
+        host.Clock.Advance(TimeSpan.FromDays(7));
+        await host.EnqueueAsync(item, ignoresSchedule: true);
+        await host.RunAsync();
+        Assert.Equal(3, host.Handlers[0].Jobs.Count);
+    }
+
+    [Fact]
+    public async Task ScanOfChangedFile_DoesNotWaitForTheBackoff()
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+        await host.EnqueueAsync(item);
+        host.Handlers[0].Handle = (_, _) => Task.FromResult(PostProcessingJobOutcome.Retry);
+        await host.RunAsync();
+
+        // A backfill does not know of a change, so it has to wait.
+        await host.EnqueueAsync(item, ignoresSchedule: true);
+        await host.RunAsync();
+        Assert.Single(host.Handlers[0].Jobs);
+
+        await host.EnqueueAsync(item, scan: Guid.NewGuid());
+        await host.RunAsync();
+        Assert.Equal(2, host.Handlers[0].Jobs.Count);
+    }
+
+    [Fact]
+    public async Task SameItemAndType_IsStoredOnceWithTheHighestPriority()
+    {
+        await using var host = new QueueHost();
+        host.AddHandler(new FakeHandler("Other"));
+        var item = host.AddItem();
+
+        await host.Queue.EnqueueAsync(
+            [
+                new PostProcessingJob { ItemId = item, JobType = QueueHost.AnyType, Priority = 3 },
+                new PostProcessingJob { ItemId = item, JobType = QueueHost.AnyType, Priority = 5 },
+                new PostProcessingJob { ItemId = item, JobType = "Other" }
+            ],
+            TestContext.Current.CancellationToken);
+        await host.EnqueueAsync(item, priority: 1);
+
+        Assert.Equal([(QueueHost.AnyType, 5), ("Other", 0)], host.GetStored().Select(j => (j.JobType, j.Priority)).Order());
+        Assert.Equal(2, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
+        Assert.Equal(1, await host.Queue.GetPendingCountAsync("Other", TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task FileChangesWhileItsJobRuns_JobRunsAgain()
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+        await host.EnqueueAsync(item);
+        host.Options.PostProcessingMaxDegreeOfParallelism = 2;
+        host.Options.PostProcessingJobLimits = [new() { JobType = QueueHost.AnyType, MaxDegreeOfParallelism = 2 }];
+        var first = new TaskCompletionSource<PostProcessingJobOutcome>();
+        host.Handlers[0].Handle = (_, _) => host.Handlers[0].Jobs.Count == 1 ? first.Task : Task.FromResult(PostProcessingJobOutcome.Completed);
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+
+        var scan = Guid.NewGuid();
+        await host.EnqueueAsync(item, scan: scan);
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
+        Assert.True(host.Handlers[0].Jobs.Count <= 1);
+
+        first.SetResult(PostProcessingJobOutcome.Completed);
+        await host.Worker.WaitForRunningJobsAsync();
+        await host.RunAsync();
+
+        Assert.Equal(2, host.Handlers[0].Jobs.Count);
+        Assert.Equal(scan, host.Handlers[0].Jobs[1].CorrelationId);
+        Assert.Empty(host.GetStored());
+    }
+
+    [Fact]
+    public async Task HigherPriorityAndOlderJobs_RunFirst()
+    {
+        await using var host = new QueueHost();
+        var items = Enumerable.Range(0, 4).Select(_ => host.AddItem()).ToArray();
+        await host.EnqueueAsync(items[0], priority: 1);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        await host.EnqueueAsync(items[1], priority: 2);
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
+        await host.EnqueueAsync(items[2], priority: 2);
+        await host.EnqueueAsync(items[3], priority: 3);
+
+        await host.RunAsync();
+
+        Assert.Equal([items[3], items[1], items[2], items[0]], host.Handlers[0].Jobs.Select(j => j.ItemId));
+    }
+
+    [Fact]
+    public async Task Limits_ApplyToAllJobsAndToEachType()
+    {
+        await using var host = new QueueHost();
+        host.AddHandler(new FakeHandler("Other"));
+        host.Options.PostProcessingMaxDegreeOfParallelism = 4;
+        host.Options.PostProcessingJobLimits = [new PostProcessingJobLimit { JobType = QueueHost.AnyType, MaxDegreeOfParallelism = 2 }];
+        for (var i = 0; i < 5; i++)
+        {
+            await host.EnqueueAsync(host.AddItem(), priority: 1);
+            await host.EnqueueAsync(host.AddItem(), "Other");
+        }
+
+        using var started = new SemaphoreSlim(0);
+        using var release = new SemaphoreSlim(0);
+        foreach (var handler in host.Handlers)
+        {
+            handler.Handle = async (_, cancellationToken) =>
+            {
+                started.Release();
+                await release.WaitAsync(cancellationToken);
+                return PostProcessingJobOutcome.Completed;
+            };
+        }
+
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        await WaitAsync(started, 3);
+        Assert.Equal([2, 1], host.Handlers.Select(h => h.Jobs.Count));
+
+        // Raising the limit of the type is not enough if it is over the limit of all of them.
+        host.Options.PostProcessingJobLimits = [new() { JobType = QueueHost.AnyType, MaxDegreeOfParallelism = 2 }, new() { JobType = "Other", MaxDegreeOfParallelism = 9 }];
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        await WaitAsync(started, 1);
+        Assert.Equal([2, 2], host.Handlers.Select(h => h.Jobs.Count));
+
+        release.Release(100);
+        await host.Worker.WaitForRunningJobsAsync();
+        await host.RunAsync();
+        Assert.Equal([5, 5], host.Handlers.Select(h => h.Jobs.Count));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task NothingStartsDuringAScan(bool legacy, bool staged)
+    {
+        await using var host = new QueueHost();
+        host.LibraryManager.Setup(l => l.IsScanRunning).Returns(legacy);
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(staged);
+        await host.EnqueueAsync(host.AddItem());
+
+        await host.RunAsync();
+        Assert.Empty(host.Handlers[0].Jobs);
+
+        host.LibraryManager.Setup(l => l.IsScanRunning).Returns(false);
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(false);
+        await host.RunAsync();
+        Assert.Single(host.Handlers[0].Jobs);
+    }
+
+    [Fact]
+    public async Task TaskWithTimeLimit_JobsRunOnlyInThatTime()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, priority: 1, scan: Guid.NewGuid());
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, scan: Guid.NewGuid());
+
+        await host.RunAsync();
+        Assert.Empty(handler.Jobs);
+
+        // 02:30. The first job is still running when the time is over.
+        host.Clock.Advance(TimeSpan.FromHours(14.5));
+        handler.Handle = async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return PostProcessingJobOutcome.Completed;
+        };
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, host.GetStored().Count(j => j.State == PostProcessingJobState.Running));
+        await WaitUntilAsync(() => handler.Jobs.Count == 1);
+        host.Clock.Advance(TimeSpan.FromHours(3.5));
+        await host.Worker.WaitForRunningJobsAsync().WaitAsync(_timeout, TestContext.Current.CancellationToken);
+        await host.RunAsync();
+
+        Assert.Single(handler.Jobs);
+        Assert.All(host.GetStored(), j => Assert.Equal((PostProcessingJobState.Pending, 0), (j.State, j.Attempts)));
+
+        // The next night.
+        handler.Handle = (_, _) => Task.FromResult(PostProcessingJobOutcome.Completed);
+        host.Clock.Advance(TimeSpan.FromHours(20));
+        await host.RunAsync();
+        Assert.Equal(3, handler.Jobs.Count);
+        Assert.Empty(host.GetStored());
+    }
+
+    [Fact]
+    public async Task StartedTask_RunsItsJobsAtAnyTime()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        var waiting = host.AddItem();
+        var other = host.AddItem();
+        await host.EnqueueAsync(waiting, handler.JobType, scan: Guid.NewGuid());
+        await host.EnqueueAsync(other, handler.JobType, scan: Guid.NewGuid());
+
+        // Also releases the jobs that are there already.
+        await host.EnqueueAsync(waiting, handler.JobType, ignoresSchedule: true);
+        await host.RunAsync();
+
+        Assert.Equal(waiting, Assert.Single(handler.Jobs).ItemId);
+        Assert.Equal(other, Assert.Single(host.GetStored()).ItemId);
+    }
+
+    [Fact]
+    public async Task TaskStartedByItsTrigger_StopsWhenTheTimeIsOver()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+
+        // A timer that fires a little early.
+        host.Clock.Advance(TimeSpan.FromHours(14) - TimeSpan.FromMilliseconds(20));
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: true);
+        host.Clock.Advance(TimeSpan.FromHours(5));
+
+        await host.RunAsync();
+        Assert.Empty(handler.Jobs);
+        Assert.Single(host.GetStored());
+    }
+
+    [Fact]
+    public async Task TaskWithoutTriggers_OnlyRunsWhatSomebodyAsksFor()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.Keyframes);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType);
+
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, scan: Guid.NewGuid());
+        Assert.Empty(host.GetStored());
+
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: true);
+        await host.RunAsync();
+        Assert.Single(handler.Jobs);
+    }
+
+    [Fact]
+    public async Task JobOfDeletedItem_IsDeletedAndNotAcceptedAgain()
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+        var other = host.AddItem();
+        await host.EnqueueAsync(item);
+        await using (var context = host.CreateDbContext())
+        {
+            await context.BaseItems.Where(i => i.Id.Equals(item)).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        }
+
+        Assert.Empty(host.GetStored());
+
+        await host.Queue.EnqueueAsync(
+            [new PostProcessingJob { ItemId = item, JobType = QueueHost.AnyType }, new PostProcessingJob { ItemId = other, JobType = QueueHost.AnyType }],
+            TestContext.Current.CancellationToken);
+        Assert.Equal(other, Assert.Single(host.GetStored()).ItemId);
+    }
+
+    [Fact]
+    public async Task JobsWithoutHandler_AreRemoved()
+    {
+        await using var host = new QueueHost();
+        await host.EnqueueAsync(host.AddItem(), "OfRemovedPlugin");
+        await host.EnqueueAsync(host.AddItem());
+
+        await host.RunAsync();
+
+        Assert.Single(host.Handlers[0].Jobs);
+        Assert.Empty(host.GetStored());
+    }
+
+    [Fact]
+    public async Task HandlerOfPlugin_ReplacesTheOneBefore()
+    {
+        await using var host = new QueueHost();
+        host.AddHandler(new FakeHandler(QueueHost.AnyType));
+        await host.EnqueueAsync(host.AddItem());
+
+        await host.RunAsync();
+
+        Assert.Equal([0, 1], host.Handlers.Select(h => h.Jobs.Count));
+    }
+
+    [Fact]
+    public async Task Progress_CountsUntilNothingIsLeft()
+    {
+        await using var host = new QueueHost();
+        var reported = new ConcurrentQueue<PostProcessingProgress>();
+        host.Queue.ProgressChanged += (_, e) => reported.Enqueue(e.Progress);
+        host.Handlers[0].Handle = (job, _) =>
+        {
+            // More than the time between two reports.
+            host.Clock.Advance(TimeSpan.FromSeconds(2));
+            return Task.FromResult(job.Priority == 0 ? PostProcessingJobOutcome.Failed : PostProcessingJobOutcome.Completed);
+        };
+        for (var i = 0; i < 4; i++)
+        {
+            await host.EnqueueAsync(host.AddItem(), priority: i);
+        }
+
+        await host.RunAsync();
+
+        var last = reported.Last();
+        Assert.Equal((0, 0, 4, 1), (last.Ready, last.Running, last.Finished, last.Failed));
+        Assert.Equal(100, last.Percent);
+        Assert.Equal(last, host.Queue.Progress);
+        Assert.Equal(reported.Select(p => p.Percent).Order(), reported.Select(p => p.Percent));
+        Assert.Contains(reported, p => p.Ready > 0 && p.Percent < 100);
+
+        // Starts from the beginning.
+        await host.EnqueueAsync(host.AddItem(), priority: 1);
+        await host.RunAsync();
+        Assert.Equal((1, 0), (host.Queue.Progress.Finished, host.Queue.Progress.Failed));
+    }
+
+    [Fact]
+    public async Task Service_WaitsForTheServerAndPutsBackWhatRunsWhenItStops()
+    {
+        await using var host = new QueueHost();
+        host.ApplicationHost.Setup(h => h.CoreStartupHasCompleted).Returns(false);
+        host.Handlers[0].Handle = async (_, cancellationToken) =>
+        {
+            // As most of the managers do: being stopped looks like a failure.
+            await Task.Delay(Timeout.Infinite, cancellationToken).ContinueWith(_ => { }, TaskScheduler.Default);
+            return PostProcessingJobOutcome.Retry;
+        };
+        await host.EnqueueAsync(host.AddItem());
+
+        await host.Worker.StartAsync(TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            return host.ApplicationHost.Invocations.Count > 2;
+        });
+        Assert.Empty(host.Handlers[0].Jobs);
+
+        host.ApplicationHost.Setup(h => h.CoreStartupHasCompleted).Returns(true);
+        await WaitUntilAsync(() =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            return host.Handlers[0].Jobs.Count == 1;
+        });
+
+        await host.Worker.StopAsync(TestContext.Current.CancellationToken);
+        var job = Assert.Single(host.GetStored());
+        Assert.Equal((PostProcessingJobState.Pending, 0), (job.State, job.Attempts));
+    }
+
+    [Fact]
+    public async Task Service_StartsNewJobsRightAway()
+    {
+        await using var host = new QueueHost();
+        await host.Worker.StartAsync(TestContext.Current.CancellationToken);
+
+        // The clock stands still, so only the queue and finished jobs can wake the worker.
+        for (var i = 1; i <= 3; i++)
+        {
+            await host.EnqueueAsync(host.AddItem());
+            await host.EnqueueAsync(host.AddItem());
+
+            // Once it has reported that nothing is left, it does not look again by itself.
+            var started = i * 2;
+            await WaitUntilAsync(() => host.Handlers[0].Jobs.Count == started && host.GetStored().Count == 0 && host.Queue.Progress is { Ready: 0, Running: 0 });
+        }
+
+        await host.Worker.StopAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(host.GetStored());
+    }
+
+    private static async Task WaitAsync(SemaphoreSlim semaphore, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            Assert.True(await semaphore.WaitAsync(_timeout, TestContext.Current.CancellationToken));
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(_timeout);
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+}

@@ -28,6 +28,9 @@ using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Persistence.Savers;
 using Jellyfin.Scanner.Persistence.UserData;
 using Jellyfin.Scanner.Placeholders;
+using Jellyfin.Scanner.PostProcessing.Handlers.Audio;
+using Jellyfin.Scanner.PostProcessing.Legacy;
+using Jellyfin.Scanner.PostProcessing.Queue;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
 using Microsoft.Extensions.DependencyInjection;
@@ -125,6 +128,7 @@ public static class ScannerServiceCollectionExtensions
         AddAggregation(services);
         AddEnrichment(services);
         AddPersistence(services);
+        AddPostProcessing(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
@@ -211,6 +215,19 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<UserDataKeyReader>();
         services.AddSingleton<LibraryEventPublisher>();
         services.AddSingleton<MetadataSaveQueue>();
+    }
+
+    private static void AddPostProcessing(IServiceCollection services)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<JobStore>();
+        services.AddSingleton<JobSchedule>();
+        services.AddSingleton<JobSignal>();
+        services.AddSingleton<JobProgress>();
+        services.AddSingleton<JobRunner>();
+        services.TryAddSingleton<ILoudnessMeter, LoudnessMeter>();
+        services.AddSingleton<LegacyPostScanTaskRunner>();
+        services.AddHostedService<PostProcessingWorker>();
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

@@ -1,3 +1,5 @@
+using System;
+
 namespace MediaBrowser.Model.Configuration;
 
 /// <summary>
@@ -31,9 +33,15 @@ public class ScannerOptions
     public int PersistenceMaxDegreeOfParallelism { get; set; } = 1;
 
     /// <summary>
-    /// Gets or sets how many Stage 5 (post-processing) jobs run at once.
+    /// Gets or sets how many Stage 5 (post-processing) jobs of all types together run at once.
     /// </summary>
     public int PostProcessingMaxDegreeOfParallelism { get; set; } = 1;
+
+    /// <summary>
+    /// Gets or sets how many jobs of single types run at once. A type that is not listed runs one at a time.
+    /// <see cref="PostProcessingMaxDegreeOfParallelism"/> limits all of them together, so it has to be raised as well.
+    /// </summary>
+    public PostProcessingJobLimit[] PostProcessingJobLimits { get; set; } = Array.Empty<PostProcessingJobLimit>();
 
     /// <summary>
     /// Gets or sets a value indicating whether the library monitor keeps watching the file system while a scan runs.

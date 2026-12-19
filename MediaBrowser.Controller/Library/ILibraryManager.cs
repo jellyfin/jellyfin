@@ -282,7 +282,9 @@ namespace MediaBrowser.Controller.Library
             IEnumerable<IItemResolver> resolvers,
             IEnumerable<IIntroProvider> introProviders,
             IEnumerable<IBaseItemComparer> itemComparers,
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
             IEnumerable<ILibraryPostScanTask> postScanTasks);
+#pragma warning restore CS0618
 
         /// <summary>
         /// Sorts the specified items.

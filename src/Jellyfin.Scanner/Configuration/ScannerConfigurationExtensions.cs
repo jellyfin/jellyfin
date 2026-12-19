@@ -45,4 +45,18 @@ public static class ScannerConfigurationExtensions
 
         return configured > 0 ? configured : Math.Max(1, fallback);
     }
+
+    /// <summary>
+    /// Gets how many post-processing jobs of one type may run at once.
+    /// </summary>
+    /// <param name="options">The scanner options.</param>
+    /// <param name="jobType">The job type.</param>
+    /// <returns>The degree of parallelism, at least 1.</returns>
+    public static int GetJobLimit(this ScannerOptions options, string jobType)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var limit = Array.Find(options.PostProcessingJobLimits ?? [], l => string.Equals(l.JobType, jobType, StringComparison.OrdinalIgnoreCase));
+        return Math.Max(1, limit?.MaxDegreeOfParallelism ?? 1);
+    }
 }

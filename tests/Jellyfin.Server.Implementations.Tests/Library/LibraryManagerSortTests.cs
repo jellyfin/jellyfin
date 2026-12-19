@@ -83,7 +83,9 @@ public class LibraryManagerSortTests
                 fixture.Create<IEnumerable<IItemResolver>>(),
                 fixture.Create<IEnumerable<IIntroProvider>>(),
                 comparers,
+#pragma warning disable CS0618 // ILibraryPostScanTask is obsolete, but it still has to run
                 fixture.Create<IEnumerable<ILibraryPostScanTask>>()))
+#pragma warning restore CS0618
             .Create();
     }
 }
