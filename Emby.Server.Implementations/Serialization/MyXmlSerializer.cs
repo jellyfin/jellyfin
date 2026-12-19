@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.IO;
 using System.Xml;
 using System.Xml.Serialization;
+using Emby.Server.Implementations.IO;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Serialization;
 
@@ -71,10 +72,9 @@ namespace Emby.Server.Implementations.Serialization
         /// <param name="file">The file.</param>
         public void SerializeToFile(object obj, string file)
         {
-            using (var stream = new FileStream(file, FileMode.Create, FileAccess.Write))
-            {
-                SerializeToStream(obj, stream);
-            }
+            ArgumentNullException.ThrowIfNull(obj);
+
+            AtomicFileWriter.Write(file, stream => SerializeToStream(obj, stream));
         }
 
         /// <summary>
