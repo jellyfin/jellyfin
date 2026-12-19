@@ -431,8 +431,7 @@ namespace Emby.Server.Implementations.Library
                     .Concat(GetLinkedAlternateVersions(video).Select(v => v.Id))
                     .Distinct()
                     .Select(id => GetItemById(id))
-                    .OfType<Video>()
-                    .ToList();
+                    .OfType<Video>();
 
                 // Partition alternates by whether their files still exist on disk
                 var alternateVersions = new List<Video>();
