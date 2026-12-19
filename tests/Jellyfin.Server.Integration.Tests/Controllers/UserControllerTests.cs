@@ -170,7 +170,7 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
         [InlineData("/etc/passwd")]
         [InlineData("two words")]
         [Priority(-2)]
-        public async Task CreateUser_InvalidUsername_Fail(string username)
+        public async Task CreateUser_InvalidUsername_BadRequest(string username)
         {
             var client = _factory.CreateClient();
 
