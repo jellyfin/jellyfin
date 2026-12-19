@@ -883,7 +883,7 @@ public class LibraryController : BaseJellyfinApiController
             .Select(i => new LibraryOptionInfoDto
             {
                 Name = i.Name,
-                DefaultEnabled = IsSaverEnabledByDefault(i.Name, types, isNewLibrary)
+                DefaultEnabled = IsSaverEnabledByDefault(i.Name, types)
             })
             .DistinctBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -944,7 +944,7 @@ public class LibraryController : BaseJellyfinApiController
                     .Select(i => new LibraryOptionInfoDto
                     {
                         Name = i.Name,
-                        DefaultEnabled = IsMetadataFetcherEnabledByDefault(i.Name, type, isNewLibrary)
+                        DefaultEnabled = IsMetadataFetcherEnabledByDefault(i.Name, type)
                     })
                     .DistinctBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
                     .ToArray(),
@@ -955,7 +955,7 @@ public class LibraryController : BaseJellyfinApiController
                     .Select(i => new LibraryOptionInfoDto
                     {
                         Name = i.Name,
-                        DefaultEnabled = IsImageFetcherEnabledByDefault(i.Name, type, isNewLibrary)
+                        DefaultEnabled = IsImageFetcherEnabledByDefault(i.Name, type)
                     })
                     .DistinctBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
                     .ToArray(),
@@ -1030,13 +1030,8 @@ public class LibraryController : BaseJellyfinApiController
         };
     }
 
-    private bool IsSaverEnabledByDefault(string name, string[] itemTypes, bool isNewLibrary)
+    private bool IsSaverEnabledByDefault(string name, string[] itemTypes)
     {
-        if (isNewLibrary)
-        {
-            return false;
-        }
-
         var metadataOptions = _serverConfigurationManager.Configuration.MetadataOptions
             .Where(i => itemTypes.Contains(i.ItemType ?? string.Empty, StringComparison.OrdinalIgnoreCase))
             .ToArray();
@@ -1044,44 +1039,14 @@ public class LibraryController : BaseJellyfinApiController
         return metadataOptions.Length == 0 || metadataOptions.Any(i => !i.DisabledMetadataSavers.Contains(name, StringComparison.OrdinalIgnoreCase));
     }
 
-    private bool IsMetadataFetcherEnabledByDefault(string name, string type, bool isNewLibrary)
+    private bool IsMetadataFetcherEnabledByDefault(string name, string type)
     {
-        if (isNewLibrary)
-        {
-            if (string.Equals(name, "TheMovieDb", StringComparison.OrdinalIgnoreCase))
-            {
-                return !(string.Equals(type, "Season", StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(type, "Episode", StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(type, "MusicVideo", StringComparison.OrdinalIgnoreCase));
-            }
-
-            return string.Equals(name, "TheTVDB", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, "TheAudioDB", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, "MusicBrainz", StringComparison.OrdinalIgnoreCase);
-        }
-
         var metadataOptions = _serverConfigurationManager.GetMetadataOptionsForType(type);
         return metadataOptions is null || !metadataOptions.DisabledMetadataFetchers.Contains(name, StringComparison.OrdinalIgnoreCase);
     }
 
-    private bool IsImageFetcherEnabledByDefault(string name, string type, bool isNewLibrary)
+    private bool IsImageFetcherEnabledByDefault(string name, string type)
     {
-        if (isNewLibrary)
-        {
-            if (string.Equals(name, "TheMovieDb", StringComparison.OrdinalIgnoreCase))
-            {
-                return !string.Equals(type, "Series", StringComparison.OrdinalIgnoreCase)
-                       && !string.Equals(type, "Season", StringComparison.OrdinalIgnoreCase)
-                       && !string.Equals(type, "Episode", StringComparison.OrdinalIgnoreCase)
-                       && !string.Equals(type, "MusicVideo", StringComparison.OrdinalIgnoreCase);
-            }
-
-            return string.Equals(name, "TheTVDB", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, "Screen Grabber", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, "TheAudioDB", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(name, "Image Extractor", StringComparison.OrdinalIgnoreCase);
-        }
-
         var metadataOptions = _serverConfigurationManager.GetMetadataOptionsForType(type);
         return metadataOptions is null || !metadataOptions.DisabledImageFetchers.Contains(name, StringComparison.OrdinalIgnoreCase);
     }
