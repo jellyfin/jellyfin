@@ -468,8 +468,7 @@ namespace Emby.Server.Implementations.Library
                     .Concat(GetLinkedAlternateVersions(video).Select(v => v.Id))
                     .Distinct()
                     .Select(id => GetItemById(id))
-                    .OfType<Video>()
-                    .ToList();
+                    .OfType<Video>();
 
                 // Partition alternates by whether their files still exist on disk
                 var alternateVersions = new List<Video>();
@@ -1516,10 +1515,10 @@ namespace Emby.Server.Implementations.Library
         /// <returns>Task.</returns>
         private async Task RunPostScanTasks(IProgress<double> progress, CancellationToken cancellationToken)
         {
-            var tasks = PostScanTasks.ToList();
+            var tasks = PostScanTasks;
 
             var numComplete = 0;
-            var numTasks = tasks.Count;
+            var numTasks = tasks.Length;
 
             _logger.LogInformation("Running {TaskCount} post-scan task(s)", numTasks);
 
@@ -1686,8 +1685,7 @@ namespace Emby.Server.Implementations.Library
             }
 
             return _fileSystem.GetDirectoryPaths(userViewsPath)
-                .SelectMany(GetVirtualFolderLocations)
-                .ToList();
+                .SelectMany(GetVirtualFolderLocations);
         }
 
         private CollectionTypeOptions? GetCollectionType(string path)
@@ -3461,7 +3459,7 @@ namespace Emby.Server.Implementations.Library
         public IEnumerable<BaseItem> FindExtras(BaseItem owner, IReadOnlyList<FileSystemMetadata> fileSystemChildren, IDirectoryService directoryService)
         {
             // Apply .ignore rules
-            var filtered = fileSystemChildren.Where(c => !_dotIgnoreIgnoreRule.ShouldIgnore(c, owner)).ToList();
+            var filtered = fileSystemChildren.Where(c => !_dotIgnoreIgnoreRule.ShouldIgnore(c, owner));
             var isFolder = owner.IsFolder || (owner is Video video && (video.VideoType == VideoType.BluRay || video.VideoType == VideoType.Dvd));
             var ownerVideoInfo = VideoResolver.Resolve(owner.Path, isFolder, _namingOptions, libraryRoot: owner.ContainingFolderPath);
             if (ownerVideoInfo is null)
@@ -3471,10 +3469,8 @@ namespace Emby.Server.Implementations.Library
 
             var candidates = new List<ExtraCandidate>();
 
-            var count = filtered.Count;
-            for (var i = 0; i < count; i++)
+            foreach (var current in filtered)
             {
-                var current = filtered[i];
                 if (current.IsDirectory && _namingOptions.AllExtrasTypesFolderNames.ContainsKey(current.Name))
                 {
                     var filesInSubFolder = _fileSystem.GetFiles(current.FullName, null, false, false);
