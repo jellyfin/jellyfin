@@ -65,6 +65,53 @@ namespace Jellyfin.Server.Implementations.Tests.Plugins
             Assert.Equal(manifest.Assemblies, res.Manifest.Assemblies);
         }
 
+        [Fact]
+        public void SaveManifest_ReadOnlyManifest_ReturnsFalse()
+        {
+            if (!OperatingSystem.IsWindows() && string.Equals(Environment.UserName, "root", StringComparison.Ordinal))
+            {
+                // Root ignores the read-only permission bits, so the write would succeed.
+                return;
+            }
+
+            var pluginManager = new PluginManager(new NullLogger<PluginManager>(), null!, null!, null!, new Version(1, 0));
+            var manifest = new PluginManifest()
+            {
+                Version = "1.0"
+            };
+
+            Assert.True(pluginManager.SaveManifest(manifest, _pluginPath));
+
+            var metafilePath = Path.Combine(_pluginPath, "meta.json");
+            File.SetAttributes(metafilePath, FileAttributes.ReadOnly);
+            try
+            {
+                // A read-only manifest must not throw: it previously aborted server startup
+                // when CreatePluginInstance re-saved the manifest of a loaded plugin.
+                Assert.False(pluginManager.SaveManifest(manifest, _pluginPath));
+            }
+            finally
+            {
+                File.SetAttributes(metafilePath, FileAttributes.Normal);
+            }
+        }
+
+        [Fact]
+        public void SaveManifest_UnwritableManifestPath_ReturnsFalse()
+        {
+            var pluginManager = new PluginManager(new NullLogger<PluginManager>(), null!, null!, null!, new Version(1, 0));
+            var manifest = new PluginManifest()
+            {
+                Version = "1.0"
+            };
+
+            // A directory where meta.json should be makes the write fail with an
+            // IOException (Unix) or UnauthorizedAccessException (Windows).
+            Directory.CreateDirectory(Path.Combine(_pluginPath, "meta.json"));
+
+            Assert.False(pluginManager.SaveManifest(manifest, _pluginPath));
+        }
+
         /// <summary>
         ///  Tests safe traversal within the plugin directory.
         /// </summary>
