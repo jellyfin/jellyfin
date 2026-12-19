@@ -16,6 +16,11 @@ namespace Jellyfin.MediaEncoding.Hls.Playlist;
 /// <inheritdoc />
 public class DynamicHlsPlaylistGenerator : IDynamicHlsPlaylistGenerator
 {
+    /// <summary>
+    /// Remainders shorter than this (about one frame) are added to the previous segment.
+    /// </summary>
+    private static readonly long MinimumLastSegmentTicks = TimeSpan.FromMilliseconds(50).Ticks;
+
     private readonly IServerConfigurationManager _serverConfigurationManager;
     private readonly IKeyframeExtractor[] _extractors;
 
@@ -198,6 +203,16 @@ public class DynamicHlsPlaylistGenerator : IDynamicHlsPlaylistGenerator
         var wholeSegments = totalRuntimeTicks / segmentLengthTicks;
         var remainingTicks = totalRuntimeTicks % segmentLengthTicks;
 
+        // ffmpeg does not create a segment for a remainder of a single frame,
+        // so a client requesting it would get an empty segment and stop playback.
+        // Add such a remainder to the last whole segment instead.
+        var mergedRemainderTicks = 0L;
+        if (wholeSegments > 0 && remainingTicks > 0 && remainingTicks < MinimumLastSegmentTicks)
+        {
+            mergedRemainderTicks = remainingTicks;
+            remainingTicks = 0;
+        }
+
         var segmentsLen = wholeSegments + (remainingTicks == 0 ? 0 : 1);
         var segments = new double[segmentsLen];
         for (int i = 0; i < wholeSegments; i++)
@@ -208,6 +223,10 @@ public class DynamicHlsPlaylistGenerator : IDynamicHlsPlaylistGenerator
         if (remainingTicks != 0)
         {
             segments[^1] = TimeSpan.FromTicks(remainingTicks).TotalSeconds;
+        }
+        else if (mergedRemainderTicks != 0)
+        {
+            segments[^1] = TimeSpan.FromTicks(segmentLengthTicks + mergedRemainderTicks).TotalSeconds;
         }
 
         return segments;
