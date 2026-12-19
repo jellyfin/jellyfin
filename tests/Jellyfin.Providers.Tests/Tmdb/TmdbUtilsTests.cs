@@ -143,6 +143,9 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("Das Boese", new[] { "Das Böse" })]
         [InlineData("Der Baer und die Buehne", new[] { "Der Bär und die Buehne", "Der Baer und die Bühne", "Der Bär und die Bühne" })]
         [InlineData("BRUECKE", new[] { "BRÜCKE" })]
+        // The eszett is spelled "ss" in ASCII, so it folds like the umlaut digraphs.
+        [InlineData("Die Strasse", new[] { "Die Straße" })]
+        [InlineData("STRASSE", new[] { "STRAẞE" })]
         // An ordinary word holding the same letters is respelled as well; the spellings are only
         // searched when the name itself found nothing.
         [InlineData("Michael", new[] { "Michäl" })]
@@ -216,6 +219,12 @@ namespace Jellyfin.Providers.Tests.Tmdb
             Assert.False(TmdbUtils.HasTitleMatch((IReadOnlyList<SearchMovie>?)null, "Die Bruecke"));
             Assert.False(TmdbUtils.HasTitleMatch(results, null));
             Assert.False(TmdbUtils.HasTitleMatch(results, "  "));
+        }
+
+        [Fact]
+        public static void HasTitleMatch_Movies_MatchesEszettSpelling()
+        {
+            Assert.True(TmdbUtils.HasTitleMatch([Movie(2, "Die Straße", "Die Straße", 1959)], "Die Strasse"));
         }
 
         [Fact]

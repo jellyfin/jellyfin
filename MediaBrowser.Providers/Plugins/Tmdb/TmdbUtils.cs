@@ -157,7 +157,7 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
 
         /// <summary>
         /// Gets the spellings of a name in which ASCII digraphs standing in for German umlauts
-        /// ("ae", "oe" and "ue") are written as the umlauts they represent.
+        /// ("ae", "oe" and "ue") or for the eszett ("ss") are written as the letters they represent.
         /// </summary>
         /// <remarks>
         /// TMDb matches titles without their diacritics but not their digraph spellings, so a file
@@ -286,6 +286,11 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
 
         private static char GetUmlaut(char first, char second)
         {
+            if (first is 's' or 'S' && second == first)
+            {
+                return char.IsUpper(first) ? 'ẞ' : 'ß';
+            }
+
             if (second is not ('e' or 'E'))
             {
                 return '\0';
