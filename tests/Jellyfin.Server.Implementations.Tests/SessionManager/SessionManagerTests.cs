@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
+using Jellyfin.Data.Queries;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Entities.Security;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
@@ -13,6 +17,7 @@ using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -215,6 +220,113 @@ public class SessionManagerTests
         var attackerSession = await LogSessionActivity(sessionManager, attacker);
 
         Assert.Throws<SecurityException>(() => sessionManager.ReportCapabilities(attackerSession.Id, victimSession.Id, new ClientCapabilities()));
+    }
+
+    [Fact]
+    public async Task GetAuthorizationToken_ParallelLoginsFromSameClient_ShareOneValidToken()
+    {
+        var store = new List<Device>();
+        await using var sessionManager = CreateSessionManagerWithDeviceStore(store);
+        var user = new User("test", "default", "default");
+
+        var tokens = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(
+            () => sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone", allowReuse: true))));
+
+        Assert.Single(tokens.Distinct());
+        Assert.Single(store);
+        Assert.Equal(tokens[0], store[0].AccessToken);
+    }
+
+    [Fact]
+    public async Task GetAuthorizationToken_OldToken_IsRevokedAndReplaced()
+    {
+        var store = new List<Device>();
+        await using var sessionManager = CreateSessionManagerWithDeviceStore(store);
+        var user = new User("test", "default", "default");
+
+        var first = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone", allowReuse: true);
+        store[0].DateCreated = DateTime.UtcNow.AddMinutes(-1);
+        var second = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone", allowReuse: true);
+
+        Assert.NotEqual(first, second);
+        Assert.DoesNotContain(store, d => d.AccessToken == first);
+        Assert.Contains(store, d => d.AccessToken == second);
+    }
+
+    [Fact]
+    public async Task GetAuthorizationToken_OtherClientOnSameDevice_IsRevoked()
+    {
+        var store = new List<Device>();
+        await using var sessionManager = CreateSessionManagerWithDeviceStore(store);
+        var user = new User("test", "default", "default");
+
+        var first = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Jellyfin Web", "1.0.0", "iPhone", allowReuse: true);
+        var second = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone", allowReuse: true);
+
+        Assert.NotEqual(first, second);
+        Assert.DoesNotContain(store, d => d.AccessToken == first);
+    }
+
+    [Fact]
+    public async Task GetAuthorizationToken_WithoutReuse_AlwaysRotates()
+    {
+        var store = new List<Device>();
+        await using var sessionManager = CreateSessionManagerWithDeviceStore(store);
+        var user = new User("test", "default", "default");
+
+        var first = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone");
+        var second = await sessionManager.GetAuthorizationToken(user, "iphone-01", "Infuse-Direct", "8.5.12", "iPhone");
+
+        Assert.NotEqual(first, second);
+        Assert.DoesNotContain(store, d => d.AccessToken == first);
+    }
+
+    private static Emby.Server.Implementations.Session.SessionManager CreateSessionManagerWithDeviceStore(List<Device> store)
+    {
+        var deviceManager = new Mock<IDeviceManager>();
+        deviceManager.Setup(i => i.GetDevices(It.IsAny<DeviceQuery>()))
+            .Returns((DeviceQuery q) =>
+            {
+                lock (store)
+                {
+                    return new QueryResult<Device>(store.Where(d => d.DeviceId == q.DeviceId && q.UserId.HasValue && d.UserId.Equals(q.UserId.Value)).ToList());
+                }
+            });
+        deviceManager.Setup(i => i.CreateDevice(It.IsAny<Device>()))
+            .Returns(async (Device d) =>
+            {
+                await Task.Yield();
+                lock (store)
+                {
+                    store.Add(d);
+                }
+
+                return d;
+            });
+        deviceManager.Setup(i => i.DeleteDevice(It.IsAny<Device>()))
+            .Returns(async (Device d) =>
+            {
+                await Task.Yield();
+                lock (store)
+                {
+                    store.Remove(d);
+                }
+            });
+
+        return new Emby.Server.Implementations.Session.SessionManager(
+            NullLogger<Emby.Server.Implementations.Session.SessionManager>.Instance,
+            Mock.Of<IEventManager>(),
+            Mock.Of<IUserDataManager>(),
+            Mock.Of<IServerConfigurationManager>(),
+            Mock.Of<ILibraryManager>(),
+            Mock.Of<IUserManager>(),
+            Mock.Of<IMusicManager>(),
+            Mock.Of<IDtoService>(),
+            Mock.Of<IImageProcessor>(),
+            Mock.Of<IServerApplicationHost>(),
+            deviceManager.Object,
+            Mock.Of<IMediaSourceManager>(),
+            Mock.Of<IHostApplicationLifetime>());
     }
 
     private static Emby.Server.Implementations.Session.SessionManager CreateSessionManager(params User[] users)
