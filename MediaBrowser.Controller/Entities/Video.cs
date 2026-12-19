@@ -32,6 +32,28 @@ namespace MediaBrowser.Controller.Entities
         ISupportsPlaceHolders,
         IHasMediaSources
     {
+        // Generic local artwork names that an item only claims when it is in a folder of its own
+        // (see LocalImageProvider), so they belong to the single video in that folder.
+        private static readonly string[] _genericArtworkNames =
+        [
+            "poster",
+            "folder",
+            "cover",
+            "logo",
+            "clearlogo",
+            "clearart",
+            "disc",
+            "discart",
+            "cdart",
+            "banner",
+            "landscape",
+            "thumb"
+        ];
+
+        private static readonly string[] _backdropNames = ["fanart", "backdrop", "background", "art"];
+
+        private static readonly string[] _operatingSystemFileNames = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
         public Video()
         {
             AdditionalParts = [];
@@ -726,19 +748,132 @@ namespace MediaBrowser.Controller.Entities
 
         public override IEnumerable<FileSystemMetadata> GetDeletePaths()
         {
-            if (!IsInMixedFolder)
+            if (IsInMixedFolder)
             {
-                return new[]
-                {
-                    new FileSystemMetadata
-                    {
-                        FullName = ContainingFolderPath,
-                        IsDirectory = true
-                    }
-                };
+                return base.GetDeletePaths();
             }
 
-            return base.GetDeletePaths();
+            var containingFolderPath = ContainingFolderPath;
+
+            // A disc structure (BluRay/DVD) is the item itself, so the folder is the delete target.
+            if (string.Equals(containingFolderPath, Path, StringComparison.OrdinalIgnoreCase))
+            {
+                return [new FileSystemMetadata { FullName = containingFolderPath, IsDirectory = true }];
+            }
+
+            if (FileSystem is null)
+            {
+                return [new FileSystemMetadata { FullName = Path, IsDirectory = false }];
+            }
+
+            List<FileSystemMetadata> entries;
+            try
+            {
+                entries = FileSystem.GetFileSystemEntries(containingFolderPath).ToList();
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                // If the folder cannot be inspected, only delete the video itself rather than
+                // risk deleting unrelated files that happen to share the folder.
+                Logger?.LogWarning(ex, "Unable to inspect containing folder {ContainingFolderPath} before deleting {Path}, only deleting the video file", containingFolderPath, Path);
+                return [FileSystem.GetFileSystemInfo(Path)];
+            }
+
+            var ownEntries = entries.Where(IsOwnEntry).ToList();
+            if (ownEntries.Count == entries.Count)
+            {
+                // The folder holds nothing but this video and its own sidecar files, so deleting
+                // the whole folder (the "one movie per folder" layout) is safe.
+                return [new FileSystemMetadata { FullName = containingFolderPath, IsDirectory = true }];
+            }
+
+            // The folder also holds other items (for example subfolders in a Home Videos
+            // library), so only delete this video, its additional parts and its own sidecar
+            // files, and leave everything else in place.
+            var deletePaths = new List<FileSystemMetadata> { FileSystem.GetFileSystemInfo(Path) };
+            deletePaths.AddRange(AdditionalParts.Select(part => new FileSystemMetadata { FullName = part, IsDirectory = false }));
+            deletePaths.AddRange(ownEntries.Where(entry =>
+                !string.Equals(entry.FullName, Path, StringComparison.OrdinalIgnoreCase)
+                && !AdditionalParts.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase)
+                && !_operatingSystemFileNames.Contains(System.IO.Path.GetFileName(entry.FullName), StringComparer.OrdinalIgnoreCase)));
+            return deletePaths;
+        }
+
+        private bool IsOwnEntry(FileSystemMetadata entry)
+        {
+            if (string.Equals(entry.FullName, Path, StringComparison.OrdinalIgnoreCase)
+                || AdditionalParts.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase)
+                || SubtitleFiles.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase)
+                || AudioFiles.Contains(entry.FullName, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var fileName = System.IO.Path.GetFileName(entry.FullName);
+            if (entry.IsDirectory)
+            {
+                // Trickplay images for this video live in a "<name>.trickplay" folder.
+                var trickplayFolderName = System.IO.Path.GetFileNameWithoutExtension(Path) + ".trickplay";
+                return string.Equals(fileName, trickplayFolderName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (_operatingSystemFileNames.Contains(fileName, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return IsOwnSidecarFile(entry);
+        }
+
+        private bool IsOwnSidecarFile(FileSystemMetadata entry)
+        {
+            var extension = System.IO.Path.GetExtension(entry.FullName);
+            var nameWithoutExtension = System.IO.Path.GetFileNameWithoutExtension(entry.FullName);
+            var videoName = System.IO.Path.GetFileNameWithoutExtension(Path);
+
+            // Sidecar files named after the video (subtitles, NFO, artwork), using the same
+            // check as BaseItem.GetLocalMetadataFilesToDelete. Files named after a local
+            // alternate version belong to that version, which survives this deletion.
+            if (SupportedMetadataExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)
+                && nameWithoutExtension.StartsWith(videoName, StringComparison.OrdinalIgnoreCase)
+                && !LocalAlternateVersions.Any(version =>
+                {
+                    var versionName = System.IO.Path.GetFileNameWithoutExtension(version);
+                    return !string.Equals(versionName, videoName, StringComparison.OrdinalIgnoreCase)
+                        && nameWithoutExtension.StartsWith(versionName, StringComparison.OrdinalIgnoreCase);
+                }))
+            {
+                return true;
+            }
+
+            if (string.Equals(extension, ".nfo", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(nameWithoutExtension, "movie", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return SupportedImageExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)
+                && IsGenericArtworkName(nameWithoutExtension);
+        }
+
+        private static bool IsGenericArtworkName(string nameWithoutExtension)
+        {
+            if (_genericArtworkNames.Contains(nameWithoutExtension, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            // Backdrops are also saved with a numeric suffix, e.g. fanart1 or backdrop-2.
+            foreach (var backdropName in _backdropNames)
+            {
+                if (nameWithoutExtension.StartsWith(backdropName, StringComparison.OrdinalIgnoreCase)
+                    && nameWithoutExtension.AsSpan(backdropName.Length).TrimStart('-').ToString().All(char.IsDigit))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public virtual MediaStream GetDefaultVideoStream()
