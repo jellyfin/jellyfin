@@ -88,35 +88,36 @@ namespace MediaBrowser.Providers.MediaInfo
             {
                 if (item.VideoType == VideoType.Dvd)
                 {
-                    // Get list of playable .vob files
-                    var vobs = _mediaEncoder.GetPrimaryPlaylistVobFiles(item.Path, null);
+                    // Get list of playable inputs
+                    var inputs = _mediaEncoder.GetPrimaryPlaylistDvdInputs(item.Path);
 
                     // Return if no playable .vob files are found
-                    if (vobs.Count == 0)
+                    if (inputs.Count == 0)
                     {
                         _logger.LogError("No playable .vob files found in DVD structure, skipping FFprobe.");
                         return ItemUpdateType.MetadataImport;
                     }
 
-                    // Fetch metadata of first .vob file
+                    // Fetch metadata of first input
                     mediaInfoResult = await GetMediaInfo(
                         new Video
                         {
-                            Path = vobs[0]
+                            Path = inputs[0]
                         },
                         cancellationToken).ConfigureAwait(false);
 
-                    // Sum up the runtime of all .vob files skipping the first .vob
-                    for (var i = 1; i < vobs.Count; i++)
+                    // Sum up the runtime of all inputs skipping the first
+                    for (var i = 1; i < inputs.Count; i++)
                     {
                         var tmpMediaInfo = await GetMediaInfo(
                             new Video
                             {
-                                Path = vobs[i]
+                                Path = inputs[i]
                             },
-                            cancellationToken).ConfigureAwait(false);
+                            cancellationToken,
+                            5000).ConfigureAwait(false);
 
-                        mediaInfoResult.RunTimeTicks += tmpMediaInfo.RunTimeTicks;
+                        mediaInfoResult.RunTimeTicks = (mediaInfoResult.RunTimeTicks ?? 0) + (tmpMediaInfo.RunTimeTicks ?? 0);
                     }
                 }
                 else if (item.VideoType == VideoType.BluRay)
@@ -154,7 +155,8 @@ namespace MediaBrowser.Providers.MediaInfo
 
         private Task<Model.MediaInfo.MediaInfo> GetMediaInfo(
             Video item,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            int? analyzeDurationMs = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -177,7 +179,8 @@ namespace MediaBrowser.Providers.MediaInfo
                         Path = path,
                         Protocol = protocol,
                         VideoType = item.VideoType,
-                        IsoType = item.IsoType
+                        IsoType = item.IsoType,
+                        AnalyzeDurationMs = analyzeDurationMs
                     }
                 },
                 cancellationToken);
