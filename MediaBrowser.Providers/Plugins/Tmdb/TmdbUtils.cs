@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Model.Entities;
@@ -141,13 +142,179 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
         /// <summary>
         /// Reduces a title to the form used to compare a local name against a TMDb search result.
         /// </summary>
+        /// <remarks>
+        /// German umlauts are expanded to the ASCII digraphs file names spell them with, so
+        /// "Die Brücke" and "Die Bruecke" compare equal.
+        /// </remarks>
         /// <param name="title">The title to normalize.</param>
         /// <returns>The normalized title, or an empty string if there was nothing to normalize.</returns>
         public static string NormalizeTitle(string? title)
         {
             return string.IsNullOrEmpty(title)
                 ? string.Empty
-                : NonComparableRegex().Replace(title, " ").Trim().ToLowerInvariant();
+                : NonComparableRegex().Replace(ExpandUmlauts(title), " ").Trim().ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Gets the spellings of a name in which ASCII digraphs standing in for German umlauts
+        /// ("ae", "oe" and "ue") are written as the umlauts they represent.
+        /// </summary>
+        /// <remarks>
+        /// TMDb matches titles without their diacritics but not their digraph spellings, so a file
+        /// named "Die.Bruecke.1959" finds nothing while "Die Brücke" resolves. The digraphs are also
+        /// replaced one at a time, so an ordinary word that happens to hold the same letters
+        /// ("Michael") does not stop the umlaut in another word from being found. The name itself is
+        /// never returned.
+        /// </remarks>
+        /// <param name="name">The name to respell.</param>
+        /// <returns>The spellings, fewest replacements first; empty when the name holds no digraph.</returns>
+        public static IReadOnlyList<string> GetUmlautSearchNames(string? name)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                return [];
+            }
+
+            var digraphs = new List<(int Start, char Umlaut)>();
+            for (var i = 0; i < name.Length - 1; i++)
+            {
+                var umlaut = GetUmlaut(name[i], name[i + 1]);
+                if (umlaut != '\0')
+                {
+                    digraphs.Add((i, umlaut));
+
+                    // The 'e' of a digraph cannot start another one.
+                    i++;
+                }
+            }
+
+            if (digraphs.Count == 0)
+            {
+                return [];
+            }
+
+            if (digraphs.Count == 1)
+            {
+                return [ReplaceDigraphs(name, digraphs)];
+            }
+
+            var spellings = new List<string>(digraphs.Count + 1);
+            foreach (var digraph in digraphs)
+            {
+                spellings.Add(ReplaceDigraphs(name, [digraph]));
+            }
+
+            spellings.Add(ReplaceDigraphs(name, digraphs));
+
+            return spellings;
+        }
+
+        /// <summary>
+        /// Determines whether any of the search results has a title that is the name searched for.
+        /// </summary>
+        /// <param name="results">The search results, in the order TMDb returned them.</param>
+        /// <param name="name">The parsed name of the local item.</param>
+        /// <returns><c>true</c> if a result title matches the name; otherwise, <c>false</c>.</returns>
+        public static bool HasTitleMatch(IReadOnlyList<SearchMovie>? results, string? name)
+        {
+            return HasTitleMatch(results, name, static movie => movie.Title, static movie => movie.OriginalTitle);
+        }
+
+        /// <summary>
+        /// Determines whether any of the search results has a title that is the name searched for.
+        /// </summary>
+        /// <param name="results">The search results, in the order TMDb returned them.</param>
+        /// <param name="name">The parsed name of the local item.</param>
+        /// <returns><c>true</c> if a result title matches the name; otherwise, <c>false</c>.</returns>
+        public static bool HasTitleMatch(IReadOnlyList<SearchTv>? results, string? name)
+        {
+            return HasTitleMatch(results, name, static series => series.Name, static series => series.OriginalName);
+        }
+
+        private static bool HasTitleMatch<T>(
+            IReadOnlyList<T>? results,
+            string? name,
+            Func<T, string?> titleSelector,
+            Func<T, string?> originalTitleSelector)
+            where T : class
+        {
+            var normalizedName = NormalizeTitle(name);
+            if (results is null || normalizedName.Length == 0)
+            {
+                return false;
+            }
+
+            foreach (var result in results)
+            {
+                if (ScoreTitle(normalizedName, titleSelector(result)) > 0
+                    || ScoreTitle(normalizedName, originalTitleSelector(result)) > 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string ExpandUmlauts(string value)
+        {
+            var builder = new StringBuilder(value.Length);
+            foreach (var character in value)
+            {
+                switch (character)
+                {
+                    case 'ä' or 'Ä':
+                        builder.Append("ae");
+                        break;
+                    case 'ö' or 'Ö':
+                        builder.Append("oe");
+                        break;
+                    case 'ü' or 'Ü':
+                        builder.Append("ue");
+                        break;
+                    case 'ß' or 'ẞ':
+                        builder.Append("ss");
+                        break;
+                    default:
+                        builder.Append(character);
+                        break;
+                }
+            }
+
+            return builder.ToString();
+        }
+
+        private static char GetUmlaut(char first, char second)
+        {
+            if (second is not ('e' or 'E'))
+            {
+                return '\0';
+            }
+
+            var umlaut = char.ToLowerInvariant(first) switch
+            {
+                'a' => 'ä',
+                'o' => 'ö',
+                'u' => 'ü',
+                _ => '\0'
+            };
+
+            return char.IsUpper(first) ? char.ToUpperInvariant(umlaut) : umlaut;
+        }
+
+        private static string ReplaceDigraphs(string name, IReadOnlyList<(int Start, char Umlaut)> digraphs)
+        {
+            var builder = new StringBuilder(name.Length);
+            var next = 0;
+            foreach (var (start, umlaut) in digraphs)
+            {
+                builder.Append(name, next, start - next);
+                builder.Append(umlaut);
+                next = start + 2;
+            }
+
+            builder.Append(name, next, name.Length - next);
+            return builder.ToString();
         }
 
         /// <summary>

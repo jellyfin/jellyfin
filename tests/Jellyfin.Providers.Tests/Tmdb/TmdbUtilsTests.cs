@@ -127,11 +127,33 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("WALL E", "wall e")]
         [InlineData("8½", "8½")]
         [InlineData("Ocean's Eleven", "ocean s eleven")]
+        // German umlauts are spelled as digraphs in file names, so both spellings fold to the same form.
+        [InlineData("Die Brücke", "die bruecke")]
+        [InlineData("Die Bruecke", "die bruecke")]
+        [InlineData("Die Straße", "die strasse")]
         [InlineData(null, "")]
         [InlineData("   ", "")]
         public static void NormalizeTitle_Valid_Success(string? title, string expected)
         {
             Assert.Equal(expected, TmdbUtils.NormalizeTitle(title));
+        }
+
+        [Theory]
+        [InlineData("Die Bruecke", new[] { "Die Brücke" })]
+        [InlineData("Das Boese", new[] { "Das Böse" })]
+        [InlineData("Der Baer und die Buehne", new[] { "Der Bär und die Buehne", "Der Baer und die Bühne", "Der Bär und die Bühne" })]
+        [InlineData("BRUECKE", new[] { "BRÜCKE" })]
+        // An ordinary word holding the same letters is respelled as well; the spellings are only
+        // searched when the name itself found nothing.
+        [InlineData("Michael", new[] { "Michäl" })]
+        // A name spelled with umlauts has no digraph to replace.
+        [InlineData("Die Brücke", new string[0])]
+        [InlineData("Mulan", new string[0])]
+        [InlineData("", new string[0])]
+        [InlineData(null, new string[0])]
+        public static void GetUmlautSearchNames_Valid_Success(string? name, string[] expected)
+        {
+            Assert.Equal(expected, TmdbUtils.GetUmlautSearchNames(name));
         }
 
         [Theory]
@@ -183,6 +205,27 @@ namespace Jellyfin.Providers.Tests.Tmdb
             Assert.Null(TmdbUtils.FindBestMatch((IReadOnlyList<SearchTv>?)null, "Doc", 2025));
         }
 
+        [Fact]
+        public static void HasTitleMatch_Movies_MatchesDigraphSpellingOfUmlaut()
+        {
+            IReadOnlyList<SearchMovie> results = [Movie(1566, "Die Brücke", "Die Brücke", 1959), Movie(1, "The Bridge", "The Bridge", 1959)];
+
+            Assert.True(TmdbUtils.HasTitleMatch(results, "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch([Movie(1, "The Bridge", "The Bridge", 1959)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch(Array.Empty<SearchMovie>(), "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch((IReadOnlyList<SearchMovie>?)null, "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch(results, null));
+            Assert.False(TmdbUtils.HasTitleMatch(results, "  "));
+        }
+
+        [Fact]
+        public static void HasTitleMatch_Series_MatchesOriginalName()
+        {
+            Assert.True(TmdbUtils.HasTitleMatch([Series(100, "The Bridge", "Die Brücke", 1959)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch([Series(101, "Doc", "Doc", 2001)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch((IReadOnlyList<SearchTv>?)null, "Die Bruecke"));
+        }
+
         public static TheoryData<string, string, int, IReadOnlyList<SearchMovie>, int> FindBestMatch_Movies_TestData()
             => new()
             {
@@ -231,6 +274,13 @@ namespace Jellyfin.Providers.Tests.Tmdb
                     "Ściany mają uszy (1966)", "Ściany mają uszy", 1966,
                     [Movie(1, "Something Else", "Something Else", 1966), Movie(2, "Walls Have Ears", "Ściany mają uszy", 1966)],
                     2
+                },
+                // The name spells the umlaut as a digraph while TMDb indexes the title with the umlaut.
+                // The matching title has to outrank the same-year result TMDb returned first.
+                {
+                    "Umlaut digraph in name", "Die Bruecke", 1959,
+                    [Movie(1, "The Bridge", "The Bridge", 1959), Movie(1566, "Die Brücke", "Die Brücke", 1959)],
+                    1566
                 },
                 // Regional release dates straddle the new year, so a year that is off by one still matches.
                 {

@@ -169,6 +169,21 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
 
                 var searchResults = await _tmdbClientManager.SearchMovieAsync(cleanedName, searchYear, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken).ConfigureAwait(false);
 
+                // TMDb does not know the digraph spelling of German umlauts, so a name such as
+                // "Die Bruecke" only finds the film once it is searched as "Die Brücke".
+                if (!TmdbUtils.HasTitleMatch(searchResults, parsedName.Name))
+                {
+                    foreach (var umlautName in TmdbUtils.GetUmlautSearchNames(cleanedName))
+                    {
+                        var umlautResults = await _tmdbClientManager.SearchMovieAsync(umlautName, searchYear, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken).ConfigureAwait(false);
+                        if (TmdbUtils.HasTitleMatch(umlautResults, parsedName.Name))
+                        {
+                            searchResults = umlautResults;
+                            break;
+                        }
+                    }
+                }
+
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 
                 if (match is not null)
