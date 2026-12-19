@@ -20,6 +20,7 @@ public sealed record ScannedFile
 
     /// <summary>
     /// Gets a value indicating whether the path is a folder that represents one media item (DVD, BluRay, and so on).
+    /// Always <c>false</c> for removed files, because the database does not record it.
     /// </summary>
     public bool IsDirectory { get; init; }
 

@@ -345,6 +345,9 @@ namespace Emby.Server.Implementations.Library
             _cache.AddOrUpdate(item.Id, item);
         }
 
+        /// <inheritdoc />
+        public void UnregisterItem(Guid id) => _cache.TryRemove(id, out _);
+
         public void DeleteItem(BaseItem item, DeleteOptions options)
         {
             DeleteItem(item, options, false);
@@ -1272,6 +1275,12 @@ namespace Emby.Server.Implementations.Library
         public Studio GetStudio(string name)
         {
             return CreateItemByName<Studio>(Studio.GetPath, name, new DtoOptions(true));
+        }
+
+        /// <inheritdoc />
+        public Guid GetArtistId(string name)
+        {
+            return GetItemByNameId<MusicArtist>(MusicArtist.GetPath(name));
         }
 
         public Guid GetStudioId(string name)
@@ -2524,26 +2533,7 @@ namespace Emby.Server.Implementations.Library
             {
                 foreach (var item in items)
                 {
-                    // With the live tv guide this just creates too much noise
-                    if (item.SourceType != SourceType.Library)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        ItemAdded(
-                            this,
-                            new ItemChangeEventArgs
-                            {
-                                Item = item,
-                                Parent = parent ?? item.GetParent()
-                            });
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error in ItemAdded event handler");
-                    }
+                    ReportItemAdded(item, parent ?? item.GetParent());
                 }
             }
         }
@@ -2748,32 +2738,9 @@ namespace Emby.Server.Implementations.Library
                 folder.UserData = null;
             }
 
-            if (ItemUpdated is not null)
+            foreach (var item in items)
             {
-                foreach (var item in items)
-                {
-                    // With the live tv guide this just creates too much noise
-                    if (item.SourceType != SourceType.Library)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        ItemUpdated(
-                            this,
-                            new ItemChangeEventArgs
-                            {
-                                Item = item,
-                                Parent = parent,
-                                UpdateReason = updateReason
-                            });
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Error in ItemUpdated event handler");
-                    }
-                }
+                ReportItemUpdated(item, parent, updateReason);
             }
         }
 
@@ -2821,12 +2788,50 @@ namespace Emby.Server.Implementations.Library
             await UpdateImagesAsync(item, updateReason >= ItemUpdateType.ImageUpdate).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Reports the item removed.
-        /// </summary>
-        /// <param name="item">The item.</param>
-        /// <param name="parent">The parent item.</param>
-        public void ReportItemRemoved(BaseItem item, BaseItem parent)
+        /// <inheritdoc />
+        public void ReportItemAdded(BaseItem item, BaseItem? parent)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+
+            // With the live tv guide this just creates too much noise
+            if (item.SourceType != SourceType.Library)
+            {
+                return;
+            }
+
+            try
+            {
+                ItemAdded?.Invoke(this, new ItemChangeEventArgs { Item = item, Parent = parent });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in ItemAdded event handler");
+            }
+        }
+
+        /// <inheritdoc />
+        public void ReportItemUpdated(BaseItem item, BaseItem? parent, ItemUpdateType updateReason)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+
+            // With the live tv guide this just creates too much noise
+            if (item.SourceType != SourceType.Library)
+            {
+                return;
+            }
+
+            try
+            {
+                ItemUpdated?.Invoke(this, new ItemChangeEventArgs { Item = item, Parent = parent, UpdateReason = updateReason });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error in ItemUpdated event handler");
+            }
+        }
+
+        /// <inheritdoc />
+        public void ReportItemRemoved(BaseItem item, BaseItem? parent)
         {
             if (ItemRemoved is not null)
             {

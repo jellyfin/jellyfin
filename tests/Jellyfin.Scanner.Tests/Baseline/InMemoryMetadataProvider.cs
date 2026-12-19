@@ -1,3 +1,4 @@
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
@@ -23,6 +24,10 @@ internal sealed class InMemoryMetadataProvider<TItem>(FixtureLibrary library) : 
             result.Item = new TItem();
             result.HasMetadata = true;
             apply(result.Item);
+            if (library.People.TryGetValue(Path.GetRelativePath(library.RootPath, info.Path).Replace('\\', '/'), out var people))
+            {
+                result.People = [.. people];
+            }
         }
 
         return Task.FromResult(result);

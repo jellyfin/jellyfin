@@ -394,6 +394,34 @@ namespace MediaBrowser.Controller.Library
         void RegisterItem(BaseItem item);
 
         /// <summary>
+        /// Removes an item from the cache, for example because it was deleted.
+        /// </summary>
+        /// <param name="id">The ID of the item.</param>
+        void UnregisterItem(Guid id);
+
+        /// <summary>
+        /// Raises <see cref="ItemAdded"/> for an item that was stored by something other than the library manager.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="parent">The parent of the item, if any.</param>
+        void ReportItemAdded(BaseItem item, BaseItem? parent);
+
+        /// <summary>
+        /// Raises <see cref="ItemUpdated"/> for an item that was stored by something other than the library manager.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="parent">The parent of the item, if any.</param>
+        /// <param name="updateReason">What changed.</param>
+        void ReportItemUpdated(BaseItem item, BaseItem? parent, ItemUpdateType updateReason);
+
+        /// <summary>
+        /// Raises <see cref="ItemRemoved"/> for an item.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="parent">The parent of the item, if any.</param>
+        void ReportItemRemoved(BaseItem item, BaseItem? parent);
+
+        /// <summary>
         /// Deletes the item.
         /// </summary>
         /// <param name="item">Item to delete.</param>
@@ -732,6 +760,13 @@ namespace MediaBrowser.Controller.Library
         /// <param name="name">The name of the person.</param>
         /// <returns>The item id for the name.</returns>
         Guid GetPersonId(string name);
+
+        /// <summary>
+        /// Gets the ID that the item of an artist without a folder would have, without looking it up or creating it.
+        /// </summary>
+        /// <param name="name">The name of the artist.</param>
+        /// <returns>The ID.</returns>
+        Guid GetArtistId(string name);
 
         Guid GetStudioId(string name);
 

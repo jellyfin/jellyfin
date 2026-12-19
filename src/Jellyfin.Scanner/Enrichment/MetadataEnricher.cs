@@ -160,6 +160,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             WasFileModified = wasFileModified,
             MetadataChanged = hasMetadataChanged,
             ImagesChanged = hasImagesChanged,
+            UpdateType = changes,
             IsUnidentified = isUnidentified
         };
     }

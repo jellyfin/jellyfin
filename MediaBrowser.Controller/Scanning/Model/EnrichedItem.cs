@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 
 namespace MediaBrowser.Controller.Scanning.Model;
@@ -72,6 +73,11 @@ public sealed record EnrichedItem
     /// Gets a value indicating whether the image set changed compared to the stored item.
     /// </summary>
     public bool ImagesChanged { get; init; }
+
+    /// <summary>
+    /// Gets what changed and where it came from. Metadata savers only write what did not come from local files anyway.
+    /// </summary>
+    public ItemUpdateType UpdateType { get; init; } = ItemUpdateType.None;
 
     /// <summary>
     /// Gets a value indicating whether the item could not be identified with enough confidence.

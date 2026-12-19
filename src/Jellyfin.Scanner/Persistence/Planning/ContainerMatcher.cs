@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.IO;
+
+namespace Jellyfin.Scanner.Persistence.Planning;
+
+/// <summary>
+/// Finds out which new containers are stored already under another path.
+/// </summary>
+/// <remarks>
+/// Stage 2.5 already found those it could recognise by the path and the metadata files. This adds what the online providers
+/// said about the container and what happened to the files in it.
+/// </remarks>
+internal sealed class ContainerMatcher
+{
+    private readonly ILibraryManager _libraryManager;
+    private readonly StoredItems _storedItems;
+    private readonly MovedItemUpdater _updater;
+    private readonly IFileSystem _fileSystem;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ContainerMatcher"/> class.
+    /// </summary>
+    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="storedItems">The stored items.</param>
+    /// <param name="updater">Combines a new item with the stored one.</param>
+    /// <param name="fileSystem">The file system.</param>
+    public ContainerMatcher(ILibraryManager libraryManager, StoredItems storedItems, MovedItemUpdater updater, IFileSystem fileSystem)
+    {
+        _libraryManager = libraryManager;
+        _storedItems = storedItems;
+        _updater = updater;
+        _fileSystem = fileSystem;
+    }
+
+    /// <summary>
+    /// Matches new containers with stored ones, and with each other.
+    /// </summary>
+    /// <param name="state">The state of the plan. Moved files have to be matched already.</param>
+    public void Match(PlanState state)
+    {
+        var containers = state.Items.Where(i => i.Container is not null).ToList();
+        if (!containers.Exists(i => i.IsNew))
+        {
+            return;
+        }
+
+        MatchByProviderIds(state, containers);
+        MatchByMovedChildren(state, containers);
+        MatchByParent(state, containers);
+    }
+
+    private static bool IsSameChild(BaseItem a, BaseItem b)
+        => a.GetType() == b.GetType()
+            && (a is Season
+                ? a.IndexNumber is not null && a.IndexNumber == b.IndexNumber
+                : !string.IsNullOrEmpty(a.Path) && string.Equals(Path.GetFileName(a.Path), Path.GetFileName(b.Path), StringComparison.Ordinal));
+
+    // Two folders with the same series are one series, unless the server is told to keep them apart. The key says so: it
+    // contains the ID of the item if it stands for nothing but itself.
+    private static bool CanMerge(BaseItem item, BaseItem other)
+        => item is Series
+            && ProviderIdentity.IsSame(item, other)
+            && !string.IsNullOrEmpty(item.PresentationUniqueKey)
+            && !item.PresentationUniqueKey.Contains(item.Id.ToString("N", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.PresentationUniqueKey, other.PresentationUniqueKey, StringComparison.Ordinal);
+
+    private static void Merge(PlanItem item, PlanItem target)
+    {
+        item.MergedInto = target;
+        if (item.Item is Folder { DateLastMediaAdded: { } date } && target.Item is Folder folder && (folder.DateLastMediaAdded is null || folder.DateLastMediaAdded < date))
+        {
+            target.Set(folder.DateLastMediaAdded, date, v => folder.DateLastMediaAdded = v);
+        }
+    }
+
+    private void MatchByProviderIds(PlanState state, IReadOnlyList<PlanItem> containers)
+    {
+        foreach (var group in containers.Where(i => i.IsNew && ProviderIdentity.Get(i.Item).Count > 0).GroupBy(i => i.Item.GetType()))
+        {
+            var providerIds = group
+                .SelectMany(i => ProviderIdentity.Get(i.Item))
+                .GroupBy(id => id.Provider, id => id.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Distinct().ToArray(), StringComparer.OrdinalIgnoreCase);
+            var candidates = _storedItems.GetByProviderIds(state.Input.LibraryId, group.Key, providerIds);
+
+            // If two new ones are the same, the first by path stays.
+            foreach (var item in group)
+            {
+                var matches = candidates.Where(c => ProviderIdentity.IsSame(item.Item, c)).ToList();
+                if (matches.Find(c => state.FindStored(c.Id) is null && IsFolderGone(c, state)) is { } moved)
+                {
+                    Move(state, item, moved);
+                }
+                else if (containers.FirstOrDefault(i => i != item && i.IsWritten && (!i.IsNew || string.CompareOrdinal(i.Item.Path, item.Item.Path) < 0) && CanMerge(item.Item, i.Item)) is { } other)
+                {
+                    Merge(item, other);
+                }
+                else if (matches.Find(c => CanMerge(item.Item, c)) is { } stored)
+                {
+                    Merge(item, state.GetOrAdd(stored).Target);
+                }
+            }
+        }
+    }
+
+    // Without provider IDs, a container goes where its files went. Starts with the innermost, whose containers then follow.
+    private void MatchByMovedChildren(PlanState state, IReadOnlyList<PlanItem> containers)
+    {
+        var movedFrom = state.Items
+            .Where(i => i.Stored is not null && !i.StoredParentId.Equals(Guid.Empty))
+            .ToLookup(i => i.Item.ParentId, i => i.StoredParentId);
+        var followed = new Dictionary<Guid, Guid>();
+        foreach (var item in containers.Reverse().Where(i => i.IsNew))
+        {
+            var oldParentIds = movedFrom[item.OriginalId]
+                .Concat(containers.Where(c => c.Item.ParentId.Equals(item.OriginalId) && followed.ContainsKey(c.OriginalId)).Select(c => followed[c.OriginalId]))
+                .Where(id => state.FindStored(id) is null)
+                .GroupBy(id => id)
+                .OrderByDescending(g => g.Count())
+                .Select(g => g.Key)
+                .ToList();
+            var candidates = _storedItems.GetByIds(oldParentIds);
+            var match = oldParentIds
+                .Where(candidates.ContainsKey)
+                .Select(id => candidates[id])
+                .FirstOrDefault(c => c.GetType() == item.Item.GetType() && IsFolderGone(c, state) && (c.Path is null || item.Item.Path is not null));
+            if (match is not null)
+            {
+                followed[item.OriginalId] = match.ParentId;
+                Move(state, item, match);
+            }
+        }
+    }
+
+    // What is in a container that turned out to be a stored one is stored as well, for example its seasons.
+    private void MatchByParent(PlanState state, IReadOnlyList<PlanItem> containers)
+    {
+        var children = new Dictionary<Guid, IReadOnlyList<BaseItem>>();
+        foreach (var item in containers.Where(i => i.IsNew))
+        {
+            var parent = containers.FirstOrDefault(i => i.OriginalId.Equals(item.Item.ParentId) && !i.Id.Equals(i.OriginalId))?.Target;
+            if (parent is null)
+            {
+                continue;
+            }
+
+            var sibling = containers
+                .FirstOrDefault(i => i != item && i.IsWritten && IsSameChild(i.Item, item.Item) && GetParentId(i).Equals(parent.Id));
+            if (sibling is not null)
+            {
+                Merge(item, sibling);
+                continue;
+            }
+
+            if (parent.Stored is null)
+            {
+                continue;
+            }
+
+            if (!children.TryGetValue(parent.Id, out var stored))
+            {
+                stored = _storedItems.GetChildren(parent.Stored);
+                children[parent.Id] = stored;
+            }
+
+            if (stored.FirstOrDefault(c => IsSameChild(c, item.Item)) is not { } match)
+            {
+                continue;
+            }
+
+            if (state.FindStored(match.Id) is { } planned)
+            {
+                Merge(item, planned.Target);
+            }
+            else if (IsFolderGone(match, state))
+            {
+                Move(state, item, match);
+            }
+            else
+            {
+                Merge(item, state.GetOrAdd(match));
+            }
+        }
+
+        Guid GetParentId(PlanItem item) => containers.FirstOrDefault(i => i.OriginalId.Equals(item.Item.ParentId))?.Id ?? item.Item.ParentId;
+    }
+
+    private void Move(PlanState state, PlanItem item, BaseItem stored)
+    {
+        state.SetStored(item, stored);
+        _updater.Update(item);
+    }
+
+    // A folder on a drive that is not connected is not gone.
+    private bool IsFolderGone(BaseItem item, PlanState state)
+    {
+        if (string.IsNullOrEmpty(item.Path))
+        {
+            return true;
+        }
+
+        if (!state.Input.IsLibraryRootReachable || _fileSystem.DirectoryExists(item.Path))
+        {
+            return false;
+        }
+
+        var locations = (_libraryManager.GetItemById(state.Input.LibraryId) as ICollectionFolder)?.PhysicalLocations ?? [];
+        var rootPath = locations.FirstOrDefault(p => _fileSystem.ContainsSubPath(p, item.Path));
+        return rootPath is null || (_fileSystem.DirectoryExists(rootPath) && _fileSystem.GetFileSystemEntryPaths(rootPath).Any());
+    }
+}

@@ -76,13 +76,18 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     private readonly ServiceProvider _services;
     private readonly LibraryManager _libraryManager;
 
-    public LegacyScannerHost(FixtureLibrary library)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="LegacyScannerHost"/> class.
+    /// </summary>
+    /// <param name="library">The library.</param>
+    /// <param name="configure">Adds or replaces services.</param>
+    public LegacyScannerHost(FixtureLibrary library, Action<IServiceCollection>? configure = null)
     {
         _library = library;
         AddLibraryToFileSystem();
 
         _connection.Open();
-        _services = CreateServices();
+        _services = CreateServices(configure);
         using (var context = _services.GetRequiredService<IDbContextFactory<JellyfinDbContext>>().CreateDbContext())
         {
             context.Database.EnsureCreated();
@@ -106,6 +111,12 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
 
     public IReadOnlyCollection<string> Errors => _loggerProvider.Errors;
 
+    public InMemoryFileSystem FileSystem => _fileSystem;
+
+    public T GetService<T>()
+        where T : notnull
+        => _services.GetRequiredService<T>();
+
     /// <summary>
     /// Does what <see cref="Emby.Server.Implementations.Library.LibraryManager.ValidateMediaLibraryInternal"/> does,
     /// except for its check that every library folder exists on disk and the post-scan tasks, which create folders.
@@ -113,6 +124,17 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     public async Task ScanAsync(CancellationToken cancellationToken)
+    {
+        await AddLibraryFoldersAsync(cancellationToken);
+        await _libraryManager.RootFolder.ValidateChildren(new Progress<double>(), CreateRefreshOptions(), recursive: true, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Stores the library itself, without anything in it.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    public async Task AddLibraryFoldersAsync(CancellationToken cancellationToken)
     {
         var root = _libraryManager.RootFolder;
         var userRoot = _libraryManager.GetUserRootFolder();
@@ -128,8 +150,6 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         {
             await child.RefreshMetadata(cancellationToken);
         }
-
-        await root.ValidateChildren(new Progress<double>(), CreateRefreshOptions(), recursive: true, cancellationToken: cancellationToken);
     }
 
     public async ValueTask DisposeAsync()
@@ -160,14 +180,14 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
 
         // This is how the server stores a library: a folder with a link to each path and a marker for the type.
         var virtualFolder = Path.Combine(_userViewsPath, _library.Name);
-        _fileSystem.AddShortcut(Path.Combine(virtualFolder, _library.Name + ".mblnk"), _library.RootPath);
+        _fileSystem.AddShortcut(Path.Combine(virtualFolder, _library.Name + ".mblink"), _library.RootPath);
         if (_library.CollectionType is { } collectionType)
         {
             _fileSystem.AddFile(Path.Combine(virtualFolder, collectionType + ".collection"));
         }
     }
 
-    private ServiceProvider CreateServices()
+    private ServiceProvider CreateServices(Action<IServiceCollection>? configure)
     {
         var appPaths = new Mock<IServerApplicationPaths>();
         appPaths.SetReturnsDefault(Path.Combine(FixtureLibrary.MemoryRoot, "config", "unused"));
@@ -197,7 +217,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
                 PathInfos = [new MediaPathInfo(_library.RootPath)],
                 EnableRealtimeMonitor = false,
                 SaveLocalMetadata = false,
-                MetadataSavers = [],
+                MetadataSavers = _services.GetServices<IMetadataSaver>().Select(s => s.Name).ToArray(),
                 AutomaticallyAddToCollection = false
             });
 
@@ -269,6 +289,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         AddMock<ITVSeriesManager>(services);
         AddMock<IRecordingsManager>(services);
 
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -339,9 +360,10 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
             new InMemoryMetadataProvider<Series>(_library),
             new InMemoryMetadataProvider<Episode>(_library),
             new InMemoryMetadataProvider<MusicArtist>(_library),
-            new InMemoryMetadataProvider<MusicAlbum>(_library)
+            new InMemoryMetadataProvider<MusicAlbum>(_library),
+            new InMemoryMetadataProvider<Audio>(_library)
         ];
-        _services.GetRequiredService<IProviderManager>().AddParts([], metadataServices, metadataProviders, [], [], []);
+        _services.GetRequiredService<IProviderManager>().AddParts([], metadataServices, metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
     }
 
     /// <summary>

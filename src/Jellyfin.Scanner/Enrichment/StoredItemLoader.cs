@@ -56,7 +56,13 @@ internal sealed class StoredItemLoader
             : (found, ItemUpdateType.MetadataImport);
     }
 
-    private static ItemUpdateType Update(BaseItem stored, BaseItem found)
+    /// <summary>
+    /// Updates a stored item with what was found on disk.
+    /// </summary>
+    /// <param name="stored">The stored item.</param>
+    /// <param name="found">The item as it is on disk.</param>
+    /// <returns>What differed.</returns>
+    public static ItemUpdateType Update(BaseItem stored, BaseItem found)
     {
         var changes = stored.UpdateFromResolvedItem(found);
 

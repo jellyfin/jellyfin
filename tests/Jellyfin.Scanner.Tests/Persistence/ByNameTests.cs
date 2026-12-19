@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Persistence;
+using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Collections;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Persistence;
+
+/// <summary>
+/// What the aggregators add to a plan and do at the end of a scan.
+/// </summary>
+[Collection(LegacyScannerTests.Name)]
+public class ByNameTests
+{
+    private const string A = "A (2000)/A (2000).mkv";
+    private const string B = "B (2000)/B (2000).mkv";
+    private const string Track = "Artist/Album/01 - Track.mp3";
+
+    [Fact]
+    public async Task NewNames_AreStoredInSameTransaction()
+    {
+        var library = CreateMovies();
+        await using var host = await PersistenceHost.CreateAsync(library);
+
+        var results = await host.ScanAsync();
+
+        Assert.Single(results);
+        Assert.Equal(["Comedy", "Drama"], GetNames<Genre>(host));
+        Assert.Equal(["Studio"], GetNames<Studio>(host));
+        Assert.Equal(["Actor", "Director"], GetNames<Person>(host));
+        AssertNamesLikeLegacy(host);
+
+        var genre = host.GetItems().OfType<Genre>().First(g => g.Name == "Drama");
+        Assert.Equal((host.LibraryManager.GetGenreId("Drama"), Genre.GetPath("Drama"), genre.CreatePresentationUniqueKey()), (genre.Id, genre.Path, genre.PresentationUniqueKey));
+        Assert.Equal(host.LibraryManager.GetStudioId("Studio"), host.GetItems().OfType<Studio>().Single().Id);
+        Assert.All(host.GetItems().OfType<Person>(), p => Assert.Equal(host.LibraryManager.GetPersonId(p.Name), p.Id));
+
+        // The server finds them instead of creating them again.
+        Assert.Equal(genre.Id, host.LibraryManager.GetGenre("Drama").Id);
+    }
+
+    [Fact]
+    public async Task UnusedNames_AreDeletedUnlessLocked()
+    {
+        var library = CreateMovies();
+        await using var host = await PersistenceHost.CreateAsync(library);
+        host.AddFile("Other (2000)/Other (2000).mkv", 7777);
+        await host.ScanAsync();
+        var locked = host.GetItems().OfType<Genre>().Single(g => g.Name == "Comedy");
+        locked.IsLocked = true;
+        var person = host.GetItems().OfType<Person>().Single(g => g.Name == "Director");
+        person.IsLocked = true;
+        host.Save(locked, person);
+
+        host.Remove("A (2000)");
+        await host.ScanAsync();
+
+        // B has "Drama" and the actor.
+        Assert.Equal(["Comedy", "Drama"], GetNames<Genre>(host));
+        Assert.Equal(["Actor", "Director"], GetNames<Person>(host));
+        Assert.Empty(GetNames<Studio>(host));
+
+        host.Remove("B (2000)");
+        await host.ScanAsync();
+
+        Assert.Equal(["Comedy"], GetNames<Genre>(host));
+        Assert.Equal(["Director"], GetNames<Person>(host));
+    }
+
+    [Theory]
+    [InlineData(ScanStatus.Cancelled)]
+    [InlineData(ScanStatus.Failed)]
+    public async Task IncompleteScan_DeletesNoNames(ScanStatus status)
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateMovies());
+        await host.ScanAsync();
+        host.Remove("A (2000)");
+        var (input, request) = await host.CreateInputAsync();
+        var runner = host.GetService<PersistenceRunner>();
+        Assert.Single((await runner.RunAsync(input, request, CancellationToken.None)).Deleted);
+
+        Assert.Empty(await runner.CompleteAsync(new ScanResult { Request = request, Status = status }, CancellationToken.None));
+        Assert.Equal(["Studio"], GetNames<Studio>(host));
+
+        Assert.NotEmpty(await runner.CompleteAsync(new ScanResult { Request = request, Status = ScanStatus.Completed }, CancellationToken.None));
+        Assert.Empty(GetNames<Studio>(host));
+    }
+
+    [Fact]
+    public async Task MissingNames_AreAddedAtTheEnd()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateMovies());
+        await host.ScanAsync();
+        var lost = host.GetItems().Where(i => i is Studio or Person).Select(i => i.Id).Order().ToList();
+        host.GetService<IItemPersistenceService>().DeleteItem(lost);
+
+        await host.ScanAsync();
+
+        Assert.Equal(lost, host.GetItems().Where(i => i is Studio or Person).Select(i => i.Id).Order());
+    }
+
+    [Fact]
+    public async Task PersonWithIdsAndImage_GetsThem()
+    {
+        var library = CreateMovies();
+        library.People[A] = [CreatePerson("Actor", "1")];
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await ScanAsync();
+
+        var person = GetActor();
+        Assert.Equal(("1", "http://localhost/1.jpg"), (person.GetProviderId(MetadataProvider.Tmdb), person.GetImagePath(ImageType.Primary)));
+
+        // It has an image already, so only the ID is new.
+        library.People[B] = [CreatePerson("Actor", "2")];
+        host.FileSystem.AddFile(host.GetPath(B), 5000, DateTime.UtcNow);
+        await ScanAsync();
+
+        var updated = GetActor();
+        Assert.Equal((person.Id, "2", "http://localhost/1.jpg"), (updated.Id, updated.GetProviderId(MetadataProvider.Tmdb), updated.GetImagePath(ImageType.Primary)));
+        Assert.Contains("Updated Person Actor", host.Events);
+
+        updated.IsLocked = true;
+        host.Save(updated);
+        await AddMovieAsync("C (2000)/C (2000).mkv", "3");
+        Assert.Equal("2", GetActor().GetProviderId(MetadataProvider.Tmdb));
+
+        updated.IsLocked = false;
+        host.Save(updated);
+        await AddMovieAsync("D (2000)/D (2000).mkv", "4");
+        Assert.Equal("4", GetActor().GetProviderId(MetadataProvider.Tmdb));
+
+        Task AddMovieAsync(string path, string personId)
+        {
+            library.SetMetadata(path, _ => { });
+            library.People[path] = [CreatePerson("Actor", personId)];
+            host.AddFile(path, 7000 + path[0]);
+            return ScanAsync();
+        }
+
+        Person GetActor() => host.GetItems().OfType<Person>().Single(p => p.Name == "Actor");
+
+        // Without the savers, which download the images.
+        async Task ScanAsync()
+        {
+            var (input, request) = await host.CreateInputAsync();
+            Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input, request, CancellationToken.None)).Committed);
+        }
+    }
+
+    [Fact]
+    public async Task Artists_WithFolderAreNotAddedAgain()
+    {
+        var library = new FixtureLibrary("Music", CollectionType.music, Track + "\nArtist/Other/01 - Other.mp3");
+        library.SetMetadata(Track, SetArtists);
+        library.SetMetadata("Artist/Album", i => i.AddGenre("Rock"));
+        await using var host = await PersistenceHost.CreateAsync(library);
+
+        await host.ScanAsync();
+
+        var artists = host.GetItems().OfType<MusicArtist>().ToDictionary(a => a.Name);
+        Assert.Equal(["Artist", "Guest"], artists.Keys.Order());
+        Assert.Equal((false, true), (artists["Artist"].IsAccessedByName, artists["Guest"].IsAccessedByName));
+        Assert.Equal(host.LibraryManager.GetArtistId("Guest"), artists["Guest"].Id);
+        Assert.Equal(["Rock"], GetNames<MusicGenre>(host));
+        Assert.Empty(GetNames<Genre>(host));
+        AssertNamesLikeLegacy(host);
+
+        // Nobody has the guest any more, but the artist has a folder.
+        host.Remove(Track);
+        await host.ScanAsync();
+        Assert.Equal(["Artist"], GetNames<MusicArtist>(host));
+
+        static void SetArtists(BaseItem item)
+        {
+            ((Audio)item).Artists = ["Artist", "Guest"];
+            ((Audio)item).AlbumArtists = ["artist"];
+        }
+    }
+
+    [Fact]
+    public async Task MoviesOfCollection_AreAddedToIt()
+    {
+        var collections = new Mock<ICollectionManager>();
+        var collection = new BoxSet { Id = Guid.NewGuid(), Name = "Trilogy" };
+        collections.Setup(m => m.CreateCollectionAsync(It.IsAny<CollectionCreationOptions>())).ReturnsAsync(collection);
+        var library = CreateMovies();
+        library.SetMetadata(A, i => ((Movie)i).CollectionName = "Trilogy");
+        await using var host = await PersistenceHost.CreateAsync(library, s => s.AddSingleton(collections.Object));
+        await host.ScanAsync();
+        host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).AutomaticallyAddToCollection = true;
+
+        await host.ScanAsync();
+        collections.Verify(m => m.CreateCollectionAsync(It.IsAny<CollectionCreationOptions>()), Times.Never);
+
+        library.SetMetadata(B, i => ((Movie)i).CollectionName = "Trilogy");
+        host.FileSystem.AddFile(host.GetPath(B), 5000, DateTime.UtcNow);
+        await host.ScanAsync();
+
+        var ids = new HashSet<Guid> { host.GetItem<Movie>(A).Id, host.GetItem<Movie>(B).Id };
+        collections.Verify(m => m.CreateCollectionAsync(It.Is<CollectionCreationOptions>(o => o.Name == "Trilogy")), Times.Once);
+        collections.Verify(m => m.AddToCollectionAsync(collection.Id, It.Is<IEnumerable<Guid>>(i => ids.SetEquals(i))), Times.Once);
+
+        // Now it exists.
+        host.Save(collection);
+        await host.ScanAsync();
+        collections.Verify(m => m.CreateCollectionAsync(It.IsAny<CollectionCreationOptions>()), Times.Once);
+        collections.Verify(m => m.AddToCollectionAsync(collection.Id, It.IsAny<IEnumerable<Guid>>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Splashscreen_IsOnlyCreatedIfImagesChanged()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateMovies());
+        await host.ScanAsync();
+        var movie = host.GetItem<Movie>(A);
+        movie.SetImage(new ItemImageInfo { Path = "/poster.jpg", Type = ImageType.Primary }, 0);
+        movie.SetImage(new ItemImageInfo { Path = "/backdrop.jpg", Type = ImageType.Backdrop }, 0);
+        host.Save(movie);
+        var runner = host.GetService<PersistenceRunner>();
+
+        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest() }, CancellationToken.None);
+        host.ImageEncoder.Verify(e => e.CreateSplashscreen(It.IsAny<IReadOnlyList<string>>(), It.IsAny<IReadOnlyList<string>>()), Times.Never);
+
+        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest(), ImagesChanged = true }, CancellationToken.None);
+        host.ImageEncoder.Verify(e => e.CreateSplashscreen(new[] { "/poster.jpg" }, new[] { "/backdrop.jpg" }), Times.Once);
+    }
+
+    private static FixtureLibrary CreateMovies()
+    {
+        var library = new FixtureLibrary("Movies", CollectionType.movies, A + "\n" + B);
+        library.SetMetadata(A, i =>
+        {
+            i.AddGenre("Drama");
+            i.AddGenre("Comedy");
+            i.AddStudio("Studio");
+        });
+        library.SetMetadata(B, i => i.AddGenre("Drama"));
+        library.People[A] = [new PersonInfo { Name = "Actor", Type = PersonKind.Actor }, new PersonInfo { Name = "Director ", Type = PersonKind.Director }];
+        library.People[B] = [new PersonInfo { Name = "Actor", Type = PersonKind.Actor }];
+        return library;
+    }
+
+    private static PersonInfo CreatePerson(string name, string id)
+        => new() { Name = name, Type = PersonKind.Actor, ImageUrl = $"http://localhost/{id}.jpg", ProviderIds = new Dictionary<string, string> { ["Tmdb"] = id } };
+
+    private static List<string> GetNames<T>(PersistenceHost host)
+        where T : BaseItem
+        => host.GetItems().OfType<T>().Select(i => i.Name).Order(StringComparer.Ordinal).ToList();
+
+    // The validators that run after a legacy scan create an item for each of these names.
+    private static void AssertNamesLikeLegacy(PersistenceHost host)
+    {
+        var repository = host.GetService<IItemRepository>();
+        Assert.Equal(repository.GetGenreNames().Order(StringComparer.Ordinal), GetNames<Genre>(host));
+        Assert.Equal(repository.GetMusicGenreNames().Order(StringComparer.Ordinal), GetNames<MusicGenre>(host));
+        Assert.Equal(repository.GetStudioNames().Order(StringComparer.Ordinal), GetNames<Studio>(host));
+        Assert.Equal(repository.GetAllArtistNames().Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal), GetNames<MusicArtist>(host));
+        Assert.Equal(host.LibraryManager.GetPeopleNames(new InternalPeopleQuery()).Order(StringComparer.Ordinal), GetNames<Person>(host));
+    }
+}

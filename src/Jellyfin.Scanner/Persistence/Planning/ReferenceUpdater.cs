@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Scanning.Model;
+
+namespace Jellyfin.Scanner.Persistence.Planning;
+
+/// <summary>
+/// Makes items refer to the IDs that the plan decided on.
+/// </summary>
+internal sealed class ReferenceUpdater
+{
+    private readonly StoredItems _storedItems;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ReferenceUpdater"/> class.
+    /// </summary>
+    /// <param name="storedItems">The stored items.</param>
+    public ReferenceUpdater(StoredItems storedItems)
+    {
+        _storedItems = storedItems;
+    }
+
+    /// <summary>
+    /// Updates all references. The IDs of the items have to be final.
+    /// </summary>
+    /// <param name="state">The state of the plan.</param>
+    public void Update(PlanState state)
+    {
+        var byOriginalId = state.Items.Where(i => i.Source is not null).DistinctBy(i => i.OriginalId).ToDictionary(i => i.OriginalId);
+        foreach (var item in state.Items.Where(i => i.IsWritten))
+        {
+            item.Item.Id = item.Id;
+        }
+
+        foreach (var item in state.Items.Where(i => i.IsWritten && i.Source is not null))
+        {
+            UpdateReferences(item, id => Find(item, id));
+            if (item.Source!.Source is { File: not null } source)
+            {
+                // It can have been an extra or a version before.
+                item.Item.ExtraType = source.Item.ExtraType;
+                if (item.Item.ExtraType is null && item.WasOwned)
+                {
+                    item.Item.OwnerId = Guid.Empty;
+                    if (item.Item is Video video)
+                    {
+                        video.SetPrimaryVersionId(null);
+                        video.PresentationUniqueKey = video.CreatePresentationUniqueKey();
+                    }
+                }
+            }
+        }
+
+        UpdateOwners(state, byOriginalId);
+        UpdateExtrasOfChangedOwners(state);
+
+        // Two containers can have had the same ID, if one of them is stored and was moved from where the other one is now.
+        PlanItem? Find(PlanItem item, Guid id)
+            => item.Source!.Source.Containers
+                .Select(c => state.ByKey.GetValueOrDefault(c.Key))
+                .FirstOrDefault(c => c is not null && c.OriginalId.Equals(id))
+                ?? byOriginalId.GetValueOrDefault(id);
+    }
+
+    private static string? ReplaceId(string? key, Guid oldId, Guid newId)
+        => oldId.Equals(newId) ? key : key?.Replace(ToString(oldId), ToString(newId), StringComparison.OrdinalIgnoreCase);
+
+    private static string ToString(Guid id) => id.ToString("N", CultureInfo.InvariantCulture);
+
+    private static void UpdateReferences(PlanItem planItem, Func<Guid, PlanItem?> find)
+    {
+        var item = planItem.Item;
+        item.ParentId = find(item.ParentId)?.Id ?? item.ParentId;
+        item.PresentationUniqueKey = ReplaceId(item.PresentationUniqueKey, planItem.OriginalId, planItem.Id);
+
+        if (item is not IHasSeries child || find(child.SeriesId) is not { Target.Item: Series series })
+        {
+            return;
+        }
+
+        child.SeriesId = series.Id;
+        child.SeriesName = series.Name;
+        child.SeriesPresentationUniqueKey = series.PresentationUniqueKey;
+        if (item is Season { IndexNumber: { } number })
+        {
+            item.PresentationUniqueKey = series.PresentationUniqueKey + "-" + number.ToString("000", CultureInfo.InvariantCulture);
+        }
+        else if (item is Episode episode && find(episode.SeasonId) is { } season)
+        {
+            episode.SeasonId = season.Id;
+            episode.SeasonName = season.Target.Item.Name;
+        }
+    }
+
+    private void UpdateOwners(PlanState state, Dictionary<Guid, PlanItem> byOriginalId)
+    {
+        var extras = state.Items.Where(i => i is { IsWritten: true, Source.Source.File: not null, Item.ExtraType: not null }).ToList();
+        if (extras.Count == 0)
+        {
+            return;
+        }
+
+        // The owner of a file that did not change is not part of the scan.
+        var ownerPaths = extras.ToDictionary(i => i, i => i.Source!.Source.Candidate?.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path);
+        var planned = state.Items
+            .Where(i => !i.IsDropped && i.Item.ExtraType is null && !string.IsNullOrEmpty(i.Item.Path))
+            .ToLookup(i => i.Item.Path, StringComparer.Ordinal);
+        var stored = _storedItems.GetByPaths(ownerPaths.Values.Where(p => p is not null && !planned.Contains(p)));
+
+        foreach (var extra in extras)
+        {
+            var found = byOriginalId.GetValueOrDefault(extra.Source!.Source.Item.OwnerId)?.Target.Item;
+            if (found is null && ownerPaths[extra] is { } path)
+            {
+                found = planned[path].Select(i => i.Target.Item)
+                    .Concat(stored[path].Where(i => i.ExtraType is null && !state.IsGone(i.Id)).OrderBy(i => i.IsFolder))
+                    .FirstOrDefault();
+            }
+
+            if (found is not null)
+            {
+                extra.Item.OwnerId = found.Id;
+                extra.Item.ParentId = Guid.Empty;
+                OwnerMetadata.Copy(extra, found);
+            }
+            else if (extra.Stored is null)
+            {
+                extra.IsDropped = true;
+            }
+        }
+    }
+
+    private void UpdateExtrasOfChangedOwners(PlanState state)
+    {
+        var owners = state.Items.Where(i => i is { IsWritten: true, Stored: not null, Source.MetadataChanged: true, Item.ExtraType: null }).ToDictionary(i => i.Id);
+        foreach (var stored in _storedItems.GetOwned(owners.Keys).Where(i => i.ExtraType is not null && !state.IsGone(i.Id)))
+        {
+            OwnerMetadata.Copy(state.GetOrAdd(stored), owners[stored.OwnerId].Item);
+        }
+    }
+}

@@ -186,7 +186,7 @@ public class ChangeDetectorTests
             _fileSystem.AddDirectory(offlineRoot);
         }
 
-        _knownFiles.Add(new KnownFile(Guid.NewGuid(), Path.Combine(offlineRoot, "Movie.mkv"), Size, _modified, false, []));
+        _knownFiles.Add(new KnownFile(Guid.NewGuid(), Path.Combine(offlineRoot, "Movie.mkv"), Size, _modified, []));
         var context = ScanContextFactory.Create(_fileSystem, offlineRoot);
 
         var result = await CreateDetector()
@@ -215,7 +215,7 @@ public class ChangeDetectorTests
     [Fact]
     public async Task DetectAsync_FilesOfOtherRoot_AreNotRemoved()
     {
-        _knownFiles.Add(new KnownFile(Guid.NewGuid(), _root + " 2" + Path.DirectorySeparatorChar + "Movie.mkv", Size, _modified, false, []));
+        _knownFiles.Add(new KnownFile(Guid.NewGuid(), _root + " 2" + Path.DirectorySeparatorChar + "Movie.mkv", Size, _modified, []));
 
         Assert.Empty(await DetectAsync());
     }
@@ -262,7 +262,7 @@ public class ChangeDetectorTests
     private Guid AddKnownFile(string relativePath, long? size = Size, DateTime? modified = null, string[]? externalFiles = null)
     {
         var id = Guid.NewGuid();
-        _knownFiles.Add(new KnownFile(id, GetFullPath(relativePath), size, modified ?? _modified, false, externalFiles?.Select(GetFullPath).ToArray() ?? []));
+        _knownFiles.Add(new KnownFile(id, GetFullPath(relativePath), size, modified ?? _modified, externalFiles?.Select(GetFullPath).ToArray() ?? []));
         return id;
     }
 

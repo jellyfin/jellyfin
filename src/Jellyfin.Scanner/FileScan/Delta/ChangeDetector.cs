@@ -96,7 +96,6 @@ internal sealed class ChangeDetector
             {
                 Path = missing.Path,
                 LibraryId = context.Root.LibraryId,
-                IsDirectory = missing.IsDirectory,
                 LastModifiedUtc = missing.DateModifiedUtc,
                 ChangeKind = FileChangeKind.Removed,
                 KnownItemId = missing.ItemId

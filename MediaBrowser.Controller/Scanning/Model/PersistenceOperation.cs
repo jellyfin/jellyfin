@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 
@@ -20,7 +21,7 @@ public sealed record PersistenceOperation
     public required Guid ItemId { get; init; }
 
     /// <summary>
-    /// Gets the carrier to write. <c>null</c> for deletes.
+    /// Gets the carrier to write. For deletes this is the item as it is stored.
     /// </summary>
     public BaseItem? Item { get; init; }
 
@@ -38,6 +39,18 @@ public sealed record PersistenceOperation
     /// Gets the previous path, for <see cref="PersistenceOperationKind.Move"/>.
     /// </summary>
     public string? PreviousPath { get; init; }
+
+    /// <summary>
+    /// Gets the ID of the item that takes over the playlist and collection entries and the user data of this one, if any. It
+    /// is set for a deleted item that another one takes the place of, and for a video that became a version of another one.
+    /// </summary>
+    public Guid? ReplacementId { get; init; }
+
+    /// <summary>
+    /// Gets the keys that the data of users about the item is stored under, see <see cref="BaseItem.GetUserDataKeys"/>.
+    /// Data that was left by a deleted item with one of these keys is handed to this item.
+    /// </summary>
+    public IReadOnlyList<string> UserDataKeys { get; init; } = [];
 
     /// <summary>
     /// Gets the reason reported in <c>ItemUpdated</c> events and to metadata savers.

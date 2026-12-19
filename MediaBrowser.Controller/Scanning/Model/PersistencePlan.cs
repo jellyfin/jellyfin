@@ -15,6 +15,11 @@ public sealed record PersistencePlan
     public required Guid LibraryId { get; init; }
 
     /// <summary>
+    /// Gets the IDs of all libraries that the items are in. There is more than one if libraries share a folder.
+    /// </summary>
+    public IReadOnlyList<Guid> LibraryIds { get; init; } = [];
+
+    /// <summary>
     /// Gets the correlation ID of the scan.
     /// </summary>
     public Guid CorrelationId { get; init; }

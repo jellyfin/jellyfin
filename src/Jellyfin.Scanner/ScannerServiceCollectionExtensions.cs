@@ -21,6 +21,12 @@ using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
 using Jellyfin.Scanner.Identification.Tv;
 using Jellyfin.Scanner.Identification.Video;
+using Jellyfin.Scanner.Persistence;
+using Jellyfin.Scanner.Persistence.Deletion;
+using Jellyfin.Scanner.Persistence.Events;
+using Jellyfin.Scanner.Persistence.Planning;
+using Jellyfin.Scanner.Persistence.Savers;
+using Jellyfin.Scanner.Persistence.UserData;
 using Jellyfin.Scanner.Placeholders;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
@@ -118,6 +124,7 @@ public static class ScannerServiceCollectionExtensions
         AddIdentification(services);
         AddAggregation(services);
         AddEnrichment(services);
+        AddPersistence(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
@@ -188,6 +195,22 @@ public static class ScannerServiceCollectionExtensions
         // In the order they run.
         services.AddSingleton<IAmbiguityCheck, FolderCheck>();
         services.AddSingleton<IAmbiguityCheck, OnlineCheck>();
+    }
+
+    private static void AddPersistence(IServiceCollection services)
+    {
+        services.AddSingleton<PersistenceRunner>();
+        services.AddSingleton<StoredItems>();
+        services.AddSingleton<MoveMatcher>();
+        services.AddSingleton<MovedItemUpdater>();
+        services.AddSingleton<ContainerMatcher>();
+        services.AddSingleton<ReferenceUpdater>();
+        services.AddSingleton<VersionPlanner>();
+        services.AddSingleton<DeletionPlanner>();
+        services.AddSingleton<ItemFileCleaner>();
+        services.AddSingleton<UserDataKeyReader>();
+        services.AddSingleton<LibraryEventPublisher>();
+        services.AddSingleton<MetadataSaveQueue>();
     }
 
     private static List<Type> GetConcreteTypes(Assembly assembly)

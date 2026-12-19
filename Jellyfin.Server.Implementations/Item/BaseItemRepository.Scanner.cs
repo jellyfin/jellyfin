@@ -1,0 +1,238 @@
+#pragma warning disable RS0030 // Do not use banned APIs
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Playlists;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.EntityFrameworkCore;
+using BaseItemDto = MediaBrowser.Controller.Entities.BaseItem;
+using DbLinkedChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType;
+
+namespace Jellyfin.Server.Implementations.Item;
+
+/// <content>
+/// What the library scanner reads and writes in bulk.
+/// </content>
+public sealed partial class BaseItemRepository
+{
+    /// <inheritdoc />
+    public async IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            // A playlist file is the only item that is a folder to the server and still a file on disk.
+            var playlistType = typeof(Playlist).FullName;
+            var items = context.BaseItems
+                .AsNoTracking()
+                .Where(e => e.Path != null && !e.IsVirtualItem && (!e.IsFolder || e.Type == playlistType))
+                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+
+            var externalFiles = await context.MediaStreamInfos
+                .AsNoTracking()
+                .Where(s => s.IsExternal && s.Path != null && (s.StreamType == MediaStreamTypeEntity.Subtitle || s.StreamType == MediaStreamTypeEntity.Lyric))
+                .Where(s => items.Any(e => e.Id == s.ItemId))
+                .Select(s => new { s.ItemId, s.Path })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var externalFilesByItem = externalFiles.ToLookup(s => s.ItemId, s => _appHost.ExpandVirtualPath(s.Path!));
+
+            var rows = items.Select(e => new { e.Id, e.Path, e.Size, e.DateModified }).AsAsyncEnumerable();
+            await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                yield return new KnownFile(
+                    row.Id,
+                    _appHost.ExpandVirtualPath(row.Path!),
+                    row.Size,
+                    row.DateModified ?? DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc),
+                    externalFilesByItem[row.Id].ToList());
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<BaseItemDto> GetItemsByPath(IReadOnlyList<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return [];
+        }
+
+        var storedPaths = paths.Select(p => GetPathToSave(p)!).Distinct().ToList();
+        using var context = _dbProvider.CreateDbContext();
+        return ApplyNavigations(context.BaseItems.AsNoTracking().WhereOneOrMany(storedPaths, e => e.Path), new InternalItemsQuery { DtoOptions = new DtoOptions(true) })
+            .Include(e => e.TrailerTypes)
+            .AsSplitQuery()
+            .AsEnumerable()
+            .Select(e => DeserializeBaseItem(e))
+            .OfType<BaseItemDto>()
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<BaseItemDto> GetEmptyFolders(Guid libraryId)
+    {
+        string[] linkedTypes = [typeof(Playlist).FullName!, typeof(BoxSet).FullName!];
+        using var context = _dbProvider.CreateDbContext();
+        var folders = context.BaseItems
+            .AsNoTracking()
+            .Where(e => e.IsFolder && !e.IsVirtualItem && !linkedTypes.Contains(e.Type))
+            .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId))
+            .Where(e => !context.BaseItems.Any(c => c.ParentId == e.Id && !c.IsVirtualItem))
+
+            // The episodes of a season without a folder are in the folder of the series.
+            .Where(e => !context.BaseItems.Any(c => c.SeasonId == e.Id && !c.IsVirtualItem));
+        return ApplyNavigations(folders, new InternalItemsQuery { DtoOptions = new DtoOptions(true) })
+            .AsSplitQuery()
+            .AsEnumerable()
+            .Select(e => DeserializeBaseItem(e))
+            .OfType<BaseItemDto>()
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public async Task ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+
+        var deletes = plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete).ToList();
+        var saves = plan.Operations
+            .Where(o => o.Kind != PersistenceOperationKind.Delete && !o.ItemId.Equals(PlaceholderId))
+            .GroupBy(o => o.ItemId)
+            .Select(g => g.Last())
+            .ToList();
+        if (saves.Find(o => o.Item is null || !o.Item.Id.Equals(o.ItemId)) is { } invalid)
+        {
+            throw new ArgumentException($"The operation for {invalid.ItemId} does not have that item.", nameof(plan));
+        }
+
+        if (deletes.Exists(o => o.ItemId.Equals(Guid.Empty) || o.ItemId.Equals(PlaceholderId)))
+        {
+            throw new ArgumentException("An empty ID and the placeholder cannot be deleted.", nameof(plan));
+        }
+
+        var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
+            {
+                if (saves.Count > 0)
+                {
+                    SaveItems(context, saves, plan.LibraryIds);
+                    context.ChangeTracker.Clear();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                var replacements = saves.Concat(deletes)
+                    .Where(o => o.ReplacementId is { } id && !id.Equals(o.ItemId))
+                    .DistinctBy(o => o.ItemId)
+                    .ToDictionary(o => o.ItemId, o => o.ReplacementId!.Value);
+                if (replacements.Count > 0)
+                {
+                    RerouteLinks(context, replacements);
+                    UserDataWriter.Copy(context, replacements, saves.ToDictionary(o => o.ItemId, o => o.UserDataKeys));
+                    context.ChangeTracker.Clear();
+                }
+
+                // After the items, because what is kept can have been moved out of what is deleted.
+                if (deletes.Count > 0)
+                {
+                    ItemDeleter.Delete(context, deletes.Select(o => o.ItemId).Distinct().ToList());
+                    context.ChangeTracker.Clear();
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                // Last, because it can come from what was deleted.
+                var userData = saves.Count == 0 ? null : UserDataWriter.Save(context, saves.Select(o => (o.ItemId, o.UserDataKeys)).ToList());
+                await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+
+                foreach (var operation in saves)
+                {
+                    operation.Item!.UserData = userData![operation.ItemId].ToArray();
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task UpdateDateLastSavedAsync(IReadOnlyList<Guid> itemIds, DateTime dateLastSaved, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(itemIds);
+
+        var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            await context.BaseItems
+                .WhereOneOrMany(itemIds, e => e.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.DateLastSaved, dateLastSaved), cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations, IReadOnlyList<Guid> libraryIds)
+    {
+        // The plan says what happens to versions that a video no longer has.
+        new ItemWriter(context, _appHost, _logger).Save(PlanAncestry.GetRows(context, operations, libraryIds));
+        context.ChangeTracker.Clear();
+
+        // The stored streams of a file that was not probed are still right.
+        var probed = operations.Where(o => o.Source is { WasProbed: true }).Select(o => (o.ItemId, Source: o.Source!)).ToList();
+        if (probed.Count > 0)
+        {
+            var ids = probed.Select(p => p.ItemId).ToArray();
+            context.MediaStreamInfos.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
+            context.Chapters.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
+            context.AttachmentStreamInfos.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
+            foreach (var (id, source) in probed)
+            {
+                context.MediaStreamInfos.AddRange(source.MediaStreams.Select(s => MediaStreamRepository.Map(s, id, _appHost)));
+                context.Chapters.AddRange(source.Chapters.Select((c, i) => ChapterRepository.Map(c, i, id)));
+                context.AttachmentStreamInfos.AddRange(source.Attachments.Select(a => MediaAttachmentRepository.Map(a, id)));
+            }
+
+            context.SaveChanges();
+            context.ChangeTracker.Clear();
+        }
+
+        var people = operations.Where(o => o.Source is not null && o.Item!.SupportsPeople).ToDictionary(o => o.ItemId, o => o.Source!.People);
+        if (people.Count > 0)
+        {
+            PeopleWriter.Save(context, people);
+        }
+    }
+
+    private static void RerouteLinks(JellyfinDbContext context, Dictionary<Guid, Guid> replacements)
+    {
+        var links = context.LinkedChildren
+            .Where(e => e.ChildType == DbLinkedChildType.Manual)
+            .WhereOneOrMany(replacements.Keys.ToList(), e => e.ChildId)
+            .ToList();
+        var targetIds = replacements.Values.Distinct().ToList();
+        var present = context.LinkedChildren
+            .Where(e => e.ChildType == DbLinkedChildType.Manual)
+            .WhereOneOrMany(targetIds, e => e.ChildId)
+            .Select(e => new { e.ParentId, e.ChildId })
+            .AsEnumerable()
+            .Select(e => (e.ParentId, e.ChildId))
+            .ToHashSet();
+
+        // What already has the replacement does not get it twice.
+        foreach (var link in links.Where(l => present.Add((l.ParentId, replacements[l.ChildId]))))
+        {
+            link.ChildId = replacements[link.ChildId];
+        }
+
+        context.SaveChanges();
+    }
+}

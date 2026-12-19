@@ -15,7 +15,7 @@ internal sealed class FixtureLibrary
 {
     private readonly Dictionary<string, Action<BaseItem>> _metadata;
 
-    private FixtureLibrary(string name, CollectionType? collectionType, string files, string expectedItems, Dictionary<string, Action<BaseItem>>? metadata = null)
+    public FixtureLibrary(string name, CollectionType? collectionType, string files, string expectedItems = "", Dictionary<string, Action<BaseItem>>? metadata = null)
     {
         Name = name;
         CollectionType = collectionType;
@@ -287,6 +287,11 @@ internal sealed class FixtureLibrary
     /// </summary>
     public IReadOnlyList<string> ExpectedItems { get; }
 
+    /// <summary>
+    /// Gets the people that an NFO file would name, by relative path.
+    /// </summary>
+    public Dictionary<string, PersonInfo[]> People { get; } = new(StringComparer.Ordinal);
+
     public string GetFullPath(string relativePath)
         => Path.Combine(RootPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
 
@@ -296,6 +301,13 @@ internal sealed class FixtureLibrary
     /// <param name="path">The full item path.</param>
     /// <returns>An action that sets the metadata, or <c>null</c> if there is none.</returns>
     public Action<BaseItem>? FindMetadata(string path) => _metadata.GetValueOrDefault(path);
+
+    /// <summary>
+    /// Changes what an NFO file would say.
+    /// </summary>
+    /// <param name="relativePath">The path of the item.</param>
+    /// <param name="apply">An action that sets the metadata.</param>
+    public void SetMetadata(string relativePath, Action<BaseItem> apply) => _metadata[GetFullPath(relativePath)] = apply;
 
     private static string[] SplitLines(string text)
         => text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

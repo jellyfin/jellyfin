@@ -13,7 +13,7 @@ namespace Jellyfin.Scanner.Tests.Baseline;
 /// </summary>
 internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 {
-    private const string ShortcutExtension = ".mblnk";
+    private const string ShortcutExtension = ".mblink";
 
     private readonly Dictionary<string, FileSystemMetadata> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _shortcuts = new(StringComparer.Ordinal);
@@ -32,6 +32,58 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
         AddDirectory(Path.GetDirectoryName(path)!);
         _entries[path] = CreateEntry(path, isDirectory: false, exists: true, length);
     }
+
+    /// <summary>
+    /// Adds a file that was changed at another time than the others.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <param name="length">The size.</param>
+    /// <param name="lastWriteTimeUtc">The time of the last change.</param>
+    public void AddFile(string path, long length, DateTime lastWriteTimeUtc)
+    {
+        AddFile(path, length);
+        _entries[path].LastWriteTimeUtc = lastWriteTimeUtc;
+    }
+
+    /// <summary>
+    /// Removes a file, or a folder with everything in it. The folder around it stays.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    public void Remove(string path)
+    {
+        foreach (var entry in _entries.Keys.Where(e => e == path || ContainsSubPath(path, e)).ToList())
+        {
+            _entries.Remove(entry);
+        }
+    }
+
+    /// <summary>
+    /// Moves a file, or a folder with everything in it. The files themselves do not change.
+    /// </summary>
+    /// <param name="source">The path.</param>
+    /// <param name="destination">The new path.</param>
+    public void Move(string source, string destination)
+    {
+        foreach (var entry in _entries.Values.Where(e => e.FullName == source || ContainsSubPath(source, e.FullName)).ToList())
+        {
+            _entries.Remove(entry.FullName);
+            var path = destination + entry.FullName[source.Length..];
+            if (entry.IsDirectory)
+            {
+                AddDirectory(path);
+            }
+            else
+            {
+                AddFile(path, entry.Length, entry.LastWriteTimeUtc);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Makes a directory readable again.
+    /// </summary>
+    /// <param name="path">The directory.</param>
+    public void MakeReadable(string path) => _unreadableDirectories.Remove(path);
 
     public void AddDirectory(string path)
     {
@@ -174,7 +226,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     public string MakeAbsolutePath(string folderPath, string filePath) => throw Unsupported();
 
-    public string GetValidFilename(string filename) => throw Unsupported();
+    public string GetValidFilename(string filename) => filename;
 
     public IEnumerable<FileSystemMetadata> GetDrives() => throw Unsupported();
 

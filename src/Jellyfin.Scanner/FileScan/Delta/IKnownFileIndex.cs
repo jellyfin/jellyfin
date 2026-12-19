@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.FileScan.Delta;
 
