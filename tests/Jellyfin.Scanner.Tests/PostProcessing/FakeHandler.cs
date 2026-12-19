@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,7 +14,7 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// <param name="jobType">The job type.</param>
 internal sealed class FakeHandler(string jobType) : IPostProcessingJobHandler
 {
-    private readonly List<PostProcessingJob> _jobs = [];
+    private readonly ConcurrentQueue<PostProcessingJob> _jobs = [];
 
     public string JobType => jobType;
 
@@ -23,24 +24,11 @@ internal sealed class FakeHandler(string jobType) : IPostProcessingJobHandler
     /// <summary>
     /// Gets the jobs that were started.
     /// </summary>
-    public IReadOnlyList<PostProcessingJob> Jobs
-    {
-        get
-        {
-            lock (_jobs)
-            {
-                return [.. _jobs];
-            }
-        }
-    }
+    public IReadOnlyList<PostProcessingJob> Jobs => [.. _jobs];
 
     public async ValueTask<PostProcessingJobOutcome> HandleAsync(PostProcessingJob job, CancellationToken cancellationToken)
     {
-        lock (_jobs)
-        {
-            _jobs.Add(job);
-        }
-
+        _jobs.Enqueue(job);
         return await Handle(job, cancellationToken);
     }
 }

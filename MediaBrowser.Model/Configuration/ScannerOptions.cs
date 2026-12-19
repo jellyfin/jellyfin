@@ -28,7 +28,13 @@ public class ScannerOptions
     public int EnrichmentMaxDegreeOfParallelism { get; set; } = 4;
 
     /// <summary>
-    /// Gets or sets how many writers Stage 4 (persistence) uses. Keep this at 1 for SQLite.
+    /// Gets or sets limits for single metadata and image providers, for example because a website only allows so many requests.
+    /// A provider that is not listed is only limited by <see cref="EnrichmentMaxDegreeOfParallelism"/>.
+    /// </summary>
+    public MetadataProviderLimit[] MetadataProviderLimits { get; set; } = Array.Empty<MetadataProviderLimit>();
+
+    /// <summary>
+    /// Gets or sets how many writers Stage 4 (persistence) uses. For now there is always exactly one, whatever this is set to.
     /// </summary>
     public int PersistenceMaxDegreeOfParallelism { get; set; } = 1;
 

@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Configuration;
-using Jellyfin.Scanner.Placeholders;
+using Jellyfin.Scanner.Orchestration;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -17,12 +17,12 @@ namespace Jellyfin.Scanner.Tests;
 public class ScannerServiceCollectionExtensionsTests
 {
     [Fact]
-    public void AddScanner_WithoutOrchestrator_RegistersPlaceholderScanner()
+    public void AddScanner_RegistersScanner()
     {
         var services = new ServiceCollection().AddScanner();
 
         var descriptor = Assert.Single(services, d => d.ServiceType == typeof(ILibraryScanner));
-        Assert.Equal(typeof(PlaceholderLibraryScanner), descriptor.ImplementationType);
+        Assert.Equal(typeof(LibraryScanner), descriptor.ImplementationType);
         Assert.Contains(services, d => d.ServiceType == typeof(IHostedService));
     }
 
@@ -35,27 +35,17 @@ public class ScannerServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void SelectSingleImplementation_PrefersRealOverPlaceholder()
-    {
-        var selected = ScannerServiceCollectionExtensions.SelectSingleImplementation(
-            typeof(ILibraryScanner),
-            [typeof(PlaceholderLibraryScanner), typeof(RealScanner)]);
-
-        Assert.Equal(typeof(RealScanner), selected);
-    }
-
-    [Fact]
-    public void SelectSingleImplementation_TwoRealImplementations_Throws()
+    public void SelectSingleImplementation_TwoImplementations_Throws()
     {
         Assert.Throws<InvalidOperationException>(() => ScannerServiceCollectionExtensions.SelectSingleImplementation(
             typeof(ILibraryScanner),
-            [typeof(RealScanner), typeof(OtherRealScanner)]));
+            [typeof(FakeScanner), typeof(OtherFakeScanner)]));
     }
 
     [Fact]
     public void SelectSingleImplementation_None_ReturnsNull()
     {
-        Assert.Null(ScannerServiceCollectionExtensions.SelectSingleImplementation(typeof(IPersistencePlanner), [typeof(RealScanner)]));
+        Assert.Null(ScannerServiceCollectionExtensions.SelectSingleImplementation(typeof(IPersistencePlanner), [typeof(FakeScanner)]));
     }
 
     [Theory]
@@ -92,19 +82,6 @@ public class ScannerServiceCollectionExtensionsTests
         Assert.Equal(typeof(ScannerOptions), store.ConfigurationType);
     }
 
-    [Fact]
-    public async Task PlaceholderScanner_ReportsFailureWithoutWork()
-    {
-        var scanner = new PlaceholderLibraryScanner(Microsoft.Extensions.Logging.Abstractions.NullLogger<PlaceholderLibraryScanner>.Instance);
-        var request = new ScanRequest();
-
-        var result = await scanner.RunAsync(request, null, CancellationToken.None);
-
-        Assert.Equal(ScanStatus.Failed, result.Status);
-        Assert.Same(request, result.Request);
-        Assert.False(scanner.IsScanRunning);
-    }
-
     private sealed class PluginClassifier : IFileClassificationProvider
     {
         public int Order => 0;
@@ -117,7 +94,7 @@ public class ScannerServiceCollectionExtensionsTests
             => ValueTask.FromResult<IdentificationResult?>(null);
     }
 
-    private class RealScanner : ILibraryScanner
+    private class FakeScanner : ILibraryScanner
     {
         public event EventHandler<ScanProgressEventArgs>? ProgressChanged
         {
@@ -138,7 +115,7 @@ public class ScannerServiceCollectionExtensionsTests
         public Task<ScanResult> RunAsync(ScanRequest request, IProgress<double>? progress, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
-    private sealed class OtherRealScanner : RealScanner
+    private sealed class OtherFakeScanner : FakeScanner
     {
     }
 }

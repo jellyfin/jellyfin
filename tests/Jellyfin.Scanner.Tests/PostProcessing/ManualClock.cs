@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,40 +11,35 @@ namespace Jellyfin.Scanner.Tests.PostProcessing;
 /// </summary>
 internal sealed class ManualClock : TimeProvider
 {
-    private readonly Lock _lock = new();
-    private readonly List<ManualTimer> _timers = [];
-    private DateTimeOffset _now;
+    private State _state;
 
     public ManualClock(DateTime now)
     {
-        _now = new DateTimeOffset(now, TimeSpan.Zero);
+        _state = new State(new DateTimeOffset(now, TimeSpan.Zero), ImmutableDictionary<ManualTimer, DateTimeOffset>.Empty);
     }
 
     public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-    public override DateTimeOffset GetUtcNow()
-    {
-        lock (_lock)
-        {
-            return _now;
-        }
-    }
+    public override DateTimeOffset GetUtcNow() => Volatile.Read(ref _state).Now;
 
     public override long GetTimestamp() => GetUtcNow().Ticks;
 
     public void Advance(TimeSpan time)
     {
-        List<ManualTimer> due;
-        lock (_lock)
+        ImmutableArray<ManualTimer> due = [];
+        ImmutableInterlocked.Update(ref _state, s =>
         {
-            _now += time;
-            due = _timers.Where(t => t.DueAt <= _now).ToList();
-            _timers.RemoveAll(due.Contains);
-        }
+            var now = s.Now + time;
+            due = [.. s.Timers.Where(t => t.Value <= now).OrderBy(t => t.Value).Select(t => t.Key)];
+            return new State(now, s.Timers.RemoveRange(due));
+        });
 
-        due.ForEach(t => t.Fire());
+        foreach (var timer in due)
+        {
+            timer.Fire();
+        }
     }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
@@ -54,34 +49,25 @@ internal sealed class ManualClock : TimeProvider
         return timer;
     }
 
+    private void SetTimer(ManualTimer timer, TimeSpan dueTime)
+        => ImmutableInterlocked.Update(ref _state, s => s with
+        {
+            Timers = dueTime >= TimeSpan.Zero ? s.Timers.SetItem(timer, s.Now + dueTime) : s.Timers.Remove(timer)
+        });
+
+    private sealed record State(DateTimeOffset Now, ImmutableDictionary<ManualTimer, DateTimeOffset> Timers);
+
     private sealed class ManualTimer(ManualClock clock, TimerCallback callback, object? state) : ITimer
     {
-        public DateTimeOffset DueAt { get; private set; }
-
         public void Fire() => callback(state);
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
-            lock (clock._lock)
-            {
-                clock._timers.Remove(this);
-                if (dueTime >= TimeSpan.Zero)
-                {
-                    DueAt = clock._now + dueTime;
-                    clock._timers.Add(this);
-                }
-            }
-
+            clock.SetTimer(this, dueTime);
             return true;
         }
 
-        public void Dispose()
-        {
-            lock (clock._lock)
-            {
-                clock._timers.Remove(this);
-            }
-        }
+        public void Dispose() => clock.SetTimer(this, Timeout.InfiniteTimeSpan);
 
         public ValueTask DisposeAsync()
         {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -20,8 +21,7 @@ internal sealed class MetadataSaveQueue
     private readonly ILibraryManager _libraryManager;
     private readonly IItemRepository _itemRepository;
     private readonly ILogger<MetadataSaveQueue> _logger;
-    private readonly Lock _lock = new();
-    private Dictionary<Guid, (BaseItem Item, ItemUpdateType Reason)> _waiting = [];
+    private readonly ConcurrentDictionary<Guid, (BaseItem Item, ItemUpdateType Reason)> _waiting = [];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MetadataSaveQueue"/> class.
@@ -42,18 +42,17 @@ internal sealed class MetadataSaveQueue
     /// <param name="plan">The plan.</param>
     public void Enqueue(PersistencePlan plan)
     {
-        lock (_lock)
+        foreach (var operation in plan.Operations.Where(HasNewMetadata))
         {
-            foreach (var operation in plan.Operations.Where(HasNewMetadata))
-            {
-                var reason = _waiting.TryGetValue(operation.ItemId, out var waiting) ? waiting.Reason | operation.UpdateReason : operation.UpdateReason;
-                _waiting[operation.ItemId] = (operation.Item!, reason);
-            }
+            _waiting.AddOrUpdate(
+                operation.ItemId,
+                _ => (operation.Item!, operation.UpdateReason),
+                (_, waiting) => (operation.Item!, waiting.Reason | operation.UpdateReason));
+        }
 
-            foreach (var operation in plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete))
-            {
-                _waiting.Remove(operation.ItemId);
-            }
+        foreach (var operation in plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete))
+        {
+            _waiting.TryRemove(operation.ItemId, out _);
         }
     }
 
@@ -64,11 +63,14 @@ internal sealed class MetadataSaveQueue
     /// <returns>A task.</returns>
     public async Task SaveAsync(CancellationToken cancellationToken)
     {
-        Dictionary<Guid, (BaseItem Item, ItemUpdateType Reason)> items;
-        lock (_lock)
+        // One that is added again from here on waits for the next call.
+        var items = new Dictionary<Guid, (BaseItem Item, ItemUpdateType Reason)>();
+        foreach (var id in _waiting.Keys)
         {
-            items = _waiting;
-            _waiting = [];
+            if (_waiting.TryRemove(id, out var item))
+            {
+                items[id] = item;
+            }
         }
 
         var savedIds = new List<Guid>();

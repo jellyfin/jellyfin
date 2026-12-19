@@ -46,7 +46,9 @@ public class CommitTests
         void Check(object? sender, ItemChangeEventArgs e)
         {
             checks++;
-            Assert.Null(host.LibraryManager.GetItemById(removed.Id));
+
+            // What is gone is deleted at the end, after everything that could turn out to be the same item.
+            Assert.Equal(checks < 3, host.LibraryManager.GetItemById(removed.Id) is not null);
             Assert.Equal("New", host.LibraryManager.GetItemById(host.GetItem<Movie>(B).Id)!.Name);
             host.GetItem<Movie>(C);
             Assert.Equal(host.LibraryManager.RootFolder.Children.Single().Id, e.Parent!.Id);

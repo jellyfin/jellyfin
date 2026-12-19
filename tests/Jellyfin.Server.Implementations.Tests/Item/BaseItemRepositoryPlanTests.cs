@@ -298,6 +298,60 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task KnownFiles_HaveWhatTellsWhetherTheyAreOutdated()
+    {
+        var movie = CreateMovie("a");
+        movie.DateLastSaved = new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        movie.DateLastRefreshed = new DateTime(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        movie.ImageInfos =
+        [
+            new ItemImageInfo { Path = "/media/movies/a.jpg", Type = ImageType.Primary },
+            new ItemImageInfo { Path = "https://example.com/a.jpg", Type = ImageType.Backdrop }
+        ];
+        var part = CreateMovie("a-part2");
+        part.OwnerId = movie.Id;
+        var extra = CreateMovie("a-trailer");
+        extra.OwnerId = movie.Id;
+        extra.ExtraType = ExtraType.Trailer;
+        await ApplyAsync(Save(movie), Save(part), Save(extra));
+
+        var files = new Dictionary<Guid, KnownFile>();
+        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, CancellationToken.None))
+        {
+            files.Add(file.ItemId, file);
+        }
+
+        Assert.Equal((movie.DateLastSaved, movie.DateLastRefreshed), (files[movie.Id].DateLastSavedUtc, files[movie.Id].DateLastRefreshedUtc));
+        Assert.Equal(["/media/movies/a.jpg"], files[movie.Id].ImagePaths);
+        Assert.Equal((false, true, false), (files[movie.Id].IsPartOfOtherItem, files[part.Id].IsPartOfOtherItem, files[extra.Id].IsPartOfOtherItem));
+    }
+
+    [Fact]
+    public async Task KnownFolders_AreTheContainersOfTheLibrary()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Series", ParentId = _root.Id };
+        series.Path = "/media/shows/Series";
+        series.DateLastSaved = new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        series.DateLastRefreshed = new DateTime(2021, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+        series.ImageInfos = [new ItemImageInfo { Path = "/media/shows/Series/poster.jpg", Type = ImageType.Primary }];
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id };
+        var missing = new Season { Id = Guid.NewGuid(), Name = "Season 2", ParentId = series.Id, SeriesId = series.Id, IsVirtualItem = true };
+        await ApplyAsync(Save(series), Save(season), Save(missing), Save(CreateMovie("a")));
+        var elsewhere = new Series { Id = Guid.NewGuid(), Name = "Elsewhere", ParentId = _root.Id };
+        await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(elsewhere)] }, CancellationToken.None);
+
+        var folders = (await _repository.GetKnownFoldersAsync(_library.Id, CancellationToken.None)).ToDictionary(f => f.ItemId);
+
+        Assert.Contains(series.Id, folders.Keys);
+        Assert.Contains(season.Id, folders.Keys);
+        Assert.DoesNotContain(missing.Id, folders.Keys);
+        Assert.DoesNotContain(elsewhere.Id, folders.Keys);
+        Assert.Equal((series.Path, series.DateLastSaved, series.DateLastRefreshed), (folders[series.Id].Path, folders[series.Id].DateLastSavedUtc, folders[series.Id].DateLastRefreshedUtc));
+        Assert.Equal(["/media/shows/Series/poster.jpg"], folders[series.Id].ImagePaths);
+        Assert.Null(folders[season.Id].Path);
+    }
+
+    [Fact]
     public async Task ItemsByPath_AreCompleteItems()
     {
         var movie = CreateMovie("a");

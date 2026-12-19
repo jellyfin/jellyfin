@@ -34,6 +34,12 @@ public sealed record PersistenceInput
     public IReadOnlyList<ScannedFile> RemovedFiles { get; init; } = [];
 
     /// <summary>
+    /// Gets removed files from elsewhere in the library. New files of this subtree can turn out to be one of them that was moved.
+    /// The planner must not delete the others.
+    /// </summary>
+    public IReadOnlyList<ScannedFile> MovableFiles { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether the library root was reachable. When <c>false</c> the planner must not delete anything.
     /// </summary>
     public bool IsLibraryRootReachable { get; init; } = true;

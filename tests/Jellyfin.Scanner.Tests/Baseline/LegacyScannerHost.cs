@@ -70,7 +70,10 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     private readonly FixtureLibrary _library;
     private readonly InMemoryFileSystem _fileSystem = new();
     private readonly ErrorCollectingLoggerProvider _loggerProvider = new();
-    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+
+    // Every context has its own connection to the same database, because the new scanner reads and writes at the same time.
+    // The database is gone when the last connection closes, and this one stays open.
+    private readonly SqliteConnection _connection = new($"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
     private readonly string _rootFolderPath = Path.Combine(FixtureLibrary.MemoryRoot, "config", "root");
     private readonly string _userViewsPath = Path.Combine(FixtureLibrary.MemoryRoot, "config", "root", "default");
     private readonly ServiceProvider _services;
@@ -101,6 +104,8 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
     }
 
     public ILibraryManager LibraryManager => _libraryManager;
+
+    public ScannerOptions ScannerOptions { get; } = new();
 
     public ILocalizationManager Localization => _services.GetRequiredService<ILocalizationManager>();
 
@@ -194,18 +199,22 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
         appPaths.Setup(p => p.RootFolderPath).Returns(_rootFolderPath);
         appPaths.Setup(p => p.DefaultUserViewsPath).Returns(_userViewsPath);
 
-        // One worker, because all contexts share the connection that holds the in-memory database.
+        // One worker, so that the items are always found in the same order.
         var configuration = new ServerConfiguration { LibraryScanFanoutConcurrency = 1, LibraryMetadataRefreshConcurrency = 1 };
         var configurationManager = new Mock<IServerConfigurationManager>();
         configurationManager.Setup(c => c.Configuration).Returns(configuration);
         configurationManager.Setup(c => c.CommonConfiguration).Returns(configuration);
         configurationManager.Setup(c => c.GetConfiguration("metadata")).Returns(new MetadataConfiguration());
+        configurationManager.Setup(c => c.GetConfiguration("scanner")).Returns(ScannerOptions);
         configurationManager.Setup(c => c.ApplicationPaths).Returns(appPaths.Object);
         configurationManager.As<IConfigurationManager>().Setup(c => c.CommonApplicationPaths).Returns(appPaths.Object);
 
         var appHost = new Mock<IServerApplicationHost>();
         appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>())).Returns((string path) => path);
         appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns((string path) => path);
+#pragma warning disable CS0618 // Those of plugins still run
+        appHost.Setup(h => h.GetExports<ILibraryPostScanTask>(It.IsAny<bool>())).Returns(() => _services.GetServices<ILibraryPostScanTask>().ToList());
+#pragma warning restore CS0618
 
         var imageProcessor = new Mock<IImageProcessor>();
         imageProcessor.Setup(p => p.SupportedInputFormats).Returns(["jpg", "jpeg", "png"]);
@@ -222,7 +231,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
             });
 
         var dbContextFactory = new Mock<IDbContextFactory<JellyfinDbContext>>();
-        var dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(_connection).Options;
+        var dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(_connection.ConnectionString).Options;
         var databaseProvider = new SqliteDatabaseProvider(appPaths.Object, NullLogger<SqliteDatabaseProvider>.Instance);
         JellyfinDbContext CreateDbContext() => new(
             dbOptions,
@@ -363,7 +372,7 @@ internal sealed class LegacyScannerHost : IAsyncDisposable
             new InMemoryMetadataProvider<MusicAlbum>(_library),
             new InMemoryMetadataProvider<Audio>(_library)
         ];
-        _services.GetRequiredService<IProviderManager>().AddParts([], metadataServices, metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
+        _services.GetRequiredService<IProviderManager>().AddParts(_services.GetServices<IImageProvider>(), metadataServices, metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);
     }
 
     /// <summary>

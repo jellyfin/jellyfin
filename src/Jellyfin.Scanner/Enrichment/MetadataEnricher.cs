@@ -271,7 +271,14 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         }
 
         var info = FileSystem.GetFileSystemInfo(item.Path);
-        if (!info.Exists || !item.HasChanged(info.LastWriteTimeUtc))
+        if (!info.Exists)
+        {
+            return false;
+        }
+
+        // A copy can keep the date of another file.
+        var hasOtherSize = !info.IsDirectory && item.Size is { } size && size != info.Length;
+        if (!hasOtherSize && !item.HasChanged(info.LastWriteTimeUtc))
         {
             return false;
         }

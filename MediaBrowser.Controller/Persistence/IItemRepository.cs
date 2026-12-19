@@ -183,6 +183,14 @@ public interface IItemRepository
     IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Gets what the database knows about the containers of a library, such as its series and albums.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The containers.</returns>
+    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Gets the items with one of the given paths, whichever library and item they belong to.
     /// </summary>
     /// <param name="paths">The paths.</param>

@@ -90,6 +90,7 @@ internal sealed class EnrichmentHost : IDisposable
         configurationManager.Setup(c => c.Configuration).Returns(Configuration);
         configurationManager.Setup(c => c.CommonConfiguration).Returns(Configuration);
         configurationManager.Setup(c => c.GetConfiguration("metadata")).Returns(MetadataConfiguration);
+        configurationManager.Setup(c => c.GetConfiguration("scanner")).Returns(ScannerOptions);
         configurationManager.Setup(c => c.ApplicationPaths).Returns(appPaths.Object);
 
         // Used by the legacy scanner only.
@@ -154,6 +155,8 @@ internal sealed class EnrichmentHost : IDisposable
     public ServerConfiguration Configuration { get; } = new();
 
     public MetadataConfiguration MetadataConfiguration { get; } = new();
+
+    public ScannerOptions ScannerOptions { get; } = new();
 
     public LibraryOptions LibraryOptions { get; } = new() { SeasonZeroDisplayName = "Specials" };
 

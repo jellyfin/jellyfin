@@ -46,7 +46,11 @@ public sealed partial class BaseItemRepository
                 .ConfigureAwait(false);
             var externalFilesByItem = externalFiles.ToLookup(s => s.ItemId, s => _appHost.ExpandVirtualPath(s.Path!));
 
-            var rows = items.Select(e => new { e.Id, e.Path, e.Size, e.DateModified }).AsAsyncEnumerable();
+            var imagesByItem = await GetImagePathsAsync(context, items, cancellationToken).ConfigureAwait(false);
+
+            var rows = items
+                .Select(e => new { e.Id, e.Path, e.Size, e.DateModified, e.DateLastSaved, e.DateLastRefreshed, IsPart = e.OwnerId != null && e.ExtraType == null })
+                .AsAsyncEnumerable();
             await foreach (var row in rows.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
                 yield return new KnownFile(
@@ -54,8 +58,41 @@ public sealed partial class BaseItemRepository
                     _appHost.ExpandVirtualPath(row.Path!),
                     row.Size,
                     row.DateModified ?? DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc),
-                    externalFilesByItem[row.Id].ToList());
+                    externalFilesByItem[row.Id].ToList())
+                {
+                    DateLastSavedUtc = row.DateLastSaved ?? default,
+                    DateLastRefreshedUtc = row.DateLastRefreshed,
+                    ImagePaths = imagesByItem[row.Id].ToList(),
+                    IsPartOfOtherItem = row.IsPart
+                };
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
+    {
+        var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        await using (context.ConfigureAwait(false))
+        {
+            var playlistType = typeof(Playlist).FullName;
+            var items = context.BaseItems
+                .AsNoTracking()
+                .Where(e => e.IsFolder && !e.IsVirtualItem && e.Type != playlistType)
+                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+            var imagesByItem = await GetImagePathsAsync(context, items, cancellationToken).ConfigureAwait(false);
+            var rows = await items
+                .Select(e => new { e.Id, e.Path, e.DateLastSaved, e.DateLastRefreshed })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return rows
+                .Select(r => new KnownFolder(r.Id, string.IsNullOrEmpty(r.Path) ? null : _appHost.ExpandVirtualPath(r.Path))
+                {
+                    DateLastSavedUtc = r.DateLastSaved ?? default,
+                    DateLastRefreshedUtc = r.DateLastRefreshed,
+                    ImagePaths = imagesByItem[r.Id].ToList()
+                })
+                .ToList();
         }
     }
 
@@ -178,6 +215,20 @@ public sealed partial class BaseItemRepository
                 .ExecuteUpdateAsync(s => s.SetProperty(e => e.DateLastSaved, dateLastSaved), cancellationToken)
                 .ConfigureAwait(false);
         }
+    }
+
+    private async Task<ILookup<Guid, string>> GetImagePathsAsync(JellyfinDbContext context, IQueryable<BaseItemEntity> items, CancellationToken cancellationToken)
+    {
+        var images = await context.BaseItemImageInfos
+            .AsNoTracking()
+            .Where(i => items.Any(e => e.Id == i.ItemId))
+            .Select(i => new { i.ItemId, i.Path })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return images
+            .Select(i => (i.ItemId, Path: _appHost.ExpandVirtualPath(i.Path)))
+            .Where(i => !i.Path.Contains("://", StringComparison.Ordinal))
+            .ToLookup(i => i.ItemId, i => i.Path);
     }
 
     private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations, IReadOnlyList<Guid> libraryIds)

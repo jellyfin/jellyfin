@@ -9,9 +9,7 @@ namespace Jellyfin.Scanner.PostProcessing.Queue;
 /// </summary>
 internal sealed class JobProgress
 {
-    private readonly Lock _lock = new();
-    private int _finished;
-    private int _failed;
+    private State _state = new(0, 0, new PostProcessingProgress());
 
     /// <summary>
     /// Raised when the progress has changed.
@@ -21,20 +19,14 @@ internal sealed class JobProgress
     /// <summary>
     /// Gets the latest progress.
     /// </summary>
-    public PostProcessingProgress Current { get; private set; } = new();
+    public PostProcessingProgress Current => Volatile.Read(ref _state).Current;
 
     /// <summary>
     /// Counts a finished job.
     /// </summary>
     /// <param name="failed">Whether it failed.</param>
     public void AddFinished(bool failed)
-    {
-        lock (_lock)
-        {
-            _finished++;
-            _failed += failed ? 1 : 0;
-        }
-    }
+        => Update(s => s with { Finished = s.Finished + 1, Failed = s.Failed + (failed ? 1 : 0) });
 
     /// <summary>
     /// Publishes the progress. When nothing is left to do, the next job starts a new count.
@@ -44,30 +36,35 @@ internal sealed class JobProgress
     /// <returns>The progress.</returns>
     public PostProcessingProgress Publish(int ready, int running)
     {
-        PostProcessingProgress progress;
-        lock (_lock)
+        var (old, updated) = Update(s =>
         {
-            progress = new PostProcessingProgress { Ready = ready, Running = running, Finished = _finished, Failed = _failed };
-            if (ready + running == 0)
-            {
-                _finished = 0;
-                _failed = 0;
-                if (progress.Finished == 0)
-                {
-                    // Nothing happened since the last time.
-                    return Current;
-                }
-            }
+            var progress = new PostProcessingProgress { Ready = ready, Running = running, Finished = s.Finished, Failed = s.Failed };
+            return ready + running > 0
+                ? s with { Current = progress }
 
-            if (progress == Current)
-            {
-                return progress;
-            }
-
-            Current = progress;
+                // Without a finished job nothing happened since the last time.
+                : new State(0, 0, s.Finished == 0 ? s.Current : progress);
+        });
+        if (updated.Current != old.Current)
+        {
+            Changed?.Invoke(this, new PostProcessingProgressEventArgs(updated.Current));
         }
 
-        Changed?.Invoke(this, new PostProcessingProgressEventArgs(progress));
-        return progress;
+        return updated.Current;
     }
+
+    private (State Old, State Updated) Update(Func<State, State> change)
+    {
+        while (true)
+        {
+            var old = Volatile.Read(ref _state);
+            var updated = change(old);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _state, updated, old), old))
+            {
+                return (old, updated);
+            }
+        }
+    }
+
+    private sealed record State(int Finished, int Failed, PostProcessingProgress Current);
 }

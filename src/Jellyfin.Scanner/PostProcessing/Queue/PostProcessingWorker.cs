@@ -23,7 +23,7 @@ namespace Jellyfin.Scanner.PostProcessing.Queue;
 /// </summary>
 internal sealed class PostProcessingWorker : BackgroundService
 {
-    // Windows that open, backoffs that end and scans that finish do not wake the worker, so it looks from time to time.
+    // Windows that open, backoffs that end and scans of the legacy scanner that finish do not wake the worker, so it looks from time to time.
     private static readonly TimeSpan _pollInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan _startupPollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan _progressInterval = TimeSpan.FromSeconds(1);
@@ -81,6 +81,8 @@ internal sealed class PostProcessingWorker : BackgroundService
         _configurationManager = configurationManager;
         _timeProvider = timeProvider;
         _logger = logger;
+
+        _scanner.ScanCompleted += (_, _) => _signal.Set();
     }
 
     /// <summary>

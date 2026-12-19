@@ -159,6 +159,7 @@ internal sealed class FolderContent
                 Size = Entry.IsDirectory ? 0 : Entry.Length,
                 LastModifiedUtc = Entry.LastWriteTimeUtc,
                 SidecarPaths = sidecars.Select(s => s.FullName).ToArray(),
+                SidecarsLastModifiedUtc = sidecars.Select(FileDates.GetLastChange).DefaultIfEmpty().Max(),
                 ContainerMetadataPaths = containerMetadata
             };
     }

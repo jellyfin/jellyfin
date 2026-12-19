@@ -57,6 +57,7 @@ internal sealed class ReferenceUpdater
 
         UpdateOwners(state, byOriginalId);
         UpdateExtrasOfChangedOwners(state);
+        UpdateChildrenOfChangedSeries(state);
 
         // Two containers can have had the same ID, if one of them is stored and was moved from where the other one is now.
         PlanItem? Find(PlanItem item, Guid id)
@@ -70,6 +71,8 @@ internal sealed class ReferenceUpdater
         => oldId.Equals(newId) ? key : key?.Replace(ToString(oldId), ToString(newId), StringComparison.OrdinalIgnoreCase);
 
     private static string ToString(Guid id) => id.ToString("N", CultureInfo.InvariantCulture);
+
+    private static string GetSeasonKey(Series series, int number) => series.PresentationUniqueKey + "-" + number.ToString("000", CultureInfo.InvariantCulture);
 
     private static void UpdateReferences(PlanItem planItem, Func<Guid, PlanItem?> find)
     {
@@ -87,7 +90,7 @@ internal sealed class ReferenceUpdater
         child.SeriesPresentationUniqueKey = series.PresentationUniqueKey;
         if (item is Season { IndexNumber: { } number })
         {
-            item.PresentationUniqueKey = series.PresentationUniqueKey + "-" + number.ToString("000", CultureInfo.InvariantCulture);
+            item.PresentationUniqueKey = GetSeasonKey(series, number);
         }
         else if (item is Episode episode && find(episode.SeasonId) is { } season)
         {
@@ -132,6 +135,41 @@ internal sealed class ReferenceUpdater
                 extra.IsDropped = true;
             }
         }
+    }
+
+    // Seasons and episodes that did not change are not part of the scan, but have the name and the key of their series.
+    private void UpdateChildrenOfChangedSeries(PlanState state)
+    {
+        foreach (var planItem in state.Items.Where(i => i is { IsWritten: true, Stored: not null, Source: not null }).ToList())
+        {
+            if (planItem is { Item: Series series, Stored: Series storedSeries }
+                && (series.Name != storedSeries.Name || series.PresentationUniqueKey != storedSeries.PresentationUniqueKey))
+            {
+                foreach (var child in _storedItems.GetOfSeries(series.Id).Where(IsUnplanned).Select(state.GetOrAdd))
+                {
+                    var item = (IHasSeries)child.Item;
+                    child.Set(item.SeriesName, series.Name, v => item.SeriesName = v);
+                    child.Set(item.SeriesPresentationUniqueKey, series.PresentationUniqueKey, v => item.SeriesPresentationUniqueKey = v);
+                    if (item is Season { IndexNumber: { } number })
+                    {
+                        child.Set(child.Item.PresentationUniqueKey, GetSeasonKey(series, number), v => child.Item.PresentationUniqueKey = v);
+                    }
+                }
+            }
+            else if (planItem is { Item: Season season, Stored: Season storedSeason } && season.Name != storedSeason.Name)
+            {
+                foreach (var episode in _storedItems.GetOfSeries(season.SeriesId).OfType<Episode>().Where(e => e.SeasonId.Equals(season.Id)))
+                {
+                    if (state.FindStored(episode.Id) is not { Source: not null } && !state.IsGone(episode.Id))
+                    {
+                        var child = state.GetOrAdd(episode);
+                        child.Set(((Episode)child.Item).SeasonName, season.Name, v => ((Episode)child.Item).SeasonName = v);
+                    }
+                }
+            }
+        }
+
+        bool IsUnplanned(BaseItem item) => state.FindStored(item.Id) is null && !state.IsGone(item.Id);
     }
 
     private void UpdateExtrasOfChangedOwners(PlanState state)

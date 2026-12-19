@@ -70,6 +70,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         cancellationToken.ThrowIfCancellationRequested();
 
         _moves.Match(state);
+        KeepMovableFiles(state);
         _containers.Match(state);
         AvoidUsedIds(state);
         cancellationToken.ThrowIfCancellationRequested();
@@ -145,8 +146,17 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         };
     }
 
+    // Those that were not moved here can still turn up in another subtree.
+    private static void KeepMovableFiles(PlanState state)
+    {
+        foreach (var id in state.Input.MovableFiles.Select(f => f.KnownItemId).OfType<Guid>())
+        {
+            state.Removed.Remove(id);
+        }
+    }
+
     private LibraryOptions GetLibraryOptions(Guid libraryId)
-        => _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
+        => !libraryId.Equals(Guid.Empty) && _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
 
     private List<Guid> GetLibraryIds(Guid libraryId, PlanState state)
     {
@@ -156,13 +166,18 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             .Where(l => path is not null && l.PhysicalLocations.Any(p => _fileSystem.ContainsSubPath(p, path)))
             .Select(l => l.Id)
             .Append(libraryId)
+
+            // People, genres and the like are in no library.
+            .Where(id => !id.Equals(Guid.Empty))
             .Distinct()
             .ToList();
     }
 
     private void LoadStored(PlanState state)
     {
-        var removedIds = state.Input.IsLibraryRootReachable ? state.Input.RemovedFiles.Select(f => f.KnownItemId).OfType<Guid>().ToHashSet() : [];
+        var removedIds = state.Input.IsLibraryRootReachable
+            ? state.Input.RemovedFiles.Concat(state.Input.MovableFiles).Select(f => f.KnownItemId).OfType<Guid>().ToHashSet()
+            : [];
         var byId = _storedItems.GetByIds(state.Items.Select(i => i.Source?.Source.ExistingItemId).OfType<Guid>().Concat(removedIds));
         foreach (var removed in removedIds.Where(byId.ContainsKey).Select(id => byId[id]).Where(i => i.CanDelete()))
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -74,6 +75,19 @@ internal sealed class StoredItems
     /// <returns>The items.</returns>
     public IReadOnlyList<BaseItem> GetChildren(BaseItem container)
         => Find(q => q.ParentId = container.Id).Concat(GetLooseEpisodes(container)).DistinctBy(i => i.Id).ToList();
+
+    /// <summary>
+    /// Gets the seasons and episodes of a series.
+    /// </summary>
+    /// <param name="seriesId">The ID of the series.</param>
+    /// <returns>The seasons and episodes.</returns>
+    public IReadOnlyList<BaseItem> GetOfSeries(Guid seriesId)
+        => Find(q =>
+        {
+            q.ParentId = seriesId;
+            q.Recursive = true;
+            q.IncludeItemTypes = [BaseItemKind.Season, BaseItemKind.Episode];
+        });
 
     /// <summary>
     /// Gets the IDs of what is directly in a container, without items that have no file, such as missing episodes.

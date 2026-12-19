@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation.Containers;
+using Jellyfin.Scanner.Threading;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning;
@@ -14,12 +15,12 @@ namespace Jellyfin.Scanner.Aggregation;
 /// <summary>
 /// Stage 2.5: joins identified files with their containers.
 /// </summary>
-internal sealed class IdentifiedItemBuilder
+internal sealed class IdentifiedItemBuilder : IDisposable
 {
     private readonly CarrierFactory _carriers;
     private readonly CarrierInitializer _initializer;
     private readonly ExtraOwners _extraOwners;
-    private readonly Lock _seriesLock = new();
+    private readonly ReaderWriterLockSlim _dateLock = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="IdentifiedItemBuilder"/> class.
@@ -141,6 +142,9 @@ internal sealed class IdentifiedItemBuilder
         };
     }
 
+    /// <inheritdoc />
+    public void Dispose() => _dateLock.Dispose();
+
     private static void SetSeries(Episode episode, List<ContainerInfo> containers)
     {
         if (containers.Select(c => c.Item).OfType<Series>().FirstOrDefault() is { } series)
@@ -160,13 +164,26 @@ internal sealed class IdentifiedItemBuilder
     {
         foreach (var folder in containers.Select(c => c.Item).OfType<Folder>().Where(f => f.SupportsDateLastMediaAdded))
         {
-            // Files of the same series can be built at the same time.
-            lock (_seriesLock)
+            // Files of the same series can be built at the same time. Most of them are not the newest one.
+            if (!IsNewer(folder))
             {
-                if (folder.DateLastMediaAdded is null || folder.DateLastMediaAdded < dateCreated)
+                continue;
+            }
+
+            using (_dateLock.Write())
+            {
+                if (!(folder.DateLastMediaAdded >= dateCreated))
                 {
                     folder.DateLastMediaAdded = dateCreated;
                 }
+            }
+        }
+
+        bool IsNewer(Folder folder)
+        {
+            using (_dateLock.Read())
+            {
+                return !(folder.DateLastMediaAdded >= dateCreated);
             }
         }
     }

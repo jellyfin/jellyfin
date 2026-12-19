@@ -10,6 +10,8 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,6 +27,7 @@ namespace Emby.Server.Implementations.IO
         private readonly IFileSystem _fileSystem;
         private readonly IDirectoryService _directoryService;
         private readonly DotIgnoreIgnoreRule _dotIgnoreIgnoreRule;
+        private readonly IFileChangeQueue _fileChangeQueue;
 
         /// <summary>
         /// The file system watchers.
@@ -59,6 +62,7 @@ namespace Emby.Server.Implementations.IO
         /// <param name="directoryService">The directory service.</param>
         /// <param name="appLifetime">The <see cref="IHostApplicationLifetime"/>.</param>
         /// <param name="dotIgnoreIgnoreRule">The .ignore rule handler.</param>
+        /// <param name="fileChangeQueue">The queue that passes changes to the new scanner.</param>
         public LibraryMonitor(
             ILogger<LibraryMonitor> logger,
             ILibraryManager libraryManager,
@@ -66,7 +70,8 @@ namespace Emby.Server.Implementations.IO
             IFileSystem fileSystem,
             IDirectoryService directoryService,
             IHostApplicationLifetime appLifetime,
-            DotIgnoreIgnoreRule dotIgnoreIgnoreRule)
+            DotIgnoreIgnoreRule dotIgnoreIgnoreRule,
+            IFileChangeQueue fileChangeQueue)
         {
             _libraryManager = libraryManager;
             _logger = logger;
@@ -74,10 +79,13 @@ namespace Emby.Server.Implementations.IO
             _fileSystem = fileSystem;
             _directoryService = directoryService;
             _dotIgnoreIgnoreRule = dotIgnoreIgnoreRule;
+            _fileChangeQueue = fileChangeQueue;
 
             appLifetime.ApplicationStarted.Register(Start);
             appLifetime.ApplicationStopping.Register(Dispose);
         }
+
+        private bool UsesNewScanner => _configurationManager.GetConfiguration("scanner") is ScannerOptions { UseNewScanner: true };
 
         /// <inheritdoc />
         public void ReportFileSystemChangeBeginning(string path)
@@ -363,6 +371,12 @@ namespace Emby.Server.Implementations.IO
             try
             {
                 ReportFileSystemChanged(e.FullPath);
+
+                // The legacy scanner finds what is gone from the old place because it looks at the parent folder.
+                if (e is RenamedEventArgs renamed && UsesNewScanner)
+                {
+                    ReportFileSystemChanged(renamed.OldFullPath);
+                }
             }
             catch (Exception ex)
             {
@@ -410,6 +424,12 @@ namespace Emby.Server.Implementations.IO
                     _logger.LogDebug("Ignoring change to {Path}", path);
                     return;
                 }
+            }
+
+            if (UsesNewScanner)
+            {
+                _fileChangeQueue.Add(path);
+                return;
             }
 
             CreateRefresher(path);

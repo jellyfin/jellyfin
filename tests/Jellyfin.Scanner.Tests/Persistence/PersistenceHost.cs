@@ -13,6 +13,7 @@ using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Deletion;
 using Jellyfin.Scanner.Persistence.Savers;
@@ -24,8 +25,10 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -55,10 +58,23 @@ internal sealed class PersistenceHost : IAsyncDisposable
             services.AddSingleton(Mock.Of<MediaBrowser.Model.MediaInfo.IBlurayExaminer>());
             configure?.Invoke(services);
             services.AddScanner();
+            services.AddSingleton(CreateSaveQueue);
+            services.AddSingleton<IScanAggregator>(Plans);
+            services.AddSingleton<PersistenceExecutor>();
+            services.AddSingleton<IPersistenceExecutor>(p =>
+            {
+                Plans.Executor ??= p.GetRequiredService<PersistenceExecutor>();
+                return Plans;
+            });
             services.AddSingleton(new SidecarHintReader(_ => string.Empty, NullLogger<SidecarHintReader>.Instance));
             services.AddSingleton(new AudioTagReader(_ => new Track(), NullLogger<AudioTagReader>.Instance));
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
+
+        ScannerOptions.UseNewScanner = true;
+
+        // The real one looks for the folders on the disk.
+        GetService<ScanLibraries>().UpdateLibraryFolders = _ => Task.CompletedTask;
 
         LibraryManager.ItemAdded += (_, e) => Events.Add($"Added {GetName(e.Item)}");
         LibraryManager.ItemUpdated += (_, e) => Events.Add($"Updated {GetName(e.Item)}");
@@ -70,6 +86,20 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public InMemoryFileSystem FileSystem => _host.FileSystem;
 
     public Guid LibraryId => _host.LibraryId;
+
+    public ScannerOptions ScannerOptions => _host.ScannerOptions;
+
+    /// <summary>
+    /// Gets what was written in the last scan.
+    /// </summary>
+    public RecordingExecutor Plans { get; } = new();
+
+    /// <summary>
+    /// Gets the result of the last scan.
+    /// </summary>
+    public ScanResult? LastScan { get; private set; }
+
+    public ILibraryScanner Scanner => GetService<ILibraryScanner>();
 
     public Mock<IImageEncoder> ImageEncoder { get; } = new();
 
@@ -111,25 +141,47 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public void Remove(string relativePath) => FileSystem.Remove(GetPath(relativePath));
 
     /// <summary>
-    /// Runs a scan of the library as a single subtree, which is the part that Stage 4 gets at once.
+    /// Runs a scan of the library.
     /// </summary>
     /// <param name="mode">The mode. Only new and changed files are looked at, unless it is a full scan.</param>
-    /// <returns>The outcome, followed by those of the end of the scan.</returns>
-    public async Task<IReadOnlyList<PersistenceResult>> ScanAsync(ScanMode mode = ScanMode.Incremental)
+    /// <returns>What was written for the items, as if it was one plan, followed by what was written at the end of the scan.</returns>
+    public Task<IReadOnlyList<PersistenceResult>> ScanAsync(ScanMode mode = ScanMode.Incremental) => ScanAsync(new ScanRequest { Mode = mode });
+
+    /// <summary>
+    /// Runs a scan.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <returns>What was written for the items, as if it was one plan, followed by what was written at the end of the scan.</returns>
+    public async Task<IReadOnlyList<PersistenceResult>> ScanAsync(ScanRequest request)
     {
         Events.Clear();
         DeletedFolders.Clear();
-        var (input, request) = await CreateInputAsync(mode);
-        var runner = GetService<PersistenceRunner>();
-        var result = await runner.RunAsync(input, request, CancellationToken.None);
-        Assert.True(result.Committed, result.Error?.ToString());
+        Plans.Clear();
+        LastScan = await GetService<ILibraryScanner>().RunAsync(request, null, CancellationToken.None);
 
-        var totals = new ScanResult { Request = request, ImagesChanged = input.Containers.Concat(input.Items).Any(i => i.ImagesChanged) };
-        IReadOnlyList<PersistenceResult> results = [result, .. await runner.CompleteAsync(totals, CancellationToken.None)];
-        await GetService<MetadataSaveQueue>().SaveAsync(CancellationToken.None);
-        Assert.All(results, r => Assert.True(r.Committed, r.Error?.ToString()));
         Assert.True(Errors.Count == 0, string.Join(Environment.NewLine, Errors));
-        return results;
+        Assert.Equal((ScanStatus.Completed, null), (LastScan.Status, LastScan.Error));
+        Assert.All(Plans.Results, r => Assert.True(r.Committed, r.Error?.ToString()));
+
+        var items = Plans.Results.Take(Plans.EndOfItems ?? Plans.Results.Count).ToList();
+        var combined = new PersistenceResult
+        {
+            Plan = new PersistencePlan
+            {
+                LibraryId = LibraryId,
+                LibraryIds = items.SelectMany(r => r.Plan.LibraryIds).Distinct().ToList(),
+                CorrelationId = request.CorrelationId,
+                SubtreeRoot = items.Count == 1 ? items[0].Plan.SubtreeRoot : null,
+                Operations = items.SelectMany(r => r.Plan.Operations).ToList(),
+                FollowUpJobs = items.SelectMany(r => r.Plan.FollowUpJobs).ToList()
+            },
+            Committed = true,
+            Inserted = items.SelectMany(r => r.Inserted).ToList(),
+            Updated = items.SelectMany(r => r.Updated).ToList(),
+            Moved = items.SelectMany(r => r.Moved).ToList(),
+            Deleted = items.SelectMany(r => r.Deleted).ToList()
+        };
+        return [combined, .. Plans.Results.Skip(items.Count)];
     }
 
     /// <summary>
@@ -276,6 +328,15 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public IReadOnlyList<string> GetSnapshot() => LibrarySnapshot.Create(LibraryManager, _library);
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    // The library manager also measures the images, for which it looks for them on the disk.
+    private static MetadataSaveQueue CreateSaveQueue(IServiceProvider services)
+    {
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(m => m.RunMetadataSavers(It.IsAny<BaseItem>(), It.IsAny<ItemUpdateType>()))
+            .Returns((BaseItem item, ItemUpdateType reason) => services.GetRequiredService<IProviderManager>().SaveMetadataAsync(item, reason));
+        return new MetadataSaveQueue(libraryManager.Object, services.GetRequiredService<IItemRepository>(), NullLogger<MetadataSaveQueue>.Instance);
+    }
 
     private string GetName(BaseItem item)
         => item.Path?.StartsWith(_library.RootPath + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal) == true

@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Configuration;
+using Jellyfin.Scanner.Orchestration.Modes;
+using Jellyfin.Scanner.Orchestration.Progress;
+using Jellyfin.Scanner.Orchestration.Queue;
+using Jellyfin.Scanner.Persistence.Savers;
+using Jellyfin.Scanner.PostProcessing.Legacy;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Scanner.Orchestration.Pipeline;
+
+/// <summary>
+/// Runs one scan from the first stage to the last.
+/// </summary>
+internal sealed class ScanPipeline : IScanRunner
+{
+    // Enough to keep Stage 3 busy while a large subtree waits for its last item.
+    private const int MaxWaitingSubtrees = 8;
+
+    private readonly FileSource _fileSource;
+    private readonly StoredItemSource _storedItemSource;
+    private readonly SubtreeEnricher _enricher;
+    private readonly SubtreeWriter _writer;
+    private readonly MetadataSaveQueue _savers;
+    private readonly LegacyPostScanTaskRunner _postScanTasks;
+    private readonly ScanLibraries _libraries;
+    private readonly FileScanScopeFactory _scopes;
+    private readonly IFileSystem _fileSystem;
+    private readonly IServerConfigurationManager _configurationManager;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<ScanPipeline> _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ScanPipeline"/> class.
+    /// </summary>
+    /// <param name="fileSource">Finds items on disk.</param>
+    /// <param name="storedItemSource">Finds items in the database.</param>
+    /// <param name="enricher">Stage 3.</param>
+    /// <param name="writer">Stage 4.</param>
+    /// <param name="savers">Writes metadata files.</param>
+    /// <param name="postScanTasks">Runs the post-scan tasks of plugins.</param>
+    /// <param name="libraries">The libraries.</param>
+    /// <param name="scopes">Creates the cache of a scan.</param>
+    /// <param name="fileSystem">The file system.</param>
+    /// <param name="configurationManager">The configuration manager.</param>
+    /// <param name="timeProvider">The clock.</param>
+    /// <param name="logger">The logger.</param>
+    public ScanPipeline(
+        FileSource fileSource,
+        StoredItemSource storedItemSource,
+        SubtreeEnricher enricher,
+        SubtreeWriter writer,
+        MetadataSaveQueue savers,
+        LegacyPostScanTaskRunner postScanTasks,
+        ScanLibraries libraries,
+        FileScanScopeFactory scopes,
+        IFileSystem fileSystem,
+        IServerConfigurationManager configurationManager,
+        TimeProvider timeProvider,
+        ILogger<ScanPipeline> logger)
+    {
+        _fileSource = fileSource;
+        _storedItemSource = storedItemSource;
+        _enricher = enricher;
+        _writer = writer;
+        _savers = savers;
+        _postScanTasks = postScanTasks;
+        _libraries = libraries;
+        _scopes = scopes;
+        _fileSystem = fileSystem;
+        _configurationManager = configurationManager;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIds(request);
+
+    /// <inheritdoc />
+    public async Task<ScanResult> RunAsync(ScanRequest request, Action<ScanProgress> report, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        using var logScope = _logger.BeginScope("Library scan {ScanId}", request.CorrelationId);
+        _logger.LogInformation("Library scan {ScanId} started: {Mode}, {Priority} priority", request.CorrelationId, request.Mode, request.Priority);
+
+        var start = _timeProvider.GetTimestamp();
+        var scope = _scopes.Create(request.CorrelationId);
+        await using (scope.ConfigureAwait(false))
+        {
+            using var progress = new ScanProgressTracker(request.CorrelationId, report, _timeProvider);
+            var run = new ScanRun
+            {
+                Request = request,
+                Scope = scope,
+                DirectoryService = new DirectoryService(_fileSystem),
+                Progress = progress,
+                Totals = new ScanResult { Request = request, StartedUtc = _timeProvider.GetUtcNow().UtcDateTime }
+            };
+
+            var (status, error) = await RunAsync(run, cancellationToken).ConfigureAwait(false);
+            var result = run.Totals with
+            {
+                Status = status,
+                Error = error,
+                FilesScanned = run.Progress.Current.FilesFound,
+                Duration = _timeProvider.GetElapsedTime(start)
+            };
+            _logger.LogInformation(
+                "Library scan {ScanId} ended after {Duration}: {Status}, {Files} files, {Added} items added, {Updated} updated, {Moved} moved, {Removed} removed, {Queued} post-processing jobs queued",
+                request.CorrelationId,
+                result.Duration,
+                result.Status,
+                result.FilesScanned,
+                result.ItemsAdded,
+                result.ItemsUpdated,
+                result.ItemsMoved,
+                result.ItemsRemoved,
+                run.Progress.Current.QueuedForPostProcessing);
+            return result;
+        }
+    }
+
+    private async Task<(ScanStatus Status, Exception? Error)> RunAsync(ScanRun run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RunStagesAsync(run, cancellationToken).ConfigureAwait(false);
+            await CompleteAsync(run, cancellationToken).ConfigureAwait(false);
+            return (ScanStatus.Completed, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return (ScanStatus.Cancelled, null);
+        }
+#pragma warning disable CA1031 // Whoever asked for the scan gets the error with the result.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Library scan {ScanId} failed", run.Request.CorrelationId);
+            return (ScanStatus.Failed, ex);
+        }
+    }
+
+    private async Task RunStagesAsync(ScanRun run, CancellationToken cancellationToken)
+    {
+        ISubtreeSource source = run.Request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly ? _storedItemSource : _fileSource;
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var limit = new SemaphoreSlim(_configurationManager.GetScannerOptions().GetMaxDegreeOfParallelism(ScanStage.Enrichment));
+        var subtrees = Channel.CreateBounded<Task<EnrichedSubtree>>(new BoundedChannelOptions(MaxWaitingSubtrees) { SingleReader = true, SingleWriter = true });
+        var commits = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+
+        var saving = SaveMetadataFilesAsync(commits.Reader);
+        try
+        {
+            await Task.WhenAll(ReadAsync(), WriteAsync()).ConfigureAwait(false);
+        }
+        finally
+        {
+            // What is in the database also gets into the files, even if the scan was cancelled.
+            commits.Writer.Complete();
+            await saving.ConfigureAwait(false);
+        }
+
+        async Task ReadAsync()
+        {
+            try
+            {
+                await foreach (var subtree in source.ReadAsync(run, cancellation.Token).ConfigureAwait(false))
+                {
+                    // Nothing starts before there is room for it, so nothing gets lost that is still running.
+                    await subtrees.Writer.WaitToWriteAsync(cancellation.Token).ConfigureAwait(false);
+                    subtrees.Writer.TryWrite(_enricher.EnrichAsync(subtree, run, limit, cancellation.Token));
+                }
+            }
+            catch
+            {
+                await cancellation.CancelAsync().ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                subtrees.Writer.Complete();
+            }
+        }
+
+        async Task WriteAsync()
+        {
+            try
+            {
+                await foreach (var subtree in subtrees.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    await _writer.WriteAsync(await subtree.ConfigureAwait(false), run, cancellation.Token).ConfigureAwait(false);
+                    commits.Writer.TryWrite(true);
+                }
+            }
+            catch
+            {
+                await cancellation.CancelAsync().ConfigureAwait(false);
+
+                // They use the cache of the scan, which is gone when this returns.
+                await foreach (Task subtree in subtrees.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    await subtree.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
+
+                throw;
+            }
+        }
+    }
+
+    // Next to the writer, which must not wait for a slow share.
+    private async Task SaveMetadataFilesAsync(ChannelReader<bool> commits)
+    {
+        while (await commits.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false))
+        {
+            commits.TryRead(out _);
+            await SaveMetadataFilesAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task SaveMetadataFilesAsync()
+    {
+        try
+        {
+            await _savers.SaveAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The items are in the database. The files are written with the next change.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Error saving metadata files");
+        }
+    }
+
+    private async Task CompleteAsync(ScanRun run, CancellationToken cancellationToken)
+    {
+        if (run.Request.Mode is not (ScanMode.MetadataOnly or ScanMode.ImagesOnly))
+        {
+            await _writer.CompleteAsync(run, cancellationToken).ConfigureAwait(false);
+            await SaveMetadataFilesAsync().ConfigureAwait(false);
+        }
+
+        if (run.Request.Mode is ScanMode.Full or ScanMode.Incremental)
+        {
+            await _postScanTasks.RunAsync(new EndProgress(run.Progress), cancellationToken).ConfigureAwait(false);
+        }
+
+        run.Progress.SetEndProgress(100);
+    }
+
+    /// <summary>
+    /// Passes the progress of the post-scan tasks on at once. <see cref="Progress{T}"/> would do it some time later.
+    /// </summary>
+    /// <param name="tracker">The progress of the scan.</param>
+    private sealed class EndProgress(ScanProgressTracker tracker) : IProgress<double>
+    {
+        public void Report(double value) => tracker.SetEndProgress(Math.Min(value, 99));
+    }
+}

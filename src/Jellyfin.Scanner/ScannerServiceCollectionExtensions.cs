@@ -21,13 +21,15 @@ using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
 using Jellyfin.Scanner.Identification.Tv;
 using Jellyfin.Scanner.Identification.Video;
+using Jellyfin.Scanner.Orchestration.Modes;
+using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Deletion;
 using Jellyfin.Scanner.Persistence.Events;
 using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Persistence.Savers;
 using Jellyfin.Scanner.Persistence.UserData;
-using Jellyfin.Scanner.Placeholders;
 using Jellyfin.Scanner.PostProcessing.Handlers.Audio;
 using Jellyfin.Scanner.PostProcessing.Legacy;
 using Jellyfin.Scanner.PostProcessing.Queue;
@@ -47,8 +49,7 @@ namespace Jellyfin.Scanner;
 /// <item><description>Every concrete type in this assembly or in <c>exportedTypes</c> that implements one of
 /// <see cref="ExtensionPoints"/> is registered as a singleton for that interface.</description></item>
 /// <item><description>For each of <see cref="SingleServices"/>, the one concrete implementation in this assembly is
-/// registered. Types marked with <see cref="ScannerPlaceholderAttribute"/> are only used while no real
-/// implementation exists. Two real implementations of the same service fail at startup.</description></item>
+/// registered. Two implementations of the same service fail at startup.</description></item>
 /// <item><description>Every <see cref="IResolverIgnoreRule"/> in <c>exportedTypes</c> is wrapped so that it also
 /// applies to the new scanner.</description></item>
 /// </list>
@@ -75,6 +76,7 @@ public static class ScannerServiceCollectionExtensions
     public static IReadOnlyList<Type> SingleServices { get; } =
     [
         typeof(ILibraryScanner),
+        typeof(IFileChangeQueue),
         typeof(IPersistencePlanner),
         typeof(IPersistenceExecutor),
         typeof(IPostProcessingQueue),
@@ -101,7 +103,7 @@ public static class ScannerServiceCollectionExtensions
 
         foreach (var extensionPoint in ExtensionPoints)
         {
-            foreach (var type in candidates.Where(t => extensionPoint.IsAssignableFrom(t) && !IsPlaceholder(t)))
+            foreach (var type in candidates.Where(t => extensionPoint.IsAssignableFrom(t)))
             {
                 services.TryAddEnumerable(ServiceDescriptor.Singleton(extensionPoint, type));
             }
@@ -129,13 +131,14 @@ public static class ScannerServiceCollectionExtensions
         AddEnrichment(services);
         AddPersistence(services);
         AddPostProcessing(services);
+        AddOrchestration(services);
         services.AddHostedService<ScannerStatusHost>();
 
         return services;
     }
 
     /// <summary>
-    /// Picks the implementation for a single service: the real one if there is one, the placeholder otherwise.
+    /// Finds the implementation of a single service.
     /// </summary>
     /// <param name="service">The service interface.</param>
     /// <param name="types">The concrete types to choose from.</param>
@@ -143,15 +146,13 @@ public static class ScannerServiceCollectionExtensions
     internal static Type? SelectSingleImplementation(Type service, IReadOnlyCollection<Type> types)
     {
         var implementations = types.Where(service.IsAssignableFrom).ToList();
-        var real = implementations.Where(t => !IsPlaceholder(t)).ToList();
-
-        if (real.Count > 1)
+        if (implementations.Count > 1)
         {
             throw new InvalidOperationException(
-                $"More than one implementation of {service.Name} found: {string.Join(", ", real.Select(t => t.FullName))}.");
+                $"More than one implementation of {service.Name} found: {string.Join(", ", implementations.Select(t => t.FullName))}.");
         }
 
-        return real.Count == 1 ? real[0] : implementations.FirstOrDefault();
+        return implementations.FirstOrDefault();
     }
 
     private static void AddIdentification(IServiceCollection services)
@@ -192,6 +193,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<EnrichmentServices>();
         services.AddSingleton<StoredItemLoader>();
         services.AddSingleton<ProviderInvoker>();
+        services.AddSingleton<ProviderThrottle>();
         services.AddSingleton<ImageEnricher>();
         services.AddSingleton<PeopleEnricher>();
         services.AddSingleton<AmbiguityResolver>();
@@ -230,12 +232,28 @@ public static class ScannerServiceCollectionExtensions
         services.AddHostedService<PostProcessingWorker>();
     }
 
+    private static void AddOrchestration(IServiceCollection services)
+    {
+        services.AddSingleton<ScanQueue>();
+        services.AddSingleton<IScanRunner, ScanPipeline>();
+        services.AddSingleton<ScanLibraries>();
+        services.AddSingleton<SubtreeEnricher>();
+        services.AddSingleton<SubtreeWriter>();
+        services.AddSingleton<FileSource>();
+        services.AddSingleton<FileWalker>();
+        services.AddSingleton<PathScopes>();
+        services.AddSingleton<OutdatedFolders>();
+        services.AddSingleton<StoredItemSource>();
+        services.AddSingleton<StoredItemReader>();
+        services.AddHostedService<ScanQueueHost>();
+
+        // The library monitor reports changes to the scanner, and the scanner needs the library monitor.
+        services.AddTransient(provider => new Lazy<ILibraryScanner>(provider.GetRequiredService<ILibraryScanner>));
+    }
+
     private static List<Type> GetConcreteTypes(Assembly assembly)
         => assembly.GetTypes().Where(IsConcrete).ToList();
 
     private static bool IsConcrete(Type type)
         => type.IsClass && !type.IsAbstract && !type.IsGenericTypeDefinition && !type.IsDefined(typeof(CompilerGeneratedAttribute), false);
-
-    private static bool IsPlaceholder(Type type)
-        => type.GetCustomAttribute<ScannerPlaceholderAttribute>() is not null;
 }

@@ -65,7 +65,7 @@ internal sealed class ChangeDetector
         var knownFiles = new Dictionary<string, KnownFile>(_pathComparer);
         await foreach (var knownFile in _knownFiles.GetKnownFilesAsync(context.Root.LibraryId, cancellationToken).ConfigureAwait(false))
         {
-            if (_fileSystem.ContainsSubPath(context.Root.Path, knownFile.Path))
+            if (IsInScope(knownFile.Path, context.Root))
             {
                 knownFiles[knownFile.Path] = knownFile;
             }
@@ -86,6 +86,7 @@ internal sealed class ChangeDetector
             yield return file with
             {
                 ChangeKind = isChanged ? FileChangeKind.Changed : FileChangeKind.Unchanged,
+                NeedsRefresh = !isChanged && NeedsRefresh(file, knownFile, context),
                 KnownItemId = knownFile.ItemId
             };
         }
@@ -112,12 +113,30 @@ internal sealed class ChangeDetector
                 || (knownFile.Size is { } size && size != file.Size));
     }
 
+    private bool IsInScope(string path, LibraryScanRoot root)
+    {
+        if (root.StartPath is not { } start)
+        {
+            return _fileSystem.ContainsSubPath(root.Path, path);
+        }
+
+        return _fileSystem.AreEqual(start, path)
+            || (root.IsRecursive ? _fileSystem.ContainsSubPath(start, path) : _fileSystem.AreEqual(start, Path.GetDirectoryName(path) ?? string.Empty));
+    }
+
+    // Only answers whether a look is worth it. Stage 3 finds out what changed.
+    private bool NeedsRefresh(ScannedFile file, KnownFile knownFile, ScanContext context)
+        => !knownFile.IsPartOfOtherItem
+            && (FileDates.IsRefreshDue(knownFile.DateLastRefreshedUtc, context.LibraryOptions.AutomaticRefreshIntervalDays)
+                || file.SidecarsLastModifiedUtc > knownFile.DateLastSavedUtc
+                || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, _pathComparer) && !_fileSystem.FileExists(p)));
+
     // Of a VobSub pair, the server records the .idx file, but the scan finds the .sub file.
     private static string NormalizeExternalFilePath(string path)
         => path.EndsWith(".idx", StringComparison.OrdinalIgnoreCase) ? Path.ChangeExtension(path, ".sub") : path;
 
-    // Subtitles and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and images are
-    // not looked at: Stage 3 tracks those.
+    // Subtitles and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and images do not
+    // change the file: Stage 3 tracks those.
     private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile)
     {
         var foundPaths = file.SidecarPaths.Where(p => IsExternalFileOf(file, p)).Select(NormalizeExternalFilePath).ToHashSet(_pathComparer);
@@ -175,6 +194,9 @@ internal sealed class ChangeDetector
         var incompletePaths = context.IncompletePaths;
         return missingFiles
             .Where(f => !incompletePaths.Any(p => _fileSystem.AreEqual(p, f.Path) || _fileSystem.ContainsSubPath(p, f.Path)))
+
+            // Without the subfolders, a disc in one of them is not seen.
+            .Where(f => context.Root.IsRecursive || !_fileSystem.DirectoryExists(f.Path) || _fileSystem.AreEqual(f.Path, context.Root.StartPath!))
             .ToList();
     }
 

@@ -262,7 +262,11 @@ public class ChangeDetectorTests
     private Guid AddKnownFile(string relativePath, long? size = Size, DateTime? modified = null, string[]? externalFiles = null)
     {
         var id = Guid.NewGuid();
-        _knownFiles.Add(new KnownFile(id, GetFullPath(relativePath), size, modified ?? _modified, externalFiles?.Select(GetFullPath).ToArray() ?? []));
+        _knownFiles.Add(new KnownFile(id, GetFullPath(relativePath), size, modified ?? _modified, externalFiles?.Select(GetFullPath).ToArray() ?? [])
+        {
+            DateLastSavedUtc = DateTime.UtcNow,
+            DateLastRefreshedUtc = DateTime.UtcNow
+        });
         return id;
     }
 

@@ -72,7 +72,7 @@ internal sealed class IdentificationHost : IDisposable
         services.AddSingleton(Mock.Of<IImageProcessor>(p => p.SupportedInputFormats == new[] { "jpg", "jpeg", "png" }));
         services.AddSingleton(libraryManager ?? Library.Object);
         services.AddSingleton(localization ?? CreateLocalization());
-        services.AddSingleton(Mock.Of<IServerConfigurationManager>(c => c.GetConfiguration("metadata") == MetadataConfiguration));
+        services.AddSingleton(Mock.Of<IServerConfigurationManager>(c => c.GetConfiguration("metadata") == MetadataConfiguration && c.GetConfiguration("scanner") == new ScannerOptions()));
         services.AddScanner();
         services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
         services.AddSingleton(new AudioTagReader(OpenTrack, NullLogger<AudioTagReader>.Instance));

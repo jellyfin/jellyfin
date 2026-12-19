@@ -38,4 +38,9 @@
     <EmbeddedResource Include="TestPage.html" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../Jellyfin.Scanner.Tests/Baseline/ErrorCollectingLoggerProvider.cs" Link="Scanner/ErrorCollectingLoggerProvider.cs" />
+    <Compile Include="../Jellyfin.Scanner.Tests/Baseline/InMemoryFileSystem.cs" Link="Scanner/InMemoryFileSystem.cs" />
+  </ItemGroup>
+
 </Project>

@@ -1,7 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
-using System.Threading;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning;
 
@@ -43,47 +44,36 @@ internal sealed class ExtraOwners
 
     private sealed class Links
     {
-        private readonly Lock _lock = new();
-        private readonly Dictionary<string, (BaseItem Item, IReadOnlyList<BaseItem> CachedItems)> _owners = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, List<BaseItem>> _waitingExtras = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Link> _links = new(StringComparer.Ordinal);
 
         public void AddOwner(string path, BaseItem item, IReadOnlyList<BaseItem> cachedItems)
         {
-            lock (_lock)
+            var link = _links.AddOrUpdate(
+                path,
+                _ => new Link(item, cachedItems, []),
+                (_, known) => known with { Owner = item, CachedItems = cachedItems });
+            foreach (var extra in link.WaitingExtras)
             {
-                _owners[path] = (item, cachedItems);
-                if (_waitingExtras.Remove(path, out var extras))
-                {
-                    extras.ForEach(e => e.OwnerId = item.Id);
-                }
+                extra.OwnerId = item.Id;
             }
         }
 
         public IReadOnlyList<BaseItem> GetCachedItems(string ownerPath)
-        {
-            lock (_lock)
-            {
-                return _owners.TryGetValue(ownerPath, out var owner) ? owner.CachedItems : [];
-            }
-        }
+            => _links.TryGetValue(ownerPath, out var link) ? link.CachedItems : [];
 
         public void SetOwner(BaseItem extra, string ownerPath)
         {
-            lock (_lock)
+            // Either the owner is known by now, or it finds the extra here.
+            var link = _links.AddOrUpdate(
+                ownerPath,
+                _ => new Link(null, [], [extra]),
+                (_, known) => known.Owner is null ? known with { WaitingExtras = known.WaitingExtras.Add(extra) } : known);
+            if (link.Owner is { } owner)
             {
-                if (_owners.TryGetValue(ownerPath, out var owner))
-                {
-                    extra.OwnerId = owner.Item.Id;
-                }
-                else if (_waitingExtras.TryGetValue(ownerPath, out var extras))
-                {
-                    extras.Add(extra);
-                }
-                else
-                {
-                    _waitingExtras[ownerPath] = [extra];
-                }
+                extra.OwnerId = owner.Id;
             }
         }
+
+        private sealed record Link(BaseItem? Owner, IReadOnlyList<BaseItem> CachedItems, ImmutableList<BaseItem> WaitingExtras);
     }
 }

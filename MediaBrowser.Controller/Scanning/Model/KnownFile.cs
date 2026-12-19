@@ -16,4 +16,25 @@ public sealed record KnownFile(
     string Path,
     long? Size,
     DateTime DateModifiedUtc,
-    IReadOnlyList<string> ExternalFilePaths);
+    IReadOnlyList<string> ExternalFilePaths)
+{
+    /// <summary>
+    /// Gets when the metadata was stored last, in UTC.
+    /// </summary>
+    public DateTime DateLastSavedUtc { get; init; }
+
+    /// <summary>
+    /// Gets when the metadata was refreshed without an error, in UTC, or <c>null</c> if it never was.
+    /// </summary>
+    public DateTime? DateLastRefreshedUtc { get; init; }
+
+    /// <summary>
+    /// Gets the local images.
+    /// </summary>
+    public IReadOnlyList<string> ImagePaths { get; init; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether the file is a version or a part of another video, which has the metadata.
+    /// </summary>
+    public bool IsPartOfOtherItem { get; init; }
+}

@@ -32,7 +32,7 @@ internal sealed class ScannerStatusHost : IHostedService
     {
         if (_configurationManager.GetScannerOptions().UseNewScanner)
         {
-            _logger.LogWarning("UseNewScanner is enabled, but the new scanner is not complete yet. Library scans keep using the legacy scanner");
+            _logger.LogWarning("UseNewScanner is enabled, but the new scanner is not complete yet. It scans what the library monitor reports. Library scans and refreshes keep using the legacy scanner");
         }
 
         return Task.CompletedTask;

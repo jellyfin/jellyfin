@@ -21,14 +21,17 @@ namespace Jellyfin.Scanner.Enrichment;
 internal sealed class ProviderInvoker
 {
     private readonly IProviderManager _providerManager;
+    private readonly ProviderThrottle _throttle;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ProviderInvoker"/> class.
     /// </summary>
     /// <param name="providerManager">The provider manager.</param>
-    public ProviderInvoker(IProviderManager providerManager)
+    /// <param name="throttle">The limits of online providers.</param>
+    public ProviderInvoker(IProviderManager providerManager, ProviderThrottle throttle)
     {
         _providerManager = providerManager;
+        _throttle = throttle;
     }
 
     /// <summary>
@@ -72,7 +75,9 @@ internal sealed class ProviderInvoker
         var providers = GetProviders(item, run.Options)
             .Select(p => p is ProbeProvider probeProvider ? CreateProbe<TItem>(probeProvider, item, probe, run) : p)
             .OfType<IMetadataProvider>();
-        var selected = merger.SelectProviders(item, providers, run.RefreshOptions, run.IsFirstRefresh, run.RequiresRefresh).ToList();
+        var selected = merger.SelectProviders(item, providers, run.RefreshOptions, run.IsFirstRefresh, run.RequiresRefresh)
+            .Select(p => p is IRemoteMetadataProvider<TItem, TLookup> remote && _throttle.IsLimited(p.Name) ? new LimitedMetadataProvider<TItem, TLookup>(remote, _throttle) : p)
+            .ToList();
 
         var result = new RefreshResult { UpdateType = ItemUpdateType.None };
         if ((selected.Count > 0 || run.IsFirstRefresh || run.RequiresRefresh) && item.BeforeMetadataRefresh(run.RefreshOptions.ReplaceAllMetadata))

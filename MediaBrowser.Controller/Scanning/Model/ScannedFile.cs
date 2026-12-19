@@ -40,6 +40,13 @@ public sealed record ScannedFile
     public FileChangeKind ChangeKind { get; init; } = FileChangeKind.New;
 
     /// <summary>
+    /// Gets a value indicating whether the item has to go through Stage 3 although the file is
+    /// <see cref="FileChangeKind.Unchanged"/>: its metadata file or images changed, its metadata is too old, or the last attempt
+    /// to get it failed.
+    /// </summary>
+    public bool NeedsRefresh { get; init; }
+
+    /// <summary>
     /// Gets the ID of the database item this path matched in the delta, if any.
     /// </summary>
     public Guid? KnownItemId { get; init; }
@@ -48,6 +55,11 @@ public sealed record ScannedFile
     /// Gets the sidecar files that belong to this file (<c>.nfo</c>, <c>.xml</c>, images, subtitles, lyrics).
     /// </summary>
     public IReadOnlyList<string> SidecarPaths { get; init; } = [];
+
+    /// <summary>
+    /// Gets the time at which the newest of the <see cref="SidecarPaths"/> was changed or put there, in UTC.
+    /// </summary>
+    public DateTime SidecarsLastModifiedUtc { get; init; }
 
     /// <summary>
     /// Gets the metadata files of the folders this file lies in, such as <c>tvshow.nfo</c> or <c>artist.nfo</c>, nearest

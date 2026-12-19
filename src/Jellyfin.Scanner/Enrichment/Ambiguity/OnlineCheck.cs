@@ -27,6 +27,7 @@ internal sealed class OnlineCheck : IAmbiguityCheck
     // The files of a series all ask for the same one.
     private readonly ConditionalWeakTable<FileScanScope, ConcurrentDictionary<(Type Type, string Name, int? Year), Task<bool>>> _answers = new();
     private readonly ProviderInvoker _providers;
+    private readonly ProviderThrottle _throttle;
     private readonly CarrierInitializer _initializer;
     private readonly ILogger<OnlineCheck> _logger;
 
@@ -34,11 +35,13 @@ internal sealed class OnlineCheck : IAmbiguityCheck
     /// Initializes a new instance of the <see cref="OnlineCheck"/> class.
     /// </summary>
     /// <param name="providers">Selects the providers.</param>
+    /// <param name="throttle">The limits of online providers.</param>
     /// <param name="initializer">The carrier initializer.</param>
     /// <param name="logger">The logger.</param>
-    public OnlineCheck(ProviderInvoker providers, CarrierInitializer initializer, ILogger<OnlineCheck> logger)
+    public OnlineCheck(ProviderInvoker providers, ProviderThrottle throttle, CarrierInitializer initializer, ILogger<OnlineCheck> logger)
     {
         _providers = providers;
+        _throttle = throttle;
         _initializer = initializer;
         _logger = logger;
     }
@@ -107,7 +110,9 @@ internal sealed class OnlineCheck : IAmbiguityCheck
         {
             try
             {
-                var results = await provider.GetSearchResults(item.GetLookupInfo(), cancellationToken).ConfigureAwait(false);
+                var results = await _throttle
+                    .RunAsync(provider.Name, () => provider.GetSearchResults(item.GetLookupInfo(), cancellationToken), cancellationToken)
+                    .ConfigureAwait(false);
                 if (results.Any(r => IsMatch(r, name, year)))
                 {
                     return true;

@@ -100,7 +100,10 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     private IEnumerable<ScannedFile> Scan(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
     {
         var pending = new Stack<(FileSystemMetadata Folder, IReadOnlyList<string> ContainerMetadata)>();
-        pending.Push((_fileSystem.GetDirectoryInfo(root.Path), []));
+        if (GetStart(root, context) is { } start)
+        {
+            pending.Push(start);
+        }
 
         while (pending.TryPop(out var current))
         {
@@ -111,7 +114,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             FolderContent content;
             try
             {
-                content = ReadFolder(folder, isRoot: _fileSystem.AreEqual(folder.FullName, root.Path), context);
+                content = ReadFolder(folder, isRoot: _fileSystem.AreEqual(folder.FullName, context.Root.Path), context);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -126,7 +129,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
                 containerMetadata = [.. content.ContainerMetadata, .. containerMetadata];
             }
 
-            foreach (var subfolder in content.Subfolders)
+            foreach (var subfolder in root.IsRecursive ? content.Subfolders : [])
             {
                 pending.Push((subfolder, containerMetadata));
             }
@@ -136,6 +139,39 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
                 yield return file;
             }
         }
+    }
+
+    // Nothing if the folder to start in is gone or excluded. Then there is nothing in it for the library.
+    private (FileSystemMetadata Folder, IReadOnlyList<string> ContainerMetadata)? GetStart(LibraryScanRoot root, ScanContext context)
+    {
+        if (root.StartPath is null || _fileSystem.AreEqual(root.StartPath, root.Path))
+        {
+            return (_fileSystem.GetDirectoryInfo(root.Path), []);
+        }
+
+        if (!_fileSystem.DirectoryExists(root.StartPath))
+        {
+            return null;
+        }
+
+        var folders = new List<FileSystemMetadata>();
+        for (var path = root.StartPath; !string.IsNullOrEmpty(path) && !_fileSystem.AreEqual(path, root.Path); path = Path.GetDirectoryName(path))
+        {
+            folders.Add(_fileSystem.GetDirectoryInfo(path));
+        }
+
+        if (folders.Exists(f => _ignoreRules.ShouldIgnore(f, context)))
+        {
+            return null;
+        }
+
+        // The walk itself adds those of the first folder.
+        var containerMetadata = folders
+            .Skip(1)
+            .SelectMany(f => _containerMetadataFiles.Select(name => Path.Join(f.FullName, name)))
+            .Where(_fileSystem.FileExists)
+            .ToList();
+        return (folders[0], containerMetadata);
     }
 
     private FolderContent ReadFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)

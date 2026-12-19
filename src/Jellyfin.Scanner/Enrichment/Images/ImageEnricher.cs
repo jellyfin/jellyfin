@@ -23,6 +23,7 @@ namespace Jellyfin.Scanner.Enrichment.Images;
 internal sealed class ImageEnricher
 {
     private readonly IProviderManager _providerManager;
+    private readonly ProviderThrottle _throttle;
     private readonly ILogger<ImageEnricher> _logger;
 
     /// <summary>
@@ -30,10 +31,12 @@ internal sealed class ImageEnricher
     /// </summary>
     /// <param name="providerManager">The provider manager.</param>
     /// <param name="fileSystem">The file system.</param>
+    /// <param name="throttle">The limits of online providers.</param>
     /// <param name="logger">The logger.</param>
-    public ImageEnricher(IProviderManager providerManager, IFileSystem fileSystem, ILogger<ImageEnricher> logger)
+    public ImageEnricher(IProviderManager providerManager, IFileSystem fileSystem, ProviderThrottle throttle, ILogger<ImageEnricher> logger)
     {
         _providerManager = providerManager;
+        _throttle = throttle;
         _logger = logger;
         ItemImages = new ItemImageProvider(logger, providerManager, fileSystem);
     }
@@ -121,6 +124,7 @@ internal sealed class ImageEnricher
         var selected = providers
             .Where(p => p is not ILocalImageProvider && (runsAll || (p is IHasItemChangeMonitor monitor && hasChanged(monitor))))
             .Select(p => probe.WasProbed && p is IStreamImageProvider extractor ? new ScanImageExtractor(extractor, probe) : p)
+            .Select(p => p is IRemoteImageProvider remote && _throttle.IsLimited(p.Name) ? new LimitedImageProvider(remote, _throttle) : p)
             .ToList();
 
         return run.RefreshOptions.ImageRefreshMode <= MetadataRefreshMode.ValidationOnly || selected.Count == 0
