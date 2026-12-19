@@ -89,6 +89,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <GlobalPackageReference Include="ReferenceTrimmer" Version="3.5.9" />
+    <GlobalPackageReference Include="ReferenceTrimmer" Version="3.5.14" />
   </ItemGroup>
 </Project>
