@@ -174,10 +174,10 @@ namespace Emby.Server.Implementations.Library
             });
         }
 
-        public async Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, bool enablePathSubstitution, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, CancellationToken cancellationToken)
         {
-            var mediaSources = GetStaticMediaSources(item, enablePathSubstitution, user);
-            ResolveSymlinkPaths(mediaSources, enablePathSubstitution);
+            var mediaSources = GetStaticMediaSources(item, user);
+            ResolveSymlinkPaths(mediaSources);
 
             // If file is strm or main media stream is missing, force a metadata refresh with remote probing
             if (allowMediaProbe && mediaSources[0].Type != MediaSourceType.Placeholder
@@ -193,8 +193,8 @@ namespace Emby.Server.Implementations.Library
                     },
                     cancellationToken).ConfigureAwait(false);
 
-                mediaSources = GetStaticMediaSources(item, enablePathSubstitution, user);
-                ResolveSymlinkPaths(mediaSources, enablePathSubstitution);
+                mediaSources = GetStaticMediaSources(item, user);
+                ResolveSymlinkPaths(mediaSources);
             }
 
             var dynamicMediaSources = await GetDynamicMediaSources(item, cancellationToken).ConfigureAwait(false);
@@ -333,16 +333,9 @@ namespace Emby.Server.Implementations.Library
 
         /// <summary>
         /// Resolves symlinked file paths on the supplied sources to the real on-disk target.
-        /// Skipped when <paramref name="enablePathSubstitution"/> is set because the path may
-        /// already have been rewritten to a UNC/URL meant for the client to consume directly.
         /// </summary>
-        private static void ResolveSymlinkPaths(IReadOnlyList<MediaSourceInfo> sources, bool enablePathSubstitution)
+        private static void ResolveSymlinkPaths(IReadOnlyList<MediaSourceInfo> sources)
         {
-            if (enablePathSubstitution)
-            {
-                return;
-            }
-
             foreach (var source in sources)
             {
                 if (source.Protocol == MediaProtocol.File
@@ -368,19 +361,19 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
-        public async Task<MediaSourceInfo> GetMediaSource(BaseItem item, string mediaSourceId, string liveStreamId, bool enablePathSubstitution, CancellationToken cancellationToken)
+        public async Task<MediaSourceInfo> GetMediaSource(BaseItem item, string mediaSourceId, string liveStreamId, CancellationToken cancellationToken)
         {
             if (!string.IsNullOrEmpty(liveStreamId))
             {
                 return await GetLiveStream(liveStreamId, cancellationToken).ConfigureAwait(false);
             }
 
-            var sources = await GetPlaybackMediaSources(item, null, false, enablePathSubstitution, cancellationToken).ConfigureAwait(false);
+            var sources = await GetPlaybackMediaSources(item, null, false, cancellationToken).ConfigureAwait(false);
 
             return sources.FirstOrDefault(i => string.Equals(i.Id, mediaSourceId, StringComparison.OrdinalIgnoreCase));
         }
 
-        public IReadOnlyList<MediaSourceInfo> GetStaticMediaSources(BaseItem item, bool enablePathSubstitution, User user = null)
+        public IReadOnlyList<MediaSourceInfo> GetStaticMediaSources(BaseItem item, User user = null)
         {
             ArgumentNullException.ThrowIfNull(item);
 
@@ -392,7 +385,7 @@ namespace Emby.Server.Implementations.Library
                     nameof(item));
             }
 
-            var sources = hasMediaSources.GetMediaSources(enablePathSubstitution);
+            var sources = hasMediaSources.GetMediaSources();
 
             if (user is not null)
             {
