@@ -566,9 +566,9 @@ namespace MediaBrowser.Model.Dto
         public List<ChapterInfo> Chapters { get; set; }
 
         /// <summary>
-        /// Gets or sets the trickplay manifest.
+        /// Gets or sets the trick play manifest.
         /// </summary>
-        /// <value>The trickplay manifest.</value>
+        /// <value>The trick play manifest.</value>
         public Dictionary<string, Dictionary<int, TrickplayInfoDto>> Trickplay { get; set; }
 
         /// <summary>
