@@ -599,13 +599,92 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task PerformAsync_PrimaryVersionIdReferenceWithoutLinkedChildren_PreservesReferencedAndPointingItems()
+    {
+        // Incoming PrimaryVersionId without a LinkedChildren row: older primary wins and unreferenced duplicate is deleted.
+        var referencedPrimary = Entity(typeof(Movie), "/mnt/movies/MadMax - 1080p.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var unreferencedDuplicate = Entity(typeof(Movie), "/mnt/movies/MadMax - 1080p.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var pointingAlternate = Entity(typeof(Movie), "/mnt/movies/MadMax - 4K.mkv", ownerId: referencedPrimary.Id, primaryVersionId: referencedPrimary.Id);
+
+        // Outgoing PrimaryVersionId on a losing duplicate without a LinkedChildren row: guard skips deletion to protect both.
+        var survivingPrimary = Entity(typeof(Movie), "/mnt/movies/Gravity - 1080p.mkv");
+        var olderWatchedMovie = Entity(typeof(Movie), "/mnt/movies/Gravity - 4K.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerPointingMovie = Entity(typeof(Movie), "/mnt/movies/Gravity - 4K.mkv", primaryVersionId: survivingPrimary.Id, dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(
+                referencedPrimary,
+                unreferencedDuplicate,
+                pointingAlternate,
+                survivingPrimary,
+                olderWatchedMovie,
+                newerPointingMovie);
+            ctx.UserData.Add(CreateUserData(olderWatchedMovie.Id, "movie-gravity-4k", played: true, positionTicks: 3_000_000));
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, referencedPrimary.Id);
+            AssertDeleted(ctx, unreferencedDuplicate.Id);
+            var survivingAlt = ctx.BaseItems.Single(b => b.Id.Equals(pointingAlternate.Id));
+            Assert.Null(survivingAlt.OwnerId);
+            Assert.Equal(referencedPrimary.Id, survivingAlt.PrimaryVersionId);
+
+            AssertExists(ctx, olderWatchedMovie.Id);
+            AssertExists(ctx, newerPointingMovie.Id);
+            Assert.Equal(survivingPrimary.Id, ctx.BaseItems.Single(b => b.Id.Equals(newerPointingMovie.Id)).PrimaryVersionId);
+            var userData = ctx.UserData.Single(u => u.ItemId.Equals(olderWatchedMovie.Id));
+            Assert.True(userData.Played);
+            Assert.Equal(3_000_000, userData.PlaybackPositionTicks);
+        }
+    }
+
+    [Fact]
+    public async Task PerformAsync_LosingDuplicateWithValidOwnerId_SkipsWithoutDeletingExtra()
+    {
+        var ownerMovie = Entity(typeof(Movie), "/mnt/movies/MainFeature.mkv");
+        var olderWatchedMovie = Entity(typeof(Movie), "/mnt/movies/SharedExtra.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerOwnedExtra = Entity(
+            typeof(Video),
+            "/mnt/movies/SharedExtra.mkv",
+            ownerId: ownerMovie.Id,
+            extraType: BaseItemExtraType.Trailer,
+            dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.AddRange(ownerMovie, olderWatchedMovie, newerOwnedExtra);
+            ctx.UserData.Add(CreateUserData(olderWatchedMovie.Id, "movie-shared-extra", played: true, positionTicks: 1_200_000));
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, ownerMovie.Id);
+            AssertExists(ctx, olderWatchedMovie.Id);
+            AssertExists(ctx, newerOwnedExtra.Id);
+            Assert.Equal(ownerMovie.Id, ctx.BaseItems.Single(b => b.Id.Equals(newerOwnedExtra.Id)).OwnerId);
+            var userData = ctx.UserData.Single(u => u.ItemId.Equals(olderWatchedMovie.Id));
+            Assert.True(userData.Played);
+            Assert.Equal(1_200_000, userData.PlaybackPositionTicks);
+        }
+    }
+
     private static BaseItemEntity Entity(
         Type type,
         string? path,
         Guid? parentId = null,
         Guid? ownerId = null,
         BaseItemExtraType? extraType = null,
-        DateTime? dateCreated = null)
+        DateTime? dateCreated = null,
+        Guid? primaryVersionId = null)
     {
         return new BaseItemEntity
         {
@@ -615,7 +694,8 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
             ParentId = parentId,
             OwnerId = ownerId,
             ExtraType = extraType,
-            DateCreated = dateCreated ?? new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc)
+            DateCreated = dateCreated ?? new DateTime(2025, 6, 1, 0, 0, 0, DateTimeKind.Utc),
+            PrimaryVersionId = primaryVersionId
         };
     }
 

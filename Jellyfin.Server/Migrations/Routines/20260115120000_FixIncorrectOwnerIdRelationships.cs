@@ -220,7 +220,10 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                     HasDirectChildren = context.BaseItems.Any(c => c.ParentId.HasValue && c.ParentId.Value.Equals(b.Id)),
                     HasDescendants = context.AncestorIds.Any(a => a.ParentItemId.Equals(b.Id) && !a.ItemId.Equals(b.Id)),
                     HasOwnedItems = context.BaseItems.Any(c => c.OwnerId.HasValue && c.OwnerId.Value.Equals(b.Id)),
+                    HasOwner = b.OwnerId.HasValue && !b.OwnerId.Value.Equals(Guid.Empty),
                     HasLinkedChildren = context.LinkedChildren.Any(lc => lc.ParentId.Equals(b.Id) || lc.ChildId.Equals(b.Id)),
+                    HasPrimaryVersionReference = (b.PrimaryVersionId.HasValue && !b.PrimaryVersionId.Value.Equals(Guid.Empty))
+                        || context.BaseItems.Any(c => c.PrimaryVersionId.HasValue && c.PrimaryVersionId.Value.Equals(b.Id)),
                     UserDataCount = context.UserData.Count(u => u.ItemId.Equals(b.Id))
                 })
                 .ToListAsync(cancellationToken)
@@ -254,23 +257,23 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
             }
 
             // Keep the item that has children/descendants, then owned extras, then UserData count,
-            // then linked relationships (alternate versions, playlists/collections), then concrete media types
+            // then linked/version/owner relationships, then concrete media types
             // over generic Video/Folder, then newest, then deterministic ID.
             var itemToKeep = itemsWithPath
                 .OrderByDescending(i => i.HasDirectChildren || i.HasDescendants)
                 .ThenByDescending(i => i.HasOwnedItems)
                 .ThenByDescending(i => i.UserDataCount)
-                .ThenByDescending(i => i.HasLinkedChildren)
+                .ThenByDescending(i => i.HasLinkedChildren || i.HasPrimaryVersionReference || i.HasOwner)
                 .ThenByDescending(i => i.Type != FolderType && i.Type != VideoType)
                 .ThenByDescending(i => i.DateCreated)
                 .ThenBy(i => i.Id)
                 .First();
 
             var candidatesToDelete = itemsWithPath.Where(i => !i.Id.Equals(itemToKeep.Id)).ToList();
-            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems || i.HasLinkedChildren || i.UserDataCount > 0))
+            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems || i.HasLinkedChildren || i.HasPrimaryVersionReference || i.HasOwner || i.UserDataCount > 0))
             {
                 _logger.LogWarning(
-                    "Skipping duplicate path {Path} because a candidate item still owns children, descendants, extras, linked relationships, or user data ({Types}).",
+                    "Skipping duplicate path {Path} because a candidate item still has children, descendants, extras, owner/version/linked relationships, or user data ({Types}).",
                     path,
                     string.Join(", ", distinctTypes));
                 continue;
