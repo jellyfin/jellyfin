@@ -249,6 +249,7 @@
  - [Mateus Bandeira](https://github.com/mateusbandeiraa)
  - [excelsior](https://github.com/excelsior-dev)
  - [TheDreadPirate](https://github.com/thedreaddpirate)
+ - [mikamikasuki](https://github.com/mikamikasuki)
  - [Daniel Aquino](https://github.com/chino)
  - [klizas](https://github.com/klizas)
  - [p27ZuH6CNAdzr](https://github.com/p27ZuH6CNAdzr)
