@@ -646,7 +646,11 @@ public sealed partial class BaseItemRepository
 
         if (filter.AlbumIds.Length > 0)
         {
-            baseQuery = baseQuery.Where(e => e.ParentId.HasValue && filter.AlbumIds.Contains(e.ParentId.Value));
+            var musicVideoType = _itemTypeLookup.BaseItemKindNames[BaseItemKind.MusicVideo];
+            var albumNames = context.BaseItems.Where(f => filter.AlbumIds.Contains(f.Id)).Select(f => f.Name);
+            baseQuery = baseQuery.Where(e =>
+                (e.ParentId.HasValue && filter.AlbumIds.Contains(e.ParentId.Value))
+                || (e.Type == musicVideoType && albumNames.Contains(e.Album)));
         }
 
         if (filter.ExcludeArtistIds.Length > 0)
