@@ -51,7 +51,7 @@ public class ExternalDataManager : IExternalDataManager
     /// <inheritdoc/>
     public async Task DeleteExternalItemDataAsync(BaseItem item, CancellationToken cancellationToken)
     {
-        DeleteExternalItemFiles(item);
+        DeleteExtractedData(item, includeMediaSideTrickplay: true);
 
         var itemId = item.Id;
         await _keyframeManager.DeleteKeyframeDataAsync(itemId, cancellationToken).ConfigureAwait(false);
@@ -63,8 +63,25 @@ public class ExternalDataManager : IExternalDataManager
     /// <inheritdoc/>
     public void DeleteExternalItemFiles(BaseItem item)
     {
+        DeleteExtractedData(item, includeMediaSideTrickplay: !MediaExists(item));
+    }
+
+    private static bool MediaExists(BaseItem item)
+    {
+        return File.Exists(item.Path) || Directory.Exists(item.Path);
+    }
+
+    private void DeleteExtractedData(BaseItem item, bool includeMediaSideTrickplay)
+    {
+        var mediaSideTrickplay = string.IsNullOrEmpty(item.Path) ? null : _pathManager.GetTrickplayDirectory(item, true);
+
         foreach (var path in _pathManager.GetExtractedDataPaths(item))
         {
+            if (!includeMediaSideTrickplay && path == mediaSideTrickplay)
+            {
+                continue;
+            }
+
             if (!Directory.Exists(path))
             {
                 continue;
