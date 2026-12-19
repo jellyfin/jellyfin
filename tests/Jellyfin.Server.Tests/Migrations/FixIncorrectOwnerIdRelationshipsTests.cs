@@ -556,6 +556,49 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task PerformAsync_BothDuplicateMoviesHaveUserDataForDifferentUsers_SkipsWithoutDeletingEither()
+    {
+        var secondUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var playlist = Entity(typeof(Playlist), "/config/data/playlists/Watchlist");
+        var olderPlaylistMovie = Entity(typeof(Movie), "/mnt/movies/Dune.mkv", dateCreated: new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var newerMovie = Entity(typeof(Movie), "/mnt/movies/Dune.mkv", dateCreated: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(new User("user2", "auth-provider", "reset-provider") { Id = secondUserId });
+            ctx.BaseItems.AddRange(playlist, olderPlaylistMovie, newerMovie);
+            ctx.LinkedChildren.Add(new LinkedChildEntity
+            {
+                ParentId = playlist.Id,
+                ChildId = olderPlaylistMovie.Id,
+                ChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType.Manual,
+                SortOrder = 0
+            });
+            ctx.UserData.AddRange(
+                CreateUserData(olderPlaylistMovie.Id, "movie-dune-u1", played: true, positionTicks: 2_000_000, userId: _userId),
+                CreateUserData(newerMovie.Id, "movie-dune-u2", played: false, positionTicks: 7_500_000, userId: secondUserId));
+            await ctx.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await CreateMigration().PerformAsync(TestContext.Current.CancellationToken);
+
+        using (var ctx = CreateDbContext())
+        {
+            AssertExists(ctx, olderPlaylistMovie.Id);
+            AssertExists(ctx, newerMovie.Id);
+            Assert.Single(ctx.LinkedChildren.Where(lc => lc.ParentId.Equals(playlist.Id) && lc.ChildId.Equals(olderPlaylistMovie.Id)));
+
+            var user1Data = ctx.UserData.Single(u => u.ItemId.Equals(olderPlaylistMovie.Id) && u.UserId.Equals(_userId));
+            Assert.True(user1Data.Played);
+            Assert.Equal(2_000_000, user1Data.PlaybackPositionTicks);
+
+            var user2Data = ctx.UserData.Single(u => u.ItemId.Equals(newerMovie.Id) && u.UserId.Equals(secondUserId));
+            Assert.False(user2Data.Played);
+            Assert.Equal(7_500_000, user2Data.PlaybackPositionTicks);
+        }
+    }
+
     private static BaseItemEntity Entity(
         Type type,
         string? path,
@@ -597,13 +640,13 @@ public sealed class FixIncorrectOwnerIdRelationshipsTests : IDisposable
         Assert.False(ctx.BaseItems.Any(b => b.Id.Equals(id)), $"Expected BaseItem {id} to be deleted.");
     }
 
-    private UserData CreateUserData(Guid itemId, string key, bool played, long positionTicks)
+    private UserData CreateUserData(Guid itemId, string key, bool played, long positionTicks, Guid? userId = null)
     {
         return new UserData
         {
             ItemId = itemId,
             Item = null,
-            UserId = _userId,
+            UserId = userId ?? _userId,
             User = null,
             CustomDataKey = key,
             Played = played,

@@ -267,10 +267,10 @@ public class FixIncorrectOwnerIdRelationships : IAsyncMigrationRoutine
                 .First();
 
             var candidatesToDelete = itemsWithPath.Where(i => !i.Id.Equals(itemToKeep.Id)).ToList();
-            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems || i.HasLinkedChildren))
+            if (candidatesToDelete.Any(i => i.HasDirectChildren || i.HasDescendants || i.HasOwnedItems || i.HasLinkedChildren || i.UserDataCount > 0))
             {
                 _logger.LogWarning(
-                    "Skipping duplicate path {Path} because a candidate item still owns children, descendants, extras, or linked relationships ({Types}).",
+                    "Skipping duplicate path {Path} because a candidate item still owns children, descendants, extras, linked relationships, or user data ({Types}).",
                     path,
                     string.Join(", ", distinctTypes));
                 continue;
