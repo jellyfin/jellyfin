@@ -1542,7 +1542,8 @@ public class ImageController : BaseJellyfinApiController
         {
             Image = new ItemImageInfo
             {
-                Path = splashscreenPath
+                Path = splashscreenPath,
+                DateModified = _fileSystem.GetLastWriteTimeUtc(splashscreenPath)
             },
             Height = null,
             MaxHeight = null,
@@ -1870,13 +1871,16 @@ public class ImageController : BaseJellyfinApiController
         var disableCaching = Request.Headers[HeaderNames.CacheControl].Contains("no-cache");
         var hasTag = !string.IsNullOrEmpty(tag);
 
+        // HTTP dates only have whole-second precision, so truncate to keep Last-Modified and If-Modified-Since comparison consistent
+        var lastModifiedUtc = dateImageModified.ToUniversalTime();
+        lastModifiedUtc = new DateTime(lastModifiedUtc.Ticks - (lastModifiedUtc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+
         foreach (var (key, value) in headers)
         {
             Response.Headers.Append(key, value);
         }
 
         Response.ContentType = imageContentType ?? MediaTypeNames.Text.Plain;
-        Response.Headers.Append(HeaderNames.Age, Convert.ToInt64((DateTime.UtcNow - dateImageModified).TotalSeconds).ToString(CultureInfo.InvariantCulture));
         Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
 
         Response.Headers.ContentDisposition = "attachment";
@@ -1898,7 +1902,7 @@ public class ImageController : BaseJellyfinApiController
                 Response.Headers.Append(HeaderNames.CacheControl, "public");
             }
 
-            Response.Headers.Append(HeaderNames.LastModified, dateImageModified.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss \"GMT\"", CultureInfo.InvariantCulture));
+            Response.Headers.Append(HeaderNames.LastModified, lastModifiedUtc.ToString("ddd, dd MMM yyyy HH:mm:ss \"GMT\"", CultureInfo.InvariantCulture));
 
             // Add ETag header for stronger cache validation when tag is provided
             if (hasTag)
@@ -1917,10 +1921,11 @@ public class ImageController : BaseJellyfinApiController
             }
 
             // Check If-Modified-Since header for time-based validation
-            if (DateTime.TryParse(Request.Headers[HeaderNames.IfModifiedSince], CultureInfo.InvariantCulture, out var ifModifiedSinceHeader))
+            var ifModifiedSince = Request.GetTypedHeaders().IfModifiedSince;
+            if (ifModifiedSince.HasValue)
             {
                 // Return 304 if the image has not been modified since the client's cached version
-                if (dateImageModified <= ifModifiedSinceHeader)
+                if (lastModifiedUtc <= ifModifiedSince.Value.UtcDateTime)
                 {
                     Response.StatusCode = StatusCodes.Status304NotModified;
                     return new ContentResult();
