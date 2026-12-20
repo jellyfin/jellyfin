@@ -124,7 +124,7 @@ namespace Emby.Server.Implementations.Dto
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly Lazy<ILiveTvManager> _livetvManagerFactory;
 
-        private readonly ITrickplayManager _trickplayManager;
+        private readonly ITrickplayManager _trickPlayManager;
         private readonly IChapterManager _chapterManager;
 
         public DtoService(
@@ -137,7 +137,7 @@ namespace Emby.Server.Implementations.Dto
             IApplicationHost appHost,
             IMediaSourceManager mediaSourceManager,
             Lazy<ILiveTvManager> livetvManagerFactory,
-            ITrickplayManager trickplayManager,
+            ITrickplayManager trickPlayManager,
             IChapterManager chapterManager)
         {
             _logger = logger;
@@ -149,7 +149,7 @@ namespace Emby.Server.Implementations.Dto
             _appHost = appHost;
             _mediaSourceManager = mediaSourceManager;
             _livetvManagerFactory = livetvManagerFactory;
-            _trickplayManager = trickplayManager;
+            _trickPlayManager = trickPlayManager;
             _chapterManager = chapterManager;
         }
 
@@ -1448,8 +1448,8 @@ namespace Emby.Server.Implementations.Dto
 
                 if (options.ContainsField(ItemFields.Trickplay))
                 {
-                    var trickplay = _trickplayManager.GetTrickplayManifest(item).GetAwaiter().GetResult();
-                    dto.Trickplay = trickplay.ToDictionary(
+                    var trickPlay = _trickPlayManager.GetTrickplayManifest(item).GetAwaiter().GetResult();
+                    dto.Trickplay = trickPlay.ToDictionary(
                         mediaStream => mediaStream.Key,
                         mediaStream => mediaStream.Value.ToDictionary(
                             width => width.Key,
