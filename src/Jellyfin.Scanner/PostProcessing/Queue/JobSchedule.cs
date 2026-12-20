@@ -28,7 +28,7 @@ internal sealed class JobSchedule
     private static readonly Dictionary<string, string> _taskKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         [PostProcessingJobTypes.ChapterImages] = "RefreshChapterImages",
-        [PostProcessingJobTypes.Trickplay] = "RefreshTrickplayImages",
+        [PostProcessingJobTypes.Trickplay] = "RefreshTrickPlayImages",
         [PostProcessingJobTypes.MediaSegments] = "TaskExtractMediaSegments",
         [PostProcessingJobTypes.Subtitles] = "DownloadSubtitles",
         [PostProcessingJobTypes.Keyframes] = "KeyframeExtraction",
