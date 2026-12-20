@@ -158,9 +158,23 @@ namespace MediaBrowser.Providers.MediaInfo
 
             _mediaStreamRepository.SaveMediaStreams(audio.Id, mediaStreams, cancellationToken);
 
-            if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 })
+            if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 } chapters)
             {
-                _chapterManager.SaveChapters(audio, mediaInfo.Chapters);
+                // Embedded chapter markers don't carry the artwork already associated with them.
+                var savedImages = _chapterManager.GetChapters(audio.Id)
+                    .Where(c => !string.IsNullOrEmpty(c.ImagePath))
+                    .ToLookup(c => c.StartPositionTicks);
+                foreach (var chapter in chapters)
+                {
+                    if (string.IsNullOrEmpty(chapter.ImagePath)
+                        && savedImages[chapter.StartPositionTicks].FirstOrDefault() is { } saved)
+                    {
+                        chapter.ImagePath = saved.ImagePath;
+                        chapter.ImageDateModified = saved.ImageDateModified;
+                    }
+                }
+
+                _chapterManager.SaveChapters(audio, chapters);
             }
         }
 

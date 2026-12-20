@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Emby.Naming.Common;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
@@ -11,6 +15,7 @@ using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Subtitles;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
@@ -23,6 +28,8 @@ namespace Jellyfin.Providers.Tests.MediaInfo;
 
 public class ProbeProviderTests
 {
+    private readonly Mock<IMediaEncoder> _mediaEncoder = new();
+    private readonly Mock<IChapterManager> _chapterManager = new();
     private readonly ProbeProvider _probeProvider;
 
     public ProbeProviderTests()
@@ -37,10 +44,10 @@ public class ProbeProviderTests
 
         _probeProvider = new ProbeProvider(
             mediaSourceManager.Object,
-            Mock.Of<IMediaEncoder>(),
+            _mediaEncoder.Object,
             Mock.Of<IBlurayExaminer>(),
             Mock.Of<ILocalizationManager>(),
-            Mock.Of<IChapterManager>(),
+            _chapterManager.Object,
             Mock.Of<IServerConfigurationManager>(),
             Mock.Of<ISubtitleManager>(),
             Mock.Of<ILibraryManager>(),
@@ -50,6 +57,51 @@ public class ProbeProviderTests
             Mock.Of<ILyricManager>(),
             Mock.Of<IMediaAttachmentRepository>(),
             Mock.Of<IMediaStreamRepository>());
+    }
+
+    [Fact]
+    public async Task FetchAsync_AudioBook_PreservesChapterImagesAtMatchingStartTimes()
+    {
+        var mockBook = new Mock<AudioBook> { CallBase = true };
+        mockBook.Setup(b => b.GetInternalMetadataPath()).Returns("/metadata/book");
+        var book = mockBook.Object;
+        book.Id = Guid.NewGuid();
+        book.Path = "/books/book.m4b";
+        book.IsLocked = true;
+        var modified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        _chapterManager.Setup(m => m.GetChapters(book.Id)).Returns(
+        [
+            new ChapterInfo { StartPositionTicks = 0, ImagePath = "removed.jpg" },
+            new ChapterInfo { StartPositionTicks = 20, Name = "Old title", ImagePath = "middle.jpg", ImageDateModified = modified }
+        ]);
+        _mediaEncoder.Setup(m => m.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MediaBrowser.Model.MediaInfo.MediaInfo
+            {
+                Chapters =
+                [
+                    new ChapterInfo { StartPositionTicks = 10 },
+                    new ChapterInfo { StartPositionTicks = 15 },
+                    new ChapterInfo { StartPositionTicks = 20, Name = "New title" }
+                ]
+            });
+        IReadOnlyList<ChapterInfo> saved = [];
+        _chapterManager.Setup(m => m.SaveChapters(book, It.IsAny<IReadOnlyList<ChapterInfo>>()))
+            .Callback<BaseItem, IReadOnlyList<ChapterInfo>>((_, chapters) => saved = chapters);
+
+        var directoryService = new Mock<IDirectoryService>();
+        directoryService.Setup(d => d.GetFilePaths(It.IsAny<string>(), false)).Returns(Array.Empty<string>());
+        await _probeProvider.FetchAsync(book, new MetadataRefreshOptions(directoryService.Object), TestContext.Current.CancellationToken);
+
+        Assert.Collection(
+            saved,
+            first => Assert.Null(first.ImagePath),
+            second => Assert.Null(second.ImagePath),
+            last =>
+            {
+                Assert.Equal("New title", last.Name);
+                Assert.Equal("middle.jpg", last.ImagePath);
+                Assert.Equal(modified, last.ImageDateModified);
+            });
     }
 
     [Fact]
