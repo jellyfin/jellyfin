@@ -41,7 +41,7 @@ public class TrickplayImagesTask : IScheduledTask
     public string Description => _localization.GetLocalizedString("TaskRefreshTrickplayImagesDescription");
 
     /// <inheritdoc />
-    public string Key => "RefreshTrickplayImages";
+    public string Key => "RefreshTrickPlayImages";
 
     /// <inheritdoc />
     public string Category => _localization.GetLocalizedString("TasksLibraryCategory");
