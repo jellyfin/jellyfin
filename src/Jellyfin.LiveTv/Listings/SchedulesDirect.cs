@@ -82,7 +82,7 @@ namespace Jellyfin.LiveTv.Listings
         // Station/date pairs the server has queued for generation, with the retryTime it gave.
         private readonly ConcurrentDictionary<string, DateTime> _scheduleRetryTimes = new(StringComparer.Ordinal);
 
-        private readonly ConcurrentDictionary<string, NameValuePair> _tokens = new();
+        private readonly ConcurrentDictionary<string, TokenCacheEntry> _tokens = new();
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
         private long _loginBackoffUntilTicks;
         private volatile bool _accountError;
@@ -109,6 +109,7 @@ namespace Jellyfin.LiveTv.Listings
             _lineupCache = new SchedulesDirectLineupCache(logger, appPaths);
             _imageLimitHitDate = LoadDailyLimitDate(ImageLimitFilePath);
             _metadataLimitHitDate = LoadDailyLimitDate(MetadataLimitFilePath);
+            _loginBackoffUntilTicks = LoadLoginBackoffUntilTicks(LoginBackoffFilePath);
             LoadRejectedImageUris();
         }
 
@@ -118,6 +119,8 @@ namespace Jellyfin.LiveTv.Listings
         private string ImageLimitFilePath => Path.Combine(_appPaths.CachePath, "sd-image-limit.txt");
 
         private string MetadataLimitFilePath => Path.Combine(_appPaths.CachePath, "sd-metadata-limit.txt");
+
+        private string LoginBackoffFilePath => Path.Combine(_appPaths.CachePath, "sd-login-backoff.txt");
 
         private string RejectedImageUrisFilePath => Path.Combine(_appPaths.CachePath, "sd-rejected-images.txt");
 
@@ -1005,18 +1008,14 @@ namespace Jellyfin.LiveTv.Listings
             return lineups;
         }
 
-        private void ResetErrorState(ListingsProviderInfo info)
+        private void ResetErrorState()
         {
+            // Saving the provider is how the user reacts to a guide that stopped updating, so the
+            // permanent account error and the cached service status are cleared. The login and
+            // offline back-offs are not, and the token is kept: SD counts every login, so a save
+            // must not hand out another attempt against an account it has already refused.
             _accountError = false;
-            Interlocked.Exchange(ref _loginBackoffUntilTicks, 0);
-            Interlocked.Exchange(ref _offlineUntilTicks, 0);
             _status = null;
-
-            // Only the account being saved is retried, the tokens of the other accounts stay valid.
-            if (!string.IsNullOrWhiteSpace(info.Username))
-            {
-                _tokens.TryRemove(info.Username, out _);
-            }
         }
 
         private async Task<string> GetToken(ListingsProviderInfo info, CancellationToken cancellationToken)
@@ -1035,56 +1034,36 @@ namespace Jellyfin.LiveTv.Listings
                 return null;
             }
 
-            // Account error — SD stays disabled until the provider is saved again or the server restarts.
-            if (_accountError)
+            if (IsLoginBlocked())
             {
-                _logger.LogWarning("Skipping Schedules Direct request because of an earlier account error. Save the listings provider again to retry.");
-
                 return null;
             }
 
-            // Avoid hammering SD after login failures (temporary lockout, too many logins).
-            var backoffUntil = Interlocked.Read(ref _loginBackoffUntilTicks);
-            if (DateTime.UtcNow.Ticks < backoffUntil)
+            if (TryGetCachedToken(username, password, out var token))
             {
-                _logger.LogWarning(
-                    "Skipping Schedules Direct request because of a recent login failure. Retrying no earlier than {RetryAt}.",
-                    new DateTime(backoffUntil, DateTimeKind.Utc));
-
-                return null;
-            }
-
-            // A login during the offline hour counts towards MAX_LOGIN_ATTEMPTS and cannot succeed.
-            if (IsOfflineBackoffActive())
-            {
-                _logger.LogWarning("Skipping Schedules Direct request, the service reported itself offline");
-
-                return null;
-            }
-
-            if (!_tokens.TryGetValue(username, out NameValuePair savedToken))
-            {
-                savedToken = new NameValuePair();
-                _tokens.TryAdd(username, savedToken);
-            }
-
-            if (!string.IsNullOrEmpty(savedToken.Name)
-                && long.TryParse(savedToken.Value, CultureInfo.InvariantCulture, out long ticks))
-            {
-                // If it's under 24 hours old we can still use it
-                if (DateTime.UtcNow.Ticks - ticks < TimeSpan.FromHours(20).Ticks)
-                {
-                    return savedToken.Name;
-                }
+                return token;
             }
 
             using (await _tokenLock.LockAsync(cancellationToken).ConfigureAwait(false))
             {
+                // Everyone that missed the cache above waits here, so the guards and the cache are
+                // checked again: only one of them may log in. SD counts every login towards
+                // MAX_LOGIN_ATTEMPTS, so a refresh asking once per channel would block the account.
+                if (IsLoginBlocked())
+                {
+                    return null;
+                }
+
+                if (TryGetCachedToken(username, password, out token))
+                {
+                    return token;
+                }
+
                 try
                 {
                     var result = await GetTokenInternal(username, password, cancellationToken).ConfigureAwait(false);
-                    savedToken.Name = result;
-                    savedToken.Value = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+                    _tokens[username] = new TokenCacheEntry(result, DateTime.UtcNow, password);
+
                     return result;
                 }
                 catch (HttpRequestException ex)
@@ -1104,6 +1083,120 @@ namespace Jellyfin.LiveTv.Listings
                     throw;
                 }
             }
+        }
+
+        private bool IsLoginBlocked()
+        {
+            // Account error — SD stays disabled until the provider is saved again or the server restarts.
+            if (_accountError)
+            {
+                _logger.LogWarning("Skipping Schedules Direct request because of an earlier account error. Save the listings provider again to retry.");
+
+                return true;
+            }
+
+            // Avoid hammering SD after login failures (temporary lockout, too many logins).
+            var backoffUntil = Interlocked.Read(ref _loginBackoffUntilTicks);
+            if (backoffUntil > 0)
+            {
+                if (DateTime.UtcNow.Ticks < backoffUntil)
+                {
+                    _logger.LogWarning(
+                        "Skipping Schedules Direct request because of a recent login failure. Retrying no earlier than {RetryAt}.",
+                        new DateTime(backoffUntil, DateTimeKind.Utc));
+
+                    return true;
+                }
+
+                if (Interlocked.CompareExchange(ref _loginBackoffUntilTicks, 0, backoffUntil) == backoffUntil)
+                {
+                    TryDeleteFile(LoginBackoffFilePath);
+                }
+            }
+
+            // A login during the offline hour counts towards MAX_LOGIN_ATTEMPTS and cannot succeed.
+            if (IsOfflineBackoffActive())
+            {
+                _logger.LogWarning("Skipping Schedules Direct request, the service reported itself offline");
+
+                return true;
+            }
+
+            return false;
+        }
+
+        private bool TryGetCachedToken(string username, string password, out string token)
+        {
+            token = null;
+            if (!_tokens.TryGetValue(username, out var savedToken)
+                || string.IsNullOrEmpty(savedToken.Token)
+                || !string.Equals(savedToken.Password, password, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            // Use the token for 20 of the 24 hours SD keeps it valid.
+            if (DateTime.UtcNow - savedToken.CreatedAtUtc >= TimeSpan.FromHours(20))
+            {
+                return false;
+            }
+
+            token = savedToken.Token;
+            return true;
+        }
+
+        private void InvalidateToken(string username, string failedToken)
+        {
+            if (string.IsNullOrEmpty(failedToken))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(username))
+            {
+                if (_tokens.TryGetValue(username, out var entry)
+                    && string.Equals(entry.Token, failedToken, StringComparison.Ordinal))
+                {
+                    _tokens.TryRemove(new KeyValuePair<string, TokenCacheEntry>(username, entry));
+                }
+
+                return;
+            }
+
+            InvalidateTokenByValue(failedToken);
+        }
+
+        private void InvalidateTokenByValue(string failedToken)
+        {
+            if (string.IsNullOrEmpty(failedToken))
+            {
+                return;
+            }
+
+            foreach (var (key, entry) in _tokens.Where(kvp => string.Equals(kvp.Value.Token, failedToken, StringComparison.Ordinal)))
+            {
+                _tokens.TryRemove(new KeyValuePair<string, TokenCacheEntry>(key, entry));
+            }
+        }
+
+        private static string GetTokenFromImageUrl(string imageUrl)
+        {
+            if (string.IsNullOrEmpty(imageUrl))
+            {
+                return null;
+            }
+
+            var queryIndex = imageUrl.IndexOf('?', StringComparison.Ordinal);
+            if (queryIndex < 0)
+            {
+                return null;
+            }
+
+            var tokenPart = imageUrl[(queryIndex + 1)..]
+                .Split('&')
+                .FirstOrDefault(part => part.StartsWith("token=", StringComparison.OrdinalIgnoreCase));
+
+            return tokenPart?[6..];
         }
 
         private async Task<bool> IsSystemOnline(ListingsProviderInfo info, CancellationToken cancellationToken)
@@ -1164,6 +1257,10 @@ namespace Jellyfin.LiveTv.Listings
                 try
                 {
                     var token = await GetToken(info, cancellationToken).ConfigureAwait(false);
+                    if (string.IsNullOrEmpty(token))
+                    {
+                        return null;
+                    }
 
                     using var message = new HttpRequestMessage(HttpMethod.Get, ApiUrl + "/status");
                     message.Headers.TryAddWithoutValidation("token", token);
@@ -1300,16 +1397,23 @@ namespace Jellyfin.LiveTv.Listings
                 && (sdCode is SdErrorCode.TokenExpired or SdErrorCode.TokenInvalid or SdErrorCode.TokenMissing
                     || (response.StatusCode == HttpStatusCode.Forbidden && errorCode is null)))
             {
-                // Token rejected — clear tokens and retry with a fresh token. Also retry on 403
-                // carrying no code at all; a code we simply do not know is not an auth failure.
-                _tokens.Clear();
-                using var retryMessage = new HttpRequestMessage(message.Method, message.RequestUri);
-                retryMessage.Content = message.Content;
-                retryMessage.Headers.TryAddWithoutValidation(
-                    "token",
-                    await GetToken(providerInfo, cancellationToken).ConfigureAwait(false));
+                // Token rejected — evict only the token that failed so a concurrent caller that
+                // already refreshed it is not wiped out, then retry with a fresh token. Also retry
+                // on 403 carrying no code at all; a code we simply do not know is not an auth failure.
+                var failedToken = message.Headers.TryGetValues("token", out var tokenValues)
+                    ? tokenValues.FirstOrDefault()
+                    : null;
+                InvalidateToken(providerInfo?.Username, failedToken);
 
-                return await Request<T>(retryMessage, false, providerInfo, cancellationToken).ConfigureAwait(false);
+                var refreshedToken = await GetToken(providerInfo, cancellationToken).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(refreshedToken))
+                {
+                    using var retryMessage = new HttpRequestMessage(message.Method, message.RequestUri);
+                    retryMessage.Content = message.Content;
+                    retryMessage.Headers.TryAddWithoutValidation("token", refreshedToken);
+
+                    return await Request<T>(retryMessage, false, providerInfo, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             throw new HttpRequestException(
@@ -1542,11 +1646,12 @@ namespace Jellyfin.LiveTv.Listings
                 case SdErrorCode.MaxInvalidImages:
                     return ImageDownloadFailureAction.RemoveImage;
 
-                // The token baked into the url is stale; the next refresh mints a fresh one.
+                // The token baked into the url is stale; evict it only if it is still the cached
+                // one so an older image url cannot wipe out today's token.
                 case SdErrorCode.TokenMissing:
                 case SdErrorCode.TokenInvalid:
                 case SdErrorCode.TokenExpired:
-                    _tokens.Clear();
+                    InvalidateTokenByValue(GetTokenFromImageUrl(imageUrl));
                     return ImageDownloadFailureAction.RemoveImage;
 
                 default:
@@ -1680,10 +1785,41 @@ namespace Jellyfin.LiveTv.Listings
         private bool IsOfflineBackoffActive()
             => DateTime.UtcNow.Ticks < Interlocked.Read(ref _offlineUntilTicks);
 
+        private static long LoadLoginBackoffUntilTicks(string path)
+        {
+            if (!File.Exists(path))
+            {
+                return 0;
+            }
+
+            try
+            {
+                var text = File.ReadAllText(path).Trim();
+                if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var until))
+                {
+                    var untilUtc = until.ToUniversalTime();
+                    if (untilUtc > DateTime.UtcNow)
+                    {
+                        return untilUtc.Ticks;
+                    }
+                }
+
+                // Expired or unparseable — clean up.
+                TryDeleteFile(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                TryDeleteFile(path);
+            }
+
+            return 0;
+        }
+
         private void BackOffLogins(TimeSpan duration)
         {
             // Keep the later deadline, so a generic 30 minute back-off cannot shorten the 24 hours of MAX_LOGIN_ATTEMPTS.
-            var until = DateTime.UtcNow.Add(duration).Ticks;
+            var untilUtc = DateTime.UtcNow.Add(duration);
+            var until = untilUtc.Ticks;
             long current;
             do
             {
@@ -1694,6 +1830,8 @@ namespace Jellyfin.LiveTv.Listings
                 }
             }
             while (Interlocked.CompareExchange(ref _loginBackoffUntilTicks, until, current) != current);
+
+            PersistTimestampFile(LoginBackoffFilePath, untilUtc);
         }
 
         private static SdErrorCode? ToKnownErrorCode(int? code)
@@ -1747,15 +1885,18 @@ namespace Jellyfin.LiveTv.Listings
         }
 
         private void PersistDailyLimitFile(string filePath)
+            => PersistTimestampFile(filePath, DateTime.UtcNow);
+
+        private void PersistTimestampFile(string filePath, DateTime timestampUtc)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-                File.WriteAllText(filePath, DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+                File.WriteAllText(filePath, timestampUtc.ToString("O", CultureInfo.InvariantCulture));
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _logger.LogWarning(ex, "Failed to persist SD daily limit to {Path}", filePath);
+                _logger.LogWarning(ex, "Failed to persist SD backoff state to {Path}", filePath);
             }
         }
 
@@ -1773,7 +1914,7 @@ namespace Jellyfin.LiveTv.Listings
 
         public async Task Validate(ListingsProviderInfo info, bool validateLogin, bool validateListings)
         {
-            ResetErrorState(info);
+            ResetErrorState();
 
             if (validateLogin)
             {
@@ -1901,6 +2042,10 @@ namespace Jellyfin.LiveTv.Listings
             }
 
             var token = await GetToken(info, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(token))
+            {
+                throw new AuthenticationException("Could not authenticate with Schedules Direct");
+            }
 
             using var options = new HttpRequestMessage(HttpMethod.Get, ApiUrl + "/lineups/" + listingsId);
             options.Headers.TryAddWithoutValidation("token", token);
@@ -1942,5 +2087,7 @@ namespace Jellyfin.LiveTv.Listings
         }
 
         private sealed record StatusCacheEntry(DateTime CheckedAt, StatusDto Status);
+
+        private sealed record TokenCacheEntry(string Token, DateTime CreatedAtUtc, string Password);
     }
 }
