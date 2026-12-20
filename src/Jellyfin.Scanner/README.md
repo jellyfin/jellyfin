@@ -200,15 +200,34 @@ This still works, but will be removed:
 | --- | --- | --- |
 | `IResolverIgnoreRule` | Applies to every scan | `IScanIgnoreRule` |
 
-These are gone. A plugin that uses one of them has to be changed and built again:
+These are gone. A plugin that uses one of them has to be changed and built again. The ABI check of a pull request lists them as well:
 
 | Removed | Use instead |
 | --- | --- |
 | `ILibraryPostScanTask` | `IScanAggregator.CompleteScanAsync` for a whole library, `IPostProcessingJobHandler` for single items |
-| `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>`, `ItemResolveArgs` | `IFileClassificationProvider`, and `IContainerResolver` for containers |
+| `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>`, `MultiItemResolverResult`, `ItemResolveArgs` | `IFileClassificationProvider`, and `IContainerResolver` for containers |
 | `IMetadataService`, `MetadataService<TItem, TLookup>` | `IMetadataEnricher` |
-| `ILibraryManager.ResolvePath`, `ResolvePaths`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `Path` for new ones |
+| `IMetadataContainer`, `Series.RefreshAllMetadata`, `MusicAlbum.RefreshAllMetadata` | `IProviderManager.RefreshFullItem` |
+| `ILibraryManager.ResolvePath`, `ResolvePaths`, `ResolveAlternateVersion`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `Path` for new ones |
 | `ILibraryManager.IgnoreFile`, `ClearIgnoreRuleCache` | Nothing. Rules are read again for each scan |
+| `ILibraryManager.NormalizeRootPathList` | Nothing. The scanner works out the folders of a library itself |
 | `ILibraryManager.DeleteOrphanedCredits`, `IPeopleRepository.DeleteOrphanedCredits` | Nothing. A credit is deleted together with its last use |
 | `BaseItem.RefreshMetadata` | `IProviderManager.RefreshSingleItem` |
-| `Folder.ValidateChildren` | `ILibraryScanner.QueueScan` with the mode `Path` |
+| `BaseItem.ChangedExternally` | `IProviderManager.QueueRefresh`, which it called |
+| `BaseItem.ReattachUserDataAsync` | `ILibraryManager.ReattachUserDataAsync` |
+| `BaseItem.SupportsOwnedItems`, `SearchesContainingFolderForExtras`, `GetOwnedVersionIds`, `GetOwnerIdForExtra`, `RefreshedOwnedItems`, `RefreshMetadataForOwnedItem`, `RefreshMetadataForOwnedVideo` | Nothing. A scan stores extras and versions together with the item they belong to. An `IFileClassificationProvider` decides what is an extra |
+| `Folder.ValidateChildren`, `ValidateChildrenInternal` | `ILibraryScanner.QueueScan` with the mode `Path` |
+| `Folder.GetNonCachedChildren`, `SupportsShortcutChildren`, `RefreshLinkedChildren`, `BaseItem.GetFileSystemChildren` | `IFileScanProvider` to find files, `IContainerResolver` for the folders they are in |
+| `Folder.ReleaseCachedChildren` | Nothing. A scan does not load the children of folders |
+| `Folder.LimitedConcurrencyLibraryScheduler`, `ILimitedConcurrencyLibraryScheduler`, `LimitedConcurrencyLibraryScheduler` | The `MaxDegreeOfParallelism` [settings](#settings) of the stages |
+| `FileData` | `IDirectoryService` |
+| `LinkedChildComparer` | Nothing |
+
+These are still there, but have other parameters:
+
+| Member | Now |
+| --- | --- |
+| `ILibraryManager.ValidateTopLibraryFolders` | Without `removeRoot`. A library whose folder is gone is always removed |
+| `ILibraryManager.AddParts`, `IProviderManager.AddParts` | Without resolvers, ignore rules, post-scan tasks and metadata services. Only the server calls them |
+
+`ILibraryManager` and `IItemRepository` have new members, which a plugin class that implements one of them has to add.
