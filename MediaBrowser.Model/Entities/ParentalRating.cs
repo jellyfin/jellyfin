@@ -1,3 +1,5 @@
+using System;
+
 namespace MediaBrowser.Model.Entities;
 
 /// <summary>
@@ -13,8 +15,11 @@ public class ParentalRating
     public ParentalRating(string name, ParentalRatingScore? score)
     {
         Name = name;
-        Value = score?.Score;
         RatingScore = score;
+
+#pragma warning disable CS0618
+        Value = score?.Score;
+#pragma warning restore CS0618
     }
 
     /// <summary>
@@ -27,9 +32,7 @@ public class ParentalRating
     /// Gets or sets the value.
     /// </summary>
     /// <value>The value.</value>
-    /// <remarks>
-    /// Deprecated.
-    /// </remarks>
+    [Obsolete("Deprecated Value")]
     public int? Value { get; set; }
 
     /// <summary>
