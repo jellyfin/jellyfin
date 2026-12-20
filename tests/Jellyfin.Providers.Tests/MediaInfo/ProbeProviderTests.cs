@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -117,6 +118,78 @@ public class ProbeProviderTests
         Assert.Equal(secondDate, saved[1].ImageDateModified);
     }
 
+    [Theory]
+    [InlineData("B,A", "b.jpg,a.jpg")]
+    [InlineData("New,A,B", ",a.jpg,b.jpg")]
+    [InlineData("B", "b.jpg")]
+    [InlineData("Renamed,A", "b.jpg,a.jpg")]
+    [InlineData("New,A,Other", ",a.jpg,")]
+    public async Task FetchAsync_AudioBook_FollowsNamedChaptersAtTheSameStart(string titles, string expectedImages)
+    {
+        var probed = titles.Split(',').Select(title => new ChapterInfo { Name = title, StartPositionTicks = 20 }).ToArray();
+        var saved = await ProbeAudiobookChaptersAsync(
+            [
+                new ChapterInfo { Name = "A", StartPositionTicks = 20, ImagePath = "a.jpg" },
+                new ChapterInfo { Name = "B", StartPositionTicks = 20, ImagePath = "b.jpg" }
+            ],
+            probed);
+
+        Assert.Equal(expectedImages.Split(','), saved.Select(c => c.ImagePath ?? string.Empty));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Interlude")]
+    public async Task FetchAsync_AudioBook_PairsRepeatedTitlesInOrder(string? repeatedTitle)
+    {
+        var saved = await ProbeAudiobookChaptersAsync(
+            [
+                new ChapterInfo { Name = repeatedTitle },
+                new ChapterInfo { Name = "Other", ImagePath = "other.jpg" },
+                new ChapterInfo { Name = repeatedTitle, ImagePath = "second.jpg" }
+            ],
+            [
+                new ChapterInfo { Name = "Other" },
+                new ChapterInfo { Name = repeatedTitle },
+                new ChapterInfo { Name = repeatedTitle }
+            ]);
+
+        Assert.Equal(["other.jpg", null, "second.jpg"], saved.Select(c => c.ImagePath));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task FetchAsync_AudioBook_MissingImageInAccessibleDirectory(bool directoryAvailable, bool canListFiles)
+    {
+        var directory = Path.Combine("metadata", "chapters");
+        var image = Path.Combine(directory, "first.jpg");
+        var directoryService = new Mock<IDirectoryService>();
+        if (directoryAvailable)
+        {
+            directoryService.Setup(d => d.GetDirectory(directory)).Returns(new FileSystemMetadata { IsDirectory = true });
+        }
+
+        var files = directoryService.Setup(d => d.GetFilePaths(directory));
+        if (canListFiles)
+        {
+            files.Returns(Array.Empty<string>());
+        }
+        else
+        {
+            files.Throws<UnauthorizedAccessException>();
+        }
+
+        var saved = await ProbeAudiobookChaptersAsync(
+            [new ChapterInfo { ImagePath = image, ImageDateModified = DateTime.UnixEpoch }],
+            [new ChapterInfo()],
+            directoryService);
+
+        Assert.Equal(canListFiles ? null : image, saved[0].ImagePath);
+        Assert.Equal(canListFiles ? default : DateTime.UnixEpoch, saved[0].ImageDateModified);
+    }
+
     [Fact]
     public void HasChanged_NeverProbedVideo_ReturnsTrue()
     {
@@ -176,7 +249,7 @@ public class ProbeProviderTests
         Assert.False(_probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
     }
 
-    private async Task<IReadOnlyList<ChapterInfo>> ProbeAudiobookChaptersAsync(ChapterInfo[] existing, ChapterInfo[] probed)
+    private async Task<IReadOnlyList<ChapterInfo>> ProbeAudiobookChaptersAsync(ChapterInfo[] existing, ChapterInfo[] probed, Mock<IDirectoryService>? directoryService = null)
     {
         var mockBook = new Mock<AudioBook> { CallBase = true };
         mockBook.Setup(b => b.GetInternalMetadataPath()).Returns("/metadata/book");
@@ -191,7 +264,12 @@ public class ProbeProviderTests
         _chapterManager.Setup(m => m.SaveChapters(book, It.IsAny<IReadOnlyList<ChapterInfo>>()))
             .Callback<BaseItem, IReadOnlyList<ChapterInfo>>((_, chapters) => saved = chapters);
 
-        var directoryService = new Mock<IDirectoryService>();
+        if (directoryService is null)
+        {
+            directoryService = new Mock<IDirectoryService>();
+            directoryService.Setup(d => d.GetFile(It.IsAny<string>())).Returns(new FileSystemMetadata());
+        }
+
         directoryService.Setup(d => d.GetFilePaths(It.IsAny<string>(), false)).Returns(Array.Empty<string>());
         await _probeProvider.FetchAsync(book, new MetadataRefreshOptions(directoryService.Object), TestContext.Current.CancellationToken);
 
