@@ -237,7 +237,7 @@ public class EnrichmentTests
     [InlineData(FileChangeKind.Unchanged)]
     public async Task Run_EnricherFails_KeepsWhatThereIs(FileChangeKind change)
     {
-        var item = EnrichmentHost.Identify(new Movie { Id = Guid.NewGuid(), Name = "Movie", Path = "/media/library/Movie.mkv" }, change);
+        var item = EnrichmentHost.Identify(new Movie { Id = Guid.NewGuid(), Name = "Movie", Path = EnrichmentHost.GetPath("Movie.mkv") }, change);
         using var host = new EnrichmentHost();
         var runner = new EnrichmentRunner([CreateEnricher(new InvalidOperationException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.Library.Object, host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
 
@@ -257,7 +257,7 @@ public class EnrichmentTests
     [Fact]
     public async Task Run_Cancelled_Throws()
     {
-        var item = EnrichmentHost.Identify(new Movie { Path = "/media/library/Movie.mkv" });
+        var item = EnrichmentHost.Identify(new Movie { Path = EnrichmentHost.GetPath("Movie.mkv") });
         using var host = new EnrichmentHost();
         var runner = new EnrichmentRunner([CreateEnricher(new OperationCanceledException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.Library.Object, host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
 

@@ -13,7 +13,7 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 [Collection(ServerHostTests.Name)]
 public sealed class ImageEnricherTests
 {
-    private const string PosterPath = EnrichmentHost.LibraryPath + "/Movie/poster.jpg";
+    private static readonly string _posterPath = EnrichmentHost.GetPath("Movie/poster.jpg");
 
     private readonly FakeDynamicImageProvider _dynamicImages = new(ImageType.Thumb);
     private readonly FakeRemoteImageProvider _remoteImages = new(ImageType.Primary, ImageType.Thumb, ImageType.Logo);
@@ -21,13 +21,13 @@ public sealed class ImageEnricherTests
     [Fact]
     public async Task Enrich_NewItem_LocalThenDynamicThenRemote()
     {
-        using var host = CreateHost(PosterPath);
+        using var host = CreateHost(_posterPath);
 
         var result = await host.EnrichAsync(EnrichmentHost.Identify(host.CreateItem<Movie>("Movie/Movie.mkv")));
 
         Assert.Equal([(ImageType.Thumb, "dynamic"), (ImageType.Logo, "remote https://images.example/Logo.jpg")], host.SavedImages);
         Assert.Equal(
-            [(ImageType.Primary, PosterPath), (ImageType.Thumb, GetSavedPath(result, ImageType.Thumb)), (ImageType.Logo, GetSavedPath(result, ImageType.Logo))],
+            [(ImageType.Primary, _posterPath), (ImageType.Thumb, GetSavedPath(result, ImageType.Thumb)), (ImageType.Logo, GetSavedPath(result, ImageType.Logo))],
             result.Images.Select(i => (i.Type, i.Path)));
         Assert.True(result.ImagesChanged);
         Assert.Empty(host.Errors);
@@ -51,12 +51,12 @@ public sealed class ImageEnricherTests
     [Fact]
     public async Task Enrich_LocalImageAdded_IsFoundWithoutOthers()
     {
-        using var host = CreateHost(PosterPath);
+        using var host = CreateHost(_posterPath);
         AddStored(host, null);
 
         var result = await host.EnrichAsync(EnrichmentHost.Identify(host.CreateItem<Movie>("Movie/Movie.mkv"), FileChangeKind.Unchanged));
 
-        Assert.Equal(PosterPath, Assert.Single(result.Images).Path);
+        Assert.Equal(_posterPath, Assert.Single(result.Images).Path);
         Assert.True(result.ImagesChanged);
         Assert.Equal(0, _remoteImages.Calls);
     }
@@ -65,7 +65,7 @@ public sealed class ImageEnricherTests
     public async Task Enrich_LocalImageDeleted_IsRemoved()
     {
         using var host = CreateHost();
-        AddStored(host, PosterPath);
+        AddStored(host, _posterPath);
 
         var result = await host.EnrichAsync(EnrichmentHost.Identify(host.CreateItem<Movie>("Movie/Movie.mkv"), FileChangeKind.Unchanged));
 

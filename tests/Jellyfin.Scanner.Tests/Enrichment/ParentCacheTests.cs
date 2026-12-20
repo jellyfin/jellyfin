@@ -66,8 +66,8 @@ public sealed class ParentCacheTests : IDisposable
     public async Task Extra_NewOwnerAndItsParentsAreFound(bool isOwnerKnown)
     {
         var storedId = Guid.NewGuid();
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Movie/Movie.mkv");
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Movie/trailers/Trailer.mkv");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Movie/Movie.mkv"));
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Movie/trailers/Trailer.mkv"));
         var (context, results) = await _host.IdentifyAsync(CollectionType.movies);
         var movieResult = Assert.Single(results, r => r.File.Path.EndsWith("Movie.mkv", StringComparison.Ordinal));
         var trailerResult = Assert.Single(results, r => r != movieResult);

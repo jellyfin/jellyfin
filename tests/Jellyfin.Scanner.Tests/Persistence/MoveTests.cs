@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -313,24 +314,25 @@ public class MoveTests
         await using var host = await PersistenceHost.CreateAsync(library);
         await host.ScanAsync();
         var series = host.GetItem<Series>("Show");
-        series.Path = "/drive/Show";
+        var drive = Path.GetFullPath("/drive");
+        series.Path = Path.Combine(drive, "Show");
         host.Save(series);
         var folder = Assert.IsType<CollectionFolder>(host.LibraryManager.GetItemById(host.LibraryId));
-        folder.PhysicalLocationsList = [.. folder.PhysicalLocationsList, "/drive"];
+        folder.PhysicalLocationsList = [.. folder.PhysicalLocationsList, drive];
         if (isConnected)
         {
-            host.FileSystem.AddFile("/drive/Other/Other S01E01.mkv");
+            host.FileSystem.AddFile(Path.Combine(drive, "Other", "Other S01E01.mkv"));
         }
         else
         {
-            host.FileSystem.AddDirectory("/drive");
+            host.FileSystem.AddDirectory(drive);
         }
 
         host.AddFile("New/New S01E02.mkv", 5555);
         var (input, request) = await host.CreateInputAsync();
         Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input with { RemovedFiles = [] }, request, CancellationToken.None)).Committed);
 
-        Assert.Equal(isConnected ? host.GetPath("New") : "/drive/Show", Assert.Single(host.GetItems(), i => i.Id.Equals(series.Id)).Path);
+        Assert.Equal(isConnected ? host.GetPath("New") : Path.Combine(drive, "Show"), Assert.Single(host.GetItems(), i => i.Id.Equals(series.Id)).Path);
     }
 
     internal static void AssertConsistent(PersistenceHost host)

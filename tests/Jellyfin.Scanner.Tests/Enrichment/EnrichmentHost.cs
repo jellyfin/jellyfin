@@ -63,8 +63,6 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 /// </remarks>
 internal sealed class EnrichmentHost : IDisposable
 {
-    public const string LibraryPath = "/media/library";
-
     private readonly Dictionary<string, string> _texts = new(StringComparer.Ordinal);
     private readonly ErrorCollectingLoggerProvider _loggerProvider = new();
     private readonly IProviderManager _providerManager;
@@ -138,6 +136,12 @@ internal sealed class EnrichmentHost : IDisposable
         _providerManager.AddParts(allProviders.OfType<IImageProvider>(), allProviders.OfType<IMetadataProvider>(), [], [], []);
     }
 
+    /// <summary>
+    /// Gets the folder of the library, the way the operating system writes it. Otherwise the folders above a file are not found
+    /// on Windows.
+    /// </summary>
+    public static string LibraryPath { get; } = Path.GetFullPath("/media/library");
+
     public InMemoryFileSystem FileSystem { get; } = new();
 
     public InMemoryLibraryManager Library { get; } = new();
@@ -164,6 +168,8 @@ internal sealed class EnrichmentHost : IDisposable
         where T : notnull
         => _services.GetRequiredService<T>();
 
+    public static string GetPath(string relativePath) => Path.GetFullPath(Path.Combine(LibraryPath, relativePath));
+
     public void Dispose()
     {
         _services.Dispose();
@@ -180,7 +186,7 @@ internal sealed class EnrichmentHost : IDisposable
     public T CreateItem<T>(string relativePath, Action<T>? configure = null)
         where T : BaseItem, new()
     {
-        var path = LibraryPath + "/" + relativePath;
+        var path = GetPath(relativePath);
         var item = new T { Path = path, Name = Path.GetFileNameWithoutExtension(path), Id = InMemoryLibraryManager.GetId(path, typeof(T)) };
         if (item.IsFolder)
         {
@@ -278,8 +284,8 @@ internal sealed class EnrichmentHost : IDisposable
     /// <param name="content">The content.</param>
     public void AddText(string relativePath, string content)
     {
-        FileSystem.AddFile(LibraryPath + "/" + relativePath);
-        _texts[LibraryPath + "/" + relativePath] = content;
+        FileSystem.AddFile(GetPath(relativePath));
+        _texts[GetPath(relativePath)] = content;
     }
 
     /// <summary>

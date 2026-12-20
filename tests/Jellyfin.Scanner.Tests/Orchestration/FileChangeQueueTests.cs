@@ -41,7 +41,7 @@ public sealed class FileChangeQueueTests : IDisposable
         });
         _libraryManager.Setup(m => m.GetUserRootFolder()).Returns(new UserRootFolder
         {
-            Children = [new CollectionFolder { Id = Guid.NewGuid(), Name = "Media", PhysicalLocationsList = ["/media"] }]
+            Children = [new CollectionFolder { Id = Guid.NewGuid(), Name = "Media", PhysicalLocationsList = [GetPath("/media")] }]
         });
         _libraryManager.Setup(m => m.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
         var rule = new Mock<IScanIgnoreRule>();
@@ -62,11 +62,11 @@ public sealed class FileChangeQueueTests : IDisposable
     [Fact]
     public void ChangesInOneFolder_WaitUntilItIsQuiet()
     {
-        _queue.Add("/media/Show/1.mkv");
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         for (var i = 0; i < 10; i++)
         {
             Advance(30);
-            _queue.Add("/media/Show/2.mkv");
+            _queue.Add(GetPath("/media/Show/2.mkv"));
         }
 
         Advance(59);
@@ -74,58 +74,58 @@ public sealed class FileChangeQueueTests : IDisposable
         Advance(1);
         var request = Assert.Single(_requests);
         Assert.Equal(ScanMode.Path, request.Mode);
-        Assert.Equal(["/media/Show/1.mkv", "/media/Show/2.mkv"], request.RootPaths.Order());
+        Assert.Equal([GetPath("/media/Show/1.mkv"), GetPath("/media/Show/2.mkv")], request.RootPaths.Order());
 
         Advance(1000);
         Assert.Single(_requests);
-        _queue.Add("/media/Show/1.mkv");
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         Advance(60);
-        Assert.Equal(["/media/Show/1.mkv"], _requests[1].RootPaths);
+        Assert.Equal([GetPath("/media/Show/1.mkv")], _requests[1].RootPaths);
     }
 
     [Fact]
     public void NewFolder_WaitsForTheFilesInIt()
     {
-        _queue.Add("/media/Show/");
+        _queue.Add(GetPath("/media/Show/"));
         Advance(50);
-        _queue.Add("/media/Show/Season 1/1.mkv");
+        _queue.Add(GetPath("/media/Show/Season 1/1.mkv"));
         Advance(10);
         Assert.Empty(_requests);
         Advance(49);
         Assert.Empty(_requests);
         Advance(1);
-        Assert.Equal(["/media/Show", "/media/Show/Season 1/1.mkv"], Assert.Single(_requests).RootPaths.Order());
+        Assert.Equal([GetPath("/media/Show"), GetPath("/media/Show/Season 1/1.mkv")], Assert.Single(_requests).RootPaths.Order());
     }
 
     [Fact]
     public void BusyFolder_DoesNotHoldUpOthers()
     {
-        _queue.Add("/media/A/a.mkv");
+        _queue.Add(GetPath("/media/A/a.mkv"));
         Advance(20);
-        _queue.Add("/media/B/b.mkv");
+        _queue.Add(GetPath("/media/B/b.mkv"));
         Advance(30);
-        _queue.Add("/media/C/c.mkv");
+        _queue.Add(GetPath("/media/C/c.mkv"));
         Advance(10);
 
         // B is almost ready, C is not.
-        Assert.Equal(["/media/A/a.mkv", "/media/B/b.mkv"], Assert.Single(_requests).RootPaths.Order());
+        Assert.Equal([GetPath("/media/A/a.mkv"), GetPath("/media/B/b.mkv")], Assert.Single(_requests).RootPaths.Order());
         Advance(49);
         Assert.Single(_requests);
         Advance(1);
-        Assert.Equal(["/media/C/c.mkv"], _requests[1].RootPaths);
+        Assert.Equal([GetPath("/media/C/c.mkv")], _requests[1].RootPaths);
     }
 
     [Fact]
     public void IgnoredFiles_AreNotScannedAndHoldUpNothing()
     {
-        _queue.Add("/media/Show/1.mkv");
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         for (var i = 0; i < 6; i++)
         {
             Advance(10);
-            _queue.Add("/media/Show/2.ignored");
+            _queue.Add(GetPath("/media/Show/2.ignored"));
         }
 
-        Assert.Equal(["/media/Show/1.mkv"], Assert.Single(_requests).RootPaths);
+        Assert.Equal([GetPath("/media/Show/1.mkv")], Assert.Single(_requests).RootPaths);
         Advance(600);
         Assert.Single(_requests);
     }
@@ -133,15 +133,15 @@ public sealed class FileChangeQueueTests : IDisposable
     [Fact]
     public void IgnoreFile_IsReadAgainForEveryChange()
     {
-        _fileSystem.AddFile("/media/Show/1.mkv");
-        _fileSystem.AddFile("/media/Show/.ignore");
-        _ignoreFiles["/media/Show/.ignore"] = "*.mkv";
-        _queue.Add("/media/Show/1.mkv");
+        _fileSystem.AddFile(GetPath("/media/Show/1.mkv"));
+        _fileSystem.AddFile(GetPath("/media/Show/.ignore"));
+        _ignoreFiles[GetPath("/media/Show/.ignore")] = "*.mkv";
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         Advance(60);
         Assert.Empty(_requests);
 
-        _ignoreFiles["/media/Show/.ignore"] = "*.avi";
-        _queue.Add("/media/Show/1.mkv");
+        _ignoreFiles[GetPath("/media/Show/.ignore")] = "*.avi";
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         Advance(60);
         Assert.Single(_requests);
     }
@@ -149,9 +149,9 @@ public sealed class FileChangeQueueTests : IDisposable
     [Fact]
     public void UnreadableIgnoreFile_LeavesItToTheScan()
     {
-        _fileSystem.AddFile("/media/Show/1.mkv");
-        _fileSystem.AddFile("/media/Show/.ignore");
-        _queue.Add("/media/Show/1.mkv");
+        _fileSystem.AddFile(GetPath("/media/Show/1.mkv"));
+        _fileSystem.AddFile(GetPath("/media/Show/.ignore"));
+        _queue.Add(GetPath("/media/Show/1.mkv"));
         Advance(60);
         Assert.Single(_requests);
     }
@@ -162,7 +162,7 @@ public sealed class FileChangeQueueTests : IDisposable
         // The library manager reports it too, but the scanner has a queue.
         _libraryManager.Setup(m => m.IsScanRunning).Returns(true);
         _scanner.Setup(s => s.IsScanRunning).Returns(true);
-        _queue.Add("/media/a.mkv");
+        _queue.Add(GetPath("/media/a.mkv"));
         Advance(60);
         Assert.Single(_requests);
     }
@@ -170,7 +170,7 @@ public sealed class FileChangeQueueTests : IDisposable
     [Fact]
     public async Task ChangesFromManyThreads_AreNotLost()
     {
-        var paths = Enumerable.Range(0, 4000).Select(i => $"/media/{i % 50}/{i}.mkv").ToList();
+        var paths = Enumerable.Range(0, 4000).Select(i => GetPath($"/media/{i % 50}/{i}.mkv")).ToList();
         var adding = Parallel.ForEachAsync(paths, TestContext.Current.CancellationToken, (path, _) =>
         {
             _queue.Add(path);
@@ -186,6 +186,9 @@ public sealed class FileChangeQueueTests : IDisposable
         Advance(60);
         Assert.Equal(paths.Order(), _requests.SelectMany(r => r.RootPaths).Order());
     }
+
+    // As the operating system writes it, because the folders above a file are looked up.
+    private static string GetPath(string path) => Path.GetFullPath(path);
 
     private void Advance(int seconds) => _clock.Advance(TimeSpan.FromSeconds(seconds));
 }

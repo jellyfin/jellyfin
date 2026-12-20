@@ -107,8 +107,8 @@ public sealed class PeopleTests : IDisposable
     public async Task FoundEarlierInScan_IsKnownPerson()
     {
         var context = _host.CreateContext();
-        _found[EnrichmentHost.LibraryPath + "/A.mkv"] = [Create("Robert Downey Jr.", "Tony", ("Tmdb", "3223"))];
-        _found[EnrichmentHost.LibraryPath + "/B.mkv"] = [Create("Robert Downey Junior", "Sherlock", ("Tmdb", "3223")), Create("ROBERT DOWNEY JR.", "Self")];
+        _found[EnrichmentHost.GetPath("A.mkv")] = [Create("Robert Downey Jr.", "Tony", ("Tmdb", "3223"))];
+        _found[EnrichmentHost.GetPath("B.mkv")] = [Create("Robert Downey Junior", "Sherlock", ("Tmdb", "3223")), Create("ROBERT DOWNEY JR.", "Self")];
 
         await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Movie>("A.mkv")), context: context);
         _host.Library.Mock.Invocations.Clear();
@@ -146,7 +146,7 @@ public sealed class PeopleTests : IDisposable
 
     private async Task<IReadOnlyList<PersonInfo>> EnrichAsync(string path, params PersonInfo[] people)
     {
-        _found[EnrichmentHost.LibraryPath + "/" + path] = [.. people];
+        _found[EnrichmentHost.GetPath(path)] = [.. people];
         return (await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Movie>(path)))).People;
     }
 

@@ -68,7 +68,7 @@ public sealed class AmbiguityTests : IDisposable
     [InlineData(2006, "Movie, Episode")]
     public async Task Resolve_FileNamesYear_OnlineYearMayDifferByOne(int year, string expected)
     {
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Show/Show - S01E01 (2001).mkv");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01 (2001).mkv"));
         var (_, undecided) = await _host.IdentifyAsync(null);
         var movie = Assert.Single(Assert.Single(undecided).Candidates, c => c.Kind == MediaKind.Movie).Info;
         Assert.Equal(2001, movie.Year);
@@ -129,7 +129,7 @@ public sealed class AmbiguityTests : IDisposable
         var stored = (MediaBrowser.Controller.Entities.BaseItem)Activator.CreateInstance(type)!;
         stored.Id = Guid.NewGuid();
         _host.Library.Items.Add(stored);
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Show/Show - S01E01.mkv");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
         var (context, results) = await _host.IdentifyAsync(null);
         var known = results[0] with { File = results[0].File with { KnownItemId = stored.Id } };
 
@@ -144,7 +144,7 @@ public sealed class AmbiguityTests : IDisposable
     {
         using var host = new EnrichmentHost([new BrokenProvider(), _series, _movies]);
         _series.SearchResults = [new() { Name = "Show" }];
-        host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Show/Show - S01E01.mkv");
+        host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
 
         var (_, results) = await host.IdentifyAsync(null);
 
@@ -160,7 +160,7 @@ public sealed class AmbiguityTests : IDisposable
     public async Task Scan_FileIsMovie_NoSeriesIsCreated()
     {
         _movies.SearchResults = [new() { Name = "Show - S01E01" }];
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Show/Show - S01E01.mkv");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
 
         var items = await _host.ScanAsync(null);
 
@@ -171,7 +171,7 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Scan_Undecided_IsInLibraryWithoutMetadata()
     {
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Show/Show - S01E01.mkv");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
 
         var items = await _host.ScanAsync(null);
 
@@ -185,7 +185,7 @@ public sealed class AmbiguityTests : IDisposable
 
     private async Task<IEnumerable<string>> ResolveAsync(EnrichmentOptions? options, params string[] files)
     {
-        Array.ForEach(files, f => _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/" + f));
+        Array.ForEach(files, f => _host.FileSystem.AddFile(EnrichmentHost.GetPath(f)));
         var (_, results) = await _host.IdentifyAsync(null, options);
         return results.Select(r => string.Join(", ", r.Candidates.Select(c => c.Kind)));
     }

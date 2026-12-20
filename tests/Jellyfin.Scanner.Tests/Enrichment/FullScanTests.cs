@@ -75,7 +75,7 @@ public sealed class FullScanTests
     }
 
     private static void AddFiles(EnrichmentHost host, params string[] paths)
-        => System.Array.ForEach(paths, p => host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/" + p));
+        => System.Array.ForEach(paths, p => host.FileSystem.AddFile(EnrichmentHost.GetPath(p)));
 
     private static void AssertNothingWritten(EnrichmentHost host)
     {

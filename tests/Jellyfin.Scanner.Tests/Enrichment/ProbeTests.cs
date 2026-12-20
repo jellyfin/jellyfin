@@ -44,7 +44,7 @@ public sealed class ProbeTests : IDisposable
     [Fact]
     public async Task Enrich_NewVideo_ReturnsWhatTheProbeFound()
     {
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Movie/Movie.de.srt");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Movie/Movie.de.srt"));
 
         var result = await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Movie>("Movie/Movie.mkv")));
 
@@ -56,7 +56,7 @@ public sealed class ProbeTests : IDisposable
         Assert.Equal("font.ttf", Assert.Single(result.Attachments).FileName);
         var movie = Assert.IsType<Movie>(result.Item);
         Assert.Equal((TimeSpan.TicksPerHour, 1920, 1080, "mkv"), (movie.RunTimeTicks, movie.Width, movie.Height, movie.Container));
-        Assert.Equal([EnrichmentHost.LibraryPath + "/Movie/Movie.de.srt"], movie.SubtitleFiles);
+        Assert.Equal([EnrichmentHost.GetPath("Movie/Movie.de.srt")], movie.SubtitleFiles);
         Assert.True(movie.HasSubtitles);
         Assert.Empty(_host.Errors);
     }
@@ -108,7 +108,7 @@ public sealed class ProbeTests : IDisposable
     public async Task Enrich_SubtitleAddedToUnchangedVideo_IsProbed()
     {
         AddStored();
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Movie/Movie.de.srt");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Movie/Movie.de.srt"));
 
         var result = await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Movie>("Movie/Movie.mkv"), FileChangeKind.Unchanged));
 
@@ -145,14 +145,14 @@ public sealed class ProbeTests : IDisposable
     [Fact]
     public async Task Enrich_NewSongWithLyrics_LyricsAreAStream()
     {
-        _host.FileSystem.AddFile(EnrichmentHost.LibraryPath + "/Album/Song.lrc");
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Album/Song.lrc"));
 
         var result = await _host.EnrichAsync(EnrichmentHost.Identify(_host.CreateItem<Audio>("Album/Song.mp3", s => s.IsLocked = true)));
 
-        Assert.Equal(EnrichmentHost.LibraryPath + "/Album/Song.lrc", Assert.Single(result.MediaStreams, s => s.Type == MediaStreamType.Lyric).Path);
+        Assert.Equal(EnrichmentHost.GetPath("Album/Song.lrc"), Assert.Single(result.MediaStreams, s => s.Type == MediaStreamType.Lyric).Path);
         var song = Assert.IsType<Audio>(result.Item);
         Assert.True(song.HasLyrics);
-        Assert.Equal([EnrichmentHost.LibraryPath + "/Album/Song.lrc"], song.LyricFiles);
+        Assert.Equal([EnrichmentHost.GetPath("Album/Song.lrc")], song.LyricFiles);
     }
 
     /// <summary>

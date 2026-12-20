@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Tests.Baseline;
@@ -26,11 +27,11 @@ public class LegacyIgnoreRuleAdapterTests
             .BuildServiceProvider();
 
         var ruleSet = services.GetRequiredService<ScanIgnoreRuleSet>();
-        var context = ScanContextFactory.Create(fileSystem, "/media");
+        var context = ScanContextFactory.Create(fileSystem, Path.GetFullPath("/media"));
 
-        Assert.True(ruleSet.ShouldIgnore(ScanContextFactory.Entry("/media/Blocked/Movie.mkv"), context));
-        Assert.False(ruleSet.ShouldIgnore(ScanContextFactory.Entry("/media/Allowed/Movie.mkv"), context));
-        Assert.True(ruleSet.ShouldIgnore(ScanContextFactory.Entry("/media/Allowed/small.jpg"), context));
+        Assert.True(ruleSet.ShouldIgnore(ScanContextFactory.Entry(Path.GetFullPath("/media/Blocked/Movie.mkv")), context));
+        Assert.False(ruleSet.ShouldIgnore(ScanContextFactory.Entry(Path.GetFullPath("/media/Allowed/Movie.mkv")), context));
+        Assert.True(ruleSet.ShouldIgnore(ScanContextFactory.Entry(Path.GetFullPath("/media/Allowed/small.jpg")), context));
         Assert.Equal(3, services.GetServices<IScanIgnoreRule>().Count());
         Assert.Contains(services.GetServices<IScanIgnoreRule>(), r => r.Name == typeof(PluginRule).FullName);
     }
@@ -38,6 +39,6 @@ public class LegacyIgnoreRuleAdapterTests
     private sealed class PluginRule : IResolverIgnoreRule
     {
         public bool ShouldIgnore(FileSystemMetadata fileInfo, BaseItem? parent)
-            => parent is Folder { Name: "Blocked", Path: "/media/Blocked" };
+            => parent is Folder { Name: "Blocked" } folder && folder.Path == Path.GetFullPath("/media/Blocked");
     }
 }
