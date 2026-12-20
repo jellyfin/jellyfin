@@ -257,6 +257,7 @@
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
  - [tiagonleal](https://github.com/tiagonleal)
  - [pcc0x](https://github.com/pcc0x)
+ - [sfmeijer](https://github.com/sfmeijer)
 
 # Emby Contributors
 
@@ -320,4 +321,3 @@
  - [tikuf](https://github.com/tikuf/)
  - [Tim Hobbs](https://github.com/timhobbs)
  - [SvenVandenbrande](https://github.com/SvenVandenbrande)
- - [sfmeijer](https://github.com/sfmeijer)
