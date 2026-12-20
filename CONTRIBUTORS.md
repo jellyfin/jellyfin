@@ -75,6 +75,7 @@
  - [JPVenson](https://github.com/JPVenson)
  - [JPUC1143](https://github.com/Jpuc1143/)
  - [KerryRJ](https://github.com/KerryRJ)
+ - [KevinLin297](https://github.com/KevinLin297)
  - [Larvitar](https://github.com/Larvitar)
  - [lbenini](https://github.com/lbenini)
  - [LeoVerto](https://github.com/LeoVerto)
@@ -255,6 +256,7 @@
  - [mysticalsoap](https://github.com/mysticalsoap)
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
  - [aldass](https://github.com/aldass)
+ - [pcc0x](https://github.com/pcc0x)
 
 # Emby Contributors
 
