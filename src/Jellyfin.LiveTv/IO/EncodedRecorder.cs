@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -15,24 +16,30 @@ using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.IO;
+using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.LiveTv.IO
 {
     public class EncodedRecorder : IRecorder
     {
+        private const int AnalyzeDurationSeconds = 5;
+        private const int MaxPlaylistChars = 256 * 1024;
+
         private readonly ILogger _logger;
         private readonly IMediaEncoder _mediaEncoder;
         private readonly IServerApplicationPaths _appPaths;
-        private readonly TaskCompletionSource<bool> _taskCompletionSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly IServerConfigurationManager _serverConfigurationManager;
+        private readonly IHttpClientFactory _httpClientFactory;
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
+        private TaskCompletionSource<bool> _taskCompletionSource;
         private bool _hasExited;
         private FileStream _logFileStream;
         private string _targetPath;
@@ -43,12 +50,14 @@ namespace Jellyfin.LiveTv.IO
             ILogger logger,
             IMediaEncoder mediaEncoder,
             IServerApplicationPaths appPaths,
-            IServerConfigurationManager serverConfigurationManager)
+            IServerConfigurationManager serverConfigurationManager,
+            IHttpClientFactory httpClientFactory)
         {
             _logger = logger;
             _mediaEncoder = mediaEncoder;
             _appPaths = appPaths;
             _serverConfigurationManager = serverConfigurationManager;
+            _httpClientFactory = httpClientFactory;
         }
 
         private static bool CopySubtitles => false;
@@ -78,6 +87,45 @@ namespace Jellyfin.LiveTv.IO
                 FileHelper.CreateEmpty(targetFile);
             }
 
+            string streamMapArgs = null;
+            var isHls = IsHls(mediaSource, inputFile);
+            if (isHls)
+            {
+                streamMapArgs = await GetHlsStreamMapArgs(mediaSource, inputFile, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var started = false;
+            void OnStartedOnce()
+            {
+                if (!started)
+                {
+                    started = true;
+                    onStarted();
+                }
+            }
+
+            try
+            {
+                await RunFfmpeg(mediaSource, inputFile, targetFile, isHls, streamMapArgs, OnStartedOnce, cancellationToken).ConfigureAwait(false);
+            }
+            catch (FfmpegException) when (streamMapArgs is not null && !cancellationToken.IsCancellationRequested && new FileInfo(targetFile).Length == 0)
+            {
+                // A selected stream is gone from the source since the probe.
+                _logger.LogWarning("Recording the selected streams failed for {Path}; letting ffmpeg select the recorded streams", _targetPath);
+                await RunFfmpeg(mediaSource, inputFile, targetFile, isHls, null, OnStartedOnce, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task RunFfmpeg(MediaSourceInfo mediaSource, string inputFile, string targetFile, bool isHls, string streamMapArgs, Action onStarted, CancellationToken cancellationToken)
+        {
+            // The process, exit state, completion and log fields are shared by the recorder. Attempts run
+            // one at a time, and a fallback only starts after the previous ffmpeg has exited, so each
+            // attempt resets them here.
+            _hasExited = false;
+            _taskCompletionSource = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
             var processStartInfo = new ProcessStartInfo
             {
                 CreateNoWindow = true,
@@ -88,7 +136,7 @@ namespace Jellyfin.LiveTv.IO
                 RedirectStandardInput = true,
 
                 FileName = _mediaEncoder.EncoderPath,
-                Arguments = GetCommandLineArgs(mediaSource, inputFile, targetFile),
+                Arguments = GetCommandLineArgs(mediaSource, inputFile, targetFile, isHls, streamMapArgs),
 
                 WindowStyle = ProcessWindowStyle.Hidden,
                 ErrorDialog = false
@@ -105,29 +153,156 @@ namespace Jellyfin.LiveTv.IO
             await JsonSerializer.SerializeAsync(_logFileStream, mediaSource, _jsonOptions, cancellationToken).ConfigureAwait(false);
             await _logFileStream.WriteAsync(Encoding.UTF8.GetBytes(Environment.NewLine + Environment.NewLine + processStartInfo.FileName + " " + processStartInfo.Arguments + Environment.NewLine + Environment.NewLine), cancellationToken).ConfigureAwait(false);
 
-            _process = new Process
+            var process = new Process
             {
                 StartInfo = processStartInfo,
                 EnableRaisingEvents = true
             };
-            _process.Exited += (_, _) => OnFfMpegProcessExited(_process);
+            process.Exited += (_, _) => OnFfMpegProcessExited(process);
+            _process = process;
+            var logFileStream = _logFileStream;
 
-            _process.Start();
+            // This attempt owns the process, so a fast exit can't dispose it while it's still being set up.
+            using (process)
+            {
+                process.Start();
 
-            cancellationToken.Register(Stop);
+                using var registration = cancellationToken.Register(Stop);
 
-            onStarted();
+                // A cancel that came in while starting has stopped ffmpeg; don't mark the recording started.
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    onStarted();
+                }
 
-            // Important - don't await the log task or we won't be able to kill ffmpeg when the user stops playback
-            _ = StartStreamingLog(_process.StandardError.BaseStream, _logFileStream);
+                // Important - don't await the log task or we won't be able to kill ffmpeg when the user stops playback
+                _ = StartStreamingLog(process.StandardError.BaseStream, logFileStream);
 
-            _logger.LogInformation("ffmpeg recording process started for {Path}", _targetPath);
+                _logger.LogInformation("ffmpeg recording process started for {Path}", _targetPath);
 
-            // Block until ffmpeg exits
-            await _taskCompletionSource.Task.ConfigureAwait(false);
+                // Block until ffmpeg exits
+                await _taskCompletionSource.Task.ConfigureAwait(false);
+            }
         }
 
-        private string GetCommandLineArgs(MediaSourceInfo mediaSource, string inputTempFile, string targetFile)
+        private static bool IsHls(MediaSourceInfo mediaSource, string inputFile)
+        {
+            if (string.IsNullOrEmpty(inputFile))
+            {
+                return false;
+            }
+
+            if (string.Equals(mediaSource.Container, "hls", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var path = Uri.TryCreate(inputFile, UriKind.Absolute, out var uri) && !uri.IsFile ? uri.AbsolutePath : inputFile;
+            return path.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Returns null to leave stream selection to ffmpeg. See HlsVariantSelector for why.
+        private async Task<string> GetHlsStreamMapArgs(MediaSourceInfo mediaSource, string inputFile, CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            try
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                var playlist = await ReadPlaylist(mediaSource, inputFile, timeout.Token).ConfigureAwait(false);
+                if (!HlsVariantSelector.HasMultipleVariants(playlist))
+                {
+                    return null;
+                }
+
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                var mapArgs = await ProbeStreamMapArgs(inputFile, playlist, timeout.Token).ConfigureAwait(false);
+                _logger.LogInformation("Recording stream selection for {Path}: {MapArgs}", _targetPath, mapArgs ?? "automatic");
+                return mapArgs;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // Any failure only costs the variant choice; the recording goes ahead as before.
+                _logger.LogWarning(ex, "Could not read the variants of {Input}; letting ffmpeg select the recorded streams", inputFile);
+                return null;
+            }
+        }
+
+        private async Task<string> ReadPlaylist(MediaSourceInfo mediaSource, string inputFile, CancellationToken cancellationToken)
+        {
+            if (mediaSource.Protocol != MediaProtocol.Http)
+            {
+                return await File.ReadAllTextAsync(inputFile, cancellationToken).ConfigureAwait(false);
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, inputFile);
+            foreach (var header in mediaSource.RequiredHttpHeaders ?? new Dictionary<string, string>())
+            {
+                request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+
+            using var response = await _httpClientFactory.CreateClient(NamedClient.Default)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            // A master playlist is small; don't buffer whatever a misbehaving source sends.
+            var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                using var reader = new StreamReader(stream);
+                var buffer = new char[MaxPlaylistChars];
+                var read = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+                return new string(buffer, 0, read);
+            }
+        }
+
+        private async Task<string> ProbeStreamMapArgs(string inputFile, string playlist, CancellationToken cancellationToken)
+        {
+            using var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    FileName = _mediaEncoder.ProbePath,
+                    Arguments = HlsVariantSelector.GetProbeArguments(inputFile, AnalyzeDurationSeconds * 1000000L),
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    ErrorDialog = false
+                }
+            };
+
+            try
+            {
+                process.Start();
+                var output = await process.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+                if (process.ExitCode != 0)
+                {
+                    _logger.LogWarning("ffprobe exited with code {ExitCode} probing the variants of {Input}", process.ExitCode, inputFile);
+                    return null;
+                }
+
+                return HlsVariantSelector.GetMapArguments(output, playlist);
+            }
+            finally
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(true);
+                    }
+                }
+                catch (InvalidOperationException)
+                {
+                    // Never started, or exited in the meantime.
+                }
+            }
+        }
+
+        private string GetCommandLineArgs(MediaSourceInfo mediaSource, string inputTempFile, string targetFile, bool isHls, string streamMapArgs)
         {
             string videoArgs = "-codec:v:0 copy -fflags +genpts";
 
@@ -171,10 +346,15 @@ namespace Jellyfin.LiveTv.IO
                 inputModifier += " -stream_loop -1 -reconnect_at_eof 1 -reconnect_streamed 1 -reconnect_delay_max 2";
             }
 
-            var analyzeDurationSeconds = 5;
             var analyzeDuration = " -analyzeduration " +
-                  (analyzeDurationSeconds * 1000000).ToString(CultureInfo.InvariantCulture);
+                  (AnalyzeDurationSeconds * 1000000).ToString(CultureInfo.InvariantCulture);
             inputModifier += analyzeDuration;
+
+            var segmentArgs = isHls ? HlsVariantSelector.GetSegmentDemuxerArguments(_mediaEncoder.EncoderVersion) : null;
+            if (!string.IsNullOrEmpty(segmentArgs))
+            {
+                inputModifier += " " + segmentArgs;
+            }
 
             var subtitleArgs = CopySubtitles ? " -codec:s copy" : " -sn";
 
@@ -190,8 +370,8 @@ namespace Jellyfin.LiveTv.IO
                 "-i \"{0}\" {2} -map_metadata -1 -threads {6} {3}{4}{5} -y \"{1}\"",
                 inputTempFile.EscapeProcessArgument(),
                 targetFile.EscapeProcessArgument(),
-                videoArgs,
-                GetAudioArgs(mediaSource),
+                string.IsNullOrEmpty(streamMapArgs) ? videoArgs : streamMapArgs + " " + videoArgs,
+                string.IsNullOrEmpty(streamMapArgs) ? GetAudioArgs(mediaSource) : "-codec:a copy",
                 subtitleArgs,
                 outputParam,
                 threads);
@@ -264,31 +444,28 @@ namespace Jellyfin.LiveTv.IO
         /// </summary>
         private void OnFfMpegProcessExited(Process process)
         {
-            using (process)
+            _hasExited = true;
+
+            _logFileStream?.Dispose();
+            _logFileStream = null;
+
+            var exitCode = process.ExitCode;
+
+            _logger.LogInformation("FFMpeg recording exited with code {ExitCode} for {Path}", exitCode, _targetPath);
+
+            if (exitCode == 0)
             {
-                _hasExited = true;
-
-                _logFileStream?.Dispose();
-                _logFileStream = null;
-
-                var exitCode = process.ExitCode;
-
-                _logger.LogInformation("FFMpeg recording exited with code {ExitCode} for {Path}", exitCode, _targetPath);
-
-                if (exitCode == 0)
-                {
-                    _taskCompletionSource.TrySetResult(true);
-                }
-                else
-                {
-                    _taskCompletionSource.TrySetException(
-                        new FfmpegException(
-                            string.Format(
-                                CultureInfo.InvariantCulture,
-                                "Recording for {0} failed. Exit code {1}",
-                                _targetPath,
-                                exitCode)));
-                }
+                _taskCompletionSource.TrySetResult(true);
+            }
+            else
+            {
+                _taskCompletionSource.TrySetException(
+                    new FfmpegException(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Recording for {0} failed. Exit code {1}",
+                            _targetPath,
+                            exitCode)));
             }
         }
 
