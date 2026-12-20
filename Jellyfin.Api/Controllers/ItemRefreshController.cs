@@ -75,7 +75,7 @@ public class ItemRefreshController : BaseJellyfinApiController
         return new ItemRefreshProgressDto
         {
             ItemId = item.Id,
-            State = state == ScanState.Idle && isWaiting ? ScanState.Queued : state,
+            State = state == ScanState.Idle && isWaiting ? ScanState.Waiting : state,
             Scans = scans
         };
     }

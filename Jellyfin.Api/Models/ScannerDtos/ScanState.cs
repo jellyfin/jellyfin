@@ -13,7 +13,7 @@ public enum ScanState
     /// <summary>
     /// Waiting for other scans.
     /// </summary>
-    Queued = 1,
+    Waiting = 1,
 
     /// <summary>
     /// Running.

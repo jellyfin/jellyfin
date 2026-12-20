@@ -26,7 +26,7 @@ public static class ScanProgressHelper
         return scans.Select(scan => new ScanProgressDto
         {
             Id = scan.Request.CorrelationId,
-            State = scan.StartedUtc is null ? ScanState.Queued : ScanState.Running,
+            State = scan.StartedUtc is null ? ScanState.Waiting : ScanState.Running,
             Mode = scan.Request.Mode,
             LibraryIds = scan.LibraryIds,
             ItemIds = scan.Request.ItemIds,
