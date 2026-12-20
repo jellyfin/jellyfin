@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -579,8 +579,6 @@ namespace Emby.Server.Implementations.Updates
                 buffer.Position = 0;
                 Stream stream = buffer;
 
-                // CA5351: Do Not Use Broken Cryptographic Algorithms
-#pragma warning disable CA5351
                 cancellationToken.ThrowIfCancellationRequested();
 
                 var expectedHash = ParseChecksum(package.Checksum, out var hashAlgorithmName);
@@ -680,8 +678,11 @@ namespace Emby.Server.Implementations.Updates
         {
             byte[] hash = hashAlgorithmName switch
             {
-                // CA5351: Do Not Use Broken Cryptographic Algorithms
-                "md5" => await MD5.HashDataAsync(stream, cancellationToken).ConfigureAwait(false),
+                // MD5 is only kept so legacy manifests with a plain hex checksum keep working.
+                // Repositories should publish sha256:<hex> or sha512:<hex> instead.
+#pragma warning disable CA5351 // Do Not Use Broken Cryptographic Algorithms
+                "md5" => await MD5.HashDataAsync(stream, cancellationToken).ConfigureAwait(false), // NOSONAR
+#pragma warning restore CA5351 // Do Not Use Broken Cryptographic Algorithms
                 "sha256" => await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false),
                 "sha512" => await SHA512.HashDataAsync(stream, cancellationToken).ConfigureAwait(false),
                 _ => throw new InvalidDataException($"Checksum algorithm '{hashAlgorithmName}' is not supported.")
