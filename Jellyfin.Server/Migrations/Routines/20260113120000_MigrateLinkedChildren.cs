@@ -460,7 +460,7 @@ internal class MigrateLinkedChildren : IDatabaseMigrationRoutine
             // Expand virtual path placeholders (%AppDataPath%, %MetadataPath%) to real paths
             var path = _appHost.ExpandVirtualPath(item.Path!);
 
-            // Skip items stored under internal metadata (images, subtitles, trickplay, etc.)
+            // Skip items stored under internal metadata (images, subtitles, trick play, etc.)
             if (path.StartsWith(internalMetadataPath, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
