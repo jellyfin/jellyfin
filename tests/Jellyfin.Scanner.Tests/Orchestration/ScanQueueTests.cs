@@ -89,6 +89,36 @@ public sealed class ScanQueueTests : IDisposable
         Assert.Empty(_queue.GetScans());
     }
 
+    [Fact]
+    public async Task GetScans_CancelledScanIsStoppingUntilItEnds()
+    {
+        // The scan waits for its listeners, so it cannot end before it may go on.
+        using var isBusy = new SemaphoreSlim(0);
+        using var canGoOn = new ManualResetEventSlim();
+        _queue.ProgressChanged += (_, _) =>
+        {
+            isBusy.Release();
+            canGoOn.Wait(TimeSpan.FromSeconds(30));
+        };
+        using var cancellation = new CancellationTokenSource();
+        var scan = _queue.RunAsync(Walk(_movies), null, cancellation.Token);
+        try
+        {
+            Assert.True(await isBusy.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+            Assert.False(Assert.Single(_queue.GetScans()).IsStopping);
+
+            await cancellation.CancelAsync();
+            Assert.True(Assert.Single(_queue.GetScans()).IsStopping);
+        }
+        finally
+        {
+            canGoOn.Set();
+        }
+
+        Assert.Equal(ScanStatus.Cancelled, (await scan).Status);
+        Assert.Empty(_queue.GetScans());
+    }
+
     [Theory]
     [InlineData(ScanMode.Full)]
     [InlineData(ScanMode.Incremental)]

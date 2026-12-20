@@ -54,6 +54,20 @@ public class ScanProgressHelperTests
     }
 
     [Fact]
+    public void Describe_Stopping()
+    {
+        var waiting = Scan(new ScanRequest(), _movies);
+        var running = waiting with { StartedUtc = DateTime.UtcNow };
+        var stopping = running with { IsStopping = true };
+
+        Assert.Equal(ScanState.Stopping, Assert.Single(ScanProgressHelper.Describe([stopping])).State);
+        Assert.Equal(ScanState.Stopping, ScanProgressHelper.GetState(ScanProgressHelper.Describe([stopping, waiting])));
+
+        // Another one goes on.
+        Assert.Equal(ScanState.Running, ScanProgressHelper.GetState(ScanProgressHelper.Describe([stopping, running])));
+    }
+
+    [Fact]
     public void FindForItem_InLibraryScans()
     {
         Assert.True(IsFound(_movie, new ScanRequest { Mode = ScanMode.Full }, _movies, _shows));

@@ -26,7 +26,7 @@ public static class ScanProgressHelper
         return scans.Select(scan => new ScanProgressDto
         {
             Id = scan.Request.CorrelationId,
-            State = scan.StartedUtc is null ? ScanState.Waiting : ScanState.Running,
+            State = GetState(scan),
             Mode = scan.Request.Mode,
             LibraryIds = scan.LibraryIds,
             ItemIds = scan.Request.ItemIds,
@@ -46,7 +46,7 @@ public static class ScanProgressHelper
     /// Gets the state of several scans together.
     /// </summary>
     /// <param name="scans">The scans.</param>
-    /// <returns>The state of the one that is furthest.</returns>
+    /// <returns>The highest state of them.</returns>
     public static ScanState GetState(IReadOnlyList<ScanProgressDto> scans)
         => scans.Select(s => s.State).DefaultIfEmpty(ScanState.Idle).Max();
 
@@ -85,4 +85,11 @@ public static class ScanProgressHelper
             _ => scan.LibraryIds.Any(libraryIds.Contains)
         };
     }
+
+    private static ScanState GetState(ActiveScan scan) => scan switch
+    {
+        { StartedUtc: null } => ScanState.Waiting,
+        { IsStopping: true } => ScanState.Stopping,
+        _ => ScanState.Running
+    };
 }

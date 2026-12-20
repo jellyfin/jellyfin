@@ -24,6 +24,11 @@ public sealed record ActiveScan
     public DateTime? StartedUtc { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the scan was cancelled, but has not ended yet.
+    /// </summary>
+    public bool IsStopping { get; init; }
+
+    /// <summary>
     /// Gets the latest progress, or <c>null</c> if there is none yet.
     /// </summary>
     public ScanProgress? Progress { get; init; }

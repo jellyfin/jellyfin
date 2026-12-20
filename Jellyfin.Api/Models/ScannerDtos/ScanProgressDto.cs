@@ -15,7 +15,7 @@ public class ScanProgressDto
     public required Guid Id { get; set; }
 
     /// <summary>
-    /// Gets or sets whether the scan is running or queued.
+    /// Gets or sets whether the scan is waiting, running or stopping.
     /// </summary>
     public required ScanState State { get; set; }
 

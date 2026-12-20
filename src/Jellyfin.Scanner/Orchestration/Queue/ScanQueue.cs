@@ -81,6 +81,7 @@ internal sealed class ScanQueue : IDisposable
                     Request = s.Request,
                     LibraryIds = s.LibraryIds.Where(id => !id.Equals(Guid.Empty)).ToList(),
                     StartedUtc = s.StartedUtc,
+                    IsStopping = s.Cancellation.IsCancellationRequested,
                     Progress = s.LatestProgress
                 })
                 .ToList();
