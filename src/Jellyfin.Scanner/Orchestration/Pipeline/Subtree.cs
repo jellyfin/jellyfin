@@ -6,6 +6,7 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 
 /// <summary>
 /// What is written in one transaction: a container with everything in it that the scan has to look at, or a few small ones.
+/// A plain folder directly in the library is written on its own, before what is in it.
 /// </summary>
 internal sealed class Subtree
 {

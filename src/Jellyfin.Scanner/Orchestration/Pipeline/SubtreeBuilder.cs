@@ -23,10 +23,11 @@ internal static class SubtreeBuilder
     /// <returns>The subtrees, in the order of their paths.</returns>
     public static IEnumerable<Subtree> Create(Guid libraryId, IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
     {
+        var detached = GetDetachedFolders(containers, removedFiles);
         var groups = new Groups();
         foreach (var item in containers.Concat(items))
         {
-            foreach (var container in item.Source.Containers)
+            foreach (var container in item.Source.Containers.Where(c => !detached.Contains(c.Item.Id)))
             {
                 groups.Join(GetId(item), container.Item.Id);
             }
@@ -40,9 +41,12 @@ internal static class SubtreeBuilder
 
         var containersByGroup = containers.ToLookup(c => groups.Find(GetId(c)));
         var itemsByGroup = items.ToLookup(i => groups.Find(GetId(i)));
+
+        // A detached folder is stored before anything that lies in it, the outer ones first.
         var ids = containersByGroup.Select(g => g.Key)
             .Union(itemsByGroup.Select(g => g.Key))
-            .OrderBy(id => containersByGroup[id].Concat(itemsByGroup[id]).Select(GetPath).Where(p => p.Length > 0).Min(StringComparer.Ordinal), StringComparer.Ordinal);
+            .OrderBy(id => !detached.Contains(id))
+            .ThenBy(id => containersByGroup[id].Concat(itemsByGroup[id]).Select(GetPath).Where(p => p.Length > 0).Min(StringComparer.Ordinal), StringComparer.Ordinal);
 
         var parts = new List<Subtree>();
         foreach (var id in ids)
@@ -65,6 +69,26 @@ internal static class SubtreeBuilder
         {
             yield return Combine(parts);
         }
+    }
+
+    // A plain folder that lies directly in the library, or only in other plain folders, holds nothing but files that do not
+    // depend on each other. Joined with them, a library that has everything in one folder would be one transaction, which
+    // holds the database writer for the whole of it. Such a folder is stored on its own instead, and what is in it by type:
+    // a movie alone, a series with its seasons, an artist with the albums.
+    // A new folder stays with its files while some of them may have been moved: it can then be matched to the stored folder
+    // they came from, which needs them in the same plan.
+    private static HashSet<Guid> GetDetachedFolders(IReadOnlyCollection<ScanItem> containers, RemovedFiles removedFiles)
+    {
+        var mayHaveMoved = removedFiles.GetAll().Count > 0;
+        return containers
+            .Where(c => c.Source.Container is { } container
+                && IsDetachable(container, c.Source.ExistingItemId)
+                && c.Source.Containers.All(p => IsDetachable(p, p.ExistingItemId)))
+            .Select(GetId)
+            .ToHashSet();
+
+        bool IsDetachable(ContainerInfo container, Guid? existingItemId)
+            => container.Key.Kind == ContainerKind.Folder && (existingItemId is not null || !mayHaveMoved);
     }
 
     private static Subtree Combine(List<Subtree> parts)
