@@ -44,10 +44,10 @@ public class ScanProgressHelperTests
 
         var result = ScanProgressHelper.Describe([running, Scan(new ScanRequest { Mode = ScanMode.Path, RootPaths = ["/media/movies"] }, _movies)]);
 
-        Assert.Equal((running.Request.CorrelationId, ScanState.Running, ScanMode.Full, started), (result[0].Id, result[0].State, result[0].Mode, result[0].StartedAt));
-        Assert.Equal((ScanStage.Enrichment, 42d, 6, 5, 4, 3, 2), (result[0].Stage, result[0].Percent, result[0].FilesFound, result[0].Identified, result[0].Enriched, result[0].Persisted, result[0].QueuedForPostProcessing));
+        Assert.Equal((running.Request.CorrelationId, ScanState.Running, ScanMode.Full, started), (result[0].Id, result[0].State, result[0].Mode, result[0].StartTime));
+        Assert.Equal((ScanStage.Enrichment, 42d, 6, 5, 4, 3, 2), (result[0].Stage, result[0].Progress, result[0].FilesFound, result[0].Identified, result[0].Enriched, result[0].Persisted, result[0].QueuedForPostProcessing));
         Assert.Equal([_movies, _shows], result[0].LibraryIds);
-        Assert.Equal((ScanState.Queued, null, null, 0d), (result[1].State, result[1].StartedAt, result[1].Stage, result[1].Percent));
+        Assert.Equal((ScanState.Queued, null, null, 0d), (result[1].State, result[1].StartTime, result[1].Stage, result[1].Progress));
         Assert.Equal(["/media/movies"], result[1].Paths);
         Assert.Equal(ScanState.Running, ScanProgressHelper.GetState(result));
         Assert.Equal(ScanState.Idle, ScanProgressHelper.GetState([]));

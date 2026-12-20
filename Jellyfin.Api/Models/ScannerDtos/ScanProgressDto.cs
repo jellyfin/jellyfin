@@ -42,7 +42,7 @@ public class ScanProgressDto
     /// <summary>
     /// Gets or sets the time at which the scan started, if it did.
     /// </summary>
-    public DateTime? StartedAt { get; set; }
+    public DateTime? StartTime { get; set; }
 
     /// <summary>
     /// Gets or sets the furthest stage that has started. The stages run at the same time for different items.
@@ -52,7 +52,7 @@ public class ScanProgressDto
     /// <summary>
     /// Gets or sets the overall progress, from 0 to 100.
     /// </summary>
-    public double Percent { get; set; }
+    public double Progress { get; set; }
 
     /// <summary>
     /// Gets or sets the number of files found.

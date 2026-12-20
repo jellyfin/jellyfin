@@ -172,7 +172,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
             Assert.Equal((ScanState.Running, ScanMode.MetadataOnly), (scan.State, scan.Mode));
             Assert.Equal([movies.Single().Id], scan.ItemIds);
             Assert.Equal([library.Id], scan.LibraryIds);
-            Assert.NotNull(scan.StartedAt);
+            Assert.NotNull(scan.StartTime);
             Assert.NotNull(scan.Stage);
 
             var all = await _server.GetAsync<LibraryRefreshProgressDto>("Library/Refresh");
