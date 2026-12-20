@@ -400,7 +400,7 @@ public class ScanModeTests
     {
         // The real one checks whether the folder is on the disk.
         var fileSystem = p.GetRequiredService<MediaBrowser.Model.IO.IFileSystem>();
-        return new FakeLocalImageProvider(item => new[] { $"{item.ContainingFolderPath}/poster.jpg", $"{System.IO.Path.GetDirectoryName(item.Path)}/season{item.IndexNumber:00}-poster.jpg" }
+        return new FakeLocalImageProvider(item => new[] { System.IO.Path.Join(item.ContainingFolderPath, "poster.jpg"), System.IO.Path.Join(System.IO.Path.GetDirectoryName(item.Path), $"season{item.IndexNumber:00}-poster.jpg") }
             .Where(path => item is Movie or Series or Season && fileSystem.FileExists(path))
             .Select(path => new LocalImageInfo { FileInfo = fileSystem.GetFileInfo(path), Type = ImageType.Primary }));
     });

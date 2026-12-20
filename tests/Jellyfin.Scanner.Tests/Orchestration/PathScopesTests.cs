@@ -39,7 +39,7 @@ public class PathScopesTests
         var fileSystem = new InMemoryFileSystem();
         foreach (var file in new[] { "Show/Season 1/Show S01E01.mkv", "Show/Season 1/Show S01E01.nfo", "Movie/VIDEO_TS/VIDEO_TS.IFO", "Movie/BDMV/index.bdmv", "Loose.mkv" })
         {
-            fileSystem.AddFile(Path.Combine(_root, file));
+            fileSystem.AddFile(Path.GetFullPath(Path.Combine(_root, file)));
         }
 
         var library = new ScanLibrary(Guid.NewGuid(), "Shows", [new LibraryScanRoot { LibraryId = Guid.NewGuid(), Path = _root, LibraryOptions = new LibraryOptions() }]);
@@ -48,6 +48,6 @@ public class PathScopesTests
         Assert.All(limited.Roots, r => Assert.Equal((_root, library.Roots[0].LibraryId), (r.Path, r.LibraryId)));
         Assert.Equal(
             expected?.Split('|') ?? [],
-            limited.Roots.Select(r => r.StartPath is null ? string.Empty : Path.GetRelativePath(_root, r.StartPath) + (r.IsRecursive ? "/*" : string.Empty)));
+            limited.Roots.Select(r => r.StartPath is null ? string.Empty : Path.GetRelativePath(_root, r.StartPath).Replace('\\', '/') + (r.IsRecursive ? "/*" : string.Empty)));
     }
 }
