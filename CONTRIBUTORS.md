@@ -255,6 +255,7 @@
  - [p27ZuH6CNAdzr](https://github.com/p27ZuH6CNAdzr)
  - [mysticalsoap](https://github.com/mysticalsoap)
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
+ - [tiagonleal](https://github.com/tiagonleal)
  - [pcc0x](https://github.com/pcc0x)
 
 # Emby Contributors
