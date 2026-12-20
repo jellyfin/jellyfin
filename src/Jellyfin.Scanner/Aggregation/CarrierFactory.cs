@@ -110,6 +110,7 @@ internal sealed class CarrierFactory
             MediaKind.Book => new Book(),
             MediaKind.Photo => new Photo(),
             MediaKind.Playlist => new Playlist(),
+            MediaKind.BoxSet => new BoxSet(),
             _ => null
         };
 

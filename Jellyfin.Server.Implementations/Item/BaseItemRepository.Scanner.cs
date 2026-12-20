@@ -31,11 +31,13 @@ public sealed partial class BaseItemRepository
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            // A playlist file is the only item that is a folder to the server and still a file on disk.
+            // A playlist, and a box set without media in its folder, are folders to the server and still found as files.
             var playlistType = typeof(Playlist).FullName;
+            var boxSetType = typeof(BoxSet).FullName;
             var items = context.BaseItems
                 .AsNoTracking()
-                .Where(e => e.Path != null && !e.IsVirtualItem && (!e.IsFolder || e.Type == playlistType))
+                .Where(e => e.Path != null && !e.IsVirtualItem)
+                .Where(e => !e.IsFolder || e.Type == playlistType || (e.Type == boxSetType && !context.BaseItems.Any(c => c.ParentId == e.Id)))
                 .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
 
             var externalFiles = await context.MediaStreamInfos

@@ -244,8 +244,12 @@ internal sealed class FileSource : ISubtreeSource
         }
 
         var outdatedIds = await _outdatedFolders.FindAsync(library, contexts, cancellationToken).ConfigureAwait(false);
-        var foundIds = containers.Select(c => c.Source.Item.Id).ToHashSet();
+        // A box set without media is a folder to the server, but the scan finds it as a file.
+        var foundIds = containers.Select(c => c.Source.Item.Id).Concat(items.Select(i => i.Source.ExistingItemId).OfType<Guid>()).ToHashSet();
         containers.AddRange(_storedItems.Read(outdatedIds.Where(id => !foundIds.Contains(id)), i => GetContext(i.Path, contexts)).Containers);
+
+        // A box set folder without media is found as a file. Once it has media, it is their container and not gone.
+        removedFiles.Remove(containers.Select(c => c.Source.ExistingItemId).OfType<Guid>());
         return (containers, items.ToList(), removedFiles);
 
         async ValueTask AddAsync(IdentificationResult result, ScanContext context, CancellationToken token)

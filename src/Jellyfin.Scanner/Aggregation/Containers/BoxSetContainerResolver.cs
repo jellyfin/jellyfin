@@ -1,5 +1,5 @@
-using System;
 using System.Collections.Generic;
+using Jellyfin.Scanner.FileScan;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -12,8 +12,6 @@ namespace Jellyfin.Scanner.Aggregation.Containers;
 /// </summary>
 internal sealed class BoxSetContainerResolver : ContainerResolver<BoxSet>
 {
-    private const string NameMarker = "[boxset]";
-
     /// <summary>
     /// Initializes a new instance of the <see cref="BoxSetContainerResolver"/> class.
     /// </summary>
@@ -29,12 +27,12 @@ internal sealed class BoxSetContainerResolver : ContainerResolver<BoxSet>
     public override ContainerKind Kind => ContainerKind.BoxSet;
 
     /// <inheritdoc />
-    protected override string MetadataFileName => "collection.xml";
+    protected override string MetadataFileName => BoxSetFolder.MetadataFileName;
 
     /// <inheritdoc />
     protected override IReadOnlyCollection<string> IdentifyingProviders { get; } = [nameof(MetadataProvider.Tmdb)];
 
     /// <inheritdoc />
     protected override string GetName(ContainerKey key, IdentificationResult source, ScanContext context)
-        => key.Name.Replace(NameMarker, string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+        => BoxSetFolder.GetName(key.Name);
 }

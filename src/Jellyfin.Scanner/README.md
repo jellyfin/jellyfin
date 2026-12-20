@@ -23,6 +23,8 @@ The staged library scanner. It finds the media files of a library, works out wha
 
 At the end of a `Full` or `Incremental` scan, new genres, studios, and artists without a folder get their metadata and images. This has to wait until everything is stored, because the image of a genre is made from the images of its items.
 
+A folder whose name contains `[boxset]`, or that holds a `collection.xml`, is a box set. If there is media in it, the box set contains that media. If not, it is a box set of its own, with the items that its `collection.xml` lists.
+
 The other versions and additional parts of a video are items of their own, but they go through the stages together with it. Stage 3 probes each new or changed file among them, and Stage 4 gives them the metadata of the main video. If one cannot be read, it is stored without streams and tried again in the next scan.
 
 `Orchestration` connects the stages. It also queues scan requests, so that each library is only scanned once at a time.

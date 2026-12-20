@@ -48,6 +48,11 @@ internal sealed class FolderContent
     public bool IsEmpty => _media.Count == 0 && _photos.Count == 0 && Subfolders.Count == 0;
 
     /// <summary>
+    /// Gets the names of all files in the folder, sidecars and others included.
+    /// </summary>
+    public IReadOnlyList<string> FileNames { get; init; } = [];
+
+    /// <summary>
     /// Gets the metadata files that describe the folder as a series, season, artist, album or box set.
     /// </summary>
     public List<string> ContainerMetadata { get; } = [];

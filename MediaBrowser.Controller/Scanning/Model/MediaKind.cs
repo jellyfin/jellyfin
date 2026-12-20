@@ -62,5 +62,10 @@ public enum MediaKind
     /// <summary>
     /// A playlist file.
     /// </summary>
-    Playlist = 10
+    Playlist = 10,
+
+    /// <summary>
+    /// A folder that represents a box set and holds no media, only a list of items.
+    /// </summary>
+    BoxSet = 11
 }

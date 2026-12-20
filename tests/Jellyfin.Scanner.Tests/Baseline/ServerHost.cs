@@ -308,6 +308,7 @@ internal sealed class ServerHost : IAsyncDisposable
             new InMemoryMetadataProvider<MusicArtist>(_library),
             new InMemoryMetadataProvider<MusicAlbum>(_library),
             new InMemoryMetadataProvider<Audio>(_library),
+            new InMemoryMetadataProvider<BoxSet>(_library),
             .. _services.GetServices<IMetadataProvider>()
         ];
         _services.GetRequiredService<IProviderManager>().AddParts(_services.GetServices<IImageProvider>(), metadataProviders, _services.GetServices<IMetadataSaver>(), [], []);

@@ -105,22 +105,31 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             pending.Push(start);
         }
 
+        // The box set folders above the current folder. The walk goes depth first, so each is left for good once the next
+        // folder is not in it.
+        var boxSets = new Stack<OpenBoxSet>();
         while (pending.TryPop(out var current))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var (folder, containerMetadata) = current;
+            foreach (var file in LeaveBoxSets(boxSets, folder.FullName, root.LibraryId))
+            {
+                yield return file;
+            }
 
             FolderContent content;
+            var isRoot = _fileSystem.AreEqual(folder.FullName, context.Root.Path);
             try
             {
-                content = ReadFolder(folder, isRoot: _fileSystem.AreEqual(folder.FullName, context.Root.Path), context);
+                content = ReadFolder(folder, isRoot, context);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // One unreadable folder must neither stop the scan nor look like a folder without files.
                 _logger.LogError(ex, "Unable to read {Path}, leaving its items as they are", folder.FullName);
                 context.MarkIncomplete(folder.FullName);
+                SetHasMedia(boxSets);
                 continue;
             }
 
@@ -134,9 +143,52 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
                 pending.Push((subfolder, containerMetadata));
             }
 
+            var hasMedia = false;
             foreach (var file in content.CreateScannedFiles(root.LibraryId, containerMetadata))
             {
+                hasMedia = true;
                 yield return file;
+            }
+
+            if (hasMedia)
+            {
+                SetHasMedia(boxSets);
+            }
+
+            if (!isRoot && BoxSetFolder.IsBoxSet(folder.Name, content.FileNames))
+            {
+                boxSets.Push(new OpenBoxSet(folder, content, containerMetadata) { HasMedia = hasMedia });
+            }
+        }
+
+        foreach (var file in LeaveBoxSets(boxSets, null, root.LibraryId))
+        {
+            yield return file;
+        }
+    }
+
+    private static void SetHasMedia(Stack<OpenBoxSet> boxSets)
+    {
+        foreach (var boxSet in boxSets)
+        {
+            boxSet.HasMedia = true;
+        }
+    }
+
+    // A box set folder with media below it is a container of that media. Without any, it is an item of its own, which
+    // lists items that are somewhere else.
+    private IEnumerable<ScannedFile> LeaveBoxSets(Stack<OpenBoxSet> boxSets, string? nextPath, Guid libraryId)
+    {
+        while (boxSets.TryPeek(out var boxSet) && (nextPath is null || !_fileSystem.ContainsSubPath(boxSet.Folder.FullName, nextPath)))
+        {
+            boxSets.Pop();
+            if (!boxSet.HasMedia)
+            {
+                boxSet.Content.AddMedia(boxSet.Folder);
+                foreach (var file in boxSet.Content.CreateScannedFiles(libraryId, boxSet.ContainerMetadata))
+                {
+                    yield return file;
+                }
             }
         }
     }
@@ -187,7 +239,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         }
 
         // What lies in the root itself belongs to the library, not to one of its items.
-        var content = new FolderContent(subfolders, hasOwnSidecars: !isRoot);
+        var content = new FolderContent(subfolders, hasOwnSidecars: !isRoot) { FileNames = files.Select(f => f.Name).ToList() };
         if (!isRoot)
         {
             content.ContainerMetadata.AddRange(files
@@ -263,5 +315,10 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         {
             content.AddMedia(folder);
         }
+    }
+
+    private sealed record OpenBoxSet(FileSystemMetadata Folder, FolderContent Content, IReadOnlyList<string> ContainerMetadata)
+    {
+        public bool HasMedia { get; set; }
     }
 }

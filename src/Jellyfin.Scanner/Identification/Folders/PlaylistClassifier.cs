@@ -48,7 +48,7 @@ internal sealed class PlaylistClassifier : IFileClassificationProvider
         string name;
         if (file.IsDirectory)
         {
-            // All other folders found by the scan are discs.
+            // All other folders found by the scan are discs, or box sets, which the box set classifier takes first.
             var folder = _folders.Read(file.Path, context);
             if (!PlaylistFolder.IsPlaylist(folder.Name, folder.Files) || _folders.GetDiscKind(folder, context) is not null)
             {

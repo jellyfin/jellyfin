@@ -1,5 +1,7 @@
-using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Jellyfin.Scanner.FileScan;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -19,7 +21,7 @@ internal sealed class BoxSetFolderRule : IFolderRule
         IReadOnlyList<LibraryFolder> parents,
         IReadOnlyList<string> metadataPaths,
         ScanContext context)
-        => folder.Name.Contains("[boxset]", StringComparison.OrdinalIgnoreCase) || metadataPaths.FindMetadata("collection.xml") is not null
+        => BoxSetFolder.IsBoxSet(folder.Name, metadataPaths.Select(Path.GetFileName).OfType<string>())
             ? new LibraryFolder(folder.Path, ContainerKind.BoxSet)
             : null;
 }

@@ -22,7 +22,7 @@ internal sealed class InMemoryMetadataProvider<TItem>(FixtureLibrary library) : 
         // The same rule as for the real files: they count if they are newer than what is stored.
         var folder = item.IsFolder ? item.Path : Path.GetDirectoryName(item.Path);
         return !string.IsNullOrEmpty(folder)
-            && directoryService.GetFiles(folder).Any(f => f.Extension == ".nfo"
+            && directoryService.GetFiles(folder).Any(f => (f.Extension == ".nfo" || f.Name == "collection.xml")
                 && (item.IsFolder || Path.GetFileNameWithoutExtension(f.FullName) == item.FileNameWithoutExtension)
                 && f.LastWriteTimeUtc > item.DateLastSaved);
     }
