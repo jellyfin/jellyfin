@@ -182,10 +182,16 @@ internal sealed class IdentificationHost : IDisposable
     /// <summary>
     /// Identifies a library with a single file.
     /// </summary>
+    /// <param name="path">The path to process.</param>
     /// <returns>The best candidate.</returns>
     public async Task<IdentificationCandidate> GetBestAsync(string path)
         => Assert.Single(await RunAsync(), r => r.File.Path == GetFullPath(path)).Result!.Best;
 
+    /// <summary>
+    /// Gets the releative path and cleans tailing slashes.
+    /// </summary>
+    /// <param name="path">The path to process.</param>
+    /// <returns>The relative path without tailing path seperators.</returns>
     public string GetRelativePath(string path) => Path.GetRelativePath(_rootPath, path).Replace(Path.DirectorySeparatorChar, '/');
 
     /// <summary>

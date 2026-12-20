@@ -34,7 +34,7 @@ internal static class SampleMetadata
     /// <typeparam name="T">The type of the item.</typeparam>
     /// <param name="item">The item.</param>
     /// <param name="source">The number of the source, from 1.</param>
-    /// <returns>The item.</returns>
+    /// <returns>The source item with data.</returns>
     public static T Fill<T>(T item, int source)
         where T : BaseItem
     {
