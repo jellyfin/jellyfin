@@ -22,8 +22,8 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Extensions;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
-using ChapterInfo = MediaBrowser.Model.Entities.ChapterInfo;
 using static Jellyfin.Extensions.StringExtensions;
+using ChapterInfo = MediaBrowser.Model.Entities.ChapterInfo;
 
 namespace MediaBrowser.Providers.MediaInfo
 {
