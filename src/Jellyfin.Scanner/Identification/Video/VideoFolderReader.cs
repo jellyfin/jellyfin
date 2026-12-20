@@ -166,6 +166,7 @@ internal sealed partial class VideoFolderReader
             items.Add(new VideoItem(first.Path, (parseName ? video.Name : null) ?? first.Name)
             {
                 Year = video.Year,
+                IsStub = first.IsStub,
                 StubType = first.IsStub ? first.StubType : null,
                 Video3DFormat = GetVideo3DFormat(first.Is3D, first.Format3D),
                 AdditionalParts = video.Files.Skip(1).Select(f => f.Path).ToArray(),

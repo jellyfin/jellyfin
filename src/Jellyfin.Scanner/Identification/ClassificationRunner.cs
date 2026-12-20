@@ -150,6 +150,7 @@ internal sealed class ClassificationRunner
             Artists = second.Artists.Count > 0 ? second.Artists : first.Artists,
             ExtraType = second.ExtraType ?? first.ExtraType,
             Video3DFormat = second.Video3DFormat ?? first.Video3DFormat,
+            IsStub = second.IsStub || first.IsStub,
             StubType = second.StubType ?? first.StubType,
             AdditionalParts = second.AdditionalParts.Count > 0 ? second.AdditionalParts : first.AdditionalParts,
             AlternateVersions = second.AlternateVersions.Count > 0 ? second.AlternateVersions : first.AlternateVersions,

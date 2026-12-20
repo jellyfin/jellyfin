@@ -111,6 +111,13 @@ internal sealed class StoredItemLoader
         var changes = stored.UpdateFromResolvedItem(found);
 
         changes |= Update(stored.Path, found.Path, v => stored.Path = v);
+
+        // Only the file name says whether a file is a stub. A stub that is stored as a video would be probed in every scan.
+        if (stored is VideoItem storedVideo && found is VideoItem foundVideo)
+        {
+            changes |= Update(storedVideo.IsPlaceHolder, foundVideo.IsPlaceHolder, v => storedVideo.IsPlaceHolder = v);
+        }
+
         if (!stored.ParentId.Equals(found.ParentId))
         {
             // A book is named after its file or its folder, depending on what else is there. Any other name is from a provider.

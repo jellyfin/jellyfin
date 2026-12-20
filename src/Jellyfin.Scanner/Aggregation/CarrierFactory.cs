@@ -126,7 +126,7 @@ internal sealed class CarrierFactory
         video.AdditionalParts = info.AdditionalParts.ToArray();
         video.LocalAlternateVersions = info.AlternateVersions.ToArray();
         video.IsShortcut = IsShortcut(file);
-        video.IsPlaceHolder = info.StubType is not null;
+        video.IsPlaceHolder = info.IsStub;
         video.VideoType = GetVideoType(file, info, context);
 
         // Without a hint in the path the image has to be opened, which is left to the probe in Stage 3.

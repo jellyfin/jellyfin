@@ -217,6 +217,7 @@ public class IdentifiedItemBuilderTests
     [InlineData("Up.bluray.img", VideoType.Iso, IsoType.BluRay)]
     [InlineData("Up.bluray.disc", VideoType.BluRay, null)]
     [InlineData("Up.dvd.disc", VideoType.Dvd, null)]
+    [InlineData("Unlabelled Shelf Copy (2020).disc", VideoType.VideoFile, null)]
     [InlineData("Up.strm", VideoType.VideoFile, null)]
     public async Task VideoType_ComesFromName(string file, VideoType videoType, IsoType? isoType)
     {

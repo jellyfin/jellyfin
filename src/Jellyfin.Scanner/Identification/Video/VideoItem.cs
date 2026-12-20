@@ -32,6 +32,11 @@ internal sealed record VideoItem(string Path, string Name)
     public Video3DFormat? Video3DFormat { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the video is a stub.
+    /// </summary>
+    public bool IsStub { get; init; }
+
+    /// <summary>
     /// Gets the stub type.
     /// </summary>
     public string? StubType { get; init; }
@@ -56,6 +61,7 @@ internal sealed record VideoItem(string Path, string Name)
             Name = Name,
             Year = Year,
             Video3DFormat = Video3DFormat,
+            IsStub = IsStub,
             StubType = StubType,
             AdditionalParts = AdditionalParts,
             AlternateVersions = AlternateVersions

@@ -76,6 +76,12 @@ public sealed record ParsedMediaInfo
     public Video3DFormat? Video3DFormat { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the file is a stub, which stands for a disc that is not in the library. A stub
+    /// does not need a type.
+    /// </summary>
+    public bool IsStub { get; init; }
+
+    /// <summary>
     /// Gets the stub type (for example <c>dvd</c>) for disc stub files.
     /// </summary>
     public string? StubType { get; init; }
