@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
@@ -62,36 +63,19 @@ public class ProbeProviderTests
     [Fact]
     public async Task FetchAsync_AudioBook_PreservesChapterImagesAtMatchingStartTimes()
     {
-        var mockBook = new Mock<AudioBook> { CallBase = true };
-        mockBook.Setup(b => b.GetInternalMetadataPath()).Returns("/metadata/book");
-        var book = mockBook.Object;
-        book.Id = Guid.NewGuid();
-        book.Path = "/books/book.m4b";
-        book.IsLocked = true;
         var modified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        _chapterManager.Setup(m => m.GetChapters(book.Id)).Returns(
-        [
-            new ChapterInfo { StartPositionTicks = 0, ImagePath = "removed.jpg" },
-            new ChapterInfo { StartPositionTicks = 20, Name = "Old title", ImagePath = "middle.jpg", ImageDateModified = modified }
-        ]);
-        _mediaEncoder.Setup(m => m.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new MediaBrowser.Model.MediaInfo.MediaInfo
-            {
-                Chapters =
-                [
-                    new ChapterInfo { StartPositionTicks = 10 },
-                    new ChapterInfo { StartPositionTicks = 15 },
-                    new ChapterInfo { StartPositionTicks = 20, Name = "New title" }
-                ]
-            });
-        IReadOnlyList<ChapterInfo> saved = [];
-        _chapterManager.Setup(m => m.SaveChapters(book, It.IsAny<IReadOnlyList<ChapterInfo>>()))
-            .Callback<BaseItem, IReadOnlyList<ChapterInfo>>((_, chapters) => saved = chapters);
+        var saved = await ProbeAudiobookChaptersAsync(
+            [
+                new ChapterInfo { StartPositionTicks = 0, ImagePath = "removed.jpg" },
+                new ChapterInfo { StartPositionTicks = 20, Name = "Old title", ImagePath = "middle.jpg", ImageDateModified = modified }
+            ],
+            [
+                new ChapterInfo { StartPositionTicks = 10 },
+                new ChapterInfo { StartPositionTicks = 15 },
+                new ChapterInfo { StartPositionTicks = 20, Name = "New title" }
+            ]);
 
-        var directoryService = new Mock<IDirectoryService>();
-        directoryService.Setup(d => d.GetFilePaths(It.IsAny<string>(), false)).Returns(Array.Empty<string>());
-        await _probeProvider.FetchAsync(book, new MetadataRefreshOptions(directoryService.Object), TestContext.Current.CancellationToken);
-
+        Assert.Equal([10L, 15L, 20L], saved.Select(c => c.StartPositionTicks));
         Assert.Collection(
             saved,
             first => Assert.Null(first.ImagePath),
@@ -102,6 +86,35 @@ public class ProbeProviderTests
                 Assert.Equal("middle.jpg", last.ImagePath);
                 Assert.Equal(modified, last.ImageDateModified);
             });
+    }
+
+    [Theory]
+    [InlineData("first.jpg", "second.jpg", null)]
+    [InlineData(null, "second.jpg", null)]
+    [InlineData("first.jpg", null, null)]
+    [InlineData("first.jpg", "second.jpg", "new.jpg")]
+    public async Task FetchAsync_AudioBook_KeepsSeparateImagesForChaptersWithTheSameStart(string? firstImage, string? secondImage, string? probedImage)
+    {
+        var modified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var firstDate = firstImage is null ? default : modified;
+        var secondDate = secondImage is null ? default : modified.AddDays(1);
+        var probedDate = probedImage is null ? default : modified.AddDays(2);
+        var saved = await ProbeAudiobookChaptersAsync(
+            [
+                new ChapterInfo { StartPositionTicks = 20, Name = "First", ImagePath = firstImage, ImageDateModified = firstDate },
+                new ChapterInfo { StartPositionTicks = 20, Name = "Second", ImagePath = secondImage, ImageDateModified = secondDate }
+            ],
+            [
+                new ChapterInfo { StartPositionTicks = 20, Name = "First", ImagePath = probedImage, ImageDateModified = probedDate },
+                new ChapterInfo { StartPositionTicks = 20, Name = "Second" }
+            ]);
+
+        Assert.Equal(["First", "Second"], saved.Select(c => c.Name));
+        Assert.All(saved, c => Assert.Equal(20L, c.StartPositionTicks));
+        Assert.Equal(probedImage ?? firstImage, saved[0].ImagePath);
+        Assert.Equal(probedImage is null ? firstDate : probedDate, saved[0].ImageDateModified);
+        Assert.Equal(secondImage, saved[1].ImagePath);
+        Assert.Equal(secondDate, saved[1].ImageDateModified);
     }
 
     [Fact]
@@ -161,5 +174,27 @@ public class ProbeProviderTests
         var item = new Episode { Path = "/media/show/S01E01.strm", IsShortcut = true };
 
         Assert.False(_probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
+    }
+
+    private async Task<IReadOnlyList<ChapterInfo>> ProbeAudiobookChaptersAsync(ChapterInfo[] existing, ChapterInfo[] probed)
+    {
+        var mockBook = new Mock<AudioBook> { CallBase = true };
+        mockBook.Setup(b => b.GetInternalMetadataPath()).Returns("/metadata/book");
+        var book = mockBook.Object;
+        book.Id = Guid.NewGuid();
+        book.Path = "/books/book.m4b";
+        book.IsLocked = true;
+        _chapterManager.Setup(m => m.GetChapters(book.Id)).Returns(existing);
+        _mediaEncoder.Setup(m => m.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MediaBrowser.Model.MediaInfo.MediaInfo { Chapters = probed });
+        IReadOnlyList<ChapterInfo> saved = [];
+        _chapterManager.Setup(m => m.SaveChapters(book, It.IsAny<IReadOnlyList<ChapterInfo>>()))
+            .Callback<BaseItem, IReadOnlyList<ChapterInfo>>((_, chapters) => saved = chapters);
+
+        var directoryService = new Mock<IDirectoryService>();
+        directoryService.Setup(d => d.GetFilePaths(It.IsAny<string>(), false)).Returns(Array.Empty<string>());
+        await _probeProvider.FetchAsync(book, new MetadataRefreshOptions(directoryService.Object), TestContext.Current.CancellationToken);
+
+        return saved;
     }
 }

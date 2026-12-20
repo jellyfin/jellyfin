@@ -160,17 +160,18 @@ namespace MediaBrowser.Providers.MediaInfo
 
             if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 } chapters)
             {
-                // Embedded chapter markers don't carry the artwork already associated with them.
-                var savedImages = _chapterManager.GetChapters(audio.Id)
-                    .Where(c => !string.IsNullOrEmpty(c.ImagePath))
-                    .ToLookup(c => c.StartPositionTicks);
-                foreach (var chapter in chapters)
+                // Probe timestamps are rounded to milliseconds. Pair ties in chapter order,
+                // including chapters without an image so later artwork stays in its own slot.
+                var savedByStart = _chapterManager.GetChapters(audio.Id).ToLookup(c => c.StartPositionTicks);
+                foreach (var group in chapters.GroupBy(c => c.StartPositionTicks))
                 {
-                    if (string.IsNullOrEmpty(chapter.ImagePath)
-                        && savedImages[chapter.StartPositionTicks].FirstOrDefault() is { } saved)
+                    foreach (var (chapter, saved) in group.Zip(savedByStart[group.Key]))
                     {
-                        chapter.ImagePath = saved.ImagePath;
-                        chapter.ImageDateModified = saved.ImageDateModified;
+                        if (string.IsNullOrEmpty(chapter.ImagePath) && !string.IsNullOrEmpty(saved.ImagePath))
+                        {
+                            chapter.ImagePath = saved.ImagePath;
+                            chapter.ImageDateModified = saved.ImageDateModified;
+                        }
                     }
                 }
 

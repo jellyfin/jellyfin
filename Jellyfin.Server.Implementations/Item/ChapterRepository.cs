@@ -56,6 +56,7 @@ public class ChapterRepository : IChapterRepository
         using var context = _dbProvider.CreateDbContext();
         return context.Chapters.AsNoTracking().Where(e => e.ItemId.Equals(baseItemId))
             .OrderBy(e => e.StartPositionTicks)
+            .ThenBy(e => e.ChapterIndex)
             .Select(e => new
             {
                 chapter = e,
