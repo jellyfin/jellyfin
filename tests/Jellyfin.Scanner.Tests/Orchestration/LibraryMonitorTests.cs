@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,7 @@ using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -115,7 +117,35 @@ public class LibraryMonitorTests
         libraryManager.Verify(m => m.GetLibraryOptions(folder), Times.Once);
     }
 
-    private Task<PersistenceHost> CreateAsync(FixtureLibrary library, IFileChangeQueue? queue = null)
+    [Fact]
+    public async Task RealtimeMonitor_SwitchedInLibraryOptions_IsAppliedWhileRunning()
+    {
+        // The library is in memory only, so the monitor logs that it cannot watch it instead of watching it.
+        var logger = new WatchAttemptLogger();
+        await using var host = await CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, A), logger: logger);
+        var monitor = host.GetService<LibraryMonitor>();
+        var library = Assert.IsType<CollectionFolder>(host.LibraryManager.GetItemById(host.LibraryId));
+        var options = library.GetLibraryOptions();
+        Assert.False(options.EnableRealtimeMonitor);
+        monitor.Start();
+        Assert.Empty(logger.Paths);
+
+        options.EnableRealtimeMonitor = true;
+        library.UpdateLibraryOptions(options);
+        Assert.Equal([Path.TrimEndingDirectorySeparator(host.GetPath(string.Empty))], logger.Paths);
+
+        options.EnableRealtimeMonitor = false;
+        library.UpdateLibraryOptions(options);
+        Assert.Single(logger.Paths);
+
+        monitor.Stop();
+        options.EnableRealtimeMonitor = true;
+        library.UpdateLibraryOptions(options);
+        Assert.Single(logger.Paths);
+        Assert.Empty(host.Errors);
+    }
+
+    private Task<PersistenceHost> CreateAsync(FixtureLibrary library, IFileChangeQueue? queue = null, ILogger<LibraryMonitor>? logger = null)
         => PersistenceHost.CreateAsync(library, services =>
         {
             services.AddSingleton<TimeProvider>(_clock);
@@ -124,5 +154,37 @@ public class LibraryMonitorTests
             {
                 services.AddSingleton(queue);
             }
+
+            if (logger is not null)
+            {
+                services.AddSingleton(logger);
+            }
         });
+
+    /// <summary>
+    /// Collects the paths the monitor tried to watch.
+    /// </summary>
+    private sealed class WatchAttemptLogger : ILogger<LibraryMonitor>
+    {
+        private const string Prefix = "Skipping realtime monitor for ";
+
+        private readonly ConcurrentQueue<string> _paths = new();
+
+        public string[] Paths => [.. _paths];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull
+            => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            if (message.StartsWith(Prefix, StringComparison.Ordinal))
+            {
+                _paths.Enqueue(message[Prefix.Length..message.IndexOf(" because ", StringComparison.Ordinal)]);
+            }
+        }
+    }
 }

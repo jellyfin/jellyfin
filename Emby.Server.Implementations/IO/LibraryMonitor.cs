@@ -37,8 +37,8 @@ namespace Emby.Server.Implementations.IO
         private readonly ConcurrentDictionary<string, string> _tempIgnoredPaths = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Incremented by every <see cref="Stop"/> so watchers still being created on a background
-        /// task can tell that the sweep they should have been caught by has already run.
+        /// Incremented by every <see cref="Stop"/> and every change of library options, so watchers still being
+        /// created on a background task can tell that the sweep they should have been caught by has already run.
         /// </summary>
         private int _watcherGeneration;
 
@@ -127,9 +127,22 @@ namespace Emby.Server.Implementations.IO
             // It can be running already.
             _libraryManager.ItemAdded -= OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved -= OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated -= OnLibraryOptionsUpdated;
             _libraryManager.ItemAdded += OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved += OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated += OnLibraryOptionsUpdated;
 
+            foreach (var path in GetPathsToWatch())
+            {
+                StartWatchingPath(path);
+            }
+        }
+
+        /// <summary>
+        /// Gets the folders of all libraries with realtime monitoring on, without those inside another of them.
+        /// </summary>
+        private List<string> GetPathsToWatch()
+        {
             var pathsToWatch = new List<string>();
 
             var paths = _libraryManager
@@ -149,9 +162,42 @@ namespace Emby.Server.Implementations.IO
                 }
             }
 
-            foreach (var path in pathsToWatch)
+            return pathsToWatch;
+        }
+
+        /// <summary>
+        /// Applies a change of realtime monitoring while the server runs: options are only read when watching starts.
+        /// </summary>
+        /// <param name="sender">The source of the event.</param>
+        /// <param name="e">The library whose options were saved.</param>
+        private void OnLibraryOptionsUpdated(object? sender, LibraryOptionsUpdatedEventArgs e)
+        {
+            if (_disposed)
             {
-                StartWatchingPath(path);
+                return;
+            }
+
+            try
+            {
+                // A watcher still being created could be for a library that is no longer monitored. Those are dropped,
+                // and the ones that are still wanted are created again below.
+                Interlocked.Increment(ref _watcherGeneration);
+
+                var pathsToWatch = GetPathsToWatch();
+                foreach (var path in _fileSystemWatchers.Keys.Except(pathsToWatch, StringComparer.OrdinalIgnoreCase).ToList())
+                {
+                    StopWatchingPath(path);
+                }
+
+                foreach (var path in pathsToWatch)
+                {
+                    StartWatchingPath(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                // The options are saved already: the request that saved them must not fail.
+                _logger.LogError(ex, "Error applying the realtime monitor option of {Path}", e.LibraryPath);
             }
         }
 
@@ -413,6 +459,7 @@ namespace Emby.Server.Implementations.IO
 
             _libraryManager.ItemAdded -= OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved -= OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated -= OnLibraryOptionsUpdated;
 
             foreach (var watcher in _fileSystemWatchers.Values.ToList())
             {
