@@ -280,6 +280,12 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <inheritdoc />
+        protected override BaseItem GetMetadataPreferenceSource()
+        {
+            return PrimaryVersionId.HasValue ? LibraryManager.GetItemById(PrimaryVersionId.Value) : null;
+        }
+
+        /// <inheritdoc />
         public override string GetInheritedOriginalLanguage()
         {
             if (ExtraType.GetValueOrDefault() == Model.Entities.ExtraType.Trailer)
