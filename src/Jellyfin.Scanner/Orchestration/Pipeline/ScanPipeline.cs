@@ -31,7 +31,6 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly SubtreeWriter _writer;
     private readonly MetadataSaveQueue _savers;
     private readonly NewNameRefresher _newNames;
-    private readonly ScanLibraries _libraries;
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
     private readonly IFileSystem _fileSystem;
@@ -48,7 +47,6 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="writer">Stage 4.</param>
     /// <param name="savers">Writes metadata files.</param>
     /// <param name="newNames">Refreshes new genres, studios and artists.</param>
-    /// <param name="libraries">The libraries.</param>
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
     /// <param name="fileSystem">The file system.</param>
@@ -62,7 +60,6 @@ internal sealed class ScanPipeline : IScanRunner
         SubtreeWriter writer,
         MetadataSaveQueue savers,
         NewNameRefresher newNames,
-        ScanLibraries libraries,
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
         IFileSystem fileSystem,
@@ -76,7 +73,6 @@ internal sealed class ScanPipeline : IScanRunner
         _writer = writer;
         _savers = savers;
         _newNames = newNames;
-        _libraries = libraries;
         _refreshReporter = refreshReporter;
         _scopes = scopes;
         _fileSystem = fileSystem;
@@ -86,7 +82,7 @@ internal sealed class ScanPipeline : IScanRunner
     }
 
     /// <inheritdoc />
-    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIds(request);
+    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => GetSource(request).GetLibraryIds(request);
 
     /// <inheritdoc />
     public async Task<ScanResult> RunAsync(ScanRequest request, Action<ScanProgress> report, CancellationToken cancellationToken)
@@ -166,9 +162,7 @@ internal sealed class ScanPipeline : IScanRunner
 
     private async Task RunStagesAsync(ScanRun run, CancellationToken cancellationToken)
     {
-        // Stage 1 (file scan), Stage 2 (identification) and Stage 2.5 (aggregation) run in the file source.
-        // A refresh of stored items skips them and starts with Stage 3.
-        ISubtreeSource source = run.Request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly ? _storedItemSource : _fileSource;
+        var source = GetSource(run.Request);
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
@@ -283,6 +277,11 @@ internal sealed class ScanPipeline : IScanRunner
         // The jobs of Stage 5 (post-processing) run on their own after the scan.
         run.Progress.SetEndProgress(100);
     }
+
+    // Stage 1 (file scan), Stage 2 (identification) and Stage 2.5 (aggregation) run in the file source.
+    // A refresh of stored items skips them and starts with Stage 3.
+    private ISubtreeSource GetSource(ScanRequest request)
+        => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly ? _storedItemSource : _fileSource;
 
     /// <summary>
     /// Passes the progress of a step at the end of the scan on at once. <see cref="Progress{T}"/> would do it some time later.

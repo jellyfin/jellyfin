@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Enrichment;
 using Jellyfin.Scanner.Tests.Persistence;
@@ -29,6 +30,9 @@ public class ScanModeTests
     private const string E1 = "Show/Season 1/Show S01E01.mkv";
     private const string E2 = "Show/Season 1/Show S01E02.mkv";
     private const string Other = "Other/Season 1/Other S01E01.mkv";
+    private const string GuestTrack = "Artist/Album/01 - Track.mp3";
+
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(20);
 
     [Fact]
     public async Task Incremental_LooksOnlyAtWhatChanged()
@@ -211,13 +215,11 @@ public class ScanModeTests
     [Fact]
     public async Task MetadataOnly_OfAnArtistWithoutAFolder_RefreshesTheAlbums()
     {
-        const string Track = "Artist/Album/01 - Track.mp3";
-        var library = new FixtureLibrary("Music", CollectionType.music, Track + "\nArtist/Other/01 - Other.mp3");
-        library.SetMetadata("Artist/Album", i => ((MusicAlbum)i).AlbumArtists = ["Guest"]);
-        library.SetMetadata(Track, i => ((Audio)i).AlbumArtists = ["Guest"]);
+        const string Track = GuestTrack;
+        var library = CreateGuestLibrary();
         await using var host = await PersistenceHost.CreateAsync(library);
         await host.ScanAsync();
-        var guest = host.GetItems().OfType<MusicArtist>().Single(a => a.Name == "Guest");
+        var guest = GetGuest(host);
         Assert.True(guest.IsAccessedByName);
         library.SetMetadata(Track, i => i.Name = "New");
 
@@ -229,6 +231,58 @@ public class ScanModeTests
         });
 
         Assert.Equal("New", host.GetItem<Audio>(Track).Name);
+    }
+
+    /// <summary>
+    /// The artist is in no library, but its albums are.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task MetadataOnly_OfAnArtistWithoutAFolder_NeedsTheLibraryOfTheAlbums()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateGuestLibrary());
+        await host.ScanAsync();
+
+        var libraryIds = host.GetService<IScanRunner>().GetLibraryIds(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id] });
+
+        Assert.Contains(host.LibraryId, libraryIds);
+    }
+
+    /// <summary>
+    /// Only one scan at a time changes the items of a library.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task MetadataOnly_OfAnArtistWithoutAFolder_WaitsForTheScanOfTheAlbums()
+    {
+        var library = CreateGuestLibrary();
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        using var isBusy = new ManualResetEventSlim();
+        using var canGoOn = new ManualResetEventSlim();
+        library.SetMetadata(GuestTrack, i =>
+        {
+            ((Audio)i).AlbumArtists = ["Guest"];
+            isBusy.Set();
+            canGoOn.Wait(_timeout);
+        });
+        var options = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh };
+        var refresh = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id], RefreshOptions = options };
+
+        var scanned = host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.Full, LibraryIds = [host.LibraryId], RefreshOptions = options });
+        Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
+        var refreshed = host.Scanner.QueueScan(refresh);
+        try
+        {
+            Assert.Null(host.Scanner.GetScans().Single(s => s.Request.CorrelationId.Equals(refresh.CorrelationId)).StartedUtc);
+        }
+        finally
+        {
+            canGoOn.Set();
+        }
+
+        Assert.All(await Task.WhenAll(scanned, refreshed).WaitAsync(_timeout, TestContext.Current.CancellationToken), r => Assert.Equal(ScanStatus.Completed, r.Status));
+        Assert.Empty(host.Errors);
     }
 
     [Fact]
@@ -426,4 +480,17 @@ public class ScanModeTests
     private static List<string> GetPaths(PersistenceHost host) => host.GetItems().Select(e => GetRelativePath(host, e)).Order(StringComparer.Ordinal).ToList();
 
     private static string GetRelativePath(PersistenceHost host, BaseItem item) => item.Path[(host.GetPath("x").Length - 1)..].Replace('\\', '/');
+
+    /// <summary>
+    /// Creates a library with an album of an artist that has no folder.
+    /// </summary>
+    private static FixtureLibrary CreateGuestLibrary()
+    {
+        var library = new FixtureLibrary("Music", CollectionType.music, GuestTrack + "\nArtist/Other/01 - Other.mp3");
+        library.SetMetadata("Artist/Album", i => ((MusicAlbum)i).AlbumArtists = ["Guest"]);
+        library.SetMetadata(GuestTrack, i => ((Audio)i).AlbumArtists = ["Guest"]);
+        return library;
+    }
+
+    private static MusicArtist GetGuest(PersistenceHost host) => host.GetItems().OfType<MusicArtist>().Single(a => a.Name == "Guest");
 }

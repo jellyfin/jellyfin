@@ -41,6 +41,12 @@ internal sealed class StoredItemSource : ISubtreeSource
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// What is in the items is in their libraries too, except for the albums of an artist without a folder.
+    /// </remarks>
+    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIdsOfItems(_storedItems.AddAlbums(request.ItemIds));
+
+    /// <inheritdoc />
     public async IAsyncEnumerable<Subtree> ReadAsync(ScanRun run, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);

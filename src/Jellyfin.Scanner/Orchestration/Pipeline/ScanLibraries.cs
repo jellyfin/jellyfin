@@ -62,26 +62,30 @@ internal sealed class ScanLibraries
     }
 
     /// <summary>
-    /// Gets the IDs of the libraries that a request reads or changes.
+    /// Gets the IDs of the libraries whose files a request scans.
     /// </summary>
     /// <param name="request">The request.</param>
-    /// <returns>The IDs. <see cref="Guid.Empty"/> stands for items that are in no library, such as people.</returns>
+    /// <returns>The IDs.</returns>
     public IReadOnlySet<Guid> GetIds(ScanRequest request)
     {
-        switch (request.Mode)
+        if (request.Mode == ScanMode.Path)
         {
-            case ScanMode.Path:
-                return GetFolders()
-                    .Where(f => request.LibraryIds.Count == 0 || request.LibraryIds.Contains(f.Id))
-                    .Where(f => f.PhysicalLocations.Any(l => request.RootPaths.Any(p => _fileSystem.AreEqual(l, p) || _fileSystem.ContainsSubPath(l, p))))
-                    .Select(f => f.Id)
-                    .ToHashSet();
-            case ScanMode.MetadataOnly or ScanMode.ImagesOnly:
-                return request.ItemIds.SelectMany(GetLibraryIdsOfItem).ToHashSet();
-            default:
-                return request.LibraryIds.Count > 0 ? request.LibraryIds.ToHashSet() : GetFolders().Select(f => f.Id).ToHashSet();
+            return GetFolders()
+                .Where(f => request.LibraryIds.Count == 0 || request.LibraryIds.Contains(f.Id))
+                .Where(f => f.PhysicalLocations.Any(l => request.RootPaths.Any(p => _fileSystem.AreEqual(l, p) || _fileSystem.ContainsSubPath(l, p))))
+                .Select(f => f.Id)
+                .ToHashSet();
         }
+
+        return request.LibraryIds.Count > 0 ? request.LibraryIds.ToHashSet() : GetFolders().Select(f => f.Id).ToHashSet();
     }
+
+    /// <summary>
+    /// Gets the libraries of items.
+    /// </summary>
+    /// <param name="itemIds">The IDs of the items.</param>
+    /// <returns>The IDs. <see cref="Guid.Empty"/> stands for items that are in no library, such as people.</returns>
+    public IReadOnlySet<Guid> GetIdsOfItems(IEnumerable<Guid> itemIds) => itemIds.SelectMany(GetLibraryIdsOfItem).ToHashSet();
 
     private List<CollectionFolder> GetFolders() => _libraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().ToList();
 

@@ -106,6 +106,9 @@ internal sealed class FileSource : ISubtreeSource
     }
 
     /// <inheritdoc />
+    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIds(request);
+
+    /// <inheritdoc />
     public async IAsyncEnumerable<Subtree> ReadAsync(ScanRun run, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(run);

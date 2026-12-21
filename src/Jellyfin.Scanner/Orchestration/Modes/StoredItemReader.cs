@@ -93,9 +93,8 @@ internal sealed class StoredItemReader
                 continue;
             }
 
-            if (folder is MusicArtist { IsAccessedByName: true })
+            if (GetAlbums(folder) is { } albums)
             {
-                var albums = _libraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.MusicAlbum], ArtistIds = [id] });
                 result.UnionWith(albums);
                 folderIds.UnionWith(albums);
             }
@@ -112,6 +111,26 @@ internal sealed class StoredItemReader
 
         // Versions and parts come with their primary one in Stages 3 and 4.
         result.UnionWith(_storedItems.GetOwned(result).Where(i => i.ExtraType is not null).Select(i => i.Id).ToList());
+        return result;
+    }
+
+    /// <summary>
+    /// Adds the albums of the artists without a folder, which a refresh of them includes. Albums are in other folders, of any
+    /// library. Everything else that a refresh includes is in the items themselves.
+    /// </summary>
+    /// <param name="ids">The IDs of the items.</param>
+    /// <returns>The IDs of the items and of the albums.</returns>
+    public IReadOnlyCollection<Guid> AddAlbums(IEnumerable<Guid> ids)
+    {
+        var result = new HashSet<Guid>();
+        foreach (var id in ids)
+        {
+            if (!id.Equals(Guid.Empty) && result.Add(id) && _libraryManager.GetItemById(id) is { } item && GetAlbums(item) is { } albums)
+            {
+                result.UnionWith(albums);
+            }
+        }
+
         return result;
     }
 
@@ -176,4 +195,10 @@ internal sealed class StoredItemReader
 
     private static BaseItem? GetParent(BaseItem item, Dictionary<Guid, BaseItem> stored)
         => stored.GetValueOrDefault(item.ParentId) is { } parent && IsContainer(parent) && !IsLibraryFolder(parent) ? parent : null;
+
+    // An artist without a folder is the artist of albums in folders of their own.
+    private IReadOnlyList<Guid>? GetAlbums(BaseItem item)
+        => item is MusicArtist { IsAccessedByName: true }
+            ? _libraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.MusicAlbum], ArtistIds = [item.Id] })
+            : null;
 }
