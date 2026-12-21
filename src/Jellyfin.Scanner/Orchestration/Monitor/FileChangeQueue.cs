@@ -74,7 +74,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
         _timer = timeProvider.CreateTimer(state => _ = OnTimerAsync(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
-    private TimeSpan Delay => TimeSpan.FromSeconds(Math.Max(0, _configurationManager.Configuration.LibraryMonitorDelay));
+    private TimeSpan DebounceChanges => TimeSpan.FromSeconds(Math.Max(0, _configurationManager.Configuration.LibraryMonitorDelay));
 
     /// <inheritdoc />
     public void Add(string path)
@@ -92,7 +92,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
     {
         if (Interlocked.Exchange(ref _isTimerActive, 1) == 0)
         {
-            SetTimer(Delay);
+            SetTimer(DebounceChanges);
         }
     }
 
@@ -171,7 +171,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
 
     private (List<string> Paths, TimeSpan? NextCheck) TakeSettledPaths()
     {
-        var delay = Delay;
+        var delay = DebounceChanges;
         var now = _timeProvider.GetTimestamp();
         var ages = _folders.ToDictionary(f => f.Key, f => _timeProvider.GetElapsedTime(f.Value.LastChange, now), _pathComparer);
         var paths = new List<string>();
