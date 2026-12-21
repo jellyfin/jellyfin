@@ -107,6 +107,26 @@ public class MoveTests
     }
 
     [Fact]
+    public async Task EmptyFileWithSameName_IsNotAMove()
+    {
+        await using var host = await CreateAsync("Keep (1999)/Keep (1999).mkv");
+        host.AddFile("Old Film (2000)/movie.mkv", 0);
+        await host.ScanAsync();
+        var before = host.GetItem<Movie>("Old Film (2000)/movie.mkv");
+        await host.SetPlayedAsync(before);
+
+        host.Remove("Old Film (2000)");
+        host.AddFile("Other Film (2011)/movie.mkv", 0);
+        var result = (await host.ScanAsync())[0];
+
+        var after = host.GetItem<Movie>("Other Film (2011)/movie.mkv");
+        Assert.NotEqual(before.Id, after.Id);
+        Assert.False(host.IsPlayed(after));
+        Assert.Empty(result.Moved);
+        Assert.Equal(2, host.GetItems().Count);
+    }
+
+    [Fact]
     public async Task ReidentifiedFile_KeepsIdAndUserData()
     {
         var library = new FixtureLibrary("Movies", CollectionType.movies, OldPath);

@@ -36,8 +36,12 @@ internal sealed class MoveMatcher
         Match(state, GetDateKeys);
     }
 
+    // Without a size only the name is left, and names like "movie.mkv" or "Disc 1" are found in many folders. Such items
+    // need their provider IDs to be matched.
     private static IEnumerable<object> GetFileNameKeys(BaseItem item)
-        => [(item.GetType(), item.ExtraType, item.Size ?? 0, Path.GetFileName(item.Path))];
+        => item.Size > 0
+            ? [(item.GetType(), item.ExtraType, item.Size, Path.GetFileName(item.Path))]
+            : [];
 
     private static IEnumerable<object> GetTitleKeys(BaseItem item)
         => item.Size > 0 && !string.IsNullOrEmpty(item.Name)
