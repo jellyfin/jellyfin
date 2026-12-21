@@ -1902,6 +1902,18 @@ public class DynamicHlsController : BaseJellyfinApiController
                 if (!string.IsNullOrEmpty(bitStreamArgs))
                 {
                     args += " " + bitStreamArgs;
+
+                    // h264_mp4toannexb only inserts SPS/PPS before IDR frames. Open-GOP sources
+                    // also have non-IDR keyframes, so a segment starting at one is undecodable
+                    // for a player that joins there after a seek.
+                    if (EncodingHelper.IsH264(state.VideoStream)
+                        && string.Equals(
+                            EncodingHelper.GetSegmentFileExtension(state.Request.SegmentContainer),
+                            ".ts",
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        args += ",dump_extra";
+                    }
                 }
             }
 
