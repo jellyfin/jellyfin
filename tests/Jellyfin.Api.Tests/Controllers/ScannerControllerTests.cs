@@ -32,7 +32,7 @@ public class ScannerControllerTests
         Assert.Equal(["*.tmp"], result.Rules[0].Patterns);
         Assert.Empty(result.Rules[1].Patterns);
 
-        Assert.Equal(["Movies", "New"], result.Libraries.Select(l => l.Name));
+        Assert.Equal(["Movies", "New"], result.Libraries.Select(l => l.LibraryName));
         Assert.Equal(libraryId, result.Libraries[0].LibraryId);
         Assert.Equal(["/media/movies/.ignore", "/media/more/.ignore"], result.Libraries[0].Exclusions.Select(e => e.SourcePath));
         Assert.Empty(result.Libraries[1].Exclusions);

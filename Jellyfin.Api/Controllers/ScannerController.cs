@@ -71,7 +71,7 @@ public class ScannerController : BaseJellyfinApiController
         return new LibraryScanExclusionsDto
         {
             LibraryId = libraryId,
-            Name = library.Name ?? string.Empty,
+            LibraryName = library.Name ?? string.Empty,
             Exclusions = exclusions
         };
     }

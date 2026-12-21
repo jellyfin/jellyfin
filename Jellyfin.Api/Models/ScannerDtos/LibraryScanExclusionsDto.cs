@@ -17,7 +17,7 @@ public class LibraryScanExclusionsDto
     /// <summary>
     /// Gets or sets the library name.
     /// </summary>
-    public required string Name { get; set; }
+    public required string LibraryName { get; set; }
 
     /// <summary>
     /// Gets or sets the exclusions that apply to the folders of the library. <c>.ignore</c> files further down in
