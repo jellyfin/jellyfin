@@ -12,6 +12,9 @@ namespace Jellyfin.Scanner.Persistence.Planning;
 /// </summary>
 internal sealed class MoveMatcher
 {
+    // The same file is a better match than another one of the same movie.
+    private static readonly Func<BaseItem, IEnumerable<object>>[] _rules = [GetFileNameKeys, GetProviderIdKeys, GetTitleKeys, GetDateKeys];
+
     private readonly MovedItemUpdater _updater;
 
     /// <summary>
@@ -29,12 +32,23 @@ internal sealed class MoveMatcher
     /// <param name="state">The state of the plan.</param>
     public void Match(PlanState state)
     {
-        // The same file is a better match than another one of the same movie.
-        Match(state, GetFileNameKeys);
-        Match(state, i => ProviderIdentity.Get(i).Select(id => (object)(i.GetType(), id.Provider.ToUpperInvariant(), id.Id)));
-        Match(state, GetTitleKeys);
-        Match(state, GetDateKeys);
+        foreach (var getKeys in _rules)
+        {
+            Match(state, getKeys);
+        }
     }
+
+    /// <summary>
+    /// Checks whether a new item can be found to be a stored one that moved, by any of the rules.
+    /// </summary>
+    /// <param name="item">The new item.</param>
+    /// <param name="stored">The stored item, whose file is gone.</param>
+    /// <returns><c>true</c> if a rule can match them.</returns>
+    public static bool CouldMatch(BaseItem item, BaseItem stored)
+        => _rules.Any(getKeys => getKeys(item).Intersect(getKeys(stored)).Any());
+
+    private static IEnumerable<object> GetProviderIdKeys(BaseItem item)
+        => ProviderIdentity.Get(item).Select(id => (object)(item.GetType(), id.Provider.ToUpperInvariant(), id.Id));
 
     // Without a size only the name is left, and names like "movie.mkv" or "Disc 1" are found in many folders. Such items
     // need their provider IDs to be matched.

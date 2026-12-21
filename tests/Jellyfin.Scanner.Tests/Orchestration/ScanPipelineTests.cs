@@ -18,6 +18,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -203,6 +204,41 @@ public class ScanPipelineTests
         await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
         var moved = host.GetItem<Episode>("Show 1/Season 1/Show 1 S01E99.mkv");
         Assert.Equal(episode.Id, moved.Id);
+        Assert.True(host.IsPlayed(moved));
+    }
+
+    // A moved file that is found by its provider IDs alone, because its size changed, is kept as well as one found by its size.
+    [Theory]
+    [InlineData(99999)]
+    [InlineData(1000)]
+    public async Task MovieThatCannotBePlanned_KeepsWhatWasMoved(long newSize)
+    {
+        const string OldPath = "Alien (1979)/Alien (1979).mkv";
+        const string NewPath = "Alien (1979) 4K/Alien Remastered.mkv";
+        var library = new FixtureLibrary("Movies", CollectionType.movies, OldPath + "\nZulu (1964)/Zulu (1964).mkv");
+        library.SetMetadata(OldPath, i => i.SetProviderId(MetadataProvider.Tmdb, "348"));
+        library.SetMetadata(NewPath, i => i.SetProviderId(MetadataProvider.Tmdb, "348"));
+        var planner = new BreakablePlanner("Alien Remastered");
+        await using var host = await PersistenceHost.CreateAsync(library, s => s.AddSingleton<IPersistencePlanner>(p => planner.Wrap(ActivatorUtilities.CreateInstance<PersistencePlanner>(p))));
+        host.AddFile(OldPath, 1000);
+        host.AddFile("Zulu (1964)/Zulu (1964).mkv", 2000);
+        await host.ScanAsync();
+        var movie = host.GetItem<Movie>(OldPath);
+        await host.SetPlayedAsync(movie);
+
+        host.Remove("Alien (1979)");
+        host.AddFile(NewPath, newSize);
+        planner.IsBroken = true;
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(host.Errors);
+        Assert.Equal(0, result.ItemsRemoved);
+        Assert.Contains(host.GetItems(), i => i.Id.Equals(movie.Id));
+
+        planner.IsBroken = false;
+        await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        var moved = host.GetItem<Movie>(NewPath);
+        Assert.Equal(movie.Id, moved.Id);
         Assert.True(host.IsPlayed(moved));
     }
 

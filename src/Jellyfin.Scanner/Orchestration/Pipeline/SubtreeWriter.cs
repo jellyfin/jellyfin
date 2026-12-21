@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Persistence;
+using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -17,16 +18,19 @@ internal sealed class SubtreeWriter : IDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly PersistenceRunner _runner;
     private readonly IItemRepository _itemRepository;
+    private readonly StoredItems _storedItems;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeWriter"/> class.
     /// </summary>
     /// <param name="runner">Stage 4.</param>
     /// <param name="itemRepository">The item repository.</param>
-    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository)
+    /// <param name="storedItems">Reads stored items.</param>
+    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems)
     {
         _runner = runner;
         _itemRepository = itemRepository;
+        _storedItems = storedItems;
     }
 
     /// <summary>
@@ -108,22 +112,31 @@ internal sealed class SubtreeWriter : IDisposable
             ImagesChanged = run.Totals.ImagesChanged || (result.Committed && result.Plan.Operations.Any(o => o.Source?.ImagesChanged == true))
         };
 
-    // It could not even be planned, so which of its new files are moved ones is not known. A moved file is only found by its size,
-    // so the removed files that one of them can be stay, and are deleted in a later scan if they are still gone. A file whose size
-    // is not known yet, such as a disc folder, can be any of them.
-    private static void KeepMoveCandidates(EnrichedSubtree subtree)
+    // It could not even be planned, so which of its new files are moved ones is not known. The removed files whose items one of
+    // them can be found to be stay, and are deleted in a later scan if they are still gone.
+    private void KeepMoveCandidates(EnrichedSubtree subtree)
     {
-        var sizes = subtree.Items.Where(i => i.Source.ExistingItemId is null).Select(i => i.Item.Size).ToList();
-        if (sizes.Count == 0)
+        var newItems = subtree.Items.Where(i => i.Source.ExistingItemId is null).Select(i => i.Item).ToList();
+        var removedFiles = subtree.Source.RemovedFiles;
+        var removedIds = removedFiles.GetAll().Select(f => f.KnownItemId!.Value).ToList();
+        if (newItems.Count == 0 || removedIds.Count == 0)
         {
             return;
         }
 
-        var removedFiles = subtree.Source.RemovedFiles;
-        removedFiles.Remove(removedFiles.GetAll()
-            .Where(f => sizes.Exists(s => s is not > 0 || s == f.Size))
-            .Select(f => f.KnownItemId!.Value)
-            .ToList());
+        IEnumerable<Guid> candidates;
+        try
+        {
+            candidates = _storedItems.GetByIds(removedIds).Values.Where(s => newItems.Exists(i => MoveMatcher.CouldMatch(i, s))).Select(s => s.Id).ToList();
+        }
+#pragma warning disable CA1031 // Without the stored items, each of them can be one.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            candidates = removedIds;
+        }
+
+        removedFiles.Remove(candidates);
     }
 
     private static EnrichedSubtree GetPart(EnrichedSubtree subtree, Subtree part)
