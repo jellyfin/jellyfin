@@ -96,13 +96,14 @@ public class HlsSegmentController : BaseJellyfinApiController
     /// <summary>
     /// Stops an active encoding.
     /// </summary>
+    /// <remarks>
+    /// This is the only operation of this controller published in the API spec. The HLS segment routes are
+    /// only fetched by players following a playlist, while stopping an encode is called directly by clients.
+    /// </remarks>
     /// <param name="deviceId">The device id of the client requesting. Used to stop encoding processes when needed.</param>
     /// <param name="playSessionId">The play session id.</param>
     /// <response code="204">Encoding stopped successfully.</response>
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
-    // The segment routes in this controller are only fetched by players following a playlist, so the
-    // controller is kept out of the API spec. Stopping an encode is something clients call directly and
-    // SDKs generate from the spec, so this one operation stays visible.
     [HttpDelete("Videos/ActiveEncodings")]
     [ApiExplorerSettings(IgnoreApi = false)]
     [Authorize]
