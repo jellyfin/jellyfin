@@ -51,10 +51,6 @@ namespace MediaBrowser.Providers.Manager
     /// </summary>
     public class ProviderManager : IProviderManager, IDisposable
     {
-        // Amazon AWS S3 uses this non standard MIME type for files uploaded without a content type.
-        // It won't go away anytime soon.
-        private const string S3BinaryOctetStream = "binary/octet-stream";
-
         private readonly Lock _refreshQueueLock = new();
         private readonly ILogger<ProviderManager> _logger;
         private readonly IHttpClientFactory _httpClientFactory;
@@ -241,9 +237,7 @@ namespace MediaBrowser.Providers.Manager
                 }
 
                 // some providers don't correctly report media type, extract from url if no extension found
-                if (contentType is null
-                    || contentType.Equals(MediaTypeNames.Application.Octet, StringComparison.OrdinalIgnoreCase)
-                    || contentType.Equals(S3BinaryOctetStream, StringComparison.OrdinalIgnoreCase))
+                if (MimeTypeUtils.IsGenericBinary(contentType))
                 {
                     // Strip query parameters from url to get actual path.
                     contentType = MimeTypes.GetMimeType(new Uri(url).GetLeftPart(UriPartial.Path));

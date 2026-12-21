@@ -533,6 +533,67 @@ namespace Jellyfin.Providers.Tests.Manager
         }
 
         [Theory]
+        [InlineData(ImageType.Primary, UriKind.Absolute)] // single image path
+        [InlineData(ImageType.Primary, UriKind.Relative)]
+        [InlineData(ImageType.Primary, null)]
+        [InlineData(ImageType.Backdrop, UriKind.Absolute)] // multi image path
+        [InlineData(ImageType.Backdrop, UriKind.Relative)]
+        [InlineData(ImageType.Backdrop, null)]
+        public async Task RefreshImages_GenericBinaryWithNonImageUrl_SkipsToNextCandidate(ImageType imageType, UriKind? requestUriKind)
+        {
+            var item = GetItemWithImages(imageType, 0, false);
+            item.Path = "non-empty path";
+            BaseItem.MediaSourceManager = Mock.Of<IMediaSourceManager>();
+
+            var libraryOptions = GetLibraryOptions(item, imageType, 1);
+
+            var remoteProvider = new Mock<IRemoteImageProvider>(MockBehavior.Strict);
+            remoteProvider.Setup(rp => rp.Name).Returns("MockRemoteProvider");
+            remoteProvider.Setup(rp => rp.GetSupportedImages(item))
+                .Returns(new[] { imageType });
+            remoteProvider.Setup(rp => rp.GetImageResponse(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string url, CancellationToken _) =>
+                {
+                    var content = new ByteArrayContent(new byte[] { 1, 2, 3 });
+                    content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("binary/octet-stream");
+                    return new HttpResponseMessage
+                    {
+                        StatusCode = HttpStatusCode.OK,
+                        Content = content,
+                        RequestMessage = requestUriKind switch
+                        {
+                            UriKind.Absolute => new HttpRequestMessage(HttpMethod.Get, url),
+                            UriKind.Relative => new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(url).PathAndQuery, UriKind.Relative)),
+                            _ => null
+                        }
+                    };
+                });
+
+            var remoteInfo = new[]
+            {
+                new RemoteImageInfo { Type = imageType, Url = "https://cdn.example/notes.txt" },
+                new RemoteImageInfo { Type = imageType, Url = "https://cdn.example/still.jpg?v=1" }
+            };
+
+            var savedMimeTypes = new List<string>();
+            var providerManager = new Mock<IProviderManager>(MockBehavior.Strict);
+            providerManager.Setup(pm => pm.GetAvailableRemoteImages(It.IsAny<BaseItem>(), It.IsAny<RemoteImageQuery>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(remoteInfo);
+            providerManager.Setup(pm => pm.SaveImage(item, It.IsAny<Stream>(), It.IsAny<string>(), imageType, null, It.IsAny<CancellationToken>()))
+                .Callback<BaseItem, Stream, string, ImageType, int?, CancellationToken>((callbackItem, _, mimeType, callbackType, _, _) =>
+                {
+                    savedMimeTypes.Add(mimeType);
+                    callbackItem.SetImagePath(callbackType, callbackItem.AllowsMultipleImages(callbackType) ? callbackItem.GetImages(callbackType).Count() : 0, new FileSystemMetadata());
+                })
+                .Returns(Task.CompletedTask);
+            var itemImageProvider = GetItemImageProvider(providerManager.Object, new Mock<IFileSystem>());
+            var result = await itemImageProvider.RefreshImages(item, libraryOptions, new List<IImageProvider> { remoteProvider.Object }, new ImageRefreshOptions(Mock.Of<IDirectoryService>()), CancellationToken.None);
+
+            Assert.Equal(new[] { MediaTypeNames.Image.Jpeg }, savedMimeTypes);
+            Assert.True(result.UpdateType.HasFlag(ItemUpdateType.ImageUpdate));
+        }
+
+        [Theory]
         [InlineData(9, false)]
         [InlineData(10, true)]
         [InlineData(null, true)]
