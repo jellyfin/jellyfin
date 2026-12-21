@@ -144,6 +144,15 @@ internal sealed class ScannerRefreshQueue : IDisposable
             || options.ReplaceAllImages
             || options.RegenerateTrickplay;
 
+    // A look for new and changed files refreshes them no more than a normal scan does, and no more than the caller asked for.
+    // Anything beyond that is done by a full scan or by the request for the item.
+    private static ScanRefreshOptions GetFileScanOptions(MetadataRefreshOptions options)
+        => new()
+        {
+            MetadataRefreshMode = options.MetadataRefreshMode < MetadataRefreshMode.Default ? options.MetadataRefreshMode : MetadataRefreshMode.Default,
+            ImageRefreshMode = options.ImageRefreshMode < MetadataRefreshMode.Default ? options.ImageRefreshMode : MetadataRefreshMode.Default
+        };
+
     private static IEnumerable<ScanRequest> CreateRequests(BaseItem item, MetadataRefreshOptions options, RefreshPriority priority)
     {
         // A refresh of a folder always includes a look for new and deleted files in it.
@@ -154,7 +163,7 @@ internal sealed class ScannerRefreshQueue : IDisposable
             {
                 Mode = isFull ? ScanMode.Full : ScanMode.Incremental,
                 LibraryIds = [library.Id],
-                RefreshOptions = isFull ? ScanRefreshOptions.Create(options) : ScanRefreshOptions.Default,
+                RefreshOptions = isFull ? ScanRefreshOptions.Create(options) : GetFileScanOptions(options),
                 Priority = priority
             };
 
@@ -169,7 +178,7 @@ internal sealed class ScannerRefreshQueue : IDisposable
 
         if (item is Folder && item.IsFileProtocol)
         {
-            yield return new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], Priority = priority };
+            yield return new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], RefreshOptions = GetFileScanOptions(options), Priority = priority };
         }
 
         yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };

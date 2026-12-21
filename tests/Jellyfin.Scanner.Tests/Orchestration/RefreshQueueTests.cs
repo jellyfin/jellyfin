@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Emby.Server.Implementations.Playlists;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Enrichment;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -16,8 +17,11 @@ using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
+using MediaBrowser.Model.Providers;
 using MediaBrowser.Providers.Manager;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
@@ -32,6 +36,8 @@ public class RefreshQueueTests
 {
     private const string Film = "Film (2000)/Film (2000).mkv";
     private const string E1 = "Show/Season 1/Show S01E01.mkv";
+    private const string NewFilm = "Other (2001)/Other (2001).mkv";
+    private const string NewEpisode = "Show/Season 1/Show S01E02.mkv";
 
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(20);
 
@@ -89,7 +95,56 @@ public class RefreshQueueTests
         var request = Assert.Single(await RefreshAsync(host, host.LibraryId, CreateOptions(host.FileSystem, refreshMode, o => o.ReplaceAllImages = replaceAllImages), RefreshPriority.Low, 1));
 
         Assert.Equal((expected, RefreshPriority.Low, host.LibraryId), (request.Mode, request.Priority, request.LibraryIds.Single()));
-        Assert.Equal((expected == ScanMode.Full, replaceAllImages), (request.RefreshOptions != ScanRefreshOptions.Default, request.RefreshOptions.ReplaceAllImages));
+        Assert.Equal(new ScanRefreshOptions { MetadataRefreshMode = refreshMode, ImageRefreshMode = refreshMode, ReplaceAllImages = replaceAllImages }, request.RefreshOptions);
+    }
+
+    /// <summary>
+    /// What the scan finds is refreshed as the caller asked, as the children of the library were before.
+    /// </summary>
+    /// <param name="metadataMode">How metadata is refreshed.</param>
+    /// <param name="imageMode">How images are refreshed.</param>
+    /// <param name="expected">Which providers run for a new file.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(MetadataRefreshMode.None, MetadataRefreshMode.ValidationOnly, "")]
+    [InlineData(MetadataRefreshMode.Default, MetadataRefreshMode.ValidationOnly, "Local, Online")]
+    [InlineData(MetadataRefreshMode.Default, MetadataRefreshMode.Default, "Local, Online, Images")]
+    public async Task Library_NewFile_IsRefreshedWithTheOptions(MetadataRefreshMode metadataMode, MetadataRefreshMode imageMode, string expected)
+        => Assert.Equal(expected, await GetProvidersOfNewFileAsync(CollectionType.movies, Film, NewFilm, h => h.LibraryId, 1, metadataMode, imageMode));
+
+    /// <summary>
+    /// The same for a folder, whose children were refreshed with the options of the folder.
+    /// </summary>
+    /// <param name="metadataMode">How metadata is refreshed.</param>
+    /// <param name="imageMode">How images are refreshed.</param>
+    /// <param name="expected">Which providers run for a new file.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(MetadataRefreshMode.None, MetadataRefreshMode.ValidationOnly, "")]
+    [InlineData(MetadataRefreshMode.Default, MetadataRefreshMode.ValidationOnly, "Local, Online")]
+    [InlineData(MetadataRefreshMode.Default, MetadataRefreshMode.Default, "Local, Online, Images")]
+    public async Task Folder_NewFile_IsRefreshedWithTheOptions(MetadataRefreshMode metadataMode, MetadataRefreshMode imageMode, string expected)
+        => Assert.Equal(expected, await GetProvidersOfNewFileAsync(CollectionType.tvshows, E1, NewEpisode, h => h.GetItem<Series>("Show").Id, 2, metadataMode, imageMode));
+
+    /// <summary>
+    /// A new file that a refresh found without its metadata gets it in the next scan.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task Library_NewFileRefreshedWithImagesOnly_GetsMetadataInTheNextScan()
+    {
+        var (host, providers) = await CreateWithNewFileAsync(CollectionType.movies, Film, NewFilm);
+        await using (host)
+        {
+            var options = CreateOptions(host.FileSystem, MetadataRefreshMode.None, o => o.ImageRefreshMode = MetadataRefreshMode.Default);
+            await RefreshAsync(host, host.LibraryId, options, RefreshPriority.Normal, 1);
+            Assert.Equal("Images", providers.GetProviders(host.GetPath(NewFilm)));
+            providers.Clear();
+
+            await host.ScanAsync();
+
+            Assert.Equal("Local, Online, Images", providers.GetProviders(host.GetPath(NewFilm)));
+        }
     }
 
     [Fact]
@@ -174,6 +229,47 @@ public class RefreshQueueTests
         return host;
     }
 
+    /// <summary>
+    /// Adds a file and refreshes something that contains it.
+    /// </summary>
+    /// <returns>The providers that ran for the file.</returns>
+    private static async Task<string> GetProvidersOfNewFileAsync(
+        CollectionType type,
+        string files,
+        string newFile,
+        Func<PersistenceHost, Guid> getRefreshedId,
+        int expectedScans,
+        MetadataRefreshMode metadataMode,
+        MetadataRefreshMode imageMode)
+    {
+        var (host, providers) = await CreateWithNewFileAsync(type, files, newFile);
+        await using (host)
+        {
+            var options = CreateOptions(host.FileSystem, metadataMode, o => o.ImageRefreshMode = imageMode);
+            await RefreshAsync(host, getRefreshedId(host), options, RefreshPriority.Normal, expectedScans);
+
+            var path = host.GetPath(newFile);
+            Assert.Contains(host.GetItems(), i => i.Path == path);
+            return providers.GetProviders(path);
+        }
+    }
+
+    /// <summary>
+    /// Scans a library and then adds a file to it.
+    /// </summary>
+    /// <returns>The host, and what records the providers that run.</returns>
+    private static async Task<(PersistenceHost Host, ProviderRecorder Providers)> CreateWithNewFileAsync(CollectionType type, string files, string newFile)
+    {
+        var providers = new ProviderRecorder();
+        var library = new FixtureLibrary("Library", type, files);
+        var host = await PersistenceHost.CreateAsync(library, providers.Register);
+        await host.ScanAsync();
+        Assert.Empty(host.Errors);
+        providers.AddLocal(library, newFile);
+        host.AddFile(newFile);
+        return (host, providers);
+    }
+
     private static async Task<IReadOnlyList<ScanRequest>> RefreshAsync(PersistenceHost host, Guid id, MetadataRefreshOptions options, RefreshPriority priority, int expectedCount)
     {
         var results = new ConcurrentQueue<ScanResult>();
@@ -194,5 +290,73 @@ public class RefreshQueueTests
         {
             await Task.Delay(10, timeout.Token);
         }
+    }
+
+    /// <summary>
+    /// Records which providers run for a file.
+    /// </summary>
+    private sealed class ProviderRecorder
+    {
+        private readonly FakeRemoteProvider<Movie, MovieInfo> _movies = new("Online", _ => null);
+        private readonly FakeRemoteProvider<Episode, EpisodeInfo> _episodes = new("Online", _ => null);
+        private readonly RecordingImageProvider _images = new();
+        private readonly ConcurrentQueue<string> _local = new();
+
+        public void Register(IServiceCollection services)
+        {
+            services.AddSingleton<IMetadataProvider>(_movies);
+            services.AddSingleton<IMetadataProvider>(_episodes);
+            services.AddSingleton<IImageProvider>(_images);
+        }
+
+        /// <summary>
+        /// Gives a file metadata of its own, as an NFO file would.
+        /// </summary>
+        public void AddLocal(FixtureLibrary library, string relativePath)
+        {
+            var path = library.GetFullPath(relativePath);
+            library.SetMetadata(relativePath, _ => _local.Enqueue(path));
+        }
+
+        public string GetProviders(string path)
+        {
+            var providers = new[]
+            {
+                (Name: "Local", HasRun: _local.Contains(path)),
+                (Name: "Online", HasRun: _movies.Lookups.Any(l => l.Path == path) || _episodes.Lookups.Any(l => l.Path == path)),
+                (Name: "Images", HasRun: _images.Paths.Contains(path))
+            };
+            return string.Join(", ", providers.Where(p => p.HasRun).Select(p => p.Name));
+        }
+
+        public void Clear()
+        {
+            _local.Clear();
+            _movies.Lookups.Clear();
+            _episodes.Lookups.Clear();
+            _images.Paths.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Offers online images of videos, but has none. Nothing is downloaded and saved.
+    /// </summary>
+    private sealed class RecordingImageProvider : IRemoteImageProvider
+    {
+        public string Name => "Recording";
+
+        public ConcurrentQueue<string?> Paths { get; } = new();
+
+        public bool Supports(BaseItem item) => item is Video;
+
+        public IEnumerable<ImageType> GetSupportedImages(BaseItem item) => [ImageType.Primary];
+
+        public Task<IEnumerable<RemoteImageInfo>> GetImages(BaseItem item, CancellationToken cancellationToken)
+        {
+            Paths.Enqueue(item.Path);
+            return Task.FromResult(Enumerable.Empty<RemoteImageInfo>());
+        }
+
+        public Task<System.Net.Http.HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 }

@@ -134,8 +134,10 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             changes |= UpdateDerivedValues(target, run);
         }
 
+        // Images alone do not end the first refresh: the next scan still has to look for the metadata of a new item.
         var isRefreshed = failures == 0
-            && (run.RefreshOptions.MetadataRefreshMode > MetadataRefreshMode.ValidationOnly || run.RefreshOptions.ImageRefreshMode > MetadataRefreshMode.ValidationOnly);
+            && (run.RefreshOptions.MetadataRefreshMode > MetadataRefreshMode.ValidationOnly
+                || (!run.IsFirstRefresh && run.RefreshOptions.ImageRefreshMode > MetadataRefreshMode.ValidationOnly));
         if (isRefreshed)
         {
             target.DateLastRefreshed = DateTime.UtcNow;
