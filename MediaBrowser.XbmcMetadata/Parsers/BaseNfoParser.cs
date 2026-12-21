@@ -278,6 +278,9 @@ namespace MediaBrowser.XbmcMetadata.Parsers
                 case "originaltitle":
                     item.OriginalTitle = reader.ReadNormalizedString();
                     break;
+                case "originallanguage":
+                    item.OriginalLanguage = reader.ReadNormalizedString();
+                    break;
                 case "name":
                 case "title":
                 case "localtitle":
