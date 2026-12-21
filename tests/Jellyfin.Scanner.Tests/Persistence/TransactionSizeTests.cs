@@ -20,10 +20,11 @@ namespace Jellyfin.Scanner.Tests.Persistence;
 [Collection(ServerHostTests.Name)]
 public class TransactionSizeTests
 {
-    private const int Count = 60;
+    // More than twice the size up to which subtrees are combined, so that a folder holding them all is several transactions.
+    private const int Count = 250;
 
     // Subtrees are combined up to this size, and a movie with its folder is one more.
-    private const int MaxSaves = 21;
+    private const int MaxSaves = 101;
 
     [Theory]
     [InlineData(ScanMode.Incremental)]
@@ -99,6 +100,29 @@ public class TransactionSizeTests
         Assert.Equal(folder.Id, host.GetItem<Folder>("Renamed").Id);
         Assert.Equal(ids, host.GetItems().OfType<Movie>().Select(m => m.Id).ToHashSet());
         AssertInLibrary(host, host.GetItems().OfType<Movie>());
+    }
+
+    [Fact]
+    public async Task NewFolderWhileAnotherFileIsRemoved_IsNotOneTransaction()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(Movies("Old", 1)));
+        await host.ScanAsync();
+
+        // None of the new files has the size of the removed one, so none of them can have been moved.
+        host.Remove("Old/Movie 1 (2000).mkv");
+        foreach (var file in Movies("All"))
+        {
+            host.AddFile(file, 2048);
+        }
+
+        await host.ScanAsync();
+
+        AssertSmallTransactions(host);
+        var folder = host.GetItem<Folder>("All");
+        var movies = host.GetItems().OfType<Movie>().ToList();
+        Assert.Equal(Count, movies.Count);
+        Assert.All(movies, m => Assert.Equal(folder.Id, m.ParentId));
+        AssertInLibrary(host, movies);
     }
 
     private static string[] Movies(string folder, int count = Count)

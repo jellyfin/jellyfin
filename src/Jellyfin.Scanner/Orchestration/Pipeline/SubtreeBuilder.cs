@@ -10,8 +10,10 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 /// </summary>
 internal static class SubtreeBuilder
 {
-    // A movie alone is not worth a transaction.
-    private const int MinimumSize = 20;
+    // Small parts are combined up to this many items. Each commit writes every database page it touched, and items of one
+    // library share many index pages, so a few larger transactions write far less than many small ones. A transaction is
+    // still bounded: at most this many items plus one part that cannot be divided, such as a series.
+    private const int MinimumSize = 100;
 
     /// <summary>
     /// Creates the subtrees.
@@ -23,13 +25,16 @@ internal static class SubtreeBuilder
     /// <returns>The subtrees, in the order of their paths.</returns>
     public static IEnumerable<Subtree> Create(Guid libraryId, IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
     {
-        var detached = GetDetachedFolders(containers, removedFiles);
+        var detached = GetDetachedFolders(containers, items, removedFiles);
         var groups = new Groups();
         foreach (var item in containers.Concat(items))
         {
-            foreach (var container in item.Source.Containers.Where(c => !detached.Contains(c.Item.Id)))
+            // An item is stored with the outermost container it lies in that is not stored on its own, such as a series, an
+            // artist or a box set, and with that come all containers in between. The containers are listed outermost first,
+            // and the detached folders come before all others.
+            if (item.Source.Containers.FirstOrDefault(c => !detached.Contains(c.Item.Id)) is { } outermost)
             {
-                groups.Join(GetId(item), container.Item.Id);
+                groups.Join(GetId(item), outermost.Item.Id);
             }
 
             // An extra is stored with its owner. If that one is not part of the scan, the extra is on its own.
@@ -75,20 +80,38 @@ internal static class SubtreeBuilder
     // depend on each other. Joined with them, a library that has everything in one folder would be one transaction, which
     // holds the database writer for the whole of it. Such a folder is stored on its own instead, and what is in it by type:
     // a movie alone, a series with its seasons, an artist with the albums.
-    // A new folder stays with its files while some of them may have been moved: it can then be matched to the stored folder
-    // they came from, which needs them in the same plan.
-    private static HashSet<Guid> GetDetachedFolders(IReadOnlyCollection<ScanItem> containers, RemovedFiles removedFiles)
+    // A new folder stays with its files if one of them may have been moved: it can then be matched to the stored folder they
+    // came from, which needs them in the same plan. Only the folders such a file lies in are kept, not every new one.
+    private static HashSet<Guid> GetDetachedFolders(IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
     {
-        var mayHaveMoved = removedFiles.GetAll().Count > 0;
+        var foldersOfMovedFiles = GetFoldersOfMovedFiles(items, removedFiles);
         return containers
             .Where(c => c.Source.Container is { } container
-                && IsDetachable(container, c.Source.ExistingItemId)
-                && c.Source.Containers.All(p => IsDetachable(p, p.ExistingItemId)))
+                && IsDetachable(container)
+                && c.Source.Containers.All(IsDetachable))
             .Select(GetId)
             .ToHashSet();
 
-        bool IsDetachable(ContainerInfo container, Guid? existingItemId)
-            => container.Key.Kind == ContainerKind.Folder && (existingItemId is not null || !mayHaveMoved);
+        bool IsDetachable(ContainerInfo container)
+            => container.Key.Kind == ContainerKind.Folder && (!container.IsNew || !foldersOfMovedFiles.Contains(container.Item.Id));
+    }
+
+    // A moved file is only found by its size, so a new file can only be one if a removed file has the same size. A file whose
+    // size is not known yet, such as a disc folder, can be one in any case.
+    private static HashSet<Guid> GetFoldersOfMovedFiles(IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
+    {
+        var removedSizes = removedFiles.GetAll().Select(f => f.Size).Where(s => s > 0).ToHashSet();
+        if (removedSizes.Count == 0)
+        {
+            return [];
+        }
+
+        return items
+            .Where(i => i.Source.ExistingItemId is null && (i.Source.Item.Size is not > 0 || removedSizes.Contains(i.Source.Item.Size.Value)))
+            .SelectMany(i => i.Source.Containers)
+            .Where(c => c.Key.Kind == ContainerKind.Folder && c.IsNew)
+            .Select(c => c.Item.Id)
+            .ToHashSet();
     }
 
     private static Subtree Combine(List<Subtree> parts)

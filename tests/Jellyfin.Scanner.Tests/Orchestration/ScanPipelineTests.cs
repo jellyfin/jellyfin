@@ -30,7 +30,8 @@ namespace Jellyfin.Scanner.Tests.Orchestration;
 [Collection(ServerHostTests.Name)]
 public class ScanPipelineTests
 {
-    private const int EpisodesPerSeries = 30;
+    // A series with its season is 100 items and fills a transaction on its own. Episode 99 is left free for moves.
+    private const int EpisodesPerSeries = 98;
 
     [Theory]
     [InlineData(1)]
@@ -106,22 +107,22 @@ public class ScanPipelineTests
     [Fact]
     public async Task ManySmallSubtrees_AreWrittenInBatches()
     {
-        var files = Enumerable.Range(1, 50).Select(i => $"Movie {i:00} (2000)/Movie {i:00} (2000).mkv");
+        var files = Enumerable.Range(1, 250).Select(i => $"Movie {i:000} (2000)/Movie {i:000} (2000).mkv");
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)));
         await host.ScanAsync();
 
-        Assert.Equal([20, 20, 10], host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.Count));
+        Assert.Equal([100, 100, 50], host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.Count));
     }
 
     [Fact]
     public async Task Extras_AreWrittenTogetherWithTheirOwner()
     {
-        var files = Enumerable.Range(1, 20).SelectMany(i => new[] { $"Movie {i:00} (2000)/Movie {i:00} (2000).mkv", $"Movie {i:00} (2000)/trailers/One.mkv", $"Movie {i:00} (2000)/trailers/Two.mkv" });
+        var files = Enumerable.Range(1, 70).SelectMany(i => new[] { $"Movie {i:00} (2000)/Movie {i:00} (2000).mkv", $"Movie {i:00} (2000)/trailers/One.mkv", $"Movie {i:00} (2000)/trailers/Two.mkv" });
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)));
         await host.ScanAsync();
 
         var plans = host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.ToHashSet()).ToList();
-        Assert.Equal([21, 21, 18], plans.Select(p => p.Count));
+        Assert.Equal([102, 102, 6], plans.Select(p => p.Count));
         Assert.All(host.GetItems().OfType<Trailer>(), t => Assert.Contains(plans, p => p.Contains(t.Id) && p.Contains(t.OwnerId)));
     }
 
@@ -265,6 +266,19 @@ public class ScanPipelineTests
         await host.ScanAsync();
 
         Assert.Equal(isKeptRunning ? [] : ["Stop", "Start"], monitor.Invocations.Select(i => i.Method.Name));
+    }
+
+    [Fact]
+    public async Task Database_IsToldWhileScansRun()
+    {
+        var database = new Mock<IJellyfinDatabaseProvider>();
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(1), s => s.AddSingleton(database.Object));
+        database.Invocations.Clear();
+        await host.ScanAsync();
+
+        Assert.Equal(
+            [nameof(IJellyfinDatabaseProvider.BeginBulkWrites), nameof(IJellyfinDatabaseProvider.EndBulkWritesAsync)],
+            database.Invocations.Where(i => i.Method.Name.Contains("BulkWrites", StringComparison.Ordinal)).Select(i => i.Method.Name));
     }
 
     // So that a moved file cannot be mistaken for another one.

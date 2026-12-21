@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Orchestration.Queue;
 using MediaBrowser.Controller.Configuration;
@@ -16,11 +17,13 @@ namespace Jellyfin.Scanner.Orchestration;
 /// </summary>
 internal sealed class LibraryScanner : ILibraryScanner, IDisposable
 {
-    private readonly SemaphoreSlim _monitorGate = new(1, 1);
+    private readonly SemaphoreSlim _stateGate = new(1, 1);
     private readonly ScanQueue _queue;
     private readonly Lazy<ILibraryMonitor> _monitor;
     private readonly IServerConfigurationManager _configurationManager;
+    private readonly IJellyfinDatabaseProvider _databaseProvider;
     private bool _isMonitorStopped;
+    private bool _isBulkWriting;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryScanner"/> class.
@@ -28,17 +31,19 @@ internal sealed class LibraryScanner : ILibraryScanner, IDisposable
     /// <param name="queue">The queue.</param>
     /// <param name="monitor">The library monitor. It needs this class itself.</param>
     /// <param name="configurationManager">The configuration manager.</param>
-    public LibraryScanner(ScanQueue queue, Lazy<ILibraryMonitor> monitor, IServerConfigurationManager configurationManager)
+    /// <param name="databaseProvider">The database provider, told while scans run.</param>
+    public LibraryScanner(ScanQueue queue, Lazy<ILibraryMonitor> monitor, IServerConfigurationManager configurationManager, IJellyfinDatabaseProvider databaseProvider)
     {
         _queue = queue;
         _monitor = monitor;
         _configurationManager = configurationManager;
+        _databaseProvider = databaseProvider;
 
-        _queue.Starting += (_, _) => UpdateMonitor();
+        _queue.Starting += (_, _) => UpdateScanState();
         _queue.ProgressChanged += (_, e) => ProgressChanged?.Invoke(this, e);
         _queue.Completed += (_, e) =>
         {
-            UpdateMonitor();
+            UpdateScanState();
             ScanCompleted?.Invoke(this, e);
         };
     }
@@ -72,33 +77,62 @@ internal sealed class LibraryScanner : ILibraryScanner, IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => _monitorGate.Dispose();
+    public void Dispose() => _stateGate.Dispose();
 
-    // Usually the monitor runs all the time. Some network shares cannot take both at once.
-    private void UpdateMonitor()
+    // Called when a scan starts and when one ends. Overlapping scans count as one run, which ends with the last of them.
+    private void UpdateScanState()
     {
-        _monitorGate.Wait();
+        _stateGate.Wait();
         try
         {
-            var isStopped = _queue.IsRunning && (_isMonitorStopped || !_configurationManager.GetScannerOptions().KeepLibraryMonitorRunning);
-            if (isStopped == _isMonitorStopped)
-            {
-                return;
-            }
-
-            _isMonitorStopped = isStopped;
-            if (isStopped)
-            {
-                _monitor.Value.Stop();
-            }
-            else
-            {
-                _monitor.Value.Start();
-            }
+            var isRunning = _queue.IsRunning;
+            UpdateMonitor(isRunning);
+            UpdateDatabase(isRunning);
         }
         finally
         {
-            _monitorGate.Release();
+            _stateGate.Release();
+        }
+    }
+
+    // Usually the monitor runs all the time. Some network shares cannot take both at once.
+    private void UpdateMonitor(bool isRunning)
+    {
+        var isStopped = isRunning && (_isMonitorStopped || !_configurationManager.GetScannerOptions().KeepLibraryMonitorRunning);
+        if (isStopped == _isMonitorStopped)
+        {
+            return;
+        }
+
+        _isMonitorStopped = isStopped;
+        if (isStopped)
+        {
+            _monitor.Value.Stop();
+        }
+        else
+        {
+            _monitor.Value.Start();
+        }
+    }
+
+    // A scan commits many large transactions one after the other, and the database can set itself up for them, such as by
+    // checkpointing less often.
+    private void UpdateDatabase(bool isRunning)
+    {
+        if (isRunning == _isBulkWriting)
+        {
+            return;
+        }
+
+        _isBulkWriting = isRunning;
+        if (isRunning)
+        {
+            _databaseProvider.BeginBulkWrites();
+        }
+        else
+        {
+            // The scan has ended, so its result does not wait for the database to tidy up.
+            _ = _databaseProvider.EndBulkWritesAsync();
         }
     }
 }

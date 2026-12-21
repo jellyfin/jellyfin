@@ -208,6 +208,8 @@ internal sealed class ServerHost : IAsyncDisposable
         services.AddLogging(b => b.AddProvider(_loggerProvider));
         services.AddSingleton<IFileSystem>(_fileSystem);
         services.AddSingleton(appPaths.Object);
+        // Without a context factory of its own, so that the end of a scan does not checkpoint a database that a test is disposing of.
+        services.AddSingleton<IJellyfinDatabaseProvider>(databaseProvider);
         services.AddSingleton<IApplicationPaths>(appPaths.Object);
         services.AddSingleton(configurationManager.Object);
         services.AddSingleton(appHost.Object);

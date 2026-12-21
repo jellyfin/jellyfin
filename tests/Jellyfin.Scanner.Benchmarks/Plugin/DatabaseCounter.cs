@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics;
@@ -17,9 +18,12 @@ internal sealed class DatabaseCounter : IObserver<DiagnosticListener>, IObserver
 
     private readonly long[] _commands = new long[_kinds.Length];
     private readonly List<IDisposable> _subscriptions = [];
+    private readonly ConcurrentDictionary<DbTransaction, long> _transactionCommands = new();
     private long _commandTicks;
     private long _rowsRead;
     private long _transactions;
+    private long _maxTransactionCommands;
+    private long _maxTransactionTicks;
     private long _saves;
     private long _failures;
 
@@ -34,6 +38,8 @@ internal sealed class DatabaseCounter : IObserver<DiagnosticListener>, IObserver
         values["dbCommandSeconds"] = TimeSpan.FromTicks(Interlocked.Read(ref _commandTicks)).TotalSeconds;
         values["dbRowsRead"] = Interlocked.Read(ref _rowsRead);
         values["dbTransactions"] = Interlocked.Read(ref _transactions);
+        values["dbMaxTransactionCommands"] = Interlocked.Read(ref _maxTransactionCommands);
+        values["dbMaxTransactionSeconds"] = TimeSpan.FromTicks(Interlocked.Read(ref _maxTransactionTicks)).TotalSeconds;
         values["dbSaveChanges"] = Interlocked.Read(ref _saves);
         values["dbFailures"] = Interlocked.Read(ref _failures);
         return values;
@@ -61,6 +67,11 @@ internal sealed class DatabaseCounter : IObserver<DiagnosticListener>, IObserver
             case CommandExecutedEventData e:
                 Interlocked.Increment(ref _commands[GetKind(e.Command)]);
                 Interlocked.Add(ref _commandTicks, e.Duration.Ticks);
+                if (e.Command.Transaction is { } transaction)
+                {
+                    _transactionCommands.AddOrUpdate(transaction, 1, (_, count) => count + 1);
+                }
+
                 break;
             case DataReaderDisposingEventData e:
                 Interlocked.Add(ref _rowsRead, e.ReadCount);
@@ -71,8 +82,16 @@ internal sealed class DatabaseCounter : IObserver<DiagnosticListener>, IObserver
             case SaveChangesCompletedEventData:
                 Interlocked.Increment(ref _saves);
                 break;
-            case TransactionEndEventData:
-                Interlocked.Increment(ref _transactions);
+            // How long the database writer is held, and for how much.
+            case TransactionEndEventData e:
+                _transactionCommands.TryRemove(e.Transaction, out var commands);
+                if (value.Key == RelationalEventId.TransactionCommitted.Name)
+                {
+                    Interlocked.Increment(ref _transactions);
+                    SetMax(ref _maxTransactionCommands, commands);
+                    SetMax(ref _maxTransactionTicks, e.Duration.Ticks);
+                }
+
                 break;
         }
     }
@@ -95,7 +114,23 @@ internal sealed class DatabaseCounter : IObserver<DiagnosticListener>, IObserver
             || name == RelationalEventId.CommandError.Name
             || name == RelationalEventId.DataReaderDisposing.Name
             || name == RelationalEventId.TransactionCommitted.Name
+            || name == RelationalEventId.TransactionRolledBack.Name
             || name == CoreEventId.SaveChangesCompleted.Name;
+
+    private static void SetMax(ref long target, long value)
+    {
+        var current = Interlocked.Read(ref target);
+        while (value > current)
+        {
+            var found = Interlocked.CompareExchange(ref target, value, current);
+            if (found == current)
+            {
+                return;
+            }
+
+            current = found;
+        }
+    }
 
     private static int GetKind(DbCommand command)
     {

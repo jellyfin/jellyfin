@@ -15,6 +15,12 @@ public sealed class LibraryGenerator
     private const int EpisodesPerSeries = 3 * EpisodesPerSeason;
     private const int TracksPerAlbum = 12;
     private const int TracksPerArtist = 3 * TracksPerAlbum;
+    private const int MoviesPerGroup = 50;
+    private const int ArtistsPerGroup = 5;
+
+    // The numbers of the movies and artists in the group that a change adds, far above those of the libraries themselves.
+    private const int FirstMovieOfNewGroup = 2_000 * MoviesPerGroup;
+    private const int FirstArtistOfNewGroup = 2_000 * ArtistsPerGroup;
 
     // Far above the number of any file of the libraries themselves.
     private const int FirstNewNumber = 1_000_000;
@@ -28,6 +34,7 @@ public sealed class LibraryGenerator
     private readonly int _episodes;
     private readonly int _tracks;
     private readonly int _movies;
+    private readonly bool _isGrouped;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryGenerator"/> class.
@@ -35,10 +42,13 @@ public sealed class LibraryGenerator
     /// <param name="templates">The templates.</param>
     /// <param name="root">The folder that gets the libraries.</param>
     /// <param name="files">The number of media files.</param>
-    public LibraryGenerator(MediaTemplates templates, string root, int files)
+    /// <param name="isGrouped">Whether movies and artists lie in plain folders that group them, such as
+    /// <c>Movies/&lt;group&gt;/&lt;movie&gt;</c>. Shows are not grouped: in a library for shows, such a folder would be the series.</param>
+    public LibraryGenerator(MediaTemplates templates, string root, int files, bool isGrouped = false)
     {
         _templates = templates;
         _root = root;
+        _isGrouped = isGrouped;
         _episodes = files * 65 / 100;
         _tracks = files * 25 / 100;
         _movies = files - _episodes - _tracks;
@@ -72,7 +82,7 @@ public sealed class LibraryGenerator
 
     /// <summary>
     /// Adds 1% of the media files, half of them in new series, albums and movies, replaces, deletes and renames 0.5% each, and
-    /// edits 0.5% of the NFO files.
+    /// edits 0.5% of the NFO files. If the libraries are grouped, also adds a new group with 50 movies and one with 5 artists.
     /// </summary>
     public void Change()
     {
@@ -128,6 +138,20 @@ public sealed class LibraryGenerator
         {
             WriteMovie(_movies + i, number++, isNew: true);
         }
+
+        // A new folder full of new media while others are deleted: none of it can have been moved, as no size matches.
+        if (_isGrouped)
+        {
+            for (var i = 0; i < MoviesPerGroup; i++)
+            {
+                WriteMovie(FirstMovieOfNewGroup + i, number++, isNew: true);
+            }
+
+            for (var i = 0; i < ArtistsPerGroup * TracksPerArtist; i++)
+            {
+                WriteTrack(FirstArtistOfNewGroup + (i / TracksPerArtist), (i % TracksPerArtist) / TracksPerAlbum, i % TracksPerAlbum, number++, isNew: true);
+            }
+        }
     }
 
     private static string GetName(int number, int salt)
@@ -149,6 +173,9 @@ public sealed class LibraryGenerator
         name[0] = char.ToUpperInvariant(name[0]);
         return $"{name} {_words[number % _words.Length]}";
     }
+
+    // Three syllables and a word, like the other names, so that nothing in it looks like a box set, a season or a year.
+    private static string GetGroupName(int group) => GetName(group, 9);
 
     private static string GetActors(int number, int count)
         => string.Concat(Enumerable.Range(0, count).Select(i => $"<actor><name>{GetName(((number * 7) + (i * 131)) % 5000, 4)}</name><role>Role {i + 1}</role><type>Actor</type></actor>"));
@@ -237,7 +264,9 @@ public sealed class LibraryGenerator
         var albumName = GetName((artist * 3) + album, 6);
         var genre = _musicGenres[artist % _musicGenres.Length];
         var year = (1970 + (artist % 50)).ToString(CultureInfo.InvariantCulture);
-        var artistFolder = Path.Combine(_root, "Music", artistName);
+        var artistFolder = _isGrouped
+            ? Path.Combine(_root, "Music", GetGroupName(artist / ArtistsPerGroup), artistName)
+            : Path.Combine(_root, "Music", artistName);
         var folder = Path.Combine(artistFolder, albumName);
         if (!Directory.Exists(artistFolder))
         {
@@ -264,7 +293,9 @@ public sealed class LibraryGenerator
     {
         var name = GetName(movie, 8);
         var year = 1950 + (movie % 70);
-        var folder = Path.Combine(_root, "Movies", $"{name} ({year})");
+        var folder = _isGrouped
+            ? Path.Combine(_root, "Movies", GetGroupName(movie / MoviesPerGroup), $"{name} ({year})")
+            : Path.Combine(_root, "Movies", $"{name} ({year})");
         Directory.CreateDirectory(folder);
         _templates.WriteVideo(Path.Combine(folder, $"{name} ({year}).mkv"), number, isNew);
         MediaTemplates.WriteNfo(

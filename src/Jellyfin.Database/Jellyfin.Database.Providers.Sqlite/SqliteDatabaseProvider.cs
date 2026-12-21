@@ -25,6 +25,7 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
     private const string BackupFolderName = "SQLiteBackups";
     private readonly IApplicationPaths _applicationPaths;
     private readonly ILogger<SqliteDatabaseProvider> _logger;
+    private volatile bool _isBulkWriting;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqliteDatabaseProvider"/> class.
@@ -93,7 +94,10 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
                 GetOption(customOptions, "journalsizelimit", int.Parse, () => 134_217_728),
                 GetOption(customOptions, "tempstoremode", int.Parse, () => 2),
                 GetOption(customOptions, "syncmode", int.Parse, () => 1),
-                customOptions?.Where(e => e.Key.StartsWith("#PRAGMA:", StringComparison.OrdinalIgnoreCase)).ToDictionary(e => e.Key["#PRAGMA:".Length..], e => e.Value) ?? []));
+                customOptions?.Where(e => e.Key.StartsWith("#PRAGMA:", StringComparison.OrdinalIgnoreCase)).ToDictionary(e => e.Key["#PRAGMA:".Length..], e => e.Value) ?? [])
+            {
+                IsBulkWriting = () => _isBulkWriting
+            });
 
         var enableSensitiveDataLogging = GetOption(customOptions, "EnableSensitiveDataLogging", e => e.Equals(bool.TrueString, StringComparison.OrdinalIgnoreCase), () => false);
         if (enableSensitiveDataLogging)
@@ -136,6 +140,42 @@ public sealed class SqliteDatabaseProvider : IJellyfinDatabaseProvider
                 await context.Database.CloseConnectionAsync().ConfigureAwait(false);
             }
         }
+    }
+
+    /// <inheritdoc/>
+    public void BeginBulkWrites() => _isBulkWriting = true;
+
+    /// <inheritdoc/>
+    public Task EndBulkWritesAsync()
+    {
+        if (!_isBulkWriting)
+        {
+            return Task.CompletedTask;
+        }
+
+        _isBulkWriting = false;
+        if (DbContextFactory is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        // The checkpoints were rare, so up to one large one is due. It is done now, while nothing waits for it, and not by
+        // the next commit of whoever writes next. Passive, so that it neither waits for readers nor holds up writers. SQLite
+        // runs it synchronously, so it gets a thread of its own.
+        var factory = DbContextFactory;
+        return Task.Run(() =>
+        {
+            try
+            {
+                using var context = factory.CreateDbContext();
+                context.Database.ExecuteSqlRaw("PRAGMA wal_checkpoint(PASSIVE)");
+            }
+            catch (Exception ex)
+            {
+                // The next commit checkpoints instead.
+                _logger.LogError(ex, "Error while checkpointing jellyfin.db");
+            }
+        });
     }
 
     /// <inheritdoc/>
