@@ -236,6 +236,19 @@ public class FileSystemScanProviderTests
     }
 
     [Fact]
+    public async Task ScanAsync_AudioNamedAfterVideo_IsSidecarAndMediaFile()
+    {
+        var fileSystem = CreateFileSystem(_root, ["Up/Up.mkv", "Up/Up.es.mka", "Up/Theme.mka"]);
+        var context = ScanContextFactory.Create(fileSystem, _root);
+
+        var files = (await ScanAsync(fileSystem, context)).ToDictionary(f => Path.GetFileName(f.Path), f => f.SidecarPaths.Select(Path.GetFileName).ToList());
+
+        Assert.Equal(["Theme.mka", "Up.es.mka", "Up.mkv"], files.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["Up.es.mka"], files["Up.mkv"]);
+        Assert.Empty(files["Up.es.mka"]);
+    }
+
+    [Fact]
     public async Task ScanAsync_MissingRoot_IsReported()
     {
         var context = ScanContextFactory.Create(new InMemoryFileSystem(), _root);

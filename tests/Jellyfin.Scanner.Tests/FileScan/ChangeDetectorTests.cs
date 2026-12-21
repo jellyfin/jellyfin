@@ -163,6 +163,27 @@ public class ChangeDetectorTests
         Assert.Equal(expected, Assert.Single(result).Kind);
     }
 
+    // An audio file named after a video is a track of it. The video itself does not change.
+    [Theory]
+    [InlineData("", "Up.es.mka", FileChangeKind.Changed)]
+    [InlineData("Up.es.mka", "Up.es.mka", FileChangeKind.Unchanged)]
+    [InlineData("Up.es.mka", "", FileChangeKind.Changed)]
+    [InlineData("Up.mka", "Up.mka", FileChangeKind.Unchanged)]
+    [InlineData("", "Upside.mka", FileChangeKind.Unchanged)]
+    public async Task DetectAsync_ExternalAudio_ChangesTheVideo(string recorded, string present, FileChangeKind expected)
+    {
+        AddKnownFile("Up.mkv", externalFiles: recorded.Length == 0 ? [] : [recorded]);
+        var files = present.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var file in files)
+        {
+            _fileSystem.AddFile(GetFullPath(file));
+        }
+
+        var result = await DetectAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() });
+
+        Assert.Equal(expected, Assert.Single(result).Kind);
+    }
+
     [Theory]
     [InlineData(true, FileChangeKind.Unchanged)]
     [InlineData(false, FileChangeKind.Changed)]

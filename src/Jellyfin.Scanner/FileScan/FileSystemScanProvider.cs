@@ -39,6 +39,8 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     private readonly HashSet<string> _photoExtensions;
     private readonly HashSet<string> _folderSidecarExtensions;
     private readonly HashSet<string> _fileSidecarExtensions;
+    private readonly HashSet<string> _videoExtensions;
+    private readonly HashSet<string> _audioExtensions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSystemScanProvider"/> class.
@@ -68,6 +70,8 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             namingOptions.BookFileExtensions,
             Playlist.SupportedExtensions);
         _photoExtensions = CreateSet(imageProcessor.SupportedInputFormats.Select(f => "." + f));
+        _videoExtensions = CreateSet(namingOptions.VideoFileExtensions);
+        _audioExtensions = CreateSet(namingOptions.AudioFileExtensions);
         _folderSidecarExtensions = CreateSet(_metadataExtensions, BaseItem.SupportedImageExtensions);
         _fileSidecarExtensions = CreateSet(
             _folderSidecarExtensions,
@@ -96,6 +100,8 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
     private static bool HasName(FileSystemMetadata entry, string name)
         => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsVideo(FileSystemMetadata entry) => entry.IsDirectory || HasExtension(entry, _videoExtensions);
 
     private static bool ArePhotosEnabled(LibraryScanRoot root)
         => root.CollectionType == CollectionType.photos
@@ -255,6 +261,12 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         foreach (var file in files.Where(f => HasExtension(f, _mediaExtensions)))
         {
             content.AddMedia(file);
+        }
+
+        // The probe takes an audio file named after a video as a track of it, so the video changes with it.
+        foreach (var file in files.Where(f => HasExtension(f, _audioExtensions)))
+        {
+            content.AddMediaAsSidecar(file, IsVideo);
         }
 
         var arePhotosEnabled = ArePhotosEnabled(context.Root);

@@ -40,9 +40,10 @@ public sealed partial class BaseItemRepository
                 .Where(e => !e.IsFolder || e.Type == playlistType || (e.Type == boxSetType && !context.BaseItems.Any(c => c.ParentId == e.Id)))
                 .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
 
+            // The streams that the probe takes from other files: subtitles and audio tracks of videos, and lyrics of audio.
             var externalFiles = await context.MediaStreamInfos
                 .AsNoTracking()
-                .Where(s => s.IsExternal && s.Path != null && (s.StreamType == MediaStreamTypeEntity.Subtitle || s.StreamType == MediaStreamTypeEntity.Lyric))
+                .Where(s => s.IsExternal && s.Path != null && (s.StreamType == MediaStreamTypeEntity.Subtitle || s.StreamType == MediaStreamTypeEntity.Audio || s.StreamType == MediaStreamTypeEntity.Lyric))
                 .Where(s => items.Any(e => e.Id == s.ItemId))
                 .Select(s => new { s.ItemId, s.Path })
                 .ToListAsync(cancellationToken)

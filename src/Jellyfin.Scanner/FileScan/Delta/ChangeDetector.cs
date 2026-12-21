@@ -51,7 +51,7 @@ internal sealed class ChangeDetector
         _fileSystem = fileSystem;
         _namingOptions = namingOptions;
         _multiFileSubtitles = multiFileSubtitles;
-        _videoExternalExtensions = [.. namingOptions.SubtitleFileExtensions, .. multiFileSubtitles.Extensions];
+        _videoExternalExtensions = [.. namingOptions.SubtitleFileExtensions, .. multiFileSubtitles.Extensions, .. namingOptions.AudioFileExtensions];
         _logger = logger;
     }
 
@@ -138,9 +138,9 @@ internal sealed class ChangeDetector
                 || file.SidecarsLastModifiedUtc > knownFile.DateLastSavedUtc
                 || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, _pathComparer) && !_fileSystem.FileExists(p)));
 
-    // Subtitles and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and images do not
-    // change the file: Stage 3 tracks those. What is found is compared with what the media probe would record of it, which for
-    // a subtitle made of several files depends on which of them are there.
+    // Subtitles, audio tracks and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and
+    // images do not change the file: Stage 3 tracks those. What is found is compared with what the media probe would record of
+    // it, which for a subtitle made of several files depends on which of them are there.
     private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile)
     {
         var foundPaths = _multiFileSubtitles.GetRecordedPaths(file.SidecarPaths.Where(p => IsExternalFileOf(file, p)).ToList()).ToHashSet(_pathComparer);

@@ -104,6 +104,21 @@ internal sealed class FolderContent
     }
 
     /// <summary>
+    /// Adds a media file as a sidecar of other media named after it as well, such as an audio track of a video. It stays a media
+    /// file of its own.
+    /// </summary>
+    /// <param name="file">The media file, which must have been added already.</param>
+    /// <param name="canOwn">Tells which media files it can belong to.</param>
+    public void AddMediaAsSidecar(FileSystemMetadata file, Func<FileSystemMetadata, bool> canOwn)
+    {
+        var name = Path.GetFileNameWithoutExtension(file.Name.AsSpan());
+        foreach (var owner in FindByPrefix(name, name.Length, m => m.Entry != file && canOwn(m.Entry)) ?? [])
+        {
+            owner.Sidecars.Add(file);
+        }
+    }
+
+    /// <summary>
     /// Adds a sidecar that describes the folder as a whole.
     /// </summary>
     /// <param name="file">The file.</param>
@@ -135,16 +150,17 @@ internal sealed class FolderContent
         }
     }
 
-    // Finds the media with the longest name that the given name starts with. The match has to end at a separator,
-    // otherwise "Part 1" would own the files of "Part 10".
-    private List<MediaEntry>? FindByPrefix(ReadOnlySpan<char> name, int maxLength)
+    // Finds the media with the longest name that the given name starts with, of those that pass the filter. The match has to
+    // end at a separator, otherwise "Part 1" would own the files of "Part 10".
+    private List<MediaEntry>? FindByPrefix(ReadOnlySpan<char> name, int maxLength, Func<MediaEntry, bool>? filter = null)
     {
         for (var length = maxLength; length > 0; length--)
         {
             if ((length == name.Length || !char.IsLetterOrDigit(name[length]))
-                && _mediaByNameSpan.TryGetValue(name[..length], out var media))
+                && _mediaByNameSpan.TryGetValue(name[..length], out var media)
+                && (filter is null ? media : media.Where(filter).ToList()) is { Count: > 0 } owners)
             {
-                return media;
+                return owners;
             }
         }
 
