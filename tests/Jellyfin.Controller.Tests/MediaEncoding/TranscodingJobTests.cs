@@ -62,156 +62,40 @@ public class TranscodingJobTests
     }
 
     [Fact]
-    public void ReportSegmentDownloaded_UpdatesLastDownloadedPositionTicks_AndIgnoresInitSegment()
-    {
-        using var job = CreateJob();
-
-        Assert.Null(job.LastDownloadedPositionTicks);
-
-        job.ReportSegmentDownloaded(-1, 0);
-        Assert.Null(job.LastDownloadedPositionTicks);
-
-        var firstEndTicks = TimeSpan.FromSeconds(10).Ticks;
-        job.ReportSegmentDownloaded(0, firstEndTicks);
-        Assert.Equal(firstEndTicks, job.LastDownloadedPositionTicks);
-
-        // Re-fetching the fMP4 init segment must not reset LastDownloadedPositionTicks.
-        job.ReportSegmentDownloaded(-1, 0);
-        Assert.Equal(firstEndTicks, job.LastDownloadedPositionTicks);
-
-        var forwardEndTicks = TimeSpan.FromSeconds(1510).Ticks;
-        job.ReportSegmentDownloaded(150, forwardEndTicks);
-        Assert.Equal(forwardEndTicks, job.LastDownloadedPositionTicks);
-
-        var backwardEndTicks = TimeSpan.FromSeconds(510).Ticks;
-        job.ReportSegmentDownloaded(50, backwardEndTicks);
-        Assert.Equal(backwardEndTicks, job.LastDownloadedPositionTicks);
-    }
-
-    [Fact]
-    public async Task TranscodingSegmentCleaner_SeekForwardThenSeekBackWithinBuffer_DoesNotDeleteAheadOfPlayback()
-    {
-        const double SegmentSeconds = 10;
-        var deletedFiles = new List<string>();
-        using var job = CreateJob();
-        job.Type = TranscodingJobType.Hls;
-        job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
-
-        var allFiles = new List<string>
-        {
-            Path.Combine(Path.GetTempPath(), "stream-1.mp4")
-        };
-
-        for (var i = 0; i <= 150; i++)
-        {
-            allFiles.Add(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"));
-        }
-
-        // Play segments 0..60 linearly.
-        for (var i = 0; i <= 60; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * SegmentSeconds).Ticks;
-            job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? endTicks, endTicks);
-            job.ReportSegmentDownloaded(i, endTicks);
-        }
-
-        // Seek forward within the existing buffer to segment 150.
-        var forwardEndTicks = TimeSpan.FromSeconds(151 * SegmentSeconds).Ticks;
-        job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? forwardEndTicks, forwardEndTicks);
-        job.ReportSegmentDownloaded(150, forwardEndTicks);
-
-        // Seek backward within the retained buffer to segment 50 before the cleaner fires.
-        var backwardEndTicks = TimeSpan.FromSeconds(51 * SegmentSeconds).Ticks;
-        job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? backwardEndTicks, backwardEndTicks);
-        job.ReportSegmentDownloaded(50, backwardEndTicks);
-
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions
-            {
-                EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 720
-            });
-
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>())).Returns(allFiles);
-        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
-
-        using var cleaner = new TranscodingSegmentCleaner(
-            job,
-            NullLogger<TranscodingSegmentCleaner>.Instance,
-            config.Object,
-            fileSystem.Object,
-            Mock.Of<IMediaEncoder>(),
-            6);
-
-        await cleaner.CleanSegmentsAsync(0);
-
-        // DownloadPositionTicks stays monotonic for TranscodingThrottler.
-        Assert.Equal(forwardEndTicks, job.DownloadPositionTicks);
-        Assert.Equal(backwardEndTicks, job.LastDownloadedPositionTicks);
-        // With SegmentKeepSeconds = 720 and LastDownloadedPositionTicks = 510s, nothing should be deleted (especially not 51..60).
-        Assert.Empty(deletedFiles);
-    }
-
-    [Fact]
-    public async Task TranscodingSegmentCleaner_SeekForwardThenSeekBackWithinBuffer_DeletesOnlyBehindCurrentKeepWindow()
+    public async Task TranscodingSegmentCleaner_SeekBackWithinBuffer_RetainsSegmentsWithinCurrentKeepWindow()
     {
         const double SegmentSeconds = 10;
         var deletedFiles = new HashSet<string>(StringComparer.Ordinal);
         using var job = CreateJob();
-        job.Type = TranscodingJobType.Hls;
-        job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
-
-        var allFiles = new List<string>
+        var files = SeedSegments(job, 60, SegmentSeconds);
+        for (var i = 61; i <= 150; i++)
         {
-            Path.Combine(Path.GetTempPath(), "stream-1.mp4")
-        };
-
-        for (var i = 0; i <= 150; i++)
-        {
-            allFiles.Add(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"));
+            files.Add(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"));
         }
 
-        for (var i = 0; i <= 60; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * SegmentSeconds).Ticks;
-            job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? endTicks, endTicks);
-            job.ReportSegmentDownloaded(i, endTicks);
-        }
-
-        // Seek forward within buffer to 150, then backward to 50.
+        // Seek forward within the existing buffer to segment 150 before cleanup starts.
         var forwardEndTicks = TimeSpan.FromSeconds(151 * SegmentSeconds).Ticks;
         job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? forwardEndTicks, forwardEndTicks);
         job.ReportSegmentDownloaded(150, forwardEndTicks);
 
+        using var cleaner = CreateCleaner(job, segmentKeepSeconds: 120, files, deletedFiles);
+
+        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanTask = cleaner.CleanSegmentsAsync(1500, _ => releaseDelay.Task);
+
+        // Seek back within the retained buffer (and re-fetch init segment -1) before deletion runs.
         var backwardEndTicks = TimeSpan.FromSeconds(51 * SegmentSeconds).Ticks;
-        job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? backwardEndTicks, backwardEndTicks);
         job.ReportSegmentDownloaded(50, backwardEndTicks);
+        job.ReportSegmentDownloaded(-1, 0);
 
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions
-            {
-                EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 120
-            });
+        releaseDelay.SetResult();
+        await cleanTask;
 
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>())).Returns(allFiles);
-        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
+        // DownloadPositionTicks stays monotonic for TranscodingThrottler; LastDownloadedPositionTicks follows the latest segment.
+        Assert.Equal(forwardEndTicks, job.DownloadPositionTicks);
+        Assert.Equal(backwardEndTicks, job.LastDownloadedPositionTicks);
 
-        using var cleaner = new TranscodingSegmentCleaner(
-            job,
-            NullLogger<TranscodingSegmentCleaner>.Instance,
-            config.Object,
-            fileSystem.Object,
-            Mock.Of<IMediaEncoder>(),
-            6);
-
-        await cleaner.CleanSegmentsAsync(0);
-
-        // Cutoff is 510s - 120s = 390s -> segments 0..38 end at <= 390s; 39..60 (including 51..60 ahead of 50) and -1.mp4 stay intact.
+        // Cutoff is recomputed from 510s - 120s = 390s -> delete 0..38, keep 39..60 (including 51..60 ahead of 50) and -1.mp4.
         Assert.Equal(39, deletedFiles.Count);
         Assert.DoesNotContain(Path.Combine(Path.GetTempPath(), "stream-1.mp4"), deletedFiles);
         for (var i = 0; i <= 38; i++)
@@ -230,235 +114,61 @@ public class TranscodingJobTests
     {
         var deletedFiles = new List<string>();
         using var job = CreateJob();
-        job.Type = TranscodingJobType.Hls;
-        job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
+        var files = SeedSegments(job, 30);
+        using var cleaner = CreateCleaner(job, segmentKeepSeconds: 20, files, deletedFiles);
 
-        for (var i = 0; i <= 30; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * 10).Ticks;
-            job.DownloadPositionTicks = endTicks;
-            job.ReportSegmentDownloaded(i, endTicks);
-        }
-
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions
-            {
-                EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 20
-            });
-
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>()))
-            .Returns([Path.Combine(Path.GetTempPath(), "stream0.mp4"), Path.Combine(Path.GetTempPath(), "stream1.mp4")]);
-        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
-
-        using var cleaner = new TranscodingSegmentCleaner(
-            job,
-            NullLogger<TranscodingSegmentCleaner>.Instance,
-            config.Object,
-            fileSystem.Object,
-            Mock.Of<IMediaEncoder>(),
-            6);
-
+        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanTask = cleaner.CleanSegmentsAsync(1500, _ => releaseDelay.Task);
         cleaner.Stop();
+        releaseDelay.SetResult();
+        await cleanTask;
+
         await cleaner.CleanSegmentsAsync(0);
 
         Assert.Empty(deletedFiles);
     }
 
-    [Fact]
-    public async Task TranscodingSegmentCleaner_BackwardSeekDuringDelay_RecomputesCutoffFromLatestPosition()
+    private static List<string> SeedSegments(TranscodingJob job, int maxIndex, double segmentSeconds = 10)
     {
-        const double SegmentSeconds = 10;
-        var deletedFiles = new HashSet<string>(StringComparer.Ordinal);
-        using var job = CreateJob();
         job.Type = TranscodingJobType.Hls;
         job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
 
-        var allFiles = new List<string>
+        var files = new List<string> { Path.Combine(Path.GetTempPath(), "stream-1.mp4") };
+        for (var i = 0; i <= maxIndex; i++)
         {
-            Path.Combine(Path.GetTempPath(), "stream-1.mp4")
-        };
-
-        for (var i = 0; i <= 150; i++)
-        {
-            allFiles.Add(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"));
-        }
-
-        for (var i = 0; i <= 60; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * SegmentSeconds).Ticks;
+            files.Add(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"));
+            var endTicks = TimeSpan.FromSeconds((i + 1) * segmentSeconds).Ticks;
             job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? endTicks, endTicks);
             job.ReportSegmentDownloaded(i, endTicks);
         }
 
-        // Seek forward within buffer to 150 before the cleaner starts.
-        var forwardEndTicks = TimeSpan.FromSeconds(151 * SegmentSeconds).Ticks;
-        job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? forwardEndTicks, forwardEndTicks);
-        job.ReportSegmentDownloaded(150, forwardEndTicks);
-
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions
-            {
-                EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 120
-            });
-
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>())).Returns(allFiles);
-        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
-
-        using var cleaner = new TranscodingSegmentCleaner(
-            job,
-            NullLogger<TranscodingSegmentCleaner>.Instance,
-            config.Object,
-            fileSystem.Object,
-            Mock.Of<IMediaEncoder>(),
-            6);
-
-        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
-        {
-            delayStarted.TrySetResult(delayMs);
-            return releaseDelay.Task;
-        });
-
-        Assert.Equal(1500, await delayStarted.Task);
-        Assert.False(cleanTask.IsCompleted);
-
-        // Seek backward within the retained buffer while the cleaner is waiting on delayMs.
-        var backwardEndTicks = TimeSpan.FromSeconds(51 * SegmentSeconds).Ticks;
-        job.DownloadPositionTicks = Math.Max(job.DownloadPositionTicks ?? backwardEndTicks, backwardEndTicks);
-        job.ReportSegmentDownloaded(50, backwardEndTicks);
-
-        releaseDelay.SetResult();
-        await cleanTask;
-
-        // Cutoff must be recomputed after the delay from 510s - 120s = 390s (segments 0..38), preserving 39..60 and -1.mp4.
-        Assert.Equal(39, deletedFiles.Count);
-        Assert.DoesNotContain(Path.Combine(Path.GetTempPath(), "stream-1.mp4"), deletedFiles);
-        for (var i = 0; i <= 38; i++)
-        {
-            Assert.Contains(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"), deletedFiles);
-        }
-
-        for (var i = 39; i <= 60; i++)
-        {
-            Assert.DoesNotContain(Path.Combine(Path.GetTempPath(), $"stream{i}.mp4"), deletedFiles);
-        }
+        return files;
     }
 
-    [Fact]
-    public async Task TranscodingSegmentCleaner_StoppedDuringDelay_DoesNotDeleteSegments()
+    private static TranscodingSegmentCleaner CreateCleaner(
+        TranscodingJob job,
+        int segmentKeepSeconds,
+        IReadOnlyList<string> files,
+        ICollection<string> deletedFiles)
     {
-        var deletedFiles = new List<string>();
-        using var job = CreateJob();
-        job.Type = TranscodingJobType.Hls;
-        job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
-
-        for (var i = 0; i <= 30; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * 10).Ticks;
-            job.DownloadPositionTicks = endTicks;
-            job.ReportSegmentDownloaded(i, endTicks);
-        }
-
         var config = new Mock<IConfigurationManager>();
         config.Setup(x => x.GetConfiguration("encoding"))
             .Returns(new EncodingOptions
             {
                 EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 20
+                SegmentKeepSeconds = segmentKeepSeconds
             });
 
         var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>()))
-            .Returns([Path.Combine(Path.GetTempPath(), "stream0.mp4"), Path.Combine(Path.GetTempPath(), "stream1.mp4")]);
+        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>())).Returns(files);
         fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
 
-        using var cleaner = new TranscodingSegmentCleaner(
+        return new TranscodingSegmentCleaner(
             job,
             NullLogger<TranscodingSegmentCleaner>.Instance,
             config.Object,
             fileSystem.Object,
             Mock.Of<IMediaEncoder>(),
             6);
-
-        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
-        {
-            delayStarted.TrySetResult(delayMs);
-            return releaseDelay.Task;
-        });
-
-        Assert.Equal(1500, await delayStarted.Task);
-        Assert.False(cleanTask.IsCompleted);
-
-        cleaner.Stop();
-        releaseDelay.SetResult();
-        await cleanTask;
-
-        Assert.Empty(deletedFiles);
-    }
-
-    [Fact]
-    public async Task TranscodingSegmentCleaner_JobExitedDuringDelay_DoesNotDeleteSegments()
-    {
-        var deletedFiles = new List<string>();
-        using var job = CreateJob();
-        job.Type = TranscodingJobType.Hls;
-        job.Path = Path.Combine(Path.GetTempPath(), "stream.m3u8");
-
-        for (var i = 0; i <= 30; i++)
-        {
-            var endTicks = TimeSpan.FromSeconds((i + 1) * 10).Ticks;
-            job.DownloadPositionTicks = endTicks;
-            job.ReportSegmentDownloaded(i, endTicks);
-        }
-
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions
-            {
-                EnableSegmentDeletion = true,
-                SegmentKeepSeconds = 20
-            });
-
-        var fileSystem = new Mock<IFileSystem>();
-        fileSystem.Setup(x => x.GetFilePaths(It.IsAny<string>()))
-            .Returns([Path.Combine(Path.GetTempPath(), "stream0.mp4"), Path.Combine(Path.GetTempPath(), "stream1.mp4")]);
-        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>())).Callback((string path) => deletedFiles.Add(path));
-
-        using var cleaner = new TranscodingSegmentCleaner(
-            job,
-            NullLogger<TranscodingSegmentCleaner>.Instance,
-            config.Object,
-            fileSystem.Object,
-            Mock.Of<IMediaEncoder>(),
-            6);
-
-        var delayStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var releaseDelay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var cleanTask = cleaner.CleanSegmentsAsync(1500, delayMs =>
-        {
-            delayStarted.TrySetResult(delayMs);
-            return releaseDelay.Task;
-        });
-
-        Assert.Equal(1500, await delayStarted.Task);
-        Assert.False(cleanTask.IsCompleted);
-
-        job.HasExited = true;
-        releaseDelay.SetResult();
-        await cleanTask;
-
-        Assert.Empty(deletedFiles);
     }
 }

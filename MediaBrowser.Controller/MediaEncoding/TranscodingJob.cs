@@ -140,7 +140,7 @@ public sealed class TranscodingJob : IDisposable
     public long? DownloadPositionTicks { get; set; }
 
     /// <summary>
-    /// Gets or sets the end position ticks of the most recently downloaded segment.
+    /// Gets the end position ticks of the most recently downloaded segment.
     /// </summary>
     public long? LastDownloadedPositionTicks
     {
@@ -149,8 +149,6 @@ public sealed class TranscodingJob : IDisposable
             var value = Volatile.Read(ref _lastDownloadedPositionTicks);
             return value < 0 ? null : value;
         }
-
-        set => Volatile.Write(ref _lastDownloadedPositionTicks, value ?? -1);
     }
 
     /// <summary>
