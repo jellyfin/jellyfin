@@ -4,18 +4,27 @@ using System.IO;
 namespace Emby.Server.Implementations.IO
 {
     /// <summary>
-    /// Writes files atomically: the content goes to a temporary file in the
-    /// same directory first and is then moved over the target, so a failed
-    /// write (for example a full disk) cannot truncate the existing file.
+    /// Writes to a temporary file and normally replaces the target atomically.
+    /// On Linux, an EBUSY rename falls back to an in-place copy, which is not
+    /// atomic: readers may see partial content and a failed copy may leave an
+    /// incomplete file. This follows symbolic links and modifies the same inode
+    /// visible through hard links. The server configuration directory must be trusted.
+    /// Temporary file cleanup is best effort.
     /// </summary>
     internal static class AtomicFileWriter
     {
         /// <summary>
-        /// Writes a file atomically.
+        /// Writes a file, using a non-atomic fallback for Linux EBUSY.
         /// </summary>
         /// <param name="path">The target file path.</param>
         /// <param name="write">Writes the file content to the given stream.</param>
         public static void Write(string path, Action<Stream> write)
+            => Write(path, write, (src, dst) => File.Move(src, dst, overwrite: true), CopyInPlace);
+
+        internal static void Write(string path, Action<Stream> write, Action<string, string> move)
+            => Write(path, write, move, CopyInPlace);
+
+        internal static void Write(string path, Action<Stream> write, Action<string, string> move, Action<string, string> copy)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
             ArgumentNullException.ThrowIfNull(write);
@@ -53,7 +62,31 @@ namespace Emby.Server.Implementations.IO
                     File.SetUnixFileMode(tempPath, targetMode.Value);
                 }
 
-                File.Move(tempPath, targetPath, overwrite: true);
+                try
+                {
+                    move(tempPath, targetPath);
+                }
+                catch (IOException moveError) when (OperatingSystem.IsLinux() && moveError.HResult == 16)
+                {
+                    try
+                    {
+                        // Hard links share the same inode and will observe this in-place update.
+                        copy(tempPath, path);
+                    }
+                    catch (Exception copyError)
+                    {
+                        throw new AggregateException("Rename and in-place fallback failed.", moveError, copyError);
+                    }
+
+                    try
+                    {
+                        File.Delete(tempPath);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Best effort cleanup after a successful copy.
+                    }
+                }
             }
             catch
             {
@@ -71,6 +104,14 @@ namespace Emby.Server.Implementations.IO
 
                 throw;
             }
+        }
+
+        private static void CopyInPlace(string source, string destination)
+        {
+            using var input = File.OpenRead(source);
+            using var output = new FileStream(destination, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+            output.Flush(flushToDisk: true);
         }
     }
 }

@@ -50,9 +50,7 @@ namespace Emby.Server.Implementations.AppBase
 
                 Directory.CreateDirectory(directory);
 
-                // Save it after load in case we got new items. Write
-                // atomically so a failed write cannot truncate the
-                // existing file.
+                // The Linux EBUSY fallback is non-atomic and may leave a partial file.
                 var bytesToWrite = newBytes.ToArray();
                 AtomicFileWriter.Write(path, stream => stream.Write(bytesToWrite));
             }
