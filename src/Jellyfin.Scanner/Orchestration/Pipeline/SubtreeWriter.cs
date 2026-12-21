@@ -108,6 +108,24 @@ internal sealed class SubtreeWriter : IDisposable
             ImagesChanged = run.Totals.ImagesChanged || (result.Committed && result.Plan.Operations.Any(o => o.Source?.ImagesChanged == true))
         };
 
+    // It could not even be planned, so which of its new files are moved ones is not known. A moved file is only found by its size,
+    // so the removed files that one of them can be stay, and are deleted in a later scan if they are still gone. A file whose size
+    // is not known yet, such as a disc folder, can be any of them.
+    private static void KeepMoveCandidates(EnrichedSubtree subtree)
+    {
+        var sizes = subtree.Items.Where(i => i.Source.ExistingItemId is null).Select(i => i.Item.Size).ToList();
+        if (sizes.Count == 0)
+        {
+            return;
+        }
+
+        var removedFiles = subtree.Source.RemovedFiles;
+        removedFiles.Remove(removedFiles.GetAll()
+            .Where(f => sizes.Exists(s => s is not > 0 || s == f.Size))
+            .Select(f => f.KnownItemId!.Value)
+            .ToList());
+    }
+
     private static EnrichedSubtree GetPart(EnrichedSubtree subtree, Subtree part)
     {
         var ids = part.Containers.Concat(part.Items).Select(i => i.Source.Item.Id).ToHashSet();
@@ -141,6 +159,11 @@ internal sealed class SubtreeWriter : IDisposable
 
         // Also if it could not be saved. Otherwise the stored item would be deleted at the end, and its user data with it.
         subtree.Source.RemovedFiles.Remove(result.Plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Move).Select(o => o.ItemId));
+        if (result.Error is not null && result.Plan.IsEmpty)
+        {
+            KeepMoveCandidates(subtree);
+        }
+
         AddTotals(result, run);
         await MarkAsCheckedAsync(subtree, result).ConfigureAwait(false);
         return (result.Inserted.Count + result.Updated.Count + result.Moved.Count, result.Committed ? result.Plan.FollowUpJobs.Count : 0);

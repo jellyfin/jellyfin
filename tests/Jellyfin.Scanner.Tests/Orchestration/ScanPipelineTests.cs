@@ -9,6 +9,7 @@ using Emby.Server.Implementations.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
@@ -179,6 +180,33 @@ public class ScanPipelineTests
     }
 
     [Fact]
+    public async Task SubtreeThatCannotBePlanned_DoesNotStopTheScan_AndKeepsWhatWasMoved()
+    {
+        var planner = new BreakablePlanner("Show 1 S01E99");
+        await using var host = await CreateWithSizesAsync(3, s => s.AddSingleton<IPersistencePlanner>(p => planner.Wrap(ActivatorUtilities.CreateInstance<PersistencePlanner>(p))));
+        await host.ScanAsync();
+        var episode = host.GetItem<Episode>("Show 3/Season 1/Show 3 S01E05.mkv");
+        await host.SetPlayedAsync(episode);
+        host.Move("Show 3/Season 1/Show 3 S01E05.mkv", "Show 1/Season 1/Show 1 S01E99.mkv");
+        host.Remove("Show 3/Season 1/Show 3 S01E06.mkv");
+        host.AddFile("Show 2/Season 1/Show 2 S01E99.mkv", 55555);
+        planner.IsBroken = true;
+
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        Assert.Equal(ScanStatus.Completed, result.Status);
+
+        Assert.NotEmpty(host.Errors);
+        Assert.Equal((1, 1), (result.ItemsAdded, result.ItemsRemoved));
+        Assert.Contains(host.GetItems(), i => i.Id.Equals(episode.Id));
+
+        planner.IsBroken = false;
+        await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        var moved = host.GetItem<Episode>("Show 1/Season 1/Show 1 S01E99.mkv");
+        Assert.Equal(episode.Id, moved.Id);
+        Assert.True(host.IsPlayed(moved));
+    }
+
+    [Fact]
     public async Task NewVersionAndNewExtra_JoinAnUnchangedMovie()
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "A (2000)/A (2000) - 1080p.mkv\nB (2000)/B (2000).mkv"));
@@ -282,10 +310,10 @@ public class ScanPipelineTests
     }
 
     // So that a moved file cannot be mistaken for another one.
-    private static async Task<PersistenceHost> CreateWithSizesAsync(int count)
+    private static async Task<PersistenceHost> CreateWithSizesAsync(int count, Action<IServiceCollection>? configure = null)
     {
         var library = CreateShows(count);
-        var host = await PersistenceHost.CreateAsync(library);
+        var host = await PersistenceHost.CreateAsync(library, configure);
         for (var i = 0; i < library.Files.Count; i++)
         {
             host.AddFile(library.Files[i], 1000 + i);
@@ -306,5 +334,23 @@ public class ScanPipelineTests
         }
 
         return library;
+    }
+
+    // Fails to plan every subtree with a file whose path contains the text, while it is broken.
+    private sealed class BreakablePlanner(string pathPart)
+    {
+        public string PathPart { get; } = pathPart;
+
+        public bool IsBroken { get; set; }
+
+        public IPersistencePlanner Wrap(IPersistencePlanner planner) => new Planner(this, planner);
+
+        private sealed class Planner(BreakablePlanner owner, IPersistencePlanner inner) : IPersistencePlanner
+        {
+            public ValueTask<PersistencePlan> CreatePlanAsync(PersistenceInput input, ScanRequest request, CancellationToken cancellationToken)
+                => owner.IsBroken && input.Items.Any(i => i.Item.Path?.Contains(owner.PathPart, StringComparison.Ordinal) == true)
+                    ? throw new InvalidOperationException("Broken")
+                    : inner.CreatePlanAsync(input, request, cancellationToken);
+        }
     }
 }
