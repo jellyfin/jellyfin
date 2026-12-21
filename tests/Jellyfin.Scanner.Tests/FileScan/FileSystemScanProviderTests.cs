@@ -8,6 +8,7 @@ using Emby.Naming.Common;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.FileScan.Ignore;
+using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Drawing;
@@ -224,6 +225,17 @@ public class FileSystemScanProviderTests
     }
 
     [Fact]
+    public async Task ScanAsync_VobSubIndex_IsSidecarOfTheVideo()
+    {
+        var fileSystem = CreateFileSystem(_root, ["Up/Up.mkv", "Up/Up.en.idx", "Up/Up.en.sub"]);
+        var context = ScanContextFactory.Create(fileSystem, _root);
+
+        var file = Assert.Single(await ScanAsync(fileSystem, context));
+
+        Assert.Equal(["Up.en.idx", "Up.en.sub"], file.SidecarPaths.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ScanAsync_MissingRoot_IsReported()
     {
         var context = ScanContextFactory.Create(new InMemoryFileSystem(), _root);
@@ -353,6 +365,7 @@ public class FileSystemScanProviderTests
             new NamingOptions(),
             Mock.Of<IImageProcessor>(p => p.SupportedInputFormats == new[] { "jpg", "jpeg", "png" }),
             ignoreRules,
+            new MultiFileSubtitles([new VobSub()]),
             NullLogger<FileSystemScanProvider>.Instance);
     }
 

@@ -6,6 +6,7 @@ using System.Threading;
 using Emby.Naming.Common;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.FileScan.Ignore;
+using Jellyfin.Scanner.FileScan.Subtitles;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Playlists;
@@ -46,12 +47,14 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     /// <param name="namingOptions">The naming options, which define what counts as a media file.</param>
     /// <param name="imageProcessor">The image processor, which defines what counts as a photo.</param>
     /// <param name="ignoreRules">The ignore rules.</param>
+    /// <param name="multiFileSubtitles">The subtitle formats made of several files, whose files are sidecars too.</param>
     /// <param name="logger">The logger.</param>
     public FileSystemScanProvider(
         IFileSystem fileSystem,
         NamingOptions namingOptions,
         IImageProcessor imageProcessor,
         ScanIgnoreRuleSet ignoreRules,
+        MultiFileSubtitles multiFileSubtitles,
         ILogger<FileSystemScanProvider> logger)
     {
         _fileSystem = fileSystem;
@@ -69,6 +72,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         _fileSidecarExtensions = CreateSet(
             _folderSidecarExtensions,
             namingOptions.SubtitleFileExtensions,
+            multiFileSubtitles.Extensions,
             namingOptions.LyricFileExtensions);
     }
 

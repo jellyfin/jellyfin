@@ -13,6 +13,7 @@ using Jellyfin.Scanner.Enrichment.People;
 using Jellyfin.Scanner.Enrichment.Probe;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
+using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Book;
 using Jellyfin.Scanner.Identification.Folders;
@@ -221,6 +222,8 @@ public static class ScannerServiceCollectionExtensions
     {
         services.AddSingleton<ScanIgnoreRuleSet>();
         services.AddSingleton<ChangeDetector>();
+        services.AddSingleton<MultiFileSubtitles>();
+        services.AddSingleton<IMultiFileSubtitle, VobSub>();
     }
 
     private static void AddIdentification(IServiceCollection services)

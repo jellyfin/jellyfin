@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
 using Jellyfin.Scanner.FileScan.Delta;
+using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -128,7 +129,6 @@ public class ChangeDetectorTests
 
     [Theory]
     [InlineData("Up.en.srt", "Up.en.srt")]
-    [InlineData("Up.en.idx", "Up.en.sub")]
     public async Task DetectAsync_KnownExternalFile_IsUnchanged(string known, string found)
     {
         AddKnownFile("Up.mkv", externalFiles: [known]);
@@ -136,6 +136,31 @@ public class ChangeDetectorTests
         var result = await DetectAsync(WithSidecar("Up.mkv", found));
 
         Assert.Equal(FileChangeKind.Unchanged, Assert.Single(result).Kind);
+    }
+
+    // What the server records of a VobSub pair (#17746): the .idx while both are there, the .sub alone without the .idx, and
+    // nothing for an .idx without its .sub, which cannot be probed. The video itself does not change.
+    [Theory]
+    [InlineData("Up.en.idx", "Up.en.idx,Up.en.sub", FileChangeKind.Unchanged)]
+    [InlineData("Up.en.idx", "Up.en.sub", FileChangeKind.Changed)]
+    [InlineData("Up.en.idx", "Up.en.idx", FileChangeKind.Changed)]
+    [InlineData("Up.en.idx", "", FileChangeKind.Changed)]
+    [InlineData("Up.en.sub", "Up.en.sub", FileChangeKind.Unchanged)]
+    [InlineData("Up.en.sub", "Up.en.idx,Up.en.sub", FileChangeKind.Changed)]
+    [InlineData("", "Up.en.idx", FileChangeKind.Unchanged)]
+    [InlineData("", "Up.en.idx,Up.en.sub", FileChangeKind.Changed)]
+    public async Task DetectAsync_VobSubPair_ChangesWithEitherFile(string recorded, string present, FileChangeKind expected)
+    {
+        AddKnownFile("Up.mkv", externalFiles: recorded.Length == 0 ? [] : [recorded]);
+        var files = present.Split(',', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var file in files)
+        {
+            _fileSystem.AddFile(GetFullPath(file));
+        }
+
+        var result = await DetectAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() });
+
+        Assert.Equal(expected, Assert.Single(result).Kind);
     }
 
     [Theory]
@@ -271,7 +296,7 @@ public class ChangeDetectorTests
     }
 
     private ChangeDetector CreateDetector()
-        => new(new KnownFileList(_knownFiles), _fileSystem, new NamingOptions(), NullLogger<ChangeDetector>.Instance);
+        => new(new KnownFileList(_knownFiles), _fileSystem, new NamingOptions(), new MultiFileSubtitles([new VobSub()]), NullLogger<ChangeDetector>.Instance);
 
     private Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(params ScannedFile[] files)
         => DetectAsync(ScanMode.Incremental, files);
