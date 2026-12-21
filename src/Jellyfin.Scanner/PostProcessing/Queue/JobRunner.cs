@@ -66,11 +66,19 @@ internal sealed class JobRunner
     /// Runs a job.
     /// </summary>
     /// <param name="job">The job.</param>
-    /// <param name="stopAt">When the job has to stop, or <c>null</c> if it does not.</param>
+    /// <param name="stopAt">When the job has to stop, or <c>null</c> if it does not. If that has passed, the job waits.</param>
     /// <param name="cancellationToken">Stops the job because the server shuts down.</param>
     /// <returns>A task.</returns>
     public async Task RunAsync(PostProcessingJobEntity job, DateTimeOffset? stopAt, CancellationToken cancellationToken)
     {
+        // Its time ended before it could start. Handlers can do much before they look at the token, so it does not start at all.
+        if (stopAt <= _timeProvider.GetUtcNow())
+        {
+            _logger.LogDebug("{JobType} for {ItemId} waits for the next time it may run", job.JobType, job.ItemId);
+            await _store.ReleaseAsync(job.Id).ConfigureAwait(false);
+            return;
+        }
+
         using var timer = stopAt is null ? new CancellationTokenSource() : new CancellationTokenSource(GetTimeLeft(stopAt.Value), _timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timer.Token, cancellationToken);
 

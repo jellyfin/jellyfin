@@ -362,6 +362,53 @@ public class QueueTests
         Assert.Single(host.GetStored());
     }
 
+    /// <summary>
+    /// The time can end while a job that was found in it is claimed. The job then waits for the next time.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task TimeEndsWhileJobIsClaimed_JobWaitsForTheNextTime()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.Trickplay);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, scan: Guid.NewGuid());
+        handler.Handle = async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return PostProcessingJobOutcome.Completed;
+        };
+
+        // 05:59:59, and the claim takes until 06:00:01.
+        host.Clock.Advance(TimeSpan.FromHours(18) - TimeSpan.FromSeconds(1));
+        host.OnClaim = () => host.Clock.Advance(TimeSpan.FromSeconds(2));
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        try
+        {
+            await host.Worker.StartReadyJobsAsync(stopping.Token);
+            host.OnClaim = null;
+            host.Clock.Advance(TimeSpan.FromHours(1));
+            await host.Worker.WaitForRunningJobsAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            // A job without a limit only stops with the server.
+            await stopping.CancelAsync();
+        }
+
+        Assert.Empty(handler.Jobs);
+        var stored = Assert.Single(host.GetStored());
+        Assert.Equal((PostProcessingJobState.Pending, 0), (stored.State, stored.Attempts));
+
+        // The next night.
+        handler.Handle = (_, _) => Task.FromResult(PostProcessingJobOutcome.Completed);
+        host.Clock.Advance(TimeSpan.FromHours(20));
+        await host.RunAsync();
+        Assert.Single(handler.Jobs);
+        Assert.Empty(host.GetStored());
+    }
+
     [Fact]
     public async Task TaskWithoutTriggers_OnlyRunsWhatSomebodyAsksFor()
     {

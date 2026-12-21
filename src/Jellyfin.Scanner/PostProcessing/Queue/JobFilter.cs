@@ -19,6 +19,12 @@ internal sealed record JobFilter
     public IReadOnlyList<string> ClosedTypes { get; init; } = [];
 
     /// <summary>
+    /// Gets when the jobs of the open types have to stop, as it was when they were found to be open. A type that is not here
+    /// has no limit.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> Deadlines { get; init; } = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+
+    /// <summary>
     /// Gets the IDs of the jobs that are running.
     /// </summary>
     public IReadOnlyList<Guid> RunningIds { get; init; } = [];

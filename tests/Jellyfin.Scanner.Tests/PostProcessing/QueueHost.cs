@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using Jellyfin.Scanner.Interception;
@@ -18,6 +19,7 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -45,7 +47,7 @@ internal sealed class QueueHost : IAsyncDisposable
         var connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
-        _dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(connectionString).Options;
+        _dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(connectionString).AddInterceptors(new ClaimInterceptor(this)).Options;
         using var context = CreateDbContext();
         context.Database.EnsureCreated();
 
@@ -73,6 +75,11 @@ internal sealed class QueueHost : IAsyncDisposable
     public IPostProcessingQueue Queue { get; private set; } = null!;
 
     public PostProcessingWorker Worker { get; private set; } = null!;
+
+    /// <summary>
+    /// Gets or sets what happens while the worker claims a job, before it starts it.
+    /// </summary>
+    public Action? OnClaim { get; set; }
 
     public JellyfinDbContext CreateDbContext() => new(
         _dbOptions,
@@ -168,5 +175,21 @@ internal sealed class QueueHost : IAsyncDisposable
     {
         _stores.ForEach(s => s.Dispose());
         await _connection.DisposeAsync();
+    }
+
+    /// <summary>
+    /// Lets a test act while the worker claims a job.
+    /// </summary>
+    private sealed class ClaimInterceptor(QueueHost host) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.ChangeTracker.Entries<PostProcessingJobEntity>().Any(e => e.State == EntityState.Modified && e.Entity.State == PostProcessingJobState.Running) == true)
+            {
+                host.OnClaim?.Invoke();
+            }
+
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
     }
 }

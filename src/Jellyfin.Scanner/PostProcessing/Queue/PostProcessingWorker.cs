@@ -105,7 +105,7 @@ internal sealed class PostProcessingWorker : BackgroundService
             && CreateFilter(type => _running.Values.Count(r => string.Equals(r.JobType, type, StringComparison.Ordinal)) < options.GetJobLimit(type)) is { IsEmpty: false } filter
             && await _store.ClaimAsync(filter, cancellationToken).ConfigureAwait(false) is { } job)
         {
-            RunInBackground(job, cancellationToken);
+            RunInBackground(job, filter, cancellationToken);
         }
 
         await ReportProgressAsync(cancellationToken).ConfigureAwait(false);
@@ -152,11 +152,13 @@ internal sealed class PostProcessingWorker : BackgroundService
         }
     }
 
-    private void RunInBackground(PostProcessingJobEntity job, CancellationToken cancellationToken)
+    private void RunInBackground(PostProcessingJobEntity job, JobFilter filter, CancellationToken cancellationToken)
     {
         var running = new RunningJob(job.JobType);
         _running[job.Id] = running;
-        var stopAt = job.IgnoresSchedule ? null : _schedule.GetTiming(job.JobType).ClosesAt;
+
+        // The end of the time in which the job was claimed, also if it has passed during the claim. The runner then puts it back.
+        DateTimeOffset? stopAt = !job.IgnoresSchedule && filter.Deadlines.TryGetValue(job.JobType, out var deadline) ? deadline : null;
 
         // Handlers may block for long.
         running.Task = Task.Run(() => RunAsync(job, stopAt, cancellationToken), CancellationToken.None);
@@ -182,11 +184,14 @@ internal sealed class PostProcessingWorker : BackgroundService
 
     private JobFilter CreateFilter(Func<string, bool> canStart)
     {
-        var types = _runner.JobTypes.Where(canStart).ToLookup(t => _schedule.GetTiming(t).IsOpen);
+        var timings = _runner.JobTypes.Where(canStart).ToDictionary(t => t, _schedule.GetTiming, StringComparer.Ordinal);
         return new JobFilter
         {
-            OpenTypes = types[true].ToArray(),
-            ClosedTypes = types[false].ToArray(),
+            OpenTypes = timings.Where(t => t.Value.IsOpen).Select(t => t.Key).ToArray(),
+            ClosedTypes = timings.Where(t => !t.Value.IsOpen).Select(t => t.Key).ToArray(),
+            Deadlines = timings
+                .Where(t => t.Value is { IsOpen: true, ClosesAt: not null })
+                .ToDictionary(t => t.Key, t => t.Value.ClosesAt!.Value, StringComparer.Ordinal),
             RunningIds = _running.Keys.ToArray(),
             Now = _timeProvider.GetUtcNow().UtcDateTime
         };
