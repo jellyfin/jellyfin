@@ -85,11 +85,14 @@ namespace Emby.Server.Implementations.Library
                     .SetProperty(f => f.AudioStreamIndex, userData.AudioStreamIndex)
                     .SetProperty(f => f.IsFavorite, userData.IsFavorite)
                     .SetProperty(f => f.LastPlayedDate, userData.LastPlayedDate)
+                    .SetProperty(f => f.LastSkippedDate, userData.LastSkippedDate)
                     .SetProperty(f => f.Likes, userData.Likes)
+                    .SetProperty(f => f.PartiallyPlayed, userData.PartiallyPlayed)
                     .SetProperty(f => f.PlaybackPositionTicks, userData.PlaybackPositionTicks)
                     .SetProperty(f => f.PlayCount, userData.PlayCount)
                     .SetProperty(f => f.Played, userData.Played)
                     .SetProperty(f => f.Rating, userData.Rating)
+                    .SetProperty(f => f.SkipCount, userData.SkipCount)
                     .SetProperty(f => f.SubtitleStreamIndex, userData.SubtitleStreamIndex));
 
             transaction.Commit();
@@ -153,6 +156,11 @@ namespace Emby.Server.Implementations.Library
                 userData.Played = userDataDto.Played.Value;
             }
 
+            if (userDataDto.PartiallyPlayed.HasValue)
+            {
+                userData.PartiallyPlayed = userDataDto.PartiallyPlayed.Value;
+            }
+
             if (userDataDto.LastPlayedDate.HasValue)
             {
                 userData.LastPlayedDate = userDataDto.LastPlayedDate.Value;
@@ -181,6 +189,7 @@ namespace Emby.Server.Implementations.Library
                 PlaybackPositionTicks = dto.PlaybackPositionTicks,
                 PlayCount = dto.PlayCount,
                 Played = dto.Played,
+                PartiallyPlayed = dto.PartiallyPlayed,
                 SkipCount = dto.SkipCount,
                 LastSkippedDate = dto.LastSkippedDate,
                 Rating = dto.Rating,
@@ -201,6 +210,7 @@ namespace Emby.Server.Implementations.Library
                 PlaybackPositionTicks = dto.PlaybackPositionTicks,
                 PlayCount = dto.PlayCount,
                 Played = dto.Played,
+                PartiallyPlayed = dto.PartiallyPlayed,
                 SkipCount = dto.SkipCount,
                 LastSkippedDate = dto.LastSkippedDate,
                 Rating = dto.Rating,
@@ -460,6 +470,7 @@ namespace Emby.Server.Implementations.Library
                 PlayCount = data.PlayCount,
                 Rating = data.Rating,
                 Played = data.Played,
+                PartiallyPlayed = data.PartiallyPlayed,
                 LastPlayedDate = data.LastPlayedDate,
                 SkipCount = data.SkipCount,
                 LastSkippedDate = data.LastSkippedDate,

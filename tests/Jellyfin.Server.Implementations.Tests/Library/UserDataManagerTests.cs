@@ -386,4 +386,79 @@ public sealed class UserDataManagerTests : IDisposable
         var item = CreateAudioBook();
         Assert.Throws<ArgumentNullException>(() => _userDataManager.GetUserData(null!, item));
     }
+
+    [Fact]
+    public void SaveUserData_AudioPlayAndSkipFields_ArePersisted()
+    {
+        var item = CreateAudioBook();
+        var currentKey = item.GetUserDataKeys()[0];
+        var skippedDate = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            ctx.SaveChanges();
+        }
+
+        _userDataManager.SaveUserData(
+            _user,
+            item,
+            new UserItemData
+            {
+                Key = currentKey,
+                PartiallyPlayed = true,
+                SkipCount = 3,
+                LastSkippedDate = skippedDate
+            },
+            UserDataSaveReason.UpdateUserRating,
+            CancellationToken.None);
+
+        using (var ctx = CreateDbContext())
+        {
+            var row = ctx.UserData.Single(e => e.ItemId.Equals(item.Id) && e.CustomDataKey == currentKey);
+
+            Assert.True(row.PartiallyPlayed);
+            Assert.Equal(3, row.SkipCount);
+            Assert.Equal(skippedDate, row.LastSkippedDate);
+        }
+    }
+
+    [Fact]
+    public void SaveUserData_AudioPlayAndSkipFields_AreSyncedToRetiredKeyRows()
+    {
+        var item = CreateAudioBook();
+        var retiredKey = "Author-Old Album-0001Old File Name";
+        var skippedDate = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            ctx.UserData.Add(CreateUserDataRow(item, retiredKey, 0));
+            ctx.SaveChanges();
+        }
+
+        _userDataManager.SaveUserData(
+            _user,
+            item,
+            new UserItemData
+            {
+                Key = item.GetUserDataKeys()[0],
+                PartiallyPlayed = true,
+                SkipCount = 3,
+                LastSkippedDate = skippedDate
+            },
+            UserDataSaveReason.UpdateUserRating,
+            CancellationToken.None);
+
+        using (var ctx = CreateDbContext())
+        {
+            var retiredRow = ctx.UserData.Single(e => e.ItemId.Equals(item.Id) && e.CustomDataKey == retiredKey);
+
+            Assert.True(retiredRow.PartiallyPlayed);
+            Assert.Equal(3, retiredRow.SkipCount);
+            Assert.Equal(skippedDate, retiredRow.LastSkippedDate);
+        }
+    }
 }
