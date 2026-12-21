@@ -1,13 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Providers;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
@@ -106,6 +113,69 @@ public sealed class AmbiguityTests : IDisposable
         Assert.Empty(_series.Searches);
     }
 
+    /// <summary>
+    /// The libraries of a scan share its cache, but each asks the providers that are enabled in it.
+    /// </summary>
+    /// <param name="first">The provider of the library that is resolved first.</param>
+    /// <param name="second">The provider of the other one.</param>
+    /// <param name="isOneScan">Whether both are in one scan, or each in its own.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("Movies", "Series", false)]
+    [InlineData("Movies", "Series", true)]
+    [InlineData("Series", "Movies", true)]
+    public async Task Resolve_LibrariesWithOtherProviders_EachAsksItsOwn(string first, string second, bool isOneScan)
+    {
+        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        _series.SearchResults = [new() { Name = "Show" }];
+        var scope = CreateScope();
+
+        var results = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var provider in new[] { first, second })
+        {
+            results[provider] = await ResolveInLibraryAsync(provider, isOneScan ? scope : CreateScope(), [provider]);
+        }
+
+        Assert.Equal("Movie", results["Movies"]);
+        Assert.Equal("Episode", results["Series"]);
+    }
+
+    [Fact]
+    public async Task Resolve_LibrariesWithSameProvider_SearchedOnce()
+    {
+        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        var scope = CreateScope();
+
+        Assert.Equal("Movie", await ResolveInLibraryAsync("First", scope, [_movies.Name]));
+        Assert.Equal("Movie", await ResolveInLibraryAsync("Second", scope, [_movies.Name, _series.Name]));
+        Assert.Single(_movies.Searches);
+    }
+
+    /// <summary>
+    /// A provider names what it finds in the language that it is asked in.
+    /// </summary>
+    /// <param name="first">The language of the library that is resolved first.</param>
+    /// <param name="second">The language of the other one.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("de", "en")]
+    [InlineData("en", "de")]
+    public async Task Resolve_LibrariesWithOtherLanguages_EachAsksInItsOwn(string first, string second)
+    {
+        _movies.Search = info => info.MetadataLanguage == "de" ? [new() { Name = "Show - S01E01" }] : [new() { Name = "A Show" }];
+        var scope = CreateScope();
+
+        var results = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var language in new[] { first, second })
+        {
+            results[language] = await ResolveInLibraryAsync(language, scope, [_movies.Name, _series.Name], language);
+        }
+
+        Assert.Equal("Movie", results["de"]);
+        Assert.Equal("Movie, Episode", results["en"]);
+        Assert.Equal(2, _movies.Searches.Count);
+    }
+
     [Fact]
     public async Task Resolve_NfoNamesType_DecidesAlone()
     {
@@ -126,7 +196,7 @@ public sealed class AmbiguityTests : IDisposable
     [InlineData(typeof(Episode), "Episode")]
     public async Task Resolve_KnownFile_StaysWhatItIs(Type type, string expected)
     {
-        var stored = (MediaBrowser.Controller.Entities.BaseItem)Activator.CreateInstance(type)!;
+        var stored = (BaseItem)Activator.CreateInstance(type)!;
         stored.Id = Guid.NewGuid();
         _host.Library.Items.Add(stored);
         _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
@@ -188,6 +258,37 @@ public sealed class AmbiguityTests : IDisposable
         Array.ForEach(files, f => _host.FileSystem.AddFile(EnrichmentHost.GetPath(f)));
         var (_, results) = await _host.IdentifyAsync(null, options);
         return results.Select(r => string.Join(", ", r.Candidates.Select(c => c.Kind)));
+    }
+
+    private FileScanScope CreateScope() => _host.GetService<FileScanScopeFactory>().Create(Guid.NewGuid());
+
+    /// <summary>
+    /// Resolves the same file in a library of its own.
+    /// </summary>
+    private async Task<string> ResolveInLibraryAsync(string library, FileScanScope scope, string[] providers, string? language = null)
+    {
+        var path = EnrichmentHost.GetPath(library);
+        _host.FileSystem.AddDirectory(path);
+        _host.FileSystem.AddFile(Path.Combine(path, "Show", "Show - S01E01.mkv"));
+        var options = new LibraryOptions
+        {
+            PathInfos = [new MediaPathInfo(path)],
+            PreferredMetadataLanguage = language,
+            TypeOptions = [Enable(nameof(Movie), _movies.Name), Enable(nameof(Series), _series.Name)]
+        };
+
+        // The server finds them through the folders above the item.
+        _host.Library.Mock
+            .Setup(m => m.GetLibraryOptions(It.Is<BaseItem>(i => i.Path != null && i.Path.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.Ordinal))))
+            .Returns(options);
+        var root = new LibraryScanRoot { LibraryId = Guid.NewGuid(), Path = path, LibraryOptions = options };
+        var context = new ScanContext(new ScanRequest(), root, scope, new DirectoryService(_host.FileSystem));
+
+        var results = await _host.IdentifyRootAsync(context, EnrichmentSettings.Create(context));
+
+        return string.Join(", ", Assert.Single(results).Candidates.Select(c => c.Kind));
+
+        TypeOptions Enable(string type, string name) => new() { Type = type, MetadataFetchers = providers.Contains(name) ? [name] : [] };
     }
 
     private sealed class BrokenProvider : IRemoteMetadataProvider<Series, SeriesInfo>

@@ -24,8 +24,8 @@ internal sealed class OnlineCheck : IAmbiguityCheck
 {
     private const double Evidence = 0.5;
 
-    // The files of a series all ask for the same one.
-    private readonly ConditionalWeakTable<FileScanScope, ConcurrentDictionary<(Type Type, string Name, int? Year), Task<bool>>> _answers = new();
+    // The files of a series all ask for the same one, and so can those of other libraries with the same provider and language.
+    private readonly ConditionalWeakTable<FileScanScope, ConcurrentDictionary<SearchKey, Task<bool>>> _answers = new();
     private readonly ProviderInvoker _providers;
     private readonly ProviderThrottle _throttle;
     private readonly CarrierInitializer _initializer;
@@ -88,44 +88,51 @@ internal sealed class OnlineCheck : IAmbiguityCheck
             return false;
         }
 
-        var answers = _answers.GetOrCreateValue(context.Scope);
-        return await answers
-            .GetOrAdd((typeof(TItem), name, year), _ => SearchAsync<TItem, TLookup>(file, name, year, context, options, cancellationToken))
-            .ConfigureAwait(false);
-    }
-
-    private async Task<bool> SearchAsync<TItem, TLookup>(
-        ScannedFile file,
-        string name,
-        int? year,
-        ScanContext context,
-        EnrichmentOptions options,
-        CancellationToken cancellationToken)
-        where TItem : BaseItem, IHasLookupInfo<TLookup>, new()
-        where TLookup : ItemLookupInfo, new()
-    {
+        // Each library asks its own providers, in its own language.
         var item = new TItem { Path = file.Path, Name = name, ProductionYear = year };
         _initializer.SetParent(item, null, context);
+        var lookup = item.GetLookupInfo();
+        var answers = _answers.GetOrCreateValue(context.Scope);
         foreach (var provider in _providers.GetProviders(item, options).OfType<IRemoteMetadataProvider<TItem, TLookup>>())
         {
-            try
+            var key = new SearchKey(provider.GetType(), typeof(TItem), name, year, lookup.MetadataLanguage, lookup.MetadataCountryCode);
+            if (await answers.GetOrAdd(key, _ => SearchAsync(provider, lookup, name, year, cancellationToken)).ConfigureAwait(false))
             {
-                var results = await _throttle
-                    .RunAsync(provider.Name, () => provider.GetSearchResults(item.GetLookupInfo(), cancellationToken), cancellationToken)
-                    .ConfigureAwait(false);
-                if (results.Any(r => IsMatch(r, name, year)))
-                {
-                    return true;
-                }
-            }
-#pragma warning disable CA1031 // A provider that is down or broken must not stop the scan.
-            catch (Exception ex) when (ex is not OperationCanceledException)
-#pragma warning restore CA1031
-            {
-                _logger.LogError(ex, "{Provider} failed to search for {Name}", provider.Name, name);
+                return true;
             }
         }
 
         return false;
     }
+
+    private async Task<bool> SearchAsync<TItem, TLookup>(
+        IRemoteMetadataProvider<TItem, TLookup> provider,
+        TLookup lookup,
+        string name,
+        int? year,
+        CancellationToken cancellationToken)
+        where TItem : BaseItem, IHasLookupInfo<TLookup>
+        where TLookup : ItemLookupInfo, new()
+    {
+        try
+        {
+            var results = await _throttle
+                .RunAsync(provider.Name, () => provider.GetSearchResults(lookup, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+            return results.Any(r => IsMatch(r, name, year));
+        }
+#pragma warning disable CA1031 // A provider that is down or broken must not stop the scan.
+        catch (Exception ex) when (ex is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            // Not asked again in this scan.
+            _logger.LogError(ex, "{Provider} failed to search for {Name}", provider.Name, name);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// What a provider is asked. The path of the file is not part of it: the answer is the same for every file with the name.
+    /// </summary>
+    private readonly record struct SearchKey(Type Provider, Type Item, string Name, int? Year, string? Language, string? Country);
 }

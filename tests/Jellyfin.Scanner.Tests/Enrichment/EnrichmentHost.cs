@@ -297,6 +297,17 @@ internal sealed class EnrichmentHost : IDisposable
     public async Task<(ScanContext Context, List<IdentificationResult> Results)> IdentifyAsync(CollectionType? collectionType, EnrichmentOptions? options = null)
     {
         var context = CreateContext(collectionType);
+        return (context, await IdentifyRootAsync(context, options));
+    }
+
+    /// <summary>
+    /// Runs Stage 1, Stage 2 and the check of files that could be more than one thing.
+    /// </summary>
+    /// <param name="context">The library root and the scan it belongs to.</param>
+    /// <param name="options">The options, or <c>null</c> for those of a normal scan.</param>
+    /// <returns>The files that are items.</returns>
+    public async Task<List<IdentificationResult>> IdentifyRootAsync(ScanContext context, EnrichmentOptions? options = null)
+    {
         var results = new List<IdentificationResult>();
         await foreach (var file in GetService<IFileScanProvider>().ScanAsync(context.Root, context, CancellationToken.None))
         {
@@ -306,7 +317,7 @@ internal sealed class EnrichmentHost : IDisposable
             }
         }
 
-        return (context, results.OrderBy(r => r.File.Path, StringComparer.Ordinal).ToList());
+        return results.OrderBy(r => r.File.Path, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>

@@ -29,6 +29,11 @@ internal sealed class FakeRemoteProvider<T, TLookup>(string name, Func<TLookup, 
 
     public IReadOnlyList<RemoteSearchResult> SearchResults { get; set; } = [];
 
+    /// <summary>
+    /// Gets or sets what a search finds, if that depends on what is asked. Otherwise it is <see cref="SearchResults"/>.
+    /// </summary>
+    public Func<TLookup, IReadOnlyList<RemoteSearchResult>>? Search { get; set; }
+
     public Task<MetadataResult<T>> GetMetadata(TLookup info, CancellationToken cancellationToken)
     {
         Lookups.Add(info);
@@ -38,7 +43,7 @@ internal sealed class FakeRemoteProvider<T, TLookup>(string name, Func<TLookup, 
     public Task<IEnumerable<RemoteSearchResult>> GetSearchResults(TLookup searchInfo, CancellationToken cancellationToken)
     {
         Searches.Add(searchInfo);
-        return Task.FromResult(SearchResults.AsEnumerable());
+        return Task.FromResult((Search?.Invoke(searchInfo) ?? SearchResults).AsEnumerable());
     }
 
     public Task<HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken) => throw new NotSupportedException();
