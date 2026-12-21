@@ -18,6 +18,7 @@ namespace Jellyfin.Api.Controllers;
 /// The library scanner controller.
 /// </summary>
 [Authorize(Policy = Policies.RequiresElevation)]
+[Route("System/Scans")]
 public class ScannerController : BaseJellyfinApiController
 {
     private readonly ILibraryManager _libraryManager;
