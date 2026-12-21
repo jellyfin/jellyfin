@@ -376,7 +376,7 @@ namespace Jellyfin.Api.Tests.Helpers
 
             var mediaSourceManager = new Mock<IMediaSourceManager>();
             mediaSourceManager
-                .Setup(x => x.GetPlaybackMediaSources(It.IsAny<BaseItem>(), It.IsAny<User>(), true, It.IsAny<CancellationToken>()))
+                .Setup(x => x.GetPlaybackMediaSources(It.IsAny<BaseItem>(), It.IsAny<User>(), true, true, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new[] { requiresOpeningSource });
             mediaSourceManager
                 .Setup(x => x.OpenLiveStream(It.IsAny<LiveStreamRequest>(), It.IsAny<CancellationToken>()))

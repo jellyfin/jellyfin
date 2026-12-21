@@ -58,9 +58,10 @@ namespace MediaBrowser.Controller.Library
         /// <param name="item">Item to use.</param>
         /// <param name="user">User to use for operation.</param>
         /// <param name="allowMediaProbe">Option to allow media probe.</param>
+        /// <param name="ignoreSymlinks">Whether to resolve symlinks.</param>
         /// <param name="cancellationToken">CancellationToken to use for operation.</param>
         /// <returns>List of media sources wrapped in an awaitable task.</returns>
-        Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, CancellationToken cancellationToken);
+        Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, bool ignoreSymlinks, CancellationToken cancellationToken);
 
         /// <summary>
         /// Gets the static media sources.

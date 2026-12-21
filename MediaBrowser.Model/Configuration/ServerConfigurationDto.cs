@@ -97,7 +97,7 @@ public class ServerConfigurationDto
     public int ImageExtractionTimeoutMs { get; set; }
 
     [Obsolete("Deprecated Feature")]
-    public PathSubstitution[] PathSubstitutions { get; set; } = null!;
+    public PathSubstitution[] PathSubstitutions { get; set; } = [];
 
     public bool EnableSlowResponseWarning { get; set; }
 
