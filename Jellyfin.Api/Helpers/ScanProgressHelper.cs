@@ -34,11 +34,11 @@ public static class ScanProgressHelper
             StartTime = scan.StartedUtc,
             Stage = scan.Progress?.Stage,
             Progress = scan.Progress?.Percent ?? 0,
-            FilesFound = scan.Progress?.FilesFound ?? 0,
-            Identified = scan.Progress?.Identified ?? 0,
-            Enriched = scan.Progress?.Enriched ?? 0,
-            Persisted = scan.Progress?.Persisted ?? 0,
-            QueuedForPostProcessing = scan.Progress?.QueuedForPostProcessing ?? 0
+            DetectedCount = scan.Progress?.FilesFound ?? 0,
+            IdentifiedCount = scan.Progress?.Identified ?? 0,
+            EnrichedCount = scan.Progress?.Enriched ?? 0,
+            PersistedCount = scan.Progress?.Persisted ?? 0,
+            DispatchedCount = scan.Progress?.QueuedForPostProcessing ?? 0
         }).ToList();
     }
 
