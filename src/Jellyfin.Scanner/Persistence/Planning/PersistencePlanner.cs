@@ -98,6 +98,11 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             SubtreeRoot = input.SubtreeRoot,
             Operations = operations,
             UserDataHeirs = _heirs.Find(state),
+            CheckedItems = input.Containers.Concat(input.Items)
+                .Where(i => i.Source.ExistingItemId is not null && i.Item.DateLastRefreshed >= input.StartedUtc)
+                .Select(i => i.Source.ExistingItemId!.Value)
+                .ToList(),
+            CheckedUtc = input.StartedUtc.GetValueOrDefault(),
             FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request)
         });
     }

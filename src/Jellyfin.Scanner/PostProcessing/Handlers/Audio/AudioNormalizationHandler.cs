@@ -18,6 +18,10 @@ namespace Jellyfin.Scanner.PostProcessing.Handlers.Audio;
 /// <summary>
 /// Measures how loud a song or an album is, so that clients can play everything at the same volume.
 /// </summary>
+/// <remarks>
+/// Like the other jobs of Stage 5, it stores its result itself. Stage 4 would tell everybody that the item was updated, and write
+/// its metadata file, which does not have the value.
+/// </remarks>
 internal sealed class AudioNormalizationHandler : ItemJobHandler<BaseItem>
 {
     private readonly ILoudnessMeter _meter;

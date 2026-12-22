@@ -46,6 +46,12 @@ public sealed record PersistenceInput
     public IReadOnlyList<Guid> AddedItems { get; init; } = [];
 
     /// <summary>
+    /// Gets when Stage 3 started with the subtree, in UTC, or <c>null</c> if that does not matter. A stored item that was refreshed since
+    /// then was looked at, even if there is nothing to write for it.
+    /// </summary>
+    public DateTime? StartedUtc { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the library root was reachable. When <c>false</c> the planner must not delete anything.
     /// </summary>
     public bool IsLibraryRootReachable { get; init; } = true;

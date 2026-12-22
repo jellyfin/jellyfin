@@ -22,6 +22,10 @@ namespace Emby.Server.Implementations.Library;
 /// <remarks>
 /// A library is a directory below the user views path. It has a <c>.mblink</c> file for each of its folders, and a
 /// <c>.collection</c> file that is named after its type.
+/// <para>
+/// It is not part of any stage. Everything a scan stores refers to these folders, so they have to be there before it starts.
+/// The server also needs them when it starts, and when somebody changes a library.
+/// </para>
 /// </remarks>
 internal sealed class LibraryFolderUpdater
 {

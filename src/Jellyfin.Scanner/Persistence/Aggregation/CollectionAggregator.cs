@@ -18,8 +18,8 @@ namespace Jellyfin.Scanner.Persistence.Aggregation;
 /// Puts movies of the same series into a collection, in libraries that ask for it.
 /// </summary>
 /// <remarks>
-/// Collections are not part of the library they are made of and have a folder of their own, so they are left to the
-/// collection manager. It is the only aggregator that does not return what it wants written.
+/// Collections are not part of the library they are made of and have a folder of their own. So they are left to the collection
+/// manager, which stores them itself and tells others about them, instead of being returned as something to write.
 /// </remarks>
 internal sealed class CollectionAggregator : IScanAggregator
 {

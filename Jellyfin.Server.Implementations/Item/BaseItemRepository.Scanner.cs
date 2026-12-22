@@ -258,6 +258,14 @@ public sealed partial class BaseItemRepository
                         .Concat(saves.Select(o => (o.ItemId, Keys: (IReadOnlyList<string>)[])))
                         .DistinctBy(i => i.ItemId)
                         .ToList());
+
+                // What is saved has a newer date.
+                var checkedIds = plan.CheckedItems.Except(plan.Operations.Select(o => o.ItemId)).ToList();
+                if (checkedIds.Count > 0)
+                {
+                    await UpdateDateLastSavedAsync(context, checkedIds, plan.CheckedUtc, cancellationToken).ConfigureAwait(false);
+                }
+
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
                 foreach (var operation in saves)
@@ -278,12 +286,14 @@ public sealed partial class BaseItemRepository
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            await context.BaseItems
-                .WhereOneOrMany(itemIds, e => e.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(e => e.DateLastSaved, dateLastSaved), cancellationToken)
-                .ConfigureAwait(false);
+            await UpdateDateLastSavedAsync(context, itemIds, dateLastSaved, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    private static Task UpdateDateLastSavedAsync(JellyfinDbContext context, IReadOnlyList<Guid> itemIds, DateTime dateLastSaved, CancellationToken cancellationToken)
+        => context.BaseItems
+            .WhereOneOrMany(itemIds, e => e.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.DateLastSaved, dateLastSaved), cancellationToken);
 
     private List<KnownItem> GetKnownItems(
         JellyfinDbContext context,

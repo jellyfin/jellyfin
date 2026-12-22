@@ -7,19 +7,18 @@ using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
 
 /// <summary>
-/// The one place that runs Stage 4. Everything goes through it one after the other, also if several scans run.
+/// Runs Stage 4 for all scans, one subtree after the other. Only the refresh of a single item does not wait here, see
+/// <see cref="ItemRefresher"/>.
 /// </summary>
 internal sealed class SubtreeWriter : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly PersistenceRunner _runner;
-    private readonly IItemRepository _itemRepository;
     private readonly StoredItems _storedItems;
     private readonly VersionPlanner _versions;
     private readonly IItemIdentityService _identities;
@@ -28,14 +27,12 @@ internal sealed class SubtreeWriter : IDisposable
     /// Initializes a new instance of the <see cref="SubtreeWriter"/> class.
     /// </summary>
     /// <param name="runner">Stage 4.</param>
-    /// <param name="itemRepository">The item repository.</param>
     /// <param name="storedItems">Reads stored items.</param>
     /// <param name="versions">Knows the versions of the videos.</param>
     /// <param name="identities">Tells which items are the same.</param>
-    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems, VersionPlanner versions, IItemIdentityService identities)
+    public SubtreeWriter(PersistenceRunner runner, StoredItems storedItems, VersionPlanner versions, IItemIdentityService identities)
     {
         _runner = runner;
-        _itemRepository = itemRepository;
         _storedItems = storedItems;
         _versions = versions;
         _identities = identities;
@@ -107,6 +104,7 @@ internal sealed class SubtreeWriter : IDisposable
             SubtreeRoot = outermost.Count == 1 ? outermost[0].Source.Container?.Key : null,
             Containers = subtree.Containers,
             Items = subtree.Items,
+            StartedUtc = subtree.StartedUtc,
             RemovedFiles = source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : [],
             MovableFiles = CanHaveNewFiles(subtree) && !source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : []
         };
@@ -199,31 +197,6 @@ internal sealed class SubtreeWriter : IDisposable
         }
 
         AddTotals(result, run);
-        await MarkAsCheckedAsync(subtree, result).ConfigureAwait(false);
         return (result.Inserted.Count + result.Updated.Count + result.Moved.Count, result.QueuedJobs);
-    }
-
-    // An edited metadata file does not have to change the item. Without a new date it would be read in every scan.
-    private async Task MarkAsCheckedAsync(EnrichedSubtree subtree, PersistenceResult result)
-    {
-        if (!result.Committed)
-        {
-            return;
-        }
-
-        var writtenIds = result.Plan.Operations.Select(o => o.ItemId).ToHashSet();
-        var checkedIds = new List<Guid>();
-        foreach (var item in subtree.Containers.Concat(subtree.Items))
-        {
-            if (item.Source.ExistingItemId is { } id && !writtenIds.Contains(id) && item.Item.DateLastRefreshed >= subtree.StartedUtc)
-            {
-                checkedIds.Add(id);
-            }
-        }
-
-        if (checkedIds.Count > 0)
-        {
-            await _itemRepository.UpdateDateLastSavedAsync(checkedIds, subtree.StartedUtc, CancellationToken.None).ConfigureAwait(false);
-        }
     }
 }

@@ -41,6 +41,17 @@ public sealed record PersistencePlan
     public IReadOnlyList<(Guid ItemId, IReadOnlyList<string> Keys)> UserDataHeirs { get; init; } = [];
 
     /// <summary>
+    /// Gets the stored items that were looked at. Those without an operation only get <see cref="CheckedUtc"/> as the date they were
+    /// saved. Otherwise an edited metadata file that changes nothing would be read in every scan.
+    /// </summary>
+    public IReadOnlyList<Guid> CheckedItems { get; init; } = [];
+
+    /// <summary>
+    /// Gets when the scan started to look at <see cref="CheckedItems"/>, in UTC.
+    /// </summary>
+    public DateTime CheckedUtc { get; init; }
+
+    /// <summary>
     /// Gets the post-processing jobs to enqueue once the plan has been committed.
     /// </summary>
     public IReadOnlyList<PostProcessingJob> FollowUpJobs { get; init; } = [];

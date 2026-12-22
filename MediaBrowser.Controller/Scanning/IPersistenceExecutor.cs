@@ -8,10 +8,11 @@ namespace MediaBrowser.Controller.Scanning;
 /// Stage 4: applies a <see cref="PersistencePlan"/> to the database.
 /// </summary>
 /// <remarks>
-/// The executor is the only scanner component that writes to the database. It applies one plan in one
+/// What a scan finds only gets into the database through the executor. It applies one plan in one
 /// transaction with batched statements (no query per item) and either commits all of it or none of it.
 /// After a commit it raises the library change events and enqueues the plan's follow-up jobs.
-/// The orchestrator calls it from a single writer; it does not need to be thread safe.
+/// All scans together write one plan after the other. The refresh of a single item does not wait for them, so the executor
+/// has to be thread safe.
 /// </remarks>
 public interface IPersistenceExecutor
 {

@@ -20,6 +20,10 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV;
 /// Adds upcoming and missing episodes after a library scan, for the libraries that want them. It runs once for all series,
 /// when the files of all new episodes are known.
 /// </summary>
+/// <remarks>
+/// The provider stores the seasons and episodes itself, because the scheduled task uses it without a scan. So there is nothing
+/// to return.
+/// </remarks>
 public class TmdbMissingEpisodeAggregator : IScanAggregator
 {
     private readonly ILibraryManager _libraryManager;

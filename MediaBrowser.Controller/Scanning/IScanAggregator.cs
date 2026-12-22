@@ -15,13 +15,14 @@ namespace MediaBrowser.Controller.Scanning;
 /// items they come from. At the end of the scan they may add a final set of operations (for example
 /// deleting by-name items nothing refers to any more).
 /// <para>
-/// Aggregators may read from the database but never write; they return operations instead. They are
+/// Aggregators may read from the database, but return what they want written instead of writing it. They are
 /// called from the single Stage 4 writer in <see cref="IHasOrder.Order"/> order and must not start their
 /// own parallel work.
 /// </para>
 /// <para>
 /// The end of the scan is also the place for work that needs the whole library, such as drawing an image of it. Everything
-/// is committed by then, so an aggregator may also refresh single items through <see cref="IProviderManager.RefreshSingleItem"/>.
+/// is committed by then, so an aggregator may also refresh single items through <see cref="IProviderManager.RefreshSingleItem"/>,
+/// or use a service that stores something itself, such as the collection manager. No scan writes anything else in the meantime.
 /// </para>
 /// </remarks>
 public interface IScanAggregator : IHasOrder

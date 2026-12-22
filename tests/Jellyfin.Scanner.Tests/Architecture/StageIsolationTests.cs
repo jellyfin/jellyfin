@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Aggregation;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Enrichment;
 using Jellyfin.Scanner.Tests.Architecture.Violations.FileScan;
@@ -35,6 +36,24 @@ public class StageIsolationTests
         var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[0];
 
         Assert.Empty(rule.Check(_scannerTypes));
+    }
+
+    // What a scan finds is only written by the executor. The others are not about that:
+    // - ScanLibraries has the libraries themselves updated before the scan.
+    // - CollectionAggregator leaves collections to the collection manager.
+    // - MetadataSaveQueue sets the date of items after it wrote their metadata files.
+    // - The jobs of Stage 5 store their own results, or refresh the item when they are done.
+    [Fact]
+    public void OnlyTheExecutor_WritesItems()
+    {
+        var rule = new ArchitectureRule("Only the executor writes items", ["Jellyfin.Scanner"], ScannerArchitectureRules.IsItemWrite);
+
+        var writers = _scannerTypes
+            .Where(t => t != typeof(PersistenceExecutor) && rule.Check([t]).Any())
+            .Select(t => t.Name)
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(["AudioNormalizationHandler", "CollectionAggregator", "MetadataSaveQueue", "ScanLibraries", "SubtitlesHandler"], writers);
     }
 
     // Stage 3 calls these classes, which are in another project. What they find goes to the sink that Stage 3 passes to them.

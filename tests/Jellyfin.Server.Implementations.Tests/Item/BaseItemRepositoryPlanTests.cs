@@ -520,6 +520,35 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.NotEqual(date, context.BaseItems.Single(e => e.Id.Equals(second.Id)).DateLastSaved);
     }
 
+    [Fact]
+    public async Task CheckedItems_GetTheDateUnlessTheyAreWritten()
+    {
+        var (unchanged, written, deleted, other) = (CreateMovie("a"), CreateMovie("b"), CreateMovie("c"), CreateMovie("d"));
+        await ApplyAsync(Save(unchanged), Save(written), Save(deleted), Save(other));
+        var otherDate = GetDate(other);
+        var date = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var newer = date.AddDays(1);
+        written.DateLastSaved = newer;
+
+        var plan = CreatePlan([Save(written) with { Kind = PersistenceOperationKind.Update }, Delete(deleted)]) with
+        {
+            CheckedItems = [unchanged.Id, written.Id, deleted.Id],
+            CheckedUtc = date
+        };
+        await _repository.ApplyPersistencePlanAsync(plan, CancellationToken.None);
+        Assert.Equal((date, newer, null, otherDate), (GetDate(unchanged), GetDate(written), GetDate(deleted), GetDate(other)));
+
+        // A plan does not need an operation for that.
+        await _repository.ApplyPersistencePlanAsync(plan with { Operations = [], CheckedUtc = newer }, CancellationToken.None);
+        Assert.Equal((newer, newer, otherDate), (GetDate(unchanged), GetDate(written), GetDate(other)));
+
+        DateTime? GetDate(Movie movie)
+        {
+            using var context = CreateDbContext();
+            return context.BaseItems.SingleOrDefault(e => e.Id.Equals(movie.Id))?.DateLastSaved;
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
         BaseItem.LibraryManager = _previousLibraryManager!;

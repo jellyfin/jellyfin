@@ -8,9 +8,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
 using Microsoft.EntityFrameworkCore;
 
@@ -120,6 +122,20 @@ internal static class ScannerArchitectureRules
         nameof(ILibraryManager.GetMusicGenreId)
     ];
 
+    // Services that save items on their own.
+    private static readonly HashSet<Type> _itemWritingTypes =
+    [
+        typeof(IItemPersistenceService),
+        typeof(ICollectionManager),
+        typeof(IPlaylistManager)
+    ];
+
+    private static readonly HashSet<string> _itemRepositoryWriteMembers =
+    [
+        nameof(IItemRepository.ApplyPersistencePlanAsync),
+        nameof(IItemRepository.UpdateDateLastSavedAsync)
+    ];
+
     // LINQ methods that compare the elements themselves.
     private static readonly HashSet<string> _elementComparingMembers =
     [
@@ -195,10 +211,19 @@ internal static class ScannerArchitectureRules
             return false;
         }
 
-        return (typeof(ILibraryManager).IsAssignableFrom(declaringType) && _libraryManagerWriteMembers.Contains(method.Name))
-            || (typeof(BaseItem).IsAssignableFrom(declaringType) && _baseItemWriteMembers.Contains(method.Name))
-            || (typeof(IProviderManager).IsAssignableFrom(declaringType) && _providerManagerWriteMembers.Contains(method.Name));
+        return IsWriteThroughManager(method, declaringType);
     }
+
+    /// <summary>
+    /// Checks whether a referenced type or member saves or deletes items, which only the executor of Stage 4 should do.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsItemWrite(MemberInfo target)
+        => target is Type type
+            ? _itemWritingTypes.Contains(type)
+            : target is MethodBase { DeclaringType: { } declaringType } method
+                && ((typeof(IItemRepository).IsAssignableFrom(declaringType) && _itemRepositoryWriteMembers.Contains(method.Name)) || IsWriteThroughManager(method, declaringType));
 
     /// <summary>
     /// Checks whether a referenced type or member starts parallel work.
@@ -270,4 +295,9 @@ internal static class ScannerArchitectureRules
 
         static bool IsItem(Type type) => type.IsAssignableTo(typeof(BaseItem));
     }
+
+    private static bool IsWriteThroughManager(MethodBase method, Type declaringType)
+        => (typeof(ILibraryManager).IsAssignableFrom(declaringType) && _libraryManagerWriteMembers.Contains(method.Name))
+            || (typeof(BaseItem).IsAssignableFrom(declaringType) && _baseItemWriteMembers.Contains(method.Name))
+            || (typeof(IProviderManager).IsAssignableFrom(declaringType) && _providerManagerWriteMembers.Contains(method.Name));
 }
