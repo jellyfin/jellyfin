@@ -223,20 +223,32 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(expected.Split(" | "), Describe(host));
     }
 
-    // Whether these are movies or episodes is not clear from the names, but they are versions of the same one in either case.
+    // The versions, parts and extras of a movie are named like it, so they are no more episodes than the movie itself.
     [Theory]
     [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009).mkv")]
     [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009).mkv", "8x10 (2009)/Stills/1.txt")]
     [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009) - 720p.mkv")]
     [InlineData("8x10 (2009)/8x10 (2009)-cd1.mkv", "8x10 (2009)/8x10 (2009)-cd2.mkv")]
-    public async Task VersionsOfAnUndecidedVideo_AreOneItem(params string[] files)
+    [InlineData("8x10 (2009)/8x10 (2009)-trailer.mkv", "8x10 (2009)/8x10 (2009).mkv")]
+    public async Task VersionsOfAMovieNamedLikeAnEpisode_AreOneMovie(params string[] files)
     {
         await using var host = await CreateAsync(files);
 
         await host.ScanAsync();
 
         Assert.Equal(files.Take(2).Append(Movie).Select(host.GetPath).Order(StringComparer.Ordinal), host.GetItems().OfType<Video>().Select(v => v.Path).Order(StringComparer.Ordinal));
-        Assert.Single(Describe(host));
+        Assert.StartsWith("Movie 8x10 (2009)/8x10 (2009)", Assert.Single(Describe(host)), StringComparison.Ordinal);
+    }
+
+    // Unlike versions, other episodes do tell.
+    [Fact]
+    public async Task MovieNamedLikeAnEpisode_IsOneNextToOtherEpisodes()
+    {
+        await using var host = await CreateAsync("Downloads/Firefly 1x01.mkv", "Downloads/Firefly 1x02 - 1080p.mkv", "Downloads/Firefly 1x02 - 720p.mkv", "Downloads/Serenity (2005).mkv");
+
+        await host.ScanAsync();
+
+        Assert.Equal(["Firefly [-] > 1 [-] > 1", "Firefly [-] > 1 [-] > 2", "Movie Downloads/Serenity (2005).mkv"], Describe(host));
     }
 
     [Theory]

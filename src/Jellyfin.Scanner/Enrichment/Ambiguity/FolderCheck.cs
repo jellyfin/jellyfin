@@ -47,12 +47,17 @@ internal sealed class FolderCheck : IAmbiguityCheck
             return ValueTask.FromResult(0d);
         }
 
-        var otherVideos = context.DirectoryService.GetFiles(folder)
-            .Select(f => f.FullName)
-            .Where(p => !string.Equals(p, file.Path, StringComparison.Ordinal) && VideoResolver.IsVideoFile(p, _namingOptions))
-            .ToList();
-        var hasOtherEpisodes = otherVideos.Exists(p => _episodeNames.ParseStrictly(p, false) is not null);
+        var hasOtherEpisodes = context.DirectoryService.GetFiles(folder).Any(f => IsOtherEpisode(f.FullName));
         var isConfirmed = candidate.Kind == MediaKind.Episode ? hasOtherEpisodes : !hasOtherEpisodes;
         return ValueTask.FromResult(isConfirmed ? Evidence : 0);
+
+        // What belongs to the file is named like it, so that says no more than the file itself, unless its name leaves no doubt.
+        bool IsOtherEpisode(string path)
+            => !string.Equals(path, file.Path, StringComparison.Ordinal)
+                && VideoResolver.IsVideoFile(path, _namingOptions)
+                && _episodeNames.ParseStrictly(path, false) is not null
+                && (!candidate.Info.AlternateVersions.Concat(candidate.Info.AdditionalParts).Contains(path, StringComparer.Ordinal)
+                    || _episodeNames.IsUnmistakable(path, false))
+                && ExtraRuleResolver.GetExtraInfo(path, _namingOptions, folder).ExtraType is null;
     }
 }
