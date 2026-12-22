@@ -1,10 +1,12 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 using Jellyfin.Drawing;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.IO;
@@ -97,6 +99,78 @@ public sealed class ImageProcessorTests : IDisposable
             ".jpg");
 
         Assert.Equal(expectedPath, GetCacheFilePath());
+    }
+
+    [Fact]
+    public async Task ProcessImage_PhotoAlbum_UsesImageOrientation()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var originalPath = Path.Combine(directory.FullName, "folder.jpg");
+            await File.WriteAllBytesAsync(originalPath, [0xff, 0xd8, 0xff, 0xd9], TestContext.Current.CancellationToken);
+            var applicationPaths = new Mock<IServerApplicationPaths>();
+            applicationPaths.SetupGet(paths => paths.ImageCachePath).Returns(directory.FullName);
+            var configurationManager = new Mock<IServerConfigurationManager>();
+            configurationManager.SetupGet(manager => manager.Configuration)
+                .Returns(new ServerConfiguration { ParallelImageEncodingLimit = 1 });
+            var encoder = new Mock<IImageEncoder>();
+            encoder.SetupGet(x => x.SupportsImageEncoding).Returns(true);
+            encoder.SetupGet(x => x.SupportedOutputFormats).Returns([ImageFormat.Jpg]);
+            encoder.Setup(x => x.EncodeImage(
+                    It.IsAny<string>(),
+                    It.IsAny<DateTime>(),
+                    It.IsAny<string>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<ImageOrientation?>(),
+                    It.IsAny<int>(),
+                    It.IsAny<ImageProcessingOptions>(),
+                    It.IsAny<ImageFormat>()))
+                .Returns(originalPath);
+            using var processor = new ImageProcessor(
+                NullLogger<ImageProcessor>.Instance,
+                applicationPaths.Object,
+                Mock.Of<IFileSystem>(),
+                encoder.Object,
+                configurationManager.Object);
+            var options = new ImageProcessingOptions
+            {
+                Item = new PhotoAlbum(),
+                Image = new ItemImageInfo { Path = originalPath, DateModified = _dateModified, Width = 100, Height = 50 },
+                Width = 25,
+                Quality = 90,
+                SupportedOutputFormats = [ImageFormat.Jpg]
+            };
+
+            await processor.ProcessImage(options);
+
+            encoder.Verify(
+                x => x.EncodeImage(
+                    originalPath,
+                    _dateModified,
+                    It.IsAny<string>(),
+                    true,
+                    null,
+                    90,
+                    options,
+                    ImageFormat.Jpg),
+                Times.Once);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    [Fact]
+    public void GetCacheFilePath_PhotoAlbum_DiffersFromUnorientedImage()
+    {
+        var options = new ImageProcessingOptions { Width = 25, Quality = 90 };
+        var originalCachePath = _imageProcessor.GetCacheFilePath(OriginalPath, _dateModified, ImageFormat.Jpg, options);
+        options.Item = new PhotoAlbum();
+        var albumCachePath = _imageProcessor.GetCacheFilePath(OriginalPath, _dateModified, ImageFormat.Jpg, options);
+
+        Assert.NotEqual(originalCachePath, albumCachePath);
     }
 
     public void Dispose()

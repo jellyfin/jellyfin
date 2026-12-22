@@ -146,7 +146,7 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
         dateModified = supportedImageInfo.DateModified;
         bool requiresTransparency = _transparentImageTypes.Contains(Path.GetExtension(originalImagePath));
 
-        bool autoOrient = false;
+        bool autoOrient = item is PhotoAlbum;
         ImageOrientation? orientation = null;
         if (item is Photo photo)
         {
@@ -190,7 +190,8 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
             options.UnplayedCount,
             options.Blur,
             options.BackgroundColor,
-            options.ForegroundLayer);
+            options.ForegroundLayer,
+            item is PhotoAlbum);
 
         try
         {
@@ -276,7 +277,8 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
             options.UnplayedCount,
             options.Blur,
             options.BackgroundColor,
-            options.ForegroundLayer);
+            options.ForegroundLayer,
+            options.Item is PhotoAlbum);
 
     private string GetCacheFilePath(
         string originalPath,
@@ -293,7 +295,8 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
         int? unwatchedCount,
         int? blur,
         string backgroundColor,
-        string foregroundLayer)
+        string foregroundLayer,
+        bool orientPhotoAlbum)
     {
         var filename = new StringBuilder(256);
         filename.Append(originalPath);
@@ -371,6 +374,11 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
         {
             filename.Append(",fl=");
             filename.Append(foregroundLayer);
+        }
+
+        if (orientPhotoAlbum)
+        {
+            filename.Append(",albumorientation=1");
         }
 
         filename.Append(",v=");
