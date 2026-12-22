@@ -79,6 +79,7 @@ internal static class RequestMerger
             Request = request with { Priority = (RefreshPriority)Math.Min((int)main.Request.Priority, (int)other.Request.Priority) },
             Sequence = Math.Min(main.Sequence, other.Sequence),
             LibraryIds = new HashSet<Guid>(main.LibraryIds.Concat(other.LibraryIds)),
+            ItemIds = new HashSet<Guid>(main.ItemIds.Concat(other.ItemIds)),
             Waiters = [.. main.Waiters, .. other.Waiters],
             IsDirect = main.IsDirect,
             Progress = main.Progress

@@ -4,6 +4,7 @@ using System.Linq;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.ScannerDtos;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning.Model;
@@ -96,16 +97,42 @@ public class ScanProgressHelperTests
         Assert.False(IsFound(_library, new ScanRequest { Mode = mode, ItemIds = [_movie.Id] }, _movies));
     }
 
-    private static ActiveScan Scan(ScanRequest request, params Guid[] libraryIds) => new() { Request = request, LibraryIds = libraryIds };
+    [Theory]
+    [InlineData(ScanMode.MetadataOnly)]
+    [InlineData(ScanMode.ImagesOnly)]
+    public void FindForItem_InRefreshOfItsArtistWithoutAFolder(ScanMode mode)
+    {
+        var artist = Guid.NewGuid();
+        var album = new MusicAlbum { Id = Guid.NewGuid(), Path = "/media/music/artist/album" };
+        var refresh = Scan(new ScanRequest { Mode = mode, ItemIds = [artist] });
 
-    private bool IsFound(BaseItem item, ScanRequest request, params Guid[] libraryIds)
+        // The scanner lists the albums that a refresh of the artist includes. They are in folders of their own.
+        Assert.True(IsFound(album, refresh with { ItemIds = [artist, album.Id] }));
+        Assert.False(IsFound(album, refresh));
+    }
+
+    [Fact]
+    public void Describe_ItemsThatARefreshIncludes()
+    {
+        var (artist, album) = (Guid.NewGuid(), Guid.NewGuid());
+        var refresh = Scan(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [artist] }) with { ItemIds = [artist, album] };
+
+        Assert.Equal([artist, album], Assert.Single(ScanProgressHelper.Describe([refresh])).ItemIds);
+    }
+
+    private static ActiveScan Scan(ScanRequest request, params Guid[] libraryIds) => new() { Request = request, LibraryIds = libraryIds, ItemIds = request.ItemIds };
+
+    private bool IsFound(BaseItem item, ScanRequest request, params Guid[] libraryIds) => IsFound(item, Scan(request, libraryIds));
+
+    private bool IsFound(BaseItem item, ActiveScan scan)
     {
         var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(m => m.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([]);
         libraryManager.Setup(m => m.GetCollectionFolders(_movie)).Returns([_library]);
         var fileSystem = new Mock<IFileSystem>();
         fileSystem.Setup(f => f.AreEqual(It.IsAny<string>(), It.IsAny<string>())).Returns((string a, string b) => a == b);
         fileSystem.Setup(f => f.ContainsSubPath(It.IsAny<string>(), It.IsAny<string>())).Returns((string parent, string path) => path.StartsWith(parent + "/", StringComparison.Ordinal));
-        IReadOnlyList<ActiveScan> scans = [Scan(request, libraryIds)];
+        IReadOnlyList<ActiveScan> scans = [scan];
         return ScanProgressHelper.FindForItem(scans, item, libraryManager.Object, fileSystem.Object).Any();
     }
 }

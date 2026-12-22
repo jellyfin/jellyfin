@@ -80,6 +80,7 @@ internal sealed class ScanQueue : IDisposable
                 {
                     Request = s.Request,
                     LibraryIds = s.LibraryIds.Where(id => !id.Equals(Guid.Empty)).ToList(),
+                    ItemIds = s.ItemIds,
                     StartedUtc = s.StartedUtc,
                     IsStopping = s.Cancellation.IsCancellationRequested,
                     Progress = s.LatestProgress
@@ -153,7 +154,7 @@ internal sealed class ScanQueue : IDisposable
     private void Add(ScanWaiter waiter, bool isDirect = false, IProgress<double>? progress = null)
     {
         var request = waiter.Request;
-        var libraryIds = _runner.GetLibraryIds(request);
+        var targets = _runner.GetTargets(request);
         using (_lock.Write())
         {
             if (!_isStopped)
@@ -161,7 +162,8 @@ internal sealed class ScanQueue : IDisposable
                 var scan = new QueuedScan
                 {
                     Request = request,
-                    LibraryIds = libraryIds,
+                    LibraryIds = targets.LibraryIds,
+                    ItemIds = targets.ItemIds,
                     Waiters = [waiter],
                     Sequence = ++_lastSequence,
                     IsDirect = isDirect,

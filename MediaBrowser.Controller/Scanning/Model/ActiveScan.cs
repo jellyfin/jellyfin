@@ -19,6 +19,12 @@ public sealed record ActiveScan
     public required IReadOnlyCollection<Guid> LibraryIds { get; init; }
 
     /// <summary>
+    /// Gets the items that the scan refreshes, together with everything in them: those of the request, and those that a refresh
+    /// of them includes outside them, such as the albums of an artist without a folder. Empty for scans of libraries and paths.
+    /// </summary>
+    public required IReadOnlyCollection<Guid> ItemIds { get; init; }
+
+    /// <summary>
     /// Gets the time at which the scan started, or <c>null</c> if it is still waiting.
     /// </summary>
     public DateTime? StartedUtc { get; init; }

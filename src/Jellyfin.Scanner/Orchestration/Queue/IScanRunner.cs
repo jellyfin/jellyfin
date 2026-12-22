@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Scanning.Model;
@@ -12,11 +11,11 @@ namespace Jellyfin.Scanner.Orchestration.Queue;
 internal interface IScanRunner
 {
     /// <summary>
-    /// Gets the IDs of the libraries that a request reads or changes.
+    /// Gets what a request reads or changes.
     /// </summary>
     /// <param name="request">The request.</param>
-    /// <returns>The IDs. <see cref="Guid.Empty"/> stands for items that are in no library, such as people.</returns>
-    IReadOnlySet<Guid> GetLibraryIds(ScanRequest request);
+    /// <returns>The libraries, and for a refresh of items, the items.</returns>
+    ScanTargets GetTargets(ScanRequest request);
 
     /// <summary>
     /// Runs a scan.

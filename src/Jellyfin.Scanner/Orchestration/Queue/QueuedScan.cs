@@ -24,6 +24,11 @@ internal sealed class QueuedScan
     public required IReadOnlySet<Guid> LibraryIds { get; init; }
 
     /// <summary>
+    /// Gets the items it refreshes, for a refresh of items.
+    /// </summary>
+    public required IReadOnlyCollection<Guid> ItemIds { get; init; }
+
+    /// <summary>
     /// Gets those who wait for it.
     /// </summary>
     public required IReadOnlyList<ScanWaiter> Waiters { get; init; }

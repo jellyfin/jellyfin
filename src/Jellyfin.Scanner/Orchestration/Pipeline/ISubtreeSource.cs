@@ -1,6 +1,6 @@
-using System;
 using System.Collections.Generic;
 using System.Threading;
+using Jellyfin.Scanner.Orchestration.Queue;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
@@ -11,11 +11,11 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 internal interface ISubtreeSource
 {
     /// <summary>
-    /// Gets the libraries whose items a request can change. No other scan may change them at the same time.
+    /// Gets what a request can change. No other scan may change its libraries at the same time.
     /// </summary>
     /// <param name="request">The request.</param>
-    /// <returns>The IDs. <see cref="Guid.Empty"/> stands for items that are in no library, such as people.</returns>
-    IReadOnlySet<Guid> GetLibraryIds(ScanRequest request);
+    /// <returns>The libraries, and for a refresh of items, the items.</returns>
+    ScanTargets GetTargets(ScanRequest request);
 
     /// <summary>
     /// Finds the items and divides them into subtrees. It only goes on when the next stage has room for more.

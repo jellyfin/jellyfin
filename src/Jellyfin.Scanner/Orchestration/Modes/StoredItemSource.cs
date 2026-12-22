@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Orchestration.Queue;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
@@ -44,7 +45,11 @@ internal sealed class StoredItemSource : ISubtreeSource
     /// <remarks>
     /// What is in the items is in their libraries too, except for the albums of an artist without a folder.
     /// </remarks>
-    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIdsOfItems(_storedItems.AddAlbums(request.ItemIds));
+    public ScanTargets GetTargets(ScanRequest request)
+    {
+        var itemIds = _storedItems.AddAlbums(request.ItemIds);
+        return new ScanTargets(_libraries.GetIdsOfItems(itemIds), itemIds);
+    }
 
     /// <inheritdoc />
     public async IAsyncEnumerable<Subtree> ReadAsync(ScanRun run, [EnumeratorCancellation] CancellationToken cancellationToken)

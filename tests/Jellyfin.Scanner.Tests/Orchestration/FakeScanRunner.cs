@@ -32,6 +32,11 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
     public Dictionary<object, Guid> LibrariesByContent { get; } = [];
 
     /// <summary>
+    /// Gets the items outside an item that a refresh of it includes.
+    /// </summary>
+    public Dictionary<Guid, Guid[]> IncludedItems { get; } = [];
+
+    /// <summary>
     /// Gets the requests that were started, in order.
     /// </summary>
     public List<ScanRequest> Started { get; } = [];
@@ -41,7 +46,15 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
     /// </summary>
     public bool HasOverlap { get; private set; }
 
-    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request)
+    public ScanTargets GetTargets(ScanRequest request)
+    {
+        IReadOnlyCollection<Guid> itemIds = request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly
+            ? request.ItemIds.SelectMany(i => IncludedItems.GetValueOrDefault(i, []).Prepend(i)).ToHashSet()
+            : [];
+        return new ScanTargets(GetLibraryIds(request), itemIds);
+    }
+
+    private IReadOnlySet<Guid> GetLibraryIds(ScanRequest request)
         => request.Mode switch
         {
             ScanMode.Path => request.RootPaths.Select(p => LibrariesByContent[p]).ToHashSet(),

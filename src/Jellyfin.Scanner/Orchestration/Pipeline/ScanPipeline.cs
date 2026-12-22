@@ -82,7 +82,7 @@ internal sealed class ScanPipeline : IScanRunner
     }
 
     /// <inheritdoc />
-    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => GetSource(request).GetLibraryIds(request);
+    public ScanTargets GetTargets(ScanRequest request) => GetSource(request).GetTargets(request);
 
     /// <inheritdoc />
     public async Task<ScanResult> RunAsync(ScanRequest request, Action<ScanProgress> report, CancellationToken cancellationToken)

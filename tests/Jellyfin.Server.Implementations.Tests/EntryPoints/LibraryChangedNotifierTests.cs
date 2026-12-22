@@ -103,7 +103,7 @@ public class LibraryChangedNotifierTests
         var library = new CollectionFolder { Id = Guid.NewGuid() };
         var progress = new ScanProgress { CorrelationId = Guid.NewGuid(), FilesFound = 12, Identified = 3 };
         _libraryManager.Setup(m => m.GetCollectionFolders(folder)).Returns([library]);
-        IReadOnlyList<ActiveScan> scans = [new ActiveScan { Request = new ScanRequest(), LibraryIds = [library.Id], StartedUtc = DateTime.UtcNow, Progress = progress }];
+        IReadOnlyList<ActiveScan> scans = [new ActiveScan { Request = new ScanRequest(), LibraryIds = [library.Id], ItemIds = [], StartedUtc = DateTime.UtcNow, Progress = progress }];
         _libraryScanner.Setup(s => s.GetScans()).Returns([]);
         var messages = new List<Dictionary<string, string>>();
         _sessionManager.Setup(s => s.SendMessageToAdminSessions(SessionMessageType.RefreshProgress, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))

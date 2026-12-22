@@ -243,9 +243,22 @@ public class ScanModeTests
         await using var host = await PersistenceHost.CreateAsync(CreateGuestLibrary());
         await host.ScanAsync();
 
-        var libraryIds = host.GetService<IScanRunner>().GetLibraryIds(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id] });
+        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id] });
 
-        Assert.Contains(host.LibraryId, libraryIds);
+        Assert.Contains(host.LibraryId, targets.LibraryIds);
+    }
+
+    [Fact]
+    public async Task MetadataOnly_OfAnArtistWithoutAFolder_IncludesTheAlbums()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateGuestLibrary());
+        await host.ScanAsync();
+        var guest = GetGuest(host);
+
+        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [guest.Id] });
+
+        // The other album is not one of the guest.
+        Assert.Equal(new HashSet<Guid> { guest.Id, host.GetItem<MusicAlbum>("Artist/Album").Id }, targets.ItemIds.ToHashSet());
     }
 
     /// <summary>

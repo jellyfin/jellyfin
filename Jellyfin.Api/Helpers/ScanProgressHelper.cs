@@ -29,7 +29,7 @@ public static class ScanProgressHelper
             State = GetState(scan),
             Mode = scan.Request.Mode,
             LibraryIds = scan.LibraryIds,
-            ItemIds = scan.Request.ItemIds,
+            ItemIds = scan.ItemIds,
             Paths = scan.Request.RootPaths,
             StartTime = scan.StartedUtc,
             Stage = scan.Progress?.Stage,
@@ -80,7 +80,7 @@ public static class ScanProgressHelper
 
         bool IsIncluded(ActiveScan scan) => scan.Request.Mode switch
         {
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly => scan.Request.ItemIds.Any(ids.Contains),
+            ScanMode.MetadataOnly or ScanMode.ImagesOnly => scan.ItemIds.Any(ids.Contains),
             ScanMode.Path => scan.Request.RootPaths.Any(root => paths.Exists(path => fileSystem.AreEqual(root, path) || fileSystem.ContainsSubPath(root, path))),
             _ => scan.LibraryIds.Any(libraryIds.Contains)
         };

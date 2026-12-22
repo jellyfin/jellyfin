@@ -14,6 +14,7 @@ using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Orchestration.Queue;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -106,7 +107,7 @@ internal sealed class FileSource : ISubtreeSource
     }
 
     /// <inheritdoc />
-    public IReadOnlySet<Guid> GetLibraryIds(ScanRequest request) => _libraries.GetIds(request);
+    public ScanTargets GetTargets(ScanRequest request) => new(_libraries.GetIds(request), []);
 
     /// <inheritdoc />
     public async IAsyncEnumerable<Subtree> ReadAsync(ScanRun run, [EnumeratorCancellation] CancellationToken cancellationToken)

@@ -90,6 +90,26 @@ public sealed class ScanQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task GetScans_ListTheItemsThatRefreshesInclude()
+    {
+        var (artist, album, other) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _runner.LibrariesByContent[artist] = _movies;
+        _runner.LibrariesByContent[other] = _movies;
+        _runner.IncludedItems[artist] = [album];
+        var running = await StartAsync(_movies);
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [artist] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [other] });
+
+        // The two refreshes wait as one.
+        var scans = _queue.GetScans();
+        Assert.Equal(2, scans.Count);
+        Assert.Empty(scans[0].ItemIds);
+        Assert.Equal(new HashSet<Guid> { artist, album, other }, scans[1].ItemIds.ToHashSet());
+
+        Assert.Equal(1, await RunAllAsync(running));
+    }
+
+    [Fact]
     public async Task GetScans_CancelledScanIsStoppingUntilItEnds()
     {
         // The scan waits for its listeners, so it cannot end before it may go on.
