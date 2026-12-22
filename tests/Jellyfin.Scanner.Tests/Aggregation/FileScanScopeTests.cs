@@ -191,44 +191,16 @@ public class FileScanScopeTests
     }
 
     [Fact]
-    public async Task Items_AreRecordedByContainerOfBestCandidate()
-    {
-        await using var scope = CreateScope();
-        var other = ContainerKey.FromPath(ContainerKind.Folder, "/media/B");
-        var first = CreateResult("/media/A/1.mkv", _key);
-        var second = CreateResult("/media/A/2.mkv", _key) with
-        {
-            Candidates =
-            [
-                new IdentificationCandidate { Kind = MediaKind.Movie, Confidence = 0.5, Containers = [other] },
-                new IdentificationCandidate { Kind = MediaKind.Episode, Confidence = 0.7, Containers = [_key] }
-            ]
-        };
-
-        scope.AddItem(first);
-        scope.AddItem(second);
-        scope.AddItem(IdentificationResult.NotAnItem(first.File));
-
-        Assert.Equal([first, second], scope.GetItems(_key));
-        Assert.Empty(scope.GetItems(other));
-        Assert.Equal([first, second], scope.GetAllItems());
-    }
-
-    [Fact]
     public async Task DisposedScope_IsEmptyAndUnusable()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var scope = CreateScope();
         await scope.GetOrAddContainerAsync(_key, (k, _) => ValueTask.FromResult(CreateContainer(k)), cancellationToken);
-        scope.AddItem(CreateResult("/media/A/1.mkv", _key));
 
         await scope.DisposeAsync();
 
         Assert.Empty(scope.GetContainers());
-        Assert.Empty(scope.GetAllItems());
-        Assert.Empty(scope.GetItems(_key));
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await scope.GetOrAddContainerAsync(_key, Fail, cancellationToken));
-        Assert.Throws<ObjectDisposedException>(() => scope.AddItem(CreateResult("/media/A/1.mkv", _key)));
     }
 
     private static FileScanScope CreateScope() => new FileScanScopeFactory([]).Create(Guid.NewGuid());

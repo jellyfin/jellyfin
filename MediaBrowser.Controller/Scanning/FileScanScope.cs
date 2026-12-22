@@ -17,12 +17,11 @@ namespace MediaBrowser.Controller.Scanning;
 /// bounded by the number of distinct containers, not by the number of files. A resolution that fails is not
 /// remembered, so the next caller tries again.
 /// <para>
-/// The scope also records every <see cref="IdentificationResult"/> by container, so later stages can tell
-/// when a container subtree is complete. It holds no database connection and is disposed by the
-/// orchestrator when the scan ends.
+/// It holds no database connection and is disposed by the orchestrator when the scan ends.
 /// </para>
 /// <para>
 /// Stage 3 leaves enriched items here for the container they are in, because the database does not have them until Stage 4.
+/// They stay until the container takes them.
 /// </para>
 /// </remarks>
 public abstract class FileScanScope : IAsyncDisposable
@@ -72,25 +71,6 @@ public abstract class FileScanScope : IAsyncDisposable
     /// </summary>
     /// <returns>The resolved containers.</returns>
     public abstract IReadOnlyCollection<ContainerInfo> GetContainers();
-
-    /// <summary>
-    /// Records an identified file under every container of its best candidate. A result without candidates is not recorded.
-    /// </summary>
-    /// <param name="result">The identification result.</param>
-    public abstract void AddItem(IdentificationResult result);
-
-    /// <summary>
-    /// Gets the identified files recorded under a container.
-    /// </summary>
-    /// <param name="key">The container key.</param>
-    /// <returns>The identified files, in the order they were added.</returns>
-    public abstract IReadOnlyList<IdentificationResult> GetItems(ContainerKey key);
-
-    /// <summary>
-    /// Gets every identified file recorded in this scope.
-    /// </summary>
-    /// <returns>The identified files.</returns>
-    public abstract IReadOnlyCollection<IdentificationResult> GetAllItems();
 
     /// <summary>
     /// Records an enriched item for the container that is its parent. An item whose parent is not a container of this scan,

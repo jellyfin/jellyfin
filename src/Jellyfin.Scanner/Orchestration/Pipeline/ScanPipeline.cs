@@ -33,6 +33,7 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly NewNameRefresher _newNames;
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
+    private readonly ExtraOwners _extraOwners;
     private readonly IFileSystem _fileSystem;
     private readonly EnrichmentLimiter _enrichmentLimiter;
     private readonly TimeProvider _timeProvider;
@@ -50,6 +51,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="newNames">Refreshes new genres, studios and artists.</param>
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
+    /// <param name="extraOwners">The links between extras and owners.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="enrichmentLimiter">Limits Stage 3.</param>
     /// <param name="timeProvider">The clock.</param>
@@ -64,6 +66,7 @@ internal sealed class ScanPipeline : IScanRunner
         NewNameRefresher newNames,
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
+        ExtraOwners extraOwners,
         IFileSystem fileSystem,
         EnrichmentLimiter enrichmentLimiter,
         TimeProvider timeProvider,
@@ -78,6 +81,7 @@ internal sealed class ScanPipeline : IScanRunner
         _newNames = newNames;
         _refreshReporter = refreshReporter;
         _scopes = scopes;
+        _extraOwners = extraOwners;
         _fileSystem = fileSystem;
         _enrichmentLimiter = enrichmentLimiter;
         _timeProvider = timeProvider;
@@ -220,10 +224,15 @@ internal sealed class ScanPipeline : IScanRunner
         {
             try
             {
-                await foreach (var subtree in subtrees.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                await foreach (var enriching in subtrees.Reader.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
                 {
-                    await _writer.WriteAsync(await subtree.ConfigureAwait(false), run, cancellation.Token).ConfigureAwait(false);
+                    var subtree = await enriching.ConfigureAwait(false);
+                    await _writer.WriteAsync(subtree, run, cancellation.Token).ConfigureAwait(false);
                     commits.Writer.TryWrite(true);
+                    if (subtree.Source.IsLastOfLibrary)
+                    {
+                        _extraOwners.Release(run.Scope, subtree.Source.LibraryId);
+                    }
                 }
             }
             catch

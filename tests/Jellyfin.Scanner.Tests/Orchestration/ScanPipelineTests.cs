@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Persistence.Planning;
 using Jellyfin.Scanner.Tests.Baseline;
@@ -126,6 +127,34 @@ public class ScanPipelineTests
         var plans = host.Plans.Results.Take(host.Plans.EndOfItems!.Value).Select(r => r.Inserted.ToHashSet()).ToList();
         Assert.Equal([102, 102, 6], plans.Select(p => p.Count));
         Assert.All(host.GetItems().OfType<Trailer>(), t => Assert.Contains(plans, p => p.Contains(t.Id) && p.Contains(t.OwnerId)));
+    }
+
+    /// <summary>
+    /// Every item can be an owner, so the links between extras and owners have to go before the next library.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task StoredLibrary_LeavesNoOwnersOfExtrasInMemory()
+    {
+        const string Owner = "Movie (2000)/Movie (2000).mkv";
+        var interceptor = new Mock<IEnrichmentInterceptor>();
+        await using var host = await PersistenceHost.CreateAsync(
+            new FixtureLibrary("Movies", CollectionType.movies, Owner + "\nMovie (2000)/trailers/One.mkv"),
+            s => s.AddSingleton(interceptor.Object));
+        var owners = host.GetService<ExtraOwners>();
+        ScanContext? used = null;
+        interceptor.Setup(i => i.InterceptAsync(It.IsAny<EnrichedItem>(), It.IsAny<ScanContext>(), It.IsAny<EnrichmentOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((EnrichedItem item, ScanContext context, EnrichmentOptions _, CancellationToken _) =>
+            {
+                Assert.NotEmpty(owners.GetCachedItems(host.GetPath(Owner), context));
+                used = context;
+                return ValueTask.FromResult(item);
+            });
+
+        await host.ScanAsync();
+
+        Assert.Empty(owners.GetCachedItems(host.GetPath(Owner), used!));
+        Assert.Equal(host.GetItem<Movie>(Owner).Id, host.GetItem<Trailer>("Movie (2000)/trailers/One.mkv").OwnerId);
     }
 
     [Fact]

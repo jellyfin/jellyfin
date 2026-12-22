@@ -143,7 +143,6 @@ public class ContainerResolverTests
             host.Context.Scope.GetContainers()
                 .Select(c => $"{c.Item.Name} in {(c.ParentKey is null ? "-" : host.GetContainerPath(c.ParentKey))}")
                 .Order(StringComparer.Ordinal));
-        Assert.Equal(3, host.Context.Scope.GetItems(ContainerKey.FromPath(ContainerKind.Series, host.GetFullPath("Show"))).Count);
     }
 
     [Fact]

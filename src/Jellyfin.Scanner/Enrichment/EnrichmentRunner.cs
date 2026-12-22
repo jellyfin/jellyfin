@@ -107,7 +107,7 @@ internal sealed class EnrichmentRunner
         var ownerPath = item.Candidate?.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path;
         IEnumerable<BaseItem> parents = ownerPath is null
             ? item.Containers.Select(c => c.Item)
-            : _extraOwners.GetCachedItems(ownerPath, context.Scope);
+            : _extraOwners.GetCachedItems(ownerPath, context);
         foreach (var parent in parents)
         {
             _libraryManager.RegisterItem(parent);

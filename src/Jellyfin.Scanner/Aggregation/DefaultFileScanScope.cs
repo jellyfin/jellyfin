@@ -18,8 +18,6 @@ internal sealed class DefaultFileScanScope : FileScanScope
 {
     private readonly ConcurrentDictionary<ContainerKey, Task<ContainerInfo>> _resolutions = new();
     private readonly ConcurrentDictionary<ContainerKey, ContainerInfo> _resolvedContainers = new();
-    private readonly ConcurrentDictionary<ContainerKey, ConcurrentQueue<IdentificationResult>> _itemsByContainer = new();
-    private readonly ConcurrentQueue<IdentificationResult> _items = new();
 
     // By the ID of the parent. Null once the parent has taken them, so that the rest does not stay in memory for nothing.
     private readonly ConcurrentDictionary<Guid, ConcurrentQueue<BaseItem>?> _enrichedChildren = new();
@@ -101,31 +99,6 @@ internal sealed class DefaultFileScanScope : FileScanScope
         => [.. _resolvedContainers.Values];
 
     /// <inheritdoc />
-    public override void AddItem(IdentificationResult result)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        ObjectDisposedException.ThrowIf(_isDisposed, this);
-
-        if (result.Candidates.Count == 0)
-        {
-            return;
-        }
-
-        _items.Enqueue(result);
-        foreach (var key in result.Best.Containers)
-        {
-            _itemsByContainer.GetOrAdd(key, _ => new ConcurrentQueue<IdentificationResult>()).Enqueue(result);
-        }
-    }
-
-    /// <inheritdoc />
-    public override IReadOnlyList<IdentificationResult> GetItems(ContainerKey key)
-        => _itemsByContainer.TryGetValue(key, out var items) ? items.ToArray() : [];
-
-    /// <inheritdoc />
-    public override IReadOnlyCollection<IdentificationResult> GetAllItems() => _items.ToArray();
-
-    /// <inheritdoc />
     public override void AddEnrichedItem(EnrichedItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -163,8 +136,6 @@ internal sealed class DefaultFileScanScope : FileScanScope
         _isDisposed = true;
         _resolutions.Clear();
         _resolvedContainers.Clear();
-        _itemsByContainer.Clear();
-        _items.Clear();
         _enrichedChildren.Clear();
         _withChangedContent.Clear();
         return base.DisposeAsyncCore();

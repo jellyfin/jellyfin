@@ -36,7 +36,7 @@ internal sealed class IdentifiedItemBuilder : IDisposable
     }
 
     /// <summary>
-    /// Builds the item for the best candidate of a file and records the file in the scope.
+    /// Builds the item for the best candidate of a file.
     /// </summary>
     /// <param name="result">The result of Stage 2.</param>
     /// <param name="context">The scan context.</param>
@@ -79,20 +79,20 @@ internal sealed class IdentifiedItemBuilder : IDisposable
         var containerItems = containers.Select(c => c.Item).ToList();
         foreach (var container in containers.Where(c => c.Key.Path is not null))
         {
-            _extraOwners.AddOwner(container.Key.Path!, container.Item, containerItems, context.Scope);
+            _extraOwners.AddOwner(container.Key.Path!, container.Item, containerItems, context);
         }
 
         var ownerPath = candidate.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path;
         if (ownerPath is not null)
         {
-            _extraOwners.SetOwner(item, ownerPath, context.Scope);
+            _extraOwners.SetOwner(item, ownerPath, context);
         }
         else
         {
             _initializer.SetParent(item, parent, context);
 
             // The item of a known file has no metadata yet, so nobody may get it instead of the stored one.
-            _extraOwners.AddOwner(file.Path, item, file.KnownItemId is null ? [item, .. containerItems] : containerItems, context.Scope);
+            _extraOwners.AddOwner(file.Path, item, file.KnownItemId is null ? [item, .. containerItems] : containerItems, context);
         }
 
         if (item is Episode episode)
@@ -105,7 +105,6 @@ internal sealed class IdentifiedItemBuilder : IDisposable
             SetDateLastMediaAdded(containers, item.DateCreated);
         }
 
-        context.Scope.AddItem(result);
         return new IdentifiedItem
         {
             Item = item,

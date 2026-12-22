@@ -103,6 +103,10 @@ internal sealed class IdentificationHost : IDisposable
 
     public void Dispose() => _services.Dispose();
 
+    public T GetService<T>()
+        where T : notnull
+        => _services.GetRequiredService<T>();
+
     public IdentificationHost WithText(string path, string content)
     {
         _texts[GetFullPath(path)] = content;

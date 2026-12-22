@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
@@ -66,8 +68,30 @@ public class IdentifiedItemBuilderTests
         var item = Assert.Single(await host.BuildAsync());
 
         Assert.Equal([host.GetFullPath("Up/Up cd2.avi")], Assert.IsType<Movie>(item.Item).AdditionalParts);
-        Assert.Single(host.Context.Scope.GetAllItems());
         Assert.Empty(await host.BuildAsync(results => results.Take(1).Select(r => r with { Candidates = [new IdentificationCandidate { Kind = MediaKind.Unknown }] })));
+    }
+
+    [Fact]
+    public async Task CacheOfTheScan_KeepsContainersButNoFiles()
+    {
+        using var host = new IdentificationHost(
+            CollectionType.tvshows,
+            Enumerable.Range(1, 50).Select(i => $"Show/Season 1/Show S01E{i:00}.mkv").Append("Show/Season 1/Show S01E01-trailer.mkv"));
+
+        var files = await BuildAsync();
+        host.GetService<ExtraOwners>().Release(host.Context.Scope, host.Context.Root.LibraryId);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.Equal(102, files.Count);
+        Assert.Equal(0, files.Count(f => f.IsAlive));
+        Assert.Equal(2, host.Context.Scope.GetContainers().Count);
+
+        // On its own, so that nothing here refers to the items any more.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        async Task<List<WeakReference>> BuildAsync()
+            => (await host.BuildAsync()).SelectMany(i => new object[] { i.Item, i.Identification! }).Select(o => new WeakReference(o)).ToList();
     }
 
     [Fact]
