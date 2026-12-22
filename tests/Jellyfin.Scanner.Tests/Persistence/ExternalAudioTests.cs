@@ -17,6 +17,7 @@ using MediaBrowser.Providers.MediaInfo;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
+using Song = MediaBrowser.Controller.Entities.Audio.Audio;
 
 namespace Jellyfin.Scanner.Tests.Persistence;
 
@@ -114,6 +115,22 @@ public class ExternalAudioTests
         await host.ScanAsync();
         Assert.Empty(_probes);
         Assert.Empty(host.Events);
+    }
+
+    [Theory]
+    [InlineData("Band/Album/Song.lrc")]
+    [InlineData("Band/Album/Song.lrc", "Band/Album/Song.txt")]
+    public async Task RemovedLyrics_ChangeTheSong(string removed, params string[] remaining)
+    {
+        const string Path = "Band/Album/Song.mp3";
+        await using var host = await CreateAsync(CollectionType.music, [Path, removed, .. remaining]);
+        Assert.Equal([host.GetPath(removed)], GetExternal(host, MediaStreamType.Lyric, Path));
+
+        host.Remove(removed);
+        await host.ScanAsync();
+
+        Assert.Equal(remaining.Select(host.GetPath), GetExternal(host, MediaStreamType.Lyric, Path));
+        Assert.Equal(remaining.Length > 0, host.GetItem<Song>(Path).HasLyrics);
     }
 
     // The extensions of these files are used for videos and for songs. Only Stage 3 knows that what is next to them is no stream.

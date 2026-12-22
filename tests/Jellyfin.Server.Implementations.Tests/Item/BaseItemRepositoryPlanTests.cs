@@ -12,6 +12,7 @@ using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -343,6 +344,28 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var known = Assert.Single(files);
         Assert.Equal((movie.Id, movie.Path, 5, movie.DateModified), (known.ItemId, known.Path, known.Size, known.DateModifiedUtc));
         Assert.Equal(["/config/a.srt", "/media/movies/a.mka"], known.ExternalFilePaths.Order(StringComparer.Ordinal));
+    }
+
+    // The probe does not mark lyrics as external. Those in the song itself have no path.
+    [Fact]
+    public async Task KnownFiles_HaveTheirLyrics()
+    {
+        var song = new Audio { Id = Guid.NewGuid(), Name = "Song", Path = "/media/movies/song.mp3", ParentId = _root.Id };
+        MediaStream[] streams =
+        [
+            new() { Index = 0, Type = MediaStreamType.Audio },
+            new() { Index = 1, Type = MediaStreamType.Lyric },
+            new() { Index = 2, Type = MediaStreamType.Lyric, Path = "/media/movies/song.lrc" }
+        ];
+        await ApplyAsync(Save(song, CreateSource(song, "Actor") with { MediaStreams = streams }));
+
+        var files = new List<KnownFile>();
+        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, CancellationToken.None))
+        {
+            files.Add(file);
+        }
+
+        Assert.Equal(["/media/movies/song.lrc"], Assert.Single(files).ExternalFilePaths);
     }
 
     [Fact]
