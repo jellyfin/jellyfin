@@ -244,7 +244,7 @@ public class SubtitleController : BaseJellyfinApiController
 
         // Resolve the item scoped to the requesting user so library-visibility and parental-control
         // filtering apply; return 404 when the user has no access.
-        var item = _libraryManager.GetItemById<Video>(itemId.Value, User.GetUserId());
+        var item = _libraryManager.GetItemById<BaseItem>(itemId.Value, User.GetUserId());
         if (item is null)
         {
             return NotFound();

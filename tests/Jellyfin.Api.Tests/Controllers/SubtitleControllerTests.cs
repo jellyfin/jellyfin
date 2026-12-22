@@ -129,7 +129,7 @@ public class SubtitleControllerTests
         };
 
         var libraryManager = new Mock<ILibraryManager>();
-        libraryManager.Setup(l => l.GetItemById<Video>(_itemId, It.IsAny<Guid>())).Returns(item);
+        libraryManager.Setup(l => l.GetItemById<BaseItem>(_itemId, It.IsAny<Guid>())).Returns(item);
 
         var mediaSourceManager = new Mock<IMediaSourceManager>();
         mediaSourceManager.Setup(m => m.GetStaticMediaSources(item, false, null)).Returns([mediaSource]);
