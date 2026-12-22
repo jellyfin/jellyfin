@@ -139,7 +139,7 @@ internal sealed class TvFolderRule : IFolderRule
         var episodes = GetEpisodes(folder).ToList();
         return episodes.Count > 0
             && episodes.All(e => e is not null)
-            && episodes.Select(e => _episodeNames.GetSeriesName(e!.SeriesName)).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+            && _episodeNames.GroupBySeries(episodes, e => e!.SeriesName).Count == 1;
     }
 
     // What the names of the videos in a folder say, without extras. Null for a video that is not named like an episode.

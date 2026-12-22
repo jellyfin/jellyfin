@@ -205,6 +205,10 @@ public class MixedLibraryEpisodeTests
     [InlineData("Firefly S01E01/Firefly S01E01-E02.mkv | Firefly S01E01/Firefly S01E01.mkv", "Firefly [-] > 1 [-] > 1 | Firefly [-] > 1 [-] > 1-2")]
     [InlineData("Downloads/Firefly 1x01 - 720p.mkv | Downloads/Firefly S01E01.mkv", "Firefly [-] > 1 [-] > 1")]
     [InlineData("Films/Book One/Firefly S01E01 - 720p.mkv | Films/Book One/Firefly S01E01.mkv | Films/Book One/season.nfo | Films/Seven (1995)/Seven (1995).mkv", "Firefly [-] > 1 [-] > 1 | Movie Films/Seven (1995)/Seven (1995).mkv")]
+    [InlineData("Downloads/Doctor Who (1963) S01E01.mkv | Downloads/Doctor Who (2005) S01E01.mkv", "Doctor Who [-] > 1 [-] > 1 | Doctor Who [-] > 1 [-] > 1")]
+    [InlineData("Doctor Who/Doctor Who (1963) S01E01.mkv | Doctor Who/Doctor Who (2005) S01E01.mkv", "Doctor Who [Doctor Who] > 1 [-] > 1 | Doctor Who [Doctor Who] > 1 [-] > 1")]
+    [InlineData("Downloads/Doctor Who (2005) S01E01 - 1080p.mkv | Downloads/Doctor Who (2005) S01E01 - 720p.mkv", "Doctor Who [-] > 1 [-] > 1")]
+    [InlineData("Downloads/Doctor Who (2005) S01E01 - 1080p.mkv | Downloads/Doctor Who S01E01 - 720p.mkv", "Doctor Who [-] > 1 [-] > 1")]
     [InlineData("Seven (1995)/Seven (1995) - 16x9.mkv | Seven (1995)/Seven (1995).mkv", "Movie Seven (1995)/Seven (1995).mkv")]
     public async Task EveryVideoInAFolder_IsStored(string files, string expected)
     {

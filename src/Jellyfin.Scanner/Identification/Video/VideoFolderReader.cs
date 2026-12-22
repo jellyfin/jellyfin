@@ -196,8 +196,7 @@ internal sealed partial class VideoFolderReader
 
     // Versions of an episode are found by its number alone, but outside of a series every file can be from another one.
     private List<VideoItem> GroupByEpisode(List<VideoFileInfo> videos, ScanContext context)
-        => videos
-            .GroupBy(v => _episodeNames.GetSeriesName(_episodeNames.Parse(v.Path, false)?.SeriesName), StringComparer.OrdinalIgnoreCase)
+        => _episodeNames.GroupBySeries(videos, v => _episodeNames.Parse(v.Path, false)?.SeriesName)
             .SelectMany(g => Group(g.ToList(), MediaKind.Episode, true, context))
             .ToList();
 

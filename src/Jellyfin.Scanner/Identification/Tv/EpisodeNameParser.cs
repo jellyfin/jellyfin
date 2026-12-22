@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -91,12 +92,33 @@ internal sealed partial class EpisodeNameParser
     /// </summary>
     /// <param name="folderOrFileNamePart">The name of the series folder, or the part of a file name with the series name.</param>
     /// <returns>The name, without year, or <c>null</c> if it is empty.</returns>
-    public string? GetSeriesName(string? folderOrFileNamePart)
-        => string.IsNullOrWhiteSpace(folderOrFileNamePart)
-            ? null
-            : SeriesResolver.Resolve(_namingOptions, folderOrFileNamePart).Name;
+    public string? GetSeriesName(string? folderOrFileNamePart) => Resolve(folderOrFileNamePart)?.Name;
+
+    /// <summary>
+    /// Groups files by the series in their names. Two series with the same name are told apart by the year, if the files have one.
+    /// </summary>
+    /// <typeparam name="T">The type that stands for a file.</typeparam>
+    /// <param name="files">The files.</param>
+    /// <param name="getFileNamePart">Gets the part of the file name with the series name.</param>
+    /// <returns>The files of each series.</returns>
+    public IReadOnlyList<IReadOnlyList<T>> GroupBySeries<T>(IEnumerable<T> files, Func<T, string?> getFileNamePart)
+    {
+        return files
+            .Select(f => (File: f, Series: Resolve(getFileNamePart(f))))
+            .GroupBy(f => f.Series?.Name, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(g => HasSeveralYears(g) ? g.GroupBy(f => f.Series?.Year) : g.GroupBy(_ => (int?)null))
+            .Select(g => g.Select(f => f.File).ToList())
+            .ToList();
+
+        // A file without a year can be of any of them. If there is only one, it is of that one.
+        static bool HasSeveralYears(IEnumerable<(T File, SeriesInfo? Series)> files)
+            => files.Select(f => f.Series?.Year).Where(y => y is not null).Distinct().Count() > 1;
+    }
 
     private static string Simplify(string? name) => string.Concat((name ?? string.Empty).RemoveDiacritics().Where(char.IsLetterOrDigit));
+
+    private SeriesInfo? Resolve(string? folderOrFileNamePart)
+        => string.IsNullOrWhiteSpace(folderOrFileNamePart) ? null : SeriesResolver.Resolve(_namingOptions, folderOrFileNamePart);
 
     // "S01E01", "s1.e1" and "Season 1 Episode 1".
     [GeneratedRegex(@"(?<![\p{L}\p{N}])s(eason)?[ ._-]*[0-9]+[][ ._x-]*e(p|pisode)?[ ._-]*[0-9]+", RegexOptions.IgnoreCase)]
