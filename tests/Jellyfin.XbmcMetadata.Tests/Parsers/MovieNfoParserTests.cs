@@ -91,6 +91,7 @@ namespace Jellyfin.XbmcMetadata.Tests.Parsers
             var item = (Movie)result.Item;
 
             Assert.Equal("Justice League", item.OriginalTitle);
+            Assert.Equal("en", item.OriginalLanguage);
             Assert.Equal("Justice for all.", item.Tagline);
             Assert.Equal("tt0974015", item.ProviderIds[MetadataProvider.Imdb.ToString()]);
             Assert.Equal("141052", item.ProviderIds[MetadataProvider.Tmdb.ToString()]);
