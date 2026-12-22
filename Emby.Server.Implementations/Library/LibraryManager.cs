@@ -3471,6 +3471,21 @@ namespace Emby.Server.Implementations.Library
 
             foreach (var current in filtered)
             {
+                if (owner is Movie { IsInMixedFolder: true })
+                {
+                    if (!current.IsDirectory && _extraResolver.TryGetExtraTypeForOwner(
+                            current.FullName,
+                            ownerVideoInfo,
+                            out var mixedExtraType,
+                            out var mixedExtraRule,
+                            requireNamedTrailer: true))
+                    {
+                        AddCandidate(current, mixedExtraType.Value, mixedExtraRule, true);
+                    }
+
+                    continue;
+                }
+
                 if (current.IsDirectory && _namingOptions.AllExtrasTypesFolderNames.ContainsKey(current.Name))
                 {
                     var filesInSubFolder = _fileSystem.GetFiles(current.FullName, null, false, false);

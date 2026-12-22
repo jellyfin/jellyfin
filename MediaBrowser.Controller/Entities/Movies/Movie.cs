@@ -21,6 +21,10 @@ namespace MediaBrowser.Controller.Entities.Movies
     /// </summary>
     public class Movie : Video, IHasSpecialFeatures, IHasTrailers, IHasLookupInfo<MovieInfo>, ISupportsBoxSetGrouping
     {
+        protected override bool SearchesContainingFolderForExtras =>
+            base.SearchesContainingFolderForExtras
+            || (IsInMixedFolder && IsFileProtocol && SupportsOwnedItems);
+
         /// <inheritdoc />
         [JsonIgnore]
         public IReadOnlyList<Guid> SpecialFeatureIds => GetExtras()
