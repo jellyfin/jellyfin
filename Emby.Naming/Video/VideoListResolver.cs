@@ -16,6 +16,9 @@ namespace Emby.Naming.Video
     /// </summary>
     public partial class VideoListResolver
     {
+        // A file can hold a whole season. A higher number is something else, such as the "720" of a resolution.
+        private const int MaxEpisodesInRange = 100;
+
         private static readonly StringComparer _numericOrdinalComparer = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering);
 
         private readonly NamingOptions _namingOptions;
@@ -36,6 +39,11 @@ namespace Emby.Naming.Video
 
         [GeneratedRegex(@"^\[([^]]*)\]")]
         private static partial Regex CheckMultiVersionRegex();
+
+        // The number of an episode, or one that directly follows it. It is a label if it is part of "x264", "10bit", "10-bit", "5.1",
+        // "4K", "60fps" and the like, but not in "02v2".
+        [GeneratedRegex(@"(?:(?: - |-)?(?:[0-9]{1,4}(?=[ex]))?(?<marker>x?(?<episode>e)|x)|-)(?<number>[0-9]{1,3})(?![0-9])(?<label>(?<=x26[45])|[ ._-]?bit|(?<=[^0-9][257])\.[01](?![0-9\p{L}])|(?![vxe][0-9])\p{L})?", RegexOptions.IgnoreCase)]
+        private static partial Regex EpisodeNumberRegex();
 
         /// <summary>
         /// Resolves alternative versions and extras from list of video files.
@@ -273,8 +281,35 @@ namespace Emby.Naming.Video
             }
 
             var first = episodeResult.EpisodeNumber.Value;
-            var last = Math.Max(first, episodeResult.EndingEpisodeNumber ?? first);
+            var last = episodeResult.EndingEpisodeNumber > first ? GetLastEpisode(path, first, episodeResult.EndingEpisodeNumber.Value) : first;
             return FormattableString.Invariant($"S{episodeResult.SeasonNumber.Value}E{first}-{last}");
+        }
+
+        // What the parser takes for the last episode can also be part of a label that tells versions apart, such as in "S01E01-4K",
+        // "S01E01-02-x264" or "S01E01-5.1". The range ends before the first of those. Only a number with an "E" is always an episode.
+        private static int GetLastEpisode(string path, int first, int parsedLast)
+        {
+            var last = first;
+            var isFound = false;
+            var next = -1;
+            foreach (Match match in EpisodeNumberRegex().Matches(Path.GetFileName(path)))
+            {
+                var number = int.Parse(match.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
+                if (match.Index == next
+                    && (match.Groups["episode"].Success || (!match.Groups["label"].Success && number - first <= MaxEpisodesInRange)))
+                {
+                    last = Math.Max(last, number);
+                    next = match.Index + match.Length;
+                }
+                else
+                {
+                    var isFirst = number == first && match.Groups["marker"].Success;
+                    isFound |= isFirst;
+                    next = isFirst ? match.Index + match.Length : -1;
+                }
+            }
+
+            return isFound ? last : parsedLast;
         }
 
         private static VideoInfo OrganizeAlternateVersions(

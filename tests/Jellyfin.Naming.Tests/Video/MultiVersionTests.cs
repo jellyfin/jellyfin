@@ -587,6 +587,81 @@ namespace Jellyfin.Naming.Tests.Video
             Assert.Contains("720p", Assert.Single(combined.AlternateVersions).Files[0].Path, StringComparison.Ordinal);
         }
 
+        [Theory]
+        [InlineData("-4K")]
+        [InlineData("-4k-HDR")]
+        [InlineData("-10bit")]
+        [InlineData("-10-bit")]
+        [InlineData("-x264")]
+        [InlineData("x265")]
+        [InlineData("-264")]
+        [InlineData("-60fps")]
+        [InlineData("-3D")]
+        [InlineData("-3D.SBS")]
+        [InlineData("-1080p")]
+        [InlineData("-720")]
+        [InlineData("-5.1")]
+        [InlineData("-7.1-GRP")]
+        [InlineData("-6ch")]
+        [InlineData("-2nd")]
+        [InlineData("-4K-x265-10bit")]
+        [InlineData("- 4K")]
+        [InlineData("-v2")]
+        public void TestMultiVersionEpisodeLabelIsNoRange(string label)
+        {
+            // The number of a label is not that of the last episode
+            var result = ResolveEpisodes(
+                "/TV/Show/Season 1/Show S01E01.mkv",
+                $"/TV/Show/Season 1/Show S01E01{label}.mkv",
+                "/TV/Show/Season 1/Show S01E02.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.Empty(result.Single(r => r.Files[0].Path.EndsWith("S01E02.mkv", StringComparison.Ordinal)).AlternateVersions);
+            Assert.Single(result.Single(r => r.Files[0].Path.Contains("S01E01", StringComparison.Ordinal)).AlternateVersions);
+        }
+
+        [Theory]
+        [InlineData("-E02")]
+        [InlineData("E02")]
+        [InlineData("-02")]
+        [InlineData("-2")]
+        [InlineData("x02")]
+        [InlineData("-02-03")]
+        [InlineData("-E02.1080p")]
+        [InlineData("-02.4K")]
+        [InlineData("-02.Title")]
+        [InlineData("-02 Title")]
+        [InlineData("-02v2")]
+        [InlineData("-02(1080p)")]
+        [InlineData("-E02-4K")]
+        [InlineData("-02-x264")]
+        [InlineData("-02-10bit")]
+        [InlineData("-E24")]
+        [InlineData("-52")]
+        [InlineData("E02E03-4K")]
+        [InlineData(" - E02-x265")]
+        [InlineData("-02-5.1-10bit")]
+        public void TestMultiVersionEpisodeRangeWithLabelStaysARange(string range)
+        {
+            var result = ResolveEpisodes("/TV/Show/Season 1/Show S01E01.mkv", $"/TV/Show/Season 1/Show S01E01{range}.mkv");
+
+            Assert.Equal(2, result.Count);
+        }
+
+        [Theory]
+        [InlineData("1x01-1x02")]
+        [InlineData("S01E01-E02-x264")]
+        [InlineData("S01E01E02-4K")]
+        [InlineData("S01E01-02-10bit")]
+        [InlineData("S01E01-02-720")]
+        public void TestMultiVersionEpisodeRangeEndsBeforeTheLabel(string name)
+        {
+            var result = ResolveEpisodes("/TV/Show/Season 1/Show S01E01-E02.mkv", $"/TV/Show/Season 1/Show {name}.mkv", "/TV/Show/Season 1/Show S01E01.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.Empty(result.Single(r => r.Files[0].Path.EndsWith("Show S01E01.mkv", StringComparison.Ordinal)).AlternateVersions);
+        }
+
         [Fact]
         public void TestMultiVersionEpisodeRangeInOtherSpelling()
         {

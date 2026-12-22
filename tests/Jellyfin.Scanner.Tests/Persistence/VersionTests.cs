@@ -69,6 +69,20 @@ public class VersionTests
             new[] { single, combined, version }.Select(e => (e.IndexNumber, e.IndexNumberEnd)));
     }
 
+    [Theory]
+    [InlineData("-4K")]
+    [InlineData("-x265")]
+    [InlineData("-10bit")]
+    public async Task EpisodeVersion_CanHaveALabelWithANumber(string label)
+    {
+        await using var host = await CreateAsync(CollectionType.tvshows, "Show/Season 1/Show S01E01.mkv", $"Show/Season 1/Show S01E01{label}.mkv");
+
+        var primary = host.GetItem<Episode>("Show/Season 1/Show S01E01.mkv");
+        var version = host.GetItem<Episode>($"Show/Season 1/Show S01E01{label}.mkv");
+        Assert.Equal((primary.Id, 1, null), (version.PrimaryVersionId, version.IndexNumber, version.IndexNumberEnd));
+        Assert.Equal((1, null), (primary.IndexNumber, primary.IndexNumberEnd));
+    }
+
     [Fact]
     public async Task Parts_AreVideosWithTheIdTheServerExpects()
     {
