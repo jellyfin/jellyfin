@@ -86,6 +86,13 @@ public sealed partial class BaseItemRepository
             .Where(bound)
             .Select(v => v.PrimaryVersionId!.Value);
 
+    private Guid[] WithSameArtists(JellyfinDbContext context, IReadOnlyList<Guid> artistIds)
+        => SameArtistQuery.GetSameArtistIds(context, artistIds, _itemTypeLookup.BaseItemKindNames[BaseItemKind.MusicArtist])
+            .Values
+            .SelectMany(ids => ids)
+            .Distinct()
+            .ToArray();
+
     private static IQueryable<Guid> ArtistCreditIds(
         JellyfinDbContext context,
         IReadOnlyList<Guid> artistIds,
@@ -644,19 +651,20 @@ public sealed partial class BaseItemRepository
 
         if (filter.ArtistIds.Length > 0)
         {
-            baseQuery = WhereCreditedTo(baseQuery, context, filter.ArtistIds, _artistCreditKinds);
+            baseQuery = WhereCreditedTo(baseQuery, context, WithSameArtists(context, filter.ArtistIds), _artistCreditKinds);
         }
 
         if (filter.AlbumArtistIds.Length > 0)
         {
-            baseQuery = WhereCreditedTo(baseQuery, context, filter.AlbumArtistIds, _albumArtistCreditKinds);
+            baseQuery = WhereCreditedTo(baseQuery, context, WithSameArtists(context, filter.AlbumArtistIds), _albumArtistCreditKinds);
         }
 
         if (filter.ContributingArtistIds.Length > 0)
         {
             // Credited on the release but not filed under - the guest on someone else's record.
-            var trackCreditIds = ArtistCreditIds(context, filter.ContributingArtistIds, _trackArtistCreditKinds);
-            var albumCreditIds = ArtistCreditIds(context, filter.ContributingArtistIds, _albumArtistCreditKinds);
+            var contributingIds = WithSameArtists(context, filter.ContributingArtistIds);
+            var trackCreditIds = ArtistCreditIds(context, contributingIds, _trackArtistCreditKinds);
+            var albumCreditIds = ArtistCreditIds(context, contributingIds, _albumArtistCreditKinds);
 
             baseQuery = baseQuery.Where(e =>
                 context.PeopleBaseItemMap.Any(m => m.ItemId == e.Id && trackCreditIds.Contains(m.PeopleId))
@@ -670,7 +678,7 @@ public sealed partial class BaseItemRepository
 
         if (filter.ExcludeArtistIds.Length > 0)
         {
-            baseQuery = WhereCreditedTo(baseQuery, context, filter.ExcludeArtistIds, _artistCreditKinds, true);
+            baseQuery = WhereCreditedTo(baseQuery, context, WithSameArtists(context, filter.ExcludeArtistIds), _artistCreditKinds, true);
         }
 
         if (filter.GenreIds.Count > 0)
