@@ -113,7 +113,12 @@ public class UploadHelper
     public DefinitionMatch? GetMimeInfo(Stream? stream, string? contentType)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        ArgumentNullException.ThrowIfNull(contentType);
+
+        // The header is the client's to send or leave out, and nothing matches a type that was not declared.
+        if (string.IsNullOrEmpty(contentType))
+        {
+            return null;
+        }
 
         var definitions = GetDefinitionsForType(contentType.Split('/')[0]);
         var inspector = new ContentInspectorBuilder()

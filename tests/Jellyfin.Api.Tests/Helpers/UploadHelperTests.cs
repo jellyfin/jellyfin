@@ -69,6 +69,16 @@ namespace Jellyfin.Api.Tests.Helpers
             Assert.Null(_uploadHelper.GetMimeInfo(stream, MediaTypeNames.Image.Png));
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        public void GetMimeInfo_NoContentType_ReturnsNull(string? contentType)
+        {
+            using var stream = new MemoryStream(Header([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), writable: false);
+
+            Assert.Null(_uploadHelper.GetMimeInfo(stream, contentType));
+        }
+
         public static TheoryData<byte[], string> GetAttachmentMimeType_TestData()
         {
             return new TheoryData<byte[], string>
