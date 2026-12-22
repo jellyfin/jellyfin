@@ -84,7 +84,7 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     public DbSet<User> Users => Set<User>();
 
     /// <summary>
-    /// Gets the <see cref="DbSet{TEntity}"/> containing the trickplay metadata.
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the trick play metadata.
     /// </summary>
     public DbSet<TrickplayInfo> TrickplayInfos => Set<TrickplayInfo>();
 

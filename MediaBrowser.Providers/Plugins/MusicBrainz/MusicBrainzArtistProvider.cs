@@ -62,21 +62,28 @@ public class MusicBrainzArtistProvider : IRemoteMetadataProvider<MusicArtist, Ar
             return [];
         }
 
-        var artistSearchResults = await query.FindArtistsWithRetryAsync($"\"{searchInfo.Name}\"", _logger, cancellationToken)
+        var artists = await FindArtistsByNameAsync(searchInfo.Name, cancellationToken).ConfigureAwait(false);
+        return GetResultsFromResponse(artists);
+    }
+
+    private async Task<IReadOnlyList<ISearchResult<IArtist>>> FindArtistsByNameAsync(string name, CancellationToken cancellationToken)
+    {
+        var query = MusicBrainz.Plugin.Instance!.MusicBrainzQuery;
+        var artistSearchResults = await query.FindArtistsWithRetryAsync($"\"{name}\"", _logger, cancellationToken)
             .ConfigureAwait(false);
         if (artistSearchResults.Results.Count > 0)
         {
-            return GetResultsFromResponse(artistSearchResults.Results);
+            return artistSearchResults.Results;
         }
 
-        if (searchInfo.Name.HasDiacritics())
+        if (name.HasDiacritics())
         {
             // Try again using the search with an accented characters query
-            var artistAccentsSearchResults = await query.FindArtistsWithRetryAsync($"artistaccent:\"{searchInfo.Name}\"", _logger, cancellationToken)
+            var artistAccentsSearchResults = await query.FindArtistsWithRetryAsync($"artistaccent:\"{name}\"", _logger, cancellationToken)
                 .ConfigureAwait(false);
             if (artistAccentsSearchResults.Results.Count > 0)
             {
-                return GetResultsFromResponse(artistAccentsSearchResults.Results);
+                return artistAccentsSearchResults.Results;
             }
         }
 
@@ -119,10 +126,10 @@ public class MusicBrainzArtistProvider : IRemoteMetadataProvider<MusicArtist, Ar
         var musicBrainzId = MusicBrainzQueryExtensions.ParseMusicBrainzId(info.GetMusicBrainzArtistId(), "artist", _logger);
 
         // If we don't have an id yet, resolve one by name so we can look the artist up.
-        if (musicBrainzId is null)
+        if (musicBrainzId is null && !string.IsNullOrWhiteSpace(info.Name))
         {
-            var searchResults = await GetSearchResults(info, cancellationToken).ConfigureAwait(false);
-            musicBrainzId = MusicBrainzQueryExtensions.ParseMusicBrainzId(searchResults.FirstOrDefault()?.GetProviderId(MetadataProvider.MusicBrainzArtist), "artist", _logger);
+            var artists = await FindArtistsByNameAsync(info.Name, cancellationToken).ConfigureAwait(false);
+            musicBrainzId = MusicBrainzQueryExtensions.SelectArtistByName(artists, info.Name)?.Id;
         }
 
         if (musicBrainzId is null)

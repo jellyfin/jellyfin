@@ -13,6 +13,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -74,6 +75,7 @@ public sealed class GenreAndStudioLinkTests : IDisposable
             new Mock<IServerApplicationHost>().Object,
             _itemTypeLookup,
             serverConfigurationManager.Object,
+            Mock.Of<ILocalizationManager>(),
             NullLogger<BaseItemRepository>.Instance);
     }
 
