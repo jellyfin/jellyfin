@@ -33,17 +33,22 @@ public class ListFileTests
     private const string First = "Abba/Gold/01.mp3";
     private const string Second = "Abba/Gold/02.mp3";
 
+    // The songs are in a folder below the playlist, or next to it.
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
-    public async Task NewPlaylistFile_HasTheSongsFoundWithIt(ScanMode mode)
+    [InlineData(ScanMode.Incremental, List)]
+    [InlineData(ScanMode.Incremental, "Abba/Gold/Gold.m3u")]
+    [InlineData(ScanMode.Full, List)]
+    [InlineData(ScanMode.Full, "Abba/Gold/Gold.m3u")]
+    [InlineData(ScanMode.Path, List)]
+    [InlineData(ScanMode.Path, "Abba/Gold/Gold.m3u")]
+    public async Task NewPlaylistFile_HasTheSongsFoundWithIt(ScanMode mode, string list)
     {
         var file = new PlaylistFile { Songs = [First, Second, First] };
-        await using var host = await CreateAsync(file, First, Second, List);
+        await using var host = await CreateAsync(file, First, Second, list);
 
-        await host.ScanAsync(mode);
+        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.Path ? [host.GetPath("Abba")] : [] });
 
-        AssertEntries(host, List, First, Second, First);
+        AssertEntries(host, list, First, Second, First);
 
         await host.ScanAsync();
         Assert.Equal(1, file.Reads);
