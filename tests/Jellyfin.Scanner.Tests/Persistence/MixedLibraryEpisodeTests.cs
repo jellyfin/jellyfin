@@ -101,6 +101,48 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(["Firefly [-] > 1 [-] > 1", "Movie Films/Seven (1995)/Seven (1995).mkv"], Describe(host));
     }
 
+    // A season has a series around it, but not every folder that has one in it is that series.
+    [Theory]
+    [InlineData("Films/Aliens (1986).mkv | Films/Seven (1995).mkv | Films/Book One/Firefly S01E01.mkv | Films/Book One/season.nfo", "Firefly [-] > 1 [-] > 1 | Movie Films/Aliens (1986).mkv | Movie Films/Seven (1995).mkv")]
+    [InlineData("TV/Firefly/Firefly S01E01.mkv | TV/Firefly/tvshow.nfo | TV/Firefly/season.nfo", "Firefly [TV/Firefly] > 1 [-] > 1")]
+    [InlineData("TV/Firefly/Firefly S01E01.mkv | TV/Firefly/season.nfo", "Firefly [TV/Firefly] > 1 [-] > 1")]
+    [InlineData("Downloads/Fargo S01E01.mkv | Downloads/Lost S01E01.mkv | Downloads/Book One/Firefly S01E01.mkv | Downloads/Book One/season.nfo", "Fargo [-] > 1 [-] > 1 | Firefly [-] > 1 [-] > 1 | Lost [-] > 1 [-] > 1")]
+    [InlineData("Firefly/Firefly S00E01.mkv | Firefly/Firefly-trailer.mkv | Firefly/Book One/Firefly S01E01.mkv | Firefly/Book One/season.nfo", "Firefly [Firefly] > 0 [-] > 1 | Firefly [Firefly] > 1 [Firefly/Book One] > 1")]
+    [InlineData("Firefly/Book One/01.mkv | Firefly/Book One/season.nfo | Firefly/Making of/a.txt", "Firefly [Firefly] > 1 [Firefly/Book One] > 1")]
+    public async Task SeasonNfo_OnlyMakesTheFolderAroundItASeriesIfNothingElseIsInIt(string files, string expected)
+    {
+        await using var host = await CreateAsync();
+        foreach (var file in files.Split(" | "))
+        {
+            host.AddText(file, Path.GetFileName(file) switch
+            {
+                "season.nfo" => "<season><seasonnumber>1</seasonnumber></season>",
+                "tvshow.nfo" => "<tvshow><title>Firefly</title></tvshow>",
+                _ => string.Empty
+            });
+        }
+
+        await host.ScanAsync();
+
+        Assert.Equal(expected.Split(" | "), Describe(host));
+    }
+
+    [Fact]
+    public async Task SeasonNfo_AddedNextToMovies_LeavesThemAlone()
+    {
+        await using var host = await CreateAsync("Films/Aliens (1986).mkv", "Films/Seven (1995).mkv");
+        await host.ScanAsync();
+        var ids = host.GetItems().Select(i => i.Id).ToList();
+
+        host.AddFile("Films/Book One/Firefly S01E01.mkv", 5555);
+        host.AddText("Films/Book One/season.nfo", "<season><seasonnumber>1</seasonnumber></season>");
+        await host.ScanAsync();
+        await host.ScanAsync(ScanMode.Full);
+
+        Assert.Empty(ids.Except(host.GetItems().Select(i => i.Id)));
+        Assert.Equal(["Firefly [-] > 1 [-] > 1", "Movie Films/Aliens (1986).mkv", "Movie Films/Seven (1995).mkv"], Describe(host));
+    }
+
     [Theory]
     [InlineData("Firefly/Serenity.mkv", EpisodeNfo, "Firefly [Firefly] > 1 [-] > 1")]
     [InlineData("Firefly/Firefly S01E01.mkv", EpisodeNfo, "Firefly [Firefly] > 1 [-] > 1")]
