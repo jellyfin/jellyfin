@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities.Security;
@@ -15,10 +18,8 @@ namespace Jellyfin.Server.Migrations.Routines
     /// <summary>
     /// A migration that moves data from the authentication database into the new schema.
     /// </summary>
-#pragma warning disable CS0618 // Type or member is obsolete
     [JellyfinMigration("2025-04-20T14:00:00", nameof(MigrateAuthenticationDb), "5BD72F41-E6F3-4F60-90AA-09869ABE0E22")]
-    public class MigrateAuthenticationDb : IMigrationRoutine
-#pragma warning restore CS0618 // Type or member is obsolete
+    public class MigrateAuthenticationDb : IAsyncMigrationRoutine
     {
         private const string DbFilename = "authentication.db";
 
@@ -47,7 +48,14 @@ namespace Jellyfin.Server.Migrations.Routines
         }
 
         /// <inheritdoc />
-        public void Perform()
+        public Task PerformAsync(CancellationToken cancellationToken)
+        {
+            // This routine predates the async interface and has not been ported to async database access yet.
+            PerformCore();
+            return Task.CompletedTask;
+        }
+
+        private void PerformCore()
         {
             var dataPath = _appPaths.DataPath;
             var dbFilePath = Path.Combine(dataPath, DbFilename);
@@ -79,9 +87,9 @@ namespace Jellyfin.Server.Migrations.Routines
                 foreach (var row in authenticatedDevices)
                 {
                     var dateCreatedStr = row.GetString(9);
-                    _ = DateTime.TryParse(dateCreatedStr, out var dateCreated);
+                    _ = DateTime.TryParse(dateCreatedStr, CultureInfo.InvariantCulture, out var dateCreated);
                     var dateLastActivityStr = row.GetString(10);
-                    _ = DateTime.TryParse(dateLastActivityStr, out var dateLastActivity);
+                    _ = DateTime.TryParse(dateLastActivityStr, CultureInfo.InvariantCulture, out var dateLastActivity);
 
                     if (row.IsDBNull(6))
                     {

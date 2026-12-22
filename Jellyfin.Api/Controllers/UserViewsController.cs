@@ -90,7 +90,7 @@ public class UserViewsController : BaseJellyfinApiController
         var dtoOptions = new DtoOptions();
         dtoOptions.Fields = [.. dtoOptions.Fields, ItemFields.PrimaryImageAspectRatio, ItemFields.DisplayPreferencesId];
 
-        var dtos = Array.ConvertAll(folders, i => _dtoService.GetBaseItemDto(i, dtoOptions, user));
+        var dtos = _dtoService.GetBaseItemDtos(folders, dtoOptions, user, skipVisibilityCheck: true);
 
         return new QueryResult<BaseItemDto>(dtos);
     }
@@ -149,23 +149,4 @@ public class UserViewsController : BaseJellyfinApiController
             .OrderBy(i => i.Name)
             .AsEnumerable());
     }
-
-    /// <summary>
-    /// Get user view grouping options.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <response code="200">User view grouping options returned.</response>
-    /// <response code="404">User not found.</response>
-    /// <returns>
-    /// An <see cref="OkResult"/> containing the user view grouping options
-    /// or a <see cref="NotFoundResult"/> if user not found.
-    /// </returns>
-    [HttpGet("Users/{userId}/GroupingOptions")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<IEnumerable<SpecialViewOptionDto>> GetGroupingOptionsLegacy(
-        [FromRoute, Required] Guid userId)
-        => GetGroupingOptions(userId);
 }

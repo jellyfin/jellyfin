@@ -7,6 +7,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Api.Controllers;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -44,7 +45,7 @@ public class DynamicHlsHelper
     private readonly ILogger<DynamicHlsHelper> _logger;
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly EncodingHelper _encodingHelper;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DynamicHlsHelper"/> class.
@@ -59,7 +60,7 @@ public class DynamicHlsHelper
     /// <param name="logger">Instance of the <see cref="ILogger{DynamicHlsHelper}"/> interface.</param>
     /// <param name="httpContextAccessor">Instance of the <see cref="IHttpContextAccessor"/> interface.</param>
     /// <param name="encodingHelper">Instance of <see cref="EncodingHelper"/>.</param>
-    /// <param name="trickplayManager">Instance of <see cref="ITrickplayManager"/>.</param>
+    /// <param name="trickPlayManager">Instance of <see cref="ITrickplayManager"/>.</param>
     public DynamicHlsHelper(
         ILibraryManager libraryManager,
         IUserManager userManager,
@@ -71,7 +72,7 @@ public class DynamicHlsHelper
         ILogger<DynamicHlsHelper> logger,
         IHttpContextAccessor httpContextAccessor,
         EncodingHelper encodingHelper,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickPlayManager)
     {
         _libraryManager = libraryManager;
         _userManager = userManager;
@@ -83,7 +84,7 @@ public class DynamicHlsHelper
         _logger = logger;
         _httpContextAccessor = httpContextAccessor;
         _encodingHelper = encodingHelper;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
     }
 
     /// <summary>
@@ -150,27 +151,27 @@ public class DynamicHlsHelper
         var isLiveStream = state.IsSegmentedLiveStream;
 
         var queryString = _httpContextAccessor.HttpContext.Request.QueryString.ToString();
+        var playlistQuery = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryString);
 
-        // from universal audio service, need to override the AudioCodec when the actual request differs from original query
+        // From universal audio service: timeline is determined by segment index and runtime ticks, not StartTimeTicks
+        playlistQuery.Remove("StartTimeTicks");
+
+        // From universal audio service: override AudioCodec when the actual request differs from original query
         if (!string.Equals(state.OutputAudioCodec, _httpContextAccessor.HttpContext.Request.Query["AudioCodec"].ToString(), StringComparison.OrdinalIgnoreCase))
         {
-            var newQuery = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryString);
-            newQuery["AudioCodec"] = state.OutputAudioCodec;
-            queryString = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(string.Empty, newQuery);
+            playlistQuery["AudioCodec"] = state.OutputAudioCodec;
         }
 
-        // from universal audio service
-        if (!string.IsNullOrWhiteSpace(state.Request.SegmentContainer)
-            && !queryString.Contains("SegmentContainer", StringComparison.OrdinalIgnoreCase))
+        // From universal audio service
+        if (!string.IsNullOrWhiteSpace(state.Request.SegmentContainer))
         {
-            queryString += "&SegmentContainer=" + state.Request.SegmentContainer;
+            playlistQuery.TryAdd("SegmentContainer", state.Request.SegmentContainer);
         }
 
-        // from universal audio service
-        if (!string.IsNullOrWhiteSpace(state.Request.TranscodeReasons)
-            && !queryString.Contains("TranscodeReasons=", StringComparison.OrdinalIgnoreCase))
+        // From universal audio service
+        if (!string.IsNullOrWhiteSpace(state.Request.TranscodeReasons))
         {
-            queryString += "&TranscodeReasons=" + state.Request.TranscodeReasons;
+            playlistQuery.TryAdd("TranscodeReasons", state.Request.TranscodeReasons);
         }
 
         // Video rotation metadata is only supported in fMP4 remuxing
@@ -181,20 +182,19 @@ public class DynamicHlsHelper
             && !string.IsNullOrWhiteSpace(state.Request.SegmentContainer)
             && !string.Equals(state.Request.SegmentContainer, "mp4", StringComparison.OrdinalIgnoreCase))
         {
-            queryString += "&AllowVideoStreamCopy=false";
+            playlistQuery["AllowVideoStreamCopy"] = "false";
         }
 
         // Main stream
         var baseUrl = isLiveStream ? "live.m3u8" : "main.m3u8";
-        var playlistUrl = baseUrl + queryString;
-        var playlistQuery = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryString);
+        var playlistUrl = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(baseUrl, playlistQuery);
 
         var subtitleStreams = state.MediaSource
             .MediaStreams
             .Where(i => i.IsTextSubtitleStream)
             .ToList();
 
-        var subtitleGroup = subtitleStreams.Count > 0 && (state.SubtitleDeliveryMethod == SubtitleDeliveryMethod.Hls || state.VideoRequest!.EnableSubtitlesInManifest)
+        var subtitleGroup = subtitleStreams.Count > 0 && (state.SubtitleDeliveryMethod == SubtitleDeliveryMethod.Hls || (state.VideoRequest?.EnableSubtitlesInManifest ?? false))
             ? "subs"
             : null;
 
@@ -335,8 +335,8 @@ public class DynamicHlsHelper
         if (!isLiveStream && (state.VideoRequest?.EnableTrickplay ?? false))
         {
             var sourceId = Guid.Parse(state.Request.MediaSourceId);
-            var trickplayResolutions = await _trickplayManager.GetTrickplayResolutions(sourceId).ConfigureAwait(false);
-            AddTrickplay(state, trickplayResolutions, builder, _httpContextAccessor.HttpContext.User);
+            var trickPlayResolutions = await _trickPlayManager.GetTrickplayResolutions(sourceId).ConfigureAwait(false);
+            AddTrickplay(state, trickPlayResolutions, builder, _httpContextAccessor.HttpContext.User);
         }
 
         return new FileContentResult(Encoding.UTF8.GetBytes(builder.ToString()), MimeTypes.GetMimeType("playlist.m3u8"));
@@ -458,6 +458,7 @@ public class DynamicHlsHelper
                     {
                         case VideoRangeType.HLG:
                         case VideoRangeType.DOVIWithHLG:
+                        case VideoRangeType.DOVIInvalid when string.Equals(state.VideoStream.ColorTransfer, "arib-std-b67", StringComparison.OrdinalIgnoreCase):
                             builder.Append(",VIDEO-RANGE=HLG");
                             break;
                         default:
@@ -555,7 +556,7 @@ public class DynamicHlsHelper
                 VideoRangeType.DOVIWithHDR10 => "db1p",
                 VideoRangeType.DOVIWithHLG => "db4h",
                 VideoRangeType.DOVIWithHDR10Plus => "db1p", // The HDR10+ metadata would be removed if Dovi metadata is not removed
-                _ => string.Empty // Don't label Dovi with EL and SDR due to compatability issues, ignore invalid configurations
+                _ => string.Empty // Don't label Dovi with EL and SDR due to compatibility issues, ignore invalid configurations
             };
 
             if (dvProfile is null || dvLevel is null || string.IsNullOrEmpty(dvRangeString))
@@ -690,11 +691,12 @@ public class DynamicHlsHelper
 
             var url = string.Format(
                 CultureInfo.InvariantCulture,
-                "{0}/Subtitles/{1}/subtitles.m3u8?SegmentLength={2}&ApiKey={3}",
+                "{0}/Subtitles/{1}/subtitles.m3u8?SegmentLength={2}&ApiKey={3}&VttTimestampMapMpegts={4}",
                 state.Request.MediaSourceId,
                 stream.Index.ToString(CultureInfo.InvariantCulture),
                 30.ToString(CultureInfo.InvariantCulture),
-                user.GetToken());
+                user.GetToken(),
+                GetVttTimestampMapMpegts(state.Request.SegmentContainer).ToString(CultureInfo.InvariantCulture));
 
             var line = string.Format(
                 CultureInfo.InvariantCulture,
@@ -710,20 +712,34 @@ public class DynamicHlsHelper
     }
 
     /// <summary>
-    /// Appends EXT-X-IMAGE-STREAM-INF playlists for each available trickplay resolution.
+    /// Gets the WebVTT X-TIMESTAMP-MAP MPEGTS offset appropriate for the given HLS segment container.
+    /// fMP4 segments start at PTS 0, unlike legacy MPEG-TS segments which start at the historical 10 second offset.
+    /// </summary>
+    /// <param name="segmentContainer">The HLS segment container, e.g. "ts" or "mp4".</param>
+    /// <returns>The MPEGTS offset to embed in the WebVTT X-TIMESTAMP-MAP header.</returns>
+    internal static long GetVttTimestampMapMpegts(string? segmentContainer)
+    {
+        var segmentExtension = EncodingHelper.GetSegmentFileExtension(segmentContainer);
+        return string.Equals(segmentExtension, ".mp4", StringComparison.OrdinalIgnoreCase)
+            ? 0
+            : SubtitleController.DefaultVttTimestampMapMpegts;
+    }
+
+    /// <summary>
+    /// Appends EXT-X-IMAGE-STREAM-INF playlists for each available trick play resolution.
     /// </summary>
     /// <param name="state">StreamState of the current stream.</param>
-    /// <param name="trickplayResolutions">Dictionary of widths to corresponding tiles info.</param>
+    /// <param name="trickPlayResolutions">Dictionary of widths to corresponding tiles info.</param>
     /// <param name="builder">StringBuilder to append the field to.</param>
     /// <param name="user">Http user context.</param>
-    private void AddTrickplay(StreamState state, Dictionary<int, TrickplayInfo> trickplayResolutions, StringBuilder builder, ClaimsPrincipal user)
+    private void AddTrickplay(StreamState state, Dictionary<int, TrickplayInfo> trickPlayResolutions, StringBuilder builder, ClaimsPrincipal user)
     {
         const string playlistFormat = "#EXT-X-IMAGE-STREAM-INF:BANDWIDTH={0},RESOLUTION={1}x{2},CODECS=\"jpeg\",URI=\"{3}\"";
 
-        foreach (var resolution in trickplayResolutions)
+        foreach (var resolution in trickPlayResolutions)
         {
             var width = resolution.Key;
-            var trickplayInfo = resolution.Value;
+            var trickPlayInfo = resolution.Value;
 
             var url = string.Format(
                 CultureInfo.InvariantCulture,
@@ -735,9 +751,9 @@ public class DynamicHlsHelper
             builder.AppendFormat(
                 CultureInfo.InvariantCulture,
                 playlistFormat,
-                trickplayInfo.Bandwidth.ToString(CultureInfo.InvariantCulture),
-                trickplayInfo.Width.ToString(CultureInfo.InvariantCulture),
-                trickplayInfo.Height.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Bandwidth.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Width.ToString(CultureInfo.InvariantCulture),
+                trickPlayInfo.Height.ToString(CultureInfo.InvariantCulture),
                 url);
 
             builder.AppendLine();

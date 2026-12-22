@@ -386,7 +386,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
         }
 
-        private void FetchEmbeddedInfo(Video video, Model.MediaInfo.MediaInfo data, MetadataRefreshOptions refreshOptions, LibraryOptions libraryOptions)
+        internal void FetchEmbeddedInfo(Video video, Model.MediaInfo.MediaInfo data, MetadataRefreshOptions refreshOptions, LibraryOptions libraryOptions)
         {
             var replaceData = refreshOptions.ReplaceAllMetadata;
 
@@ -432,19 +432,30 @@ namespace MediaBrowser.Providers.MediaInfo
                 }
             }
 
-            if (data.ProductionYear.HasValue)
+            // Extras have no release date of their own, they inherit it from the item they belong to.
+            var useContainerDates = video.ExtraType is null;
+            if (useContainerDates && data.ProductionYear is not null)
             {
-                if (!video.ProductionYear.HasValue || replaceData)
+                if (video.ProductionYear is null || replaceData)
                 {
                     video.ProductionYear = data.ProductionYear;
                 }
             }
 
-            if (data.PremiereDate.HasValue)
+            if (useContainerDates)
             {
-                if (!video.PremiereDate.HasValue || replaceData)
+                // creation_time is the mux time, so it only stands in where the tags gave no date
+                // and it cannot contradict a year we already know, which in practice is home video.
+                var containerDate = data.PremiereDate;
+                if (containerDate is null
+                    && (video.ProductionYear is null || data.ContainerCreationDate?.ToLocalTime().Year == video.ProductionYear))
                 {
-                    video.PremiereDate = data.PremiereDate;
+                    containerDate = data.ContainerCreationDate;
+                }
+
+                if (containerDate is not null && (video.PremiereDate is null || replaceData))
+                {
+                    video.PremiereDate = containerDate;
                 }
             }
 
@@ -482,7 +493,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             // If we don't have a ProductionYear try and get it from PremiereDate
-            if (video.PremiereDate.HasValue && !video.ProductionYear.HasValue)
+            if (useContainerDates && video.PremiereDate is not null && video.ProductionYear is null)
             {
                 video.ProductionYear = video.PremiereDate.Value.ToLocalTime().Year;
             }
@@ -551,7 +562,8 @@ namespace MediaBrowser.Providers.MediaInfo
             {
                 var downloadedLanguages = await new SubtitleDownloader(
                     _logger,
-                    _subtitleManager).DownloadSubtitles(
+                    _subtitleManager,
+                    _localization).DownloadSubtitles(
                         video,
                         currentStreams.Concat(externalSubtitleStreams).ToList(),
                         libraryOptions.SkipSubtitlesIfEmbeddedSubtitlesPresent,
