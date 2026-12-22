@@ -5,12 +5,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Scanner.PostProcessing.Queue;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -97,12 +99,45 @@ public class ScanTests
         queue.Setup(q => q.EnqueueAsync(It.IsAny<IReadOnlyCollection<PostProcessingJob>>(), It.IsAny<CancellationToken>())).Throws(new InvalidOperationException("Broken"));
         await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A), s => s.AddSingleton(queue.Object));
 
-        var (input, request) = await host.CreateInputAsync();
-        var result = await host.GetService<Jellyfin.Scanner.Persistence.PersistenceRunner>().RunAsync(input, request, TestContext.Current.CancellationToken);
+        var (result, queued) = await ScanAsync(host);
 
-        Assert.True(result.Committed);
+        Assert.Equal(ScanStatus.Completed, result.Status);
+        Assert.All(host.Plans.Results, r => Assert.Equal((true, 0), (r.Committed, r.QueuedJobs)));
         host.GetItem<Movie>(A);
         Assert.Single(host.Errors);
+        Assert.Equal((5, 0), (host.Plans.Results.Sum(r => r.Plan.FollowUpJobs.Count), queued));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JobsOfTasksWithoutTriggers_AreNotCounted(bool chapterImagesWithScan)
+    {
+        // Without a trigger the tasks only run when somebody starts them, so the queue keeps nothing of them.
+        var tasks = JobSchedule.TaskKeys.Values.Select(key =>
+        {
+            var worker = new Mock<IScheduledTaskWorker>();
+            worker.Setup(w => w.ScheduledTask).Returns(Mock.Of<IScheduledTask>(t => t.Key == key));
+            worker.Setup(w => w.Triggers).Returns([]);
+            return worker.Object;
+        }).ToArray();
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A), s => s.AddSingleton(Mock.Of<ITaskManager>(t => t.ScheduledTasks == tasks)));
+        host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).ExtractChapterImagesDuringLibraryScan = chapterImagesWithScan;
+
+        var (_, queued) = await ScanAsync(host);
+
+        var stored = GetJobs(host).Select(j => j.JobType).ToList();
+        Assert.Equal(chapterImagesWithScan ? [PostProcessingJobTypes.ChapterImages] : [], stored);
+        Assert.Equal((5, stored.Count), (host.Plans.Results.Sum(r => r.Plan.FollowUpJobs.Count), queued));
+    }
+
+    // The scan, and how many post-processing jobs its progress said were queued.
+    private static async Task<(ScanResult Result, int Queued)> ScanAsync(PersistenceHost host)
+    {
+        var queued = 0;
+        host.Scanner.ProgressChanged += (_, e) => queued = e.Progress.QueuedForPostProcessing;
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        return (result, queued);
     }
 
     private static FixtureLibrary CreateLibrary(params string[] files) => new("Movies", CollectionType.movies, string.Join('\n', files));

@@ -35,12 +35,13 @@ public interface IPostProcessingQueue
     PostProcessingProgress Progress { get; }
 
     /// <summary>
-    /// Adds jobs to the queue. Jobs for items that do not exist are left out.
+    /// Adds jobs to the queue. Jobs for items that do not exist are left out, and so are those that would not run, see the remarks.
     /// </summary>
     /// <param name="jobs">The jobs.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task that completes when the jobs are stored.</returns>
-    ValueTask EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken);
+    /// <returns>A task that completes when the jobs are stored, with the number of jobs that wait because of them: those that
+    /// were added, and those that were waiting already for the same item and type.</returns>
+    ValueTask<int> EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken);
 
     /// <summary>
     /// Counts the jobs that have not finished.

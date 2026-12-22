@@ -97,11 +97,12 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
         _files.Delete(plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete).Select(o => o.Item!));
         _events.Publish(plan);
         _savers.Enqueue(plan);
+        var queuedJobs = 0;
         if (_postProcessing is not null && plan.FollowUpJobs.Count > 0)
         {
             try
             {
-                await _postProcessing.EnqueueAsync(plan.FollowUpJobs, CancellationToken.None).ConfigureAwait(false);
+                queuedJobs = await _postProcessing.EnqueueAsync(plan.FollowUpJobs, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -114,6 +115,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
         {
             Plan = plan,
             Committed = true,
+            QueuedJobs = queuedJobs,
             Inserted = GetIds(plan, PersistenceOperationKind.Insert),
             Updated = GetIds(plan, PersistenceOperationKind.Update),
             Moved = GetIds(plan, PersistenceOperationKind.Move),

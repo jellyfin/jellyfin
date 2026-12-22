@@ -144,7 +144,7 @@ internal sealed class QueueHost : IAsyncDisposable
         return id;
     }
 
-    public Task EnqueueAsync(Guid itemId, string jobType = AnyType, int priority = 0, bool ignoresSchedule = false, Guid? scan = null)
+    public Task<int> EnqueueAsync(Guid itemId, string jobType = AnyType, int priority = 0, bool ignoresSchedule = false, Guid? scan = null)
         => Queue.EnqueueAsync(
             [new PostProcessingJob { ItemId = itemId, JobType = jobType, Priority = priority, IgnoresSchedule = ignoresSchedule, CorrelationId = scan }],
             CancellationToken.None).AsTask();

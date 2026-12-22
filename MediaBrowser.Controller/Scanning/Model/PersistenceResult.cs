@@ -19,6 +19,12 @@ public sealed record PersistenceResult
     public bool Committed { get; init; }
 
     /// <summary>
+    /// Gets the number of post-processing jobs that wait because of the plan. Fewer than its follow-up jobs if the queue
+    /// left some out, and none if it failed.
+    /// </summary>
+    public int QueuedJobs { get; init; }
+
+    /// <summary>
     /// Gets the IDs of the inserted items.
     /// </summary>
     public IReadOnlyList<Guid> Inserted { get; init; } = [];

@@ -131,17 +131,17 @@ public class QueueTests
         Assert.Equal(PostProcessingJobState.Abandoned, Assert.Single(host.GetStored()).State);
 
         host.Clock.Advance(TimeSpan.FromDays(6));
-        await host.EnqueueAsync(item, ignoresSchedule: true);
+        Assert.Equal(0, await host.EnqueueAsync(item, ignoresSchedule: true));
         await host.RunAsync();
         Assert.Single(host.Handlers[0].Jobs);
 
-        await host.EnqueueAsync(item, scan: Guid.NewGuid());
+        Assert.Equal(1, await host.EnqueueAsync(item, scan: Guid.NewGuid()));
         await host.RunAsync();
         Assert.Equal(2, host.Handlers[0].Jobs.Count);
         Assert.Equal(1, host.Handlers[0].Jobs[1].Attempts);
 
         host.Clock.Advance(TimeSpan.FromDays(7));
-        await host.EnqueueAsync(item, ignoresSchedule: true);
+        Assert.Equal(1, await host.EnqueueAsync(item, ignoresSchedule: true));
         await host.RunAsync();
         Assert.Equal(3, host.Handlers[0].Jobs.Count);
     }
@@ -163,6 +163,33 @@ public class QueueTests
         await host.EnqueueAsync(item, scan: Guid.NewGuid());
         await host.RunAsync();
         Assert.Equal(2, host.Handlers[0].Jobs.Count);
+    }
+
+    [Fact]
+    public async Task Enqueue_CountsTheJobsThatWait()
+    {
+        await using var host = new QueueHost();
+        host.AddHandler(new FakeHandler(PostProcessingJobTypes.Trickplay));
+        host.SetTask(PostProcessingJobTypes.Trickplay);
+        var item = host.AddItem();
+        var waiting = host.AddItem();
+        await host.EnqueueAsync(waiting);
+
+        // The same job twice, one that was waiting, one of an item that does not exist and one of a task that only runs when started.
+        Assert.Equal(
+            2,
+            await host.Queue.EnqueueAsync(
+                [
+                    new PostProcessingJob { ItemId = item, JobType = QueueHost.AnyType },
+                    new PostProcessingJob { ItemId = item, JobType = QueueHost.AnyType, Priority = 1 },
+                    new PostProcessingJob { ItemId = waiting, JobType = QueueHost.AnyType },
+                    new PostProcessingJob { ItemId = Guid.NewGuid(), JobType = QueueHost.AnyType },
+                    new PostProcessingJob { ItemId = item, JobType = PostProcessingJobTypes.Trickplay }
+                ],
+                TestContext.Current.CancellationToken));
+        Assert.Equal(1, await host.EnqueueAsync(item, PostProcessingJobTypes.Trickplay, ignoresSchedule: true));
+        Assert.Equal(0, await host.Queue.EnqueueAsync([new PostProcessingJob { ItemId = item, JobType = PostProcessingJobTypes.Trickplay }], TestContext.Current.CancellationToken));
+        Assert.Equal(3, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
     }
 
     [Fact]

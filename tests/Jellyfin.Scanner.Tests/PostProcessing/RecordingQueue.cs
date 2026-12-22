@@ -22,10 +22,10 @@ internal sealed class RecordingQueue : IPostProcessingQueue
 
     public PostProcessingProgress Progress => new();
 
-    public ValueTask EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
+    public ValueTask<int> EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
     {
         Jobs.AddRange(jobs);
-        return ValueTask.CompletedTask;
+        return ValueTask.FromResult(jobs.Count);
     }
 
     public ValueTask<int> GetPendingCountAsync(string? jobType, CancellationToken cancellationToken) => ValueTask.FromResult(Jobs.Count);

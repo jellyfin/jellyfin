@@ -43,7 +43,7 @@ internal sealed class PostProcessingQueue : IPostProcessingQueue
     public PostProcessingProgress Progress => _progress.Current;
 
     /// <inheritdoc />
-    public async ValueTask EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
+    public async ValueTask<int> EnqueueAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(jobs);
 
@@ -68,11 +68,12 @@ internal sealed class PostProcessingQueue : IPostProcessingQueue
 
         if (accepted.Count == 0)
         {
-            return;
+            return 0;
         }
 
-        await _store.AddAsync(accepted, cancellationToken).ConfigureAwait(false);
+        var waiting = await _store.AddAsync(accepted, cancellationToken).ConfigureAwait(false);
         _signal.Set();
+        return waiting;
     }
 
     /// <inheritdoc />

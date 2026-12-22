@@ -183,6 +183,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
                 FollowUpJobs = items.SelectMany(r => r.Plan.FollowUpJobs).ToList()
             },
             Committed = true,
+            QueuedJobs = items.Sum(r => r.QueuedJobs),
             Inserted = items.SelectMany(r => r.Inserted).ToList(),
             Updated = items.SelectMany(r => r.Updated).ToList(),
             Moved = items.SelectMany(r => r.Moved).ToList(),

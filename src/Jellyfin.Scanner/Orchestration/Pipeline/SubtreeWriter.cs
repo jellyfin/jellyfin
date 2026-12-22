@@ -179,7 +179,7 @@ internal sealed class SubtreeWriter : IDisposable
 
         AddTotals(result, run);
         await MarkAsCheckedAsync(subtree, result).ConfigureAwait(false);
-        return (result.Inserted.Count + result.Updated.Count + result.Moved.Count, result.Committed ? result.Plan.FollowUpJobs.Count : 0);
+        return (result.Inserted.Count + result.Updated.Count + result.Moved.Count, result.QueuedJobs);
     }
 
     // An edited metadata file does not have to change the item. Without a new date it would be read in every scan.

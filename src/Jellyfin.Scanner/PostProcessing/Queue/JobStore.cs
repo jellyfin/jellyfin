@@ -46,13 +46,17 @@ internal sealed class JobStore : IDisposable
     /// </summary>
     /// <param name="jobs">The jobs.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task.</returns>
-    public async Task AddAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
+    /// <returns>The number of jobs that wait now: added ones, and existing ones that a job was added to. Not those of items
+    /// that do not exist, nor those that wait for their backoff to end.</returns>
+    public async Task<int> AddAsync(IReadOnlyCollection<PostProcessingJob> jobs, CancellationToken cancellationToken)
     {
+        var waiting = new HashSet<(Guid ItemId, string JobType)>();
         foreach (var batch in jobs.Chunk(BatchSize))
         {
-            await WriteAsync(context => AddAsync(context, batch, cancellationToken), cancellationToken).ConfigureAwait(false);
+            await WriteAsync(context => AddAsync(context, batch, waiting, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
+
+        return waiting.Count;
     }
 
     /// <summary>
@@ -204,7 +208,7 @@ internal sealed class JobStore : IDisposable
                 CancellationToken.None),
             CancellationToken.None);
 
-    private async Task AddAsync(JellyfinDbContext context, PostProcessingJob[] jobs, CancellationToken cancellationToken)
+    private async Task AddAsync(JellyfinDbContext context, PostProcessingJob[] jobs, HashSet<(Guid ItemId, string JobType)> waiting, CancellationToken cancellationToken)
     {
         var itemIds = jobs.Select(j => j.ItemId).Distinct().ToArray();
         var existingIds = await context.BaseItems
@@ -223,7 +227,11 @@ internal sealed class JobStore : IDisposable
         {
             if (stored.TryGetValue((job.ItemId, job.JobType), out var entity))
             {
-                Update(entity, job, now);
+                if (Update(entity, job, now))
+                {
+                    waiting.Add((job.ItemId, job.JobType));
+                }
+
                 continue;
             }
 
@@ -239,12 +247,14 @@ internal sealed class JobStore : IDisposable
             };
             stored.Add((job.ItemId, job.JobType), entity);
             context.PostProcessingJobs.Add(entity);
+            waiting.Add((job.ItemId, job.JobType));
         }
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static void Update(PostProcessingJobEntity entity, PostProcessingJob job, DateTime now)
+    // Whether the job waits now. One that was given up waits for its backoff to end, unless the file is another one.
+    private static bool Update(PostProcessingJobEntity entity, PostProcessingJob job, DateTime now)
     {
         if (job.CorrelationId is not null)
         {
@@ -256,7 +266,7 @@ internal sealed class JobStore : IDisposable
         {
             if (entity.NotBefore > now)
             {
-                return;
+                return false;
             }
 
             Restart(entity);
@@ -264,6 +274,7 @@ internal sealed class JobStore : IDisposable
 
         entity.Priority = Math.Max(entity.Priority, job.Priority);
         entity.IgnoresSchedule |= job.IgnoresSchedule;
+        return true;
     }
 
     private static void Restart(PostProcessingJobEntity entity)
