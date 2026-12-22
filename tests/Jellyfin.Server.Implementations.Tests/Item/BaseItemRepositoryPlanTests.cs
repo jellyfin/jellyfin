@@ -281,8 +281,8 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var folder = new Folder { Id = Guid.NewGuid(), Name = "Folder", Path = "/media/movies/Folder", ParentId = _root.Id };
         var missing = new Episode { Id = Guid.NewGuid(), Name = "Missing", IsVirtualItem = true, Path = "/media/movies/missing.mkv", ParentId = _root.Id };
         var subtitles = new MediaStream { Index = 1, Type = MediaStreamType.Subtitle, IsExternal = true, Path = "/config/a.srt" };
-        var lyrics = new MediaStream { Index = 2, Type = MediaStreamType.Audio, IsExternal = true, Path = "/media/movies/a.mka" };
-        await ApplyAsync(Save(movie, CreateSource(movie, "Actor") with { MediaStreams = [subtitles, lyrics] }), Save(folder), Save(missing));
+        var audio = new MediaStream { Index = 2, Type = MediaStreamType.Audio, IsExternal = true, Path = "/media/movies/a.mka" };
+        await ApplyAsync(Save(movie, CreateSource(movie, "Actor") with { MediaStreams = [subtitles, audio] }), Save(folder), Save(missing));
         var elsewhere = CreateMovie("b");
         await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(elsewhere)] }, CancellationToken.None);
 
@@ -294,7 +294,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
 
         var known = Assert.Single(files);
         Assert.Equal((movie.Id, movie.Path, 5, movie.DateModified), (known.ItemId, known.Path, known.Size, known.DateModifiedUtc));
-        Assert.Equal(["/config/a.srt"], known.ExternalFilePaths);
+        Assert.Equal(["/config/a.srt", "/media/movies/a.mka"], known.ExternalFilePaths.Order(StringComparer.Ordinal));
     }
 
     [Fact]

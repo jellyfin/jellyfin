@@ -41,6 +41,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     private readonly HashSet<string> _fileSidecarExtensions;
     private readonly HashSet<string> _videoExtensions;
     private readonly HashSet<string> _externalAudioExtensions;
+    private readonly HashSet<string> _subtitleExtensions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSystemScanProvider"/> class.
@@ -72,12 +73,9 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         _photoExtensions = CreateSet(imageProcessor.SupportedInputFormats.Select(f => "." + f));
         _videoExtensions = CreateSet(namingOptions.VideoFileExtensions);
         _externalAudioExtensions = CreateSet(namingOptions.ExternalAudioFileExtensions);
+        _subtitleExtensions = CreateSet(namingOptions.SubtitleFileExtensions, multiFileSubtitles.Extensions);
         _folderSidecarExtensions = CreateSet(_metadataExtensions, BaseItem.SupportedImageExtensions);
-        _fileSidecarExtensions = CreateSet(
-            _folderSidecarExtensions,
-            namingOptions.SubtitleFileExtensions,
-            multiFileSubtitles.Extensions,
-            namingOptions.LyricFileExtensions);
+        _fileSidecarExtensions = CreateSet(_folderSidecarExtensions, _subtitleExtensions, namingOptions.LyricFileExtensions);
     }
 
     /// <inheritdoc />
@@ -272,7 +270,8 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         var arePhotosEnabled = ArePhotosEnabled(context.Root);
         foreach (var file in files.Where(f => !HasExtension(f, _mediaExtensions)))
         {
-            if (HasExtension(file, _fileSidecarExtensions) && content.TryAddSidecar(file))
+            // The probe looks for subtitles of videos only. An audio track with a longer name must not take them.
+            if (HasExtension(file, _fileSidecarExtensions) && content.TryAddSidecar(file, HasExtension(file, _subtitleExtensions) ? IsVideo : null))
             {
                 continue;
             }

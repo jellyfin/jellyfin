@@ -14,7 +14,8 @@ namespace Jellyfin.Scanner.FileScan;
 /// A sidecar belongs to the media file whose name it starts with, the longest one if there are several:
 /// <c>Movie.en.srt</c> and <c>Movie-poster.jpg</c> belong to <c>Movie.mkv</c>. Sidecars named after the folder or its
 /// role, such as <c>movie.nfo</c> and <c>folder.jpg</c>, belong to every media file of the folder that is not itself
-/// named after another one. So <c>Movie.mkv</c> gets <c>movie.nfo</c>, but <c>Movie-trailer.mkv</c> does not.
+/// named after another one. So <c>Movie.mkv</c> gets <c>movie.nfo</c>, but <c>Movie-trailer.mkv</c> does not. Subtitles
+/// only belong to videos: <c>Movie.en.srt</c> is one of <c>Movie.mkv</c>, even next to <c>Movie.en.mka</c>.
 /// </remarks>
 internal sealed class FolderContent
 {
@@ -86,11 +87,12 @@ internal sealed class FolderContent
     /// Adds a sidecar that is named after a media file.
     /// </summary>
     /// <param name="file">The file.</param>
+    /// <param name="canOwn">Tells which media files it can belong to, or <c>null</c> if it can belong to all of them.</param>
     /// <returns><c>false</c> if no media file matches.</returns>
-    public bool TryAddSidecar(FileSystemMetadata file)
+    public bool TryAddSidecar(FileSystemMetadata file, Func<FileSystemMetadata, bool>? canOwn)
     {
         var name = Path.GetFileNameWithoutExtension(file.Name.AsSpan());
-        if (FindByPrefix(name, name.Length) is not { } owners)
+        if (FindByPrefix(name, name.Length, canOwn is null ? null : m => canOwn(m.Entry)) is not { } owners)
         {
             return false;
         }

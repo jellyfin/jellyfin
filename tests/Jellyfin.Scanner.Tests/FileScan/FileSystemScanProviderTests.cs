@@ -248,6 +248,27 @@ public class FileSystemScanProviderTests
         Assert.Empty(files["Up.es.mka"]);
     }
 
+    // The probe looks for subtitles of videos and lyrics of songs, so an audio track must not take the subtitles of its video.
+    [Theory]
+    [InlineData("Up/Up.mkv", "Up/Up.es.srt")]
+    [InlineData("Up/Up.mkv", "Up/Up.es.forced.srt")]
+    [InlineData("Up/Up.mkv", "Up/Up.es.idx", "Up/Up.es.sub")]
+    [InlineData("Up/Up.4k.mkv", "Up/Up.4k.es.srt")]
+    [InlineData("Dvd", "Dvd/Dvd.es.srt")]
+    [InlineData("Up/Up.es.mka", "Up/Up.es.lrc")]
+    public async Task ScanAsync_SidecarNamedAfterAudioTrack_DependsOnItsKind(string owner, params string[] sidecars)
+    {
+        string[] media = ["Up/Up.mkv", "Up/Up.es.mka", "Up/Up.4k.mkv", "Up/Up.4k.es.mka", "Dvd/VIDEO_TS/VTS_01_1.VOB", "Dvd/Dvd.es.mka"];
+        var fileSystem = CreateFileSystem(_root, media.Concat(sidecars));
+        var context = ScanContextFactory.Create(fileSystem, _root);
+
+        var files = await ScanAsync(fileSystem, context);
+
+        Assert.All(sidecars, s => Assert.Equal([GetFullPath(owner)], files.Where(f => f.SidecarPaths.Contains(GetFullPath(s))).Select(f => f.Path)));
+
+        string GetFullPath(string path) => Path.Combine(_root, path.Replace('/', Path.DirectorySeparatorChar));
+    }
+
     // They have the extension of an audio file, but only point to one, so they are no track of the video.
     [Theory]
     [InlineData("Up.en.strm")]

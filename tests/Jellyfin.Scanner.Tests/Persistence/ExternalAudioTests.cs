@@ -59,6 +59,26 @@ public class ExternalAudioTests
         Assert.Equal([host.GetPath(Audio)], GetExternalAudio(host));
     }
 
+    // With the audio file there, the subtitle is named after that one as well. It is still a track of the video.
+    [Theory]
+    [InlineData(Video)]
+    [InlineData(Video, Audio)]
+    public async Task AddedSubtitle_BecomesATrack(params string[] files)
+    {
+        const string Subtitle = "Alpha (2000)/Alpha (2000).es.srt";
+        await using var host = await CreateAsync(files);
+        Assert.Empty(GetExternal(host, MediaStreamType.Subtitle));
+
+        host.AddFile(Subtitle, 3000);
+        await host.ScanAsync();
+
+        Assert.Equal([host.GetPath(Subtitle)], GetExternal(host, MediaStreamType.Subtitle));
+
+        _probes.Clear();
+        await host.ScanAsync();
+        Assert.Empty(_probes);
+    }
+
     // The last three have the extension of an audio file, but only point to one, so the probe never records them. In a library of
     // home videos a .strm is not a version of the video next to it, which the probe would read from the disk.
     [Theory]
@@ -78,10 +98,12 @@ public class ExternalAudioTests
         Assert.Empty(host.Events);
     }
 
-    private static List<string> GetExternalAudio(PersistenceHost host)
+    private static List<string> GetExternalAudio(PersistenceHost host) => GetExternal(host, MediaStreamType.Audio);
+
+    private static List<string> GetExternal(PersistenceHost host, MediaStreamType type)
         => host.GetService<IMediaStreamRepository>()
             .GetMediaStreams(new MediaStreamQuery { ItemId = host.GetItems().Single(i => i.Path == host.GetPath(Video)).Id })
-            .Where(s => s.IsExternal && s.Type == MediaStreamType.Audio)
+            .Where(s => s.IsExternal && s.Type == type)
             .Select(s => s.Path)
             .ToList();
 
@@ -114,6 +136,8 @@ public class ExternalAudioTests
                     RunTimeTicks = TimeSpan.TicksPerHour,
                     MediaStreams = [new() { Type = MediaStreamType.Video, Width = 1920, Height = 1080 }, new() { Type = MediaStreamType.Audio }]
                 },
+
+                ".srt" => new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "subrip" }] },
 
                 // What ffprobe makes of a .pls. It cannot read a .cue at all, which comes to the same thing.
                 _ => new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "lrc" }] }
