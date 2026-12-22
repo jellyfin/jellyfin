@@ -1,9 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.MediaInfo;
 
@@ -39,28 +36,22 @@ internal sealed class MediaProbe : IProbeResultSink
     /// </summary>
     public IReadOnlyList<PersonInfo>? People { get; private set; }
 
-    /// <summary>
-    /// Gets a value indicating whether missing subtitles are downloaded. That is a job of Stage 5.
-    /// </summary>
-    public bool DownloadSubtitles => false;
-
     /// <inheritdoc />
-    public void SetMediaStreams(BaseItem item, IReadOnlyList<MediaStream> streams, CancellationToken cancellationToken)
+    public void SetMediaStreams(BaseItem item, IReadOnlyList<MediaStream> streams)
     {
         WasProbed = true;
         MediaStreams = streams;
     }
 
     /// <inheritdoc />
-    public void SetMediaAttachments(BaseItem item, IReadOnlyList<MediaAttachment> attachments, CancellationToken cancellationToken)
+    public void SetMediaAttachments(BaseItem item, IReadOnlyList<MediaAttachment> attachments)
         => Attachments = attachments;
 
     /// <inheritdoc />
-    public Task SetChaptersAsync(BaseItem item, IReadOnlyList<ChapterInfo> chapters, IDirectoryService directoryService, bool extractImages, CancellationToken cancellationToken)
+    public void SetChapters(BaseItem item, IReadOnlyList<ChapterInfo> chapters)
     {
         // Some files have chapters after their end.
         Chapters = chapters.Where(c => c.StartPositionTicks < item.RunTimeTicks).ToList();
-        return Task.CompletedTask;
     }
 
     /// <inheritdoc />

@@ -145,7 +145,6 @@ public class ExternalAudioTests
         });
         services.AddSingleton(encoder.Object);
         services.AddSingleton<IFileScanInterceptor, ShortcutFilter>();
-        services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
     }
 

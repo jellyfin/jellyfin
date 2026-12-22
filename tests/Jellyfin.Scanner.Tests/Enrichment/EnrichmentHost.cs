@@ -21,7 +21,6 @@ using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.FileScan;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.BaseItemManager;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Dto;
@@ -118,11 +117,6 @@ internal sealed class EnrichmentHost : IDisposable
         services.AddSingleton(MediaEncoder.Object);
         services.AddSingleton(MediaSourceManager.Object);
         services.AddSingleton(Mock.Of<IBlurayExaminer>());
-
-        // Only for the constructors of providers. Every use fails.
-        services.AddSingleton(new Mock<IChapterManager>(MockBehavior.Strict).Object);
-        services.AddSingleton(new Mock<IMediaStreamRepository>(MockBehavior.Strict).Object);
-        services.AddSingleton(new Mock<IMediaAttachmentRepository>(MockBehavior.Strict).Object);
         services.AddSingleton<IProviderManager, ProviderManagerWithoutDisk>();
         configure?.Invoke(services);
         services.AddScanner();

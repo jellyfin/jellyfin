@@ -457,7 +457,6 @@ public class VersionTests
                 : _media;
         });
         services.AddSingleton(encoder.Object);
-        services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
     }
 }

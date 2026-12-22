@@ -9,7 +9,6 @@ using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
@@ -155,7 +154,6 @@ public class ChapterTests
                     Chapters = _chapters.Select(c => new ChapterInfo { Name = c.Name, StartPositionTicks = c.Minutes * TimeSpan.TicksPerMinute }).ToArray()
                 });
         services.AddSingleton(encoder.Object);
-        services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
     }
 }

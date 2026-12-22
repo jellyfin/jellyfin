@@ -7,13 +7,11 @@ using System.Threading.Tasks;
 using ATL;
 using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
@@ -152,11 +150,11 @@ namespace MediaBrowser.Providers.MediaInfo
 
             audio.HasLyrics = mediaStreams.Any(s => s.Type == MediaStreamType.Lyric);
 
-            sink.SetMediaStreams(audio, mediaStreams, cancellationToken);
+            sink.SetMediaStreams(audio, mediaStreams);
 
             if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 })
             {
-                await sink.SetChaptersAsync(audio, mediaInfo.Chapters, options.DirectoryService, false, cancellationToken).ConfigureAwait(false);
+                sink.SetChapters(audio, mediaInfo.Chapters);
             }
         }
 

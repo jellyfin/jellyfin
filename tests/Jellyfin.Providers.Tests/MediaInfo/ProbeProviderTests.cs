@@ -1,6 +1,5 @@
 using Emby.Naming.Common;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -9,9 +8,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
@@ -42,16 +39,12 @@ public class ProbeProviderTests
             Mock.Of<IMediaEncoder>(),
             Mock.Of<IBlurayExaminer>(),
             Mock.Of<ILocalizationManager>(),
-            Mock.Of<IChapterManager>(),
             Mock.Of<IServerConfigurationManager>(),
-            Mock.Of<ISubtitleManager>(),
             Mock.Of<ILibraryManager>(),
             _fileSystem.Object,
             NullLoggerFactory.Instance,
             new NamingOptions(),
-            Mock.Of<ILyricManager>(),
-            Mock.Of<IMediaAttachmentRepository>(),
-            Mock.Of<IMediaStreamRepository>());
+            Mock.Of<ILyricManager>());
     }
 
     [Fact]

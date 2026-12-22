@@ -8,16 +8,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
@@ -36,7 +33,6 @@ namespace MediaBrowser.Providers.MediaInfo
         private readonly IBlurayExaminer _blurayExaminer;
         private readonly ILocalizationManager _localization;
         private readonly IServerConfigurationManager _config;
-        private readonly ISubtitleManager _subtitleManager;
         private readonly ILibraryManager _libraryManager;
         private readonly AudioResolver _audioResolver;
         private readonly SubtitleResolver _subtitleResolver;
@@ -48,7 +44,6 @@ namespace MediaBrowser.Providers.MediaInfo
             IBlurayExaminer blurayExaminer,
             ILocalizationManager localization,
             IServerConfigurationManager config,
-            ISubtitleManager subtitleManager,
             ILibraryManager libraryManager,
             AudioResolver audioResolver,
             SubtitleResolver subtitleResolver)
@@ -59,7 +54,6 @@ namespace MediaBrowser.Providers.MediaInfo
             _blurayExaminer = blurayExaminer;
             _localization = localization;
             _config = config;
-            _subtitleManager = subtitleManager;
             _libraryManager = libraryManager;
             _audioResolver = audioResolver;
             _subtitleResolver = subtitleResolver;
@@ -223,8 +217,8 @@ namespace MediaBrowser.Providers.MediaInfo
                 chapters = [];
             }
 
-            // Download and insert external streams before the streams from the file to preserve stream IDs on remote videos
-            await AddExternalSubtitlesAsync(video, mediaStreams, options, sink.DownloadSubtitles, cancellationToken).ConfigureAwait(false);
+            // Insert external streams before the streams from the file to preserve stream IDs on remote videos
+            await AddExternalSubtitlesAsync(video, mediaStreams, options, cancellationToken).ConfigureAwait(false);
 
             for (var i = 0; i < mediaStreams.Count; i++)
             {
@@ -262,9 +256,9 @@ namespace MediaBrowser.Providers.MediaInfo
 
             video.HasSubtitles = mediaStreams.Any(i => i.Type == MediaStreamType.Subtitle);
 
-            sink.SetMediaStreams(video, mediaStreams, cancellationToken);
+            sink.SetMediaStreams(video, mediaStreams);
 
-            sink.SetMediaAttachments(video, mediaAttachments, cancellationToken);
+            sink.SetMediaAttachments(video, mediaAttachments);
 
             // They replace the stored ones like the streams do, so they are reported whatever is refreshed.
             if (_config.Configuration.DummyChapterDuration > 0 && chapters.Length <= 1 && mediaStreams.Any(i => i.Type == MediaStreamType.Video))
@@ -273,14 +267,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             NormalizeChapterNames(chapters);
-
-            var extractDuringScan = false;
-            if (libraryOptions is not null)
-            {
-                extractDuringScan = libraryOptions.ExtractChapterImagesDuringLibraryScan;
-            }
-
-            await sink.SetChaptersAsync(video, chapters, options.DirectoryService, extractDuringScan, cancellationToken).ConfigureAwait(false);
+            sink.SetChapters(video, chapters);
         }
 
         private void NormalizeChapterNames(ChapterInfo[] chapters)
@@ -531,47 +518,15 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <param name="video">The video.</param>
         /// <param name="currentStreams">The current streams.</param>
         /// <param name="options">The refreshOptions.</param>
-        /// <param name="downloadSubtitles">Whether missing subtitles are downloaded.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Task.</returns>
         private async Task AddExternalSubtitlesAsync(
             Video video,
             List<MediaStream> currentStreams,
             MetadataRefreshOptions options,
-            bool downloadSubtitles,
             CancellationToken cancellationToken)
         {
             var externalSubtitleStreams = await _subtitleResolver.GetExternalStreamsAsync(video, 0, options.DirectoryService, false, cancellationToken).ConfigureAwait(false);
-
-            var enableSubtitleDownloading = downloadSubtitles
-                && (options.MetadataRefreshMode == MetadataRefreshMode.Default
-                    || options.MetadataRefreshMode == MetadataRefreshMode.FullRefresh);
-
-            var libraryOptions = _libraryManager.GetLibraryOptions(video);
-
-            if (enableSubtitleDownloading && libraryOptions.SubtitleDownloadLanguages is not null)
-            {
-                var downloadedLanguages = await new SubtitleDownloader(
-                    _logger,
-                    _subtitleManager,
-                    _localization).DownloadSubtitles(
-                        video,
-                        currentStreams.Concat(externalSubtitleStreams).ToList(),
-                        libraryOptions.SkipSubtitlesIfEmbeddedSubtitlesPresent,
-                        libraryOptions.SkipSubtitlesIfAudioTrackMatches,
-                        libraryOptions.RequirePerfectSubtitleMatch,
-                        libraryOptions.SubtitleDownloadLanguages,
-                        libraryOptions.DisabledSubtitleFetchers,
-                        libraryOptions.SubtitleFetcherOrder,
-                        true,
-                        cancellationToken).ConfigureAwait(false);
-
-                // Rescan
-                if (downloadedLanguages.Count > 0)
-                {
-                    externalSubtitleStreams = await _subtitleResolver.GetExternalStreamsAsync(video, 0, options.DirectoryService, true, cancellationToken).ConfigureAwait(false);
-                }
-            }
 
             video.SubtitleFiles = externalSubtitleStreams.Select(i => i.Path).Distinct().ToArray();
 

@@ -5,6 +5,7 @@ using Jellyfin.Scanner.Tests.Architecture.Violations.Enrichment;
 using Jellyfin.Scanner.Tests.Architecture.Violations.FileScan;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Persistence;
+using MediaBrowser.Providers.MediaInfo;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Architecture;
@@ -34,6 +35,16 @@ public class StageIsolationTests
         var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[0];
 
         Assert.Empty(rule.Check(_scannerTypes));
+    }
+
+    // Stage 3 calls these classes, which are in another project. What they find goes to the sink that Stage 3 passes to them.
+    [Fact]
+    public void MediaProbing_DoesNotAccessTheDatabase()
+    {
+        var probing = typeof(ProbeProvider);
+        var rule = new ArchitectureRule("Probing never touches the database", [probing.Namespace!], ScannerArchitectureRules.IsDatabaseAccess);
+
+        Assert.Empty(rule.Check(probing.Assembly.GetTypes()));
     }
 
     [Fact]

@@ -8,7 +8,6 @@ using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
@@ -133,7 +132,6 @@ public class AlbumTests
             MediaStreams = [new() { Type = MediaStreamType.Audio, Codec = "mp3" }]
         });
         services.AddSingleton(encoder.Object);
-        services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
     }
 }
