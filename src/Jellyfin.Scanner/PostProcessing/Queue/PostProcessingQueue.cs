@@ -56,9 +56,10 @@ internal sealed class PostProcessingQueue : IPostProcessingQueue
                 timings[job.JobType] = timing = _schedule.GetTiming(job.JobType);
             }
 
-            if (!timing.IsAutomatic && !job.IgnoresSchedule)
+            if (!timing.IsAutomatic && !job.IgnoresSchedule && !job.ReplaceExisting)
             {
-                // It would never run. If somebody starts the task of the type later, the task finds the item again.
+                // It would never run. If somebody starts the task of the type later, the task finds the item again. It would not know
+                // that something is to be replaced, though, so such a job waits for it.
                 continue;
             }
 

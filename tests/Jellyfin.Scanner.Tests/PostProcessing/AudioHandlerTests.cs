@@ -137,7 +137,7 @@ public class AudioHandlerTests
     private static Task<HandlerHost> CreateAsync() => HandlerHost.CreateAsync(CollectionType.music, First, Second, Single);
 
     private static Task<PostProcessingJobOutcome> HandleAsync(HandlerHost host, string jobType, MediaBrowser.Controller.Entities.BaseItem item, bool isFromScan = false)
-        => host.HandleAsync(jobType, item, isFromScan, TestContext.Current.CancellationToken);
+        => host.HandleAsync(jobType, item, isFromScan, cancellationToken: TestContext.Current.CancellationToken);
 
     private static MusicAlbum GetAlbum(HandlerHost host, string name) => host.Library.GetItems().OfType<MusicAlbum>().Single(a => a.Path.EndsWith(name, StringComparison.Ordinal));
 

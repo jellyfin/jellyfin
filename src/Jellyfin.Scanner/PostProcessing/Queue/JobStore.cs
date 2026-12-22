@@ -242,6 +242,7 @@ internal sealed class JobStore : IDisposable
                 JobType = job.JobType,
                 Priority = job.Priority,
                 IgnoresSchedule = job.IgnoresSchedule,
+                ReplaceExisting = job.ReplaceExisting,
                 CorrelationId = job.CorrelationId,
                 DateCreated = now
             };
@@ -274,6 +275,7 @@ internal sealed class JobStore : IDisposable
 
         entity.Priority = Math.Max(entity.Priority, job.Priority);
         entity.IgnoresSchedule |= job.IgnoresSchedule;
+        entity.ReplaceExisting |= job.ReplaceExisting;
         return true;
     }
 

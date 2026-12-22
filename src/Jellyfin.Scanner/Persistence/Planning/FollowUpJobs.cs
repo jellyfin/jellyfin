@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 
@@ -31,24 +32,32 @@ internal static class FollowUpJobs
     ];
 
     /// <summary>
-    /// Gets the jobs for new and modified files.
+    /// Gets the jobs for new and modified files, and for what somebody wants to have made again.
     /// </summary>
     /// <param name="operations">The operations of the plan.</param>
     /// <param name="options">The options of the library.</param>
-    /// <param name="correlationId">The correlation ID of the scan.</param>
+    /// <param name="request">The request of the scan.</param>
     /// <returns>The jobs.</returns>
-    public static IReadOnlyList<PostProcessingJob> Create(IEnumerable<PersistenceOperation> operations, LibraryOptions options, Guid correlationId)
-        => operations
-            .Where(o => o.Kind == PersistenceOperationKind.Insert || (o.Kind != PersistenceOperationKind.Delete && o.Source?.WasFileModified == true))
-            .SelectMany(o => GetJobs(o.Item!).Select(job => new PostProcessingJob
-            {
-                ItemId = o.ItemId,
-                JobType = job.Type,
-                Priority = job.Priority,
-                IgnoresSchedule = IsWantedWithScan(job.Type, options),
-                CorrelationId = correlationId
-            }))
+    public static IReadOnlyList<PostProcessingJob> Create(IEnumerable<PersistenceOperation> operations, LibraryOptions options, ScanRequest request)
+    {
+        // The API only offers this together with a full refresh.
+        var replacesTrickplay = request.RefreshOptions is { RegenerateTrickplay: true, MetadataRefreshMode: MetadataRefreshMode.FullRefresh };
+        return operations
+            .Where(o => o.Kind != PersistenceOperationKind.Delete)
+            .SelectMany(o => GetJobs(o.Item!)
+                .Select(job => (job.Type, job.Priority, IsReplacing: replacesTrickplay && job.Type == PostProcessingJobTypes.Trickplay))
+                .Where(job => job.IsReplacing || o.Kind == PersistenceOperationKind.Insert || o.Source?.WasFileModified == true)
+                .Select(job => new PostProcessingJob
+                {
+                    ItemId = o.ItemId,
+                    JobType = job.Type,
+                    Priority = job.Priority,
+                    IgnoresSchedule = IsWantedWithScan(job.Type, options),
+                    ReplaceExisting = job.IsReplacing,
+                    CorrelationId = request.CorrelationId
+                }))
             .ToList();
+    }
 
     private static bool IsWantedWithScan(string type, LibraryOptions options)
         => type switch

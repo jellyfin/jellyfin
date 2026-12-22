@@ -96,7 +96,7 @@ internal sealed class ItemRefresher : IItemRefresher
                 LibraryIds = libraryIds,
                 CorrelationId = request.CorrelationId,
                 Operations = operations,
-                FollowUpJobs = FollowUpJobs.Create(operations, libraryOptions, request.CorrelationId)
+                FollowUpJobs = FollowUpJobs.Create(operations, libraryOptions, request)
             },
             cancellationToken).ConfigureAwait(false);
         if (result.Error is { } error)

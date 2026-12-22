@@ -193,6 +193,30 @@ public class QueueTests
         Assert.Equal(3, await host.Queue.GetPendingCountAsync(null, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>
+    /// The job can wait for days, and until then the same one can be added again without that wish.
+    /// </summary>
+    /// <param name="first">Whether the first job replaces what is there.</param>
+    /// <param name="second">Whether the second job does.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ReplaceExisting_StaysUntilTheJobIsDone(bool first, bool second)
+    {
+        await using var host = new QueueHost();
+        var item = host.AddItem();
+
+        await host.EnqueueAsync(item, scan: Guid.NewGuid(), replaceExisting: first);
+        await host.EnqueueAsync(item, scan: Guid.NewGuid(), replaceExisting: second);
+        await host.RunAsync();
+        await host.EnqueueAsync(item);
+        await host.RunAsync();
+
+        Assert.Equal([first || second, false], host.Handlers[0].Jobs.Select(j => j.ReplaceExisting));
+    }
+
     [Fact]
     public async Task SameItemAndType_IsStoredOnceWithTheHighestPriority()
     {
@@ -523,6 +547,26 @@ public class QueueTests
         await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: true);
         await host.RunAsync();
         Assert.Single(handler.Jobs);
+    }
+
+    [Fact]
+    public async Task TaskWithoutTriggers_ReplacesWhatSomebodyAskedForOnceItIsStarted()
+    {
+        await using var host = new QueueHost();
+        var handler = new FakeHandler(PostProcessingJobTypes.Trickplay);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType);
+        var item = host.AddItem();
+
+        await host.EnqueueAsync(item, handler.JobType, scan: Guid.NewGuid(), replaceExisting: true);
+        await host.RunAsync();
+        Assert.Empty(handler.Jobs);
+
+        // What the task does.
+        await host.EnqueueAsync(item, handler.JobType, ignoresSchedule: true);
+        await host.RunAsync();
+        Assert.True(Assert.Single(handler.Jobs).ReplaceExisting);
+        Assert.Empty(host.GetStored());
     }
 
     [Fact]

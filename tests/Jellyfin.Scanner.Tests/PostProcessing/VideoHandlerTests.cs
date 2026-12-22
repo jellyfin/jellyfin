@@ -112,6 +112,26 @@ public class VideoHandlerTests
         host.Trickplay.Verify(t => t.RefreshTrickplayDataAsync(It.Is<Video>(v => v.Id.Equals(movie.Id)), false, host.Options, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    /// <summary>
+    /// If the library has no trickplay images, the ones that are there are only removed.
+    /// </summary>
+    /// <param name="isEnabled">Whether the library has them.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Trickplay_AskedFor_IsReplaced(bool isEnabled)
+    {
+        await using var host = await CreateAsync();
+        var movie = host.Library.GetItem<Movie>(File);
+        SetUpWork(host, movie);
+        host.Options.EnableTrickplayImageExtraction = isEnabled;
+
+        await host.HandleAsync(PostProcessingJobTypes.Trickplay, movie, replaceExisting: true, cancellationToken: TestContext.Current.CancellationToken);
+
+        host.Trickplay.Verify(t => t.RefreshTrickplayDataAsync(It.Is<Video>(v => v.Id.Equals(movie.Id)), isEnabled, host.Options, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData("short")]
     [InlineData("disc")]

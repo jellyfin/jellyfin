@@ -98,7 +98,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             SubtreeRoot = input.SubtreeRoot,
             Operations = operations,
             UserDataHeirs = _heirs.Find(state),
-            FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request.CorrelationId)
+            FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request)
         });
     }
 

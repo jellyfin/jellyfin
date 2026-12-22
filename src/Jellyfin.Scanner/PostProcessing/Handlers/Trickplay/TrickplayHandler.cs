@@ -52,8 +52,10 @@ internal sealed class TrickplayHandler : ItemJobHandler<Video>
             return PostProcessingJobOutcome.Skipped;
         }
 
-        // It only generates the resolutions that are missing. It logs errors instead of reporting them.
-        await _trickplayManager.RefreshTrickplayDataAsync(item, false, options, cancellationToken).ConfigureAwait(false);
+        // Otherwise it only generates the resolutions that are missing. It logs errors instead of reporting them. When it replaces
+        // the images, it does not check whether the library should have any.
+        var replace = job.ReplaceExisting && options.EnableTrickplayImageExtraction;
+        await _trickplayManager.RefreshTrickplayDataAsync(item, replace, options, cancellationToken).ConfigureAwait(false);
         if (!options.EnableTrickplayImageExtraction)
         {
             return PostProcessingJobOutcome.Completed;

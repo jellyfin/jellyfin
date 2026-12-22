@@ -92,10 +92,10 @@ internal sealed class HandlerHost : IAsyncDisposable
         return host;
     }
 
-    public async Task<PostProcessingJobOutcome> HandleAsync(string jobType, BaseItem item, bool isFromScan = false, CancellationToken cancellationToken = default)
+    public async Task<PostProcessingJobOutcome> HandleAsync(string jobType, BaseItem item, bool isFromScan = false, bool replaceExisting = false, CancellationToken cancellationToken = default)
     {
         var handler = Library.GetService<IEnumerable<IPostProcessingJobHandler>>().Single(h => h.JobType == jobType);
-        var job = new PostProcessingJob { ItemId = item.Id, JobType = jobType, Priority = 30, CorrelationId = isFromScan ? Guid.NewGuid() : null };
+        var job = new PostProcessingJob { ItemId = item.Id, JobType = jobType, Priority = 30, CorrelationId = isFromScan ? Guid.NewGuid() : null, ReplaceExisting = replaceExisting };
         return await handler.HandleAsync(job, cancellationToken);
     }
 

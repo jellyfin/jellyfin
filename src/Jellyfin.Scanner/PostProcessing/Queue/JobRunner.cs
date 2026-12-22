@@ -91,6 +91,7 @@ internal sealed class JobRunner
             Attempts = job.Attempts,
             State = job.State,
             IgnoresSchedule = job.IgnoresSchedule,
+            ReplaceExisting = job.ReplaceExisting,
             CorrelationId = job.CorrelationId
         };
         var outcome = await HandleAsync(description, linked.Token).ConfigureAwait(false);

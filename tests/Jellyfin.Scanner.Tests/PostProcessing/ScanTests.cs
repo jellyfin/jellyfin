@@ -10,6 +10,7 @@ using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Tasks;
@@ -90,6 +91,44 @@ public class ScanTests
         var jobs = GetJobs(host);
         Assert.Equal(5, jobs.Count);
         Assert.Equal([PostProcessingJobTypes.ChapterImages], jobs.Where(j => j.IgnoresSchedule).Select(j => j.JobType));
+    }
+
+    /// <summary>
+    /// "Replace existing trickplay images", which is only possible together with a full refresh.
+    /// </summary>
+    /// <param name="mode">How metadata is refreshed.</param>
+    /// <param name="isWanted">Whether trickplay images are made again.</param>
+    /// <param name="isWantedWithScan">Whether the library does not wait for the time of the task.</param>
+    /// <param name="hasJobs">Whether there are jobs for it.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(MetadataRefreshMode.FullRefresh, true, false, true)]
+    [InlineData(MetadataRefreshMode.FullRefresh, true, true, true)]
+    [InlineData(MetadataRefreshMode.FullRefresh, false, true, false)]
+    [InlineData(MetadataRefreshMode.Default, true, true, false)]
+    public async Task RefreshOfAnItem_ReplacesTrickplayImagesIfAskedFor(MetadataRefreshMode mode, bool isWanted, bool isWantedWithScan, bool hasJobs)
+    {
+        const string Version = "A (2000)/A (2000) - 720p.mkv";
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A, Version, "A (2000)/A (2000)-trailer.mkv", B));
+        host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).ExtractTrickplayImagesDuringLibraryScan = isWantedWithScan;
+        await host.ScanAsync();
+        await using (var context = host.CreateDbContext())
+        {
+            await context.PostProcessingJobs.ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        }
+
+        await host.ScanAsync(new ScanRequest
+        {
+            Mode = ScanMode.MetadataOnly,
+            ItemIds = [host.GetItem<Movie>(A).Id],
+            RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = mode, RegenerateTrickplay = isWanted }
+        });
+
+        var jobs = GetJobs(host);
+        Assert.Equal(
+            hasJobs ? new[] { host.GetItem<Movie>(A).Id, host.GetItem<Movie>(Version).Id }.Order() : [],
+            jobs.Select(j => j.ItemId).Order());
+        Assert.All(jobs, j => Assert.Equal((PostProcessingJobTypes.Trickplay, true, isWantedWithScan), (j.JobType, j.ReplaceExisting, j.IgnoresSchedule)));
     }
 
     [Fact]

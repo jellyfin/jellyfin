@@ -44,6 +44,11 @@ public class PostProcessingJobEntity
     public bool IgnoresSchedule { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether what was made for the item before is made again.
+    /// </summary>
+    public bool ReplaceExisting { get; set; }
+
+    /// <summary>
     /// Gets or sets when the job was added.
     /// </summary>
     public DateTime DateCreated { get; set; }

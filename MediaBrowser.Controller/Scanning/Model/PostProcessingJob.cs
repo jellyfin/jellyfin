@@ -44,6 +44,12 @@ public sealed record PostProcessingJob
     public bool IgnoresSchedule { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether what was made for the item before is made again, because somebody asked for that. Otherwise
+    /// a job only makes what is missing.
+    /// </summary>
+    public bool ReplaceExisting { get; init; }
+
+    /// <summary>
     /// Gets the correlation ID of the scan that enqueued the job, if any. It means that the file is new or was modified,
     /// so what was made from the file before is out of date and earlier failures no longer count.
     /// </summary>
