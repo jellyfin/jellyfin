@@ -145,7 +145,7 @@ public class SqlSearchProvider : IInternalSearchProvider
 
             return await Score(dbQuery, cleanSearchTerm, cleanPrefix)
                 .Take(limit)
-                .Select(x => new SearchResult(x.Id, x.Score))
+                .Select(x => new SearchResult(x.Id, x.MatchScore))
                 .ToArrayAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -211,7 +211,8 @@ public class SqlSearchProvider : IInternalSearchProvider
                     break;
                 }
 
-                await AddVisibleAsync(Visible, chunk, results, limit, cancellationToken).ConfigureAwait(false);
+                var visible = await GetVisibleAsync(Visible, chunk, cancellationToken).ConfigureAwait(false);
+                results.AddRange(visible.Take(limit - results.Count));
                 if (results.Count >= limit || chunk.Count < chunkSize)
                 {
                     break;
@@ -231,11 +232,9 @@ public class SqlSearchProvider : IInternalSearchProvider
         return results;
     }
 
-    private static async Task AddVisibleAsync(
+    private static async Task<List<SearchResult>> GetVisibleAsync(
         Func<List<Guid>, IQueryable<BaseItemEntity>> visible,
         List<ScoredId> chunk,
-        List<SearchResult> results,
-        int limit,
         CancellationToken cancellationToken)
     {
         var ids = chunk.Select(c => c.Id).ToList();
@@ -244,18 +243,10 @@ public class SqlSearchProvider : IInternalSearchProvider
             .ToHashSetAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        foreach (var candidate in chunk)
-        {
-            if (results.Count >= limit)
-            {
-                return;
-            }
-
-            if (visibleIds.Contains(candidate.Id))
-            {
-                results.Add(new SearchResult(candidate.Id, candidate.Score));
-            }
-        }
+        return chunk
+            .Where(c => visibleIds.Contains(c.Id))
+            .Select(c => new SearchResult(c.Id, c.MatchScore))
+            .ToList();
     }
 
     /// <summary>
@@ -325,13 +316,13 @@ public class SqlSearchProvider : IInternalSearchProvider
             .Select(e => new ScoredId
             {
                 Id = e.Id,
-                Score =
+                MatchScore =
                     (e.CleanName == cleanSearchTerm) ? ExactMatchScore
                     : e.CleanName!.StartsWith(cleanSearchTerm) ? PrefixMatchScore
                     : e.CleanName!.Contains(cleanPrefix) ? WordPrefixMatchScore
                     : ContainsMatchScore
             })
-            .OrderByDescending(x => x.Score)
+            .OrderByDescending(x => x.MatchScore)
             .ThenBy(x => x.Id);
     }
 
@@ -447,6 +438,6 @@ public class SqlSearchProvider : IInternalSearchProvider
     {
         public Guid Id { get; init; }
 
-        public float Score { get; init; }
+        public float MatchScore { get; init; }
     }
 }
