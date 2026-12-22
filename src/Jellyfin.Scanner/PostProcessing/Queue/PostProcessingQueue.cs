@@ -62,8 +62,9 @@ internal sealed class PostProcessingQueue : IPostProcessingQueue
                 continue;
             }
 
-            // It can start right away and has to stop when the time is over, like everything else of the type.
-            accepted.Add(timing.ClosesAt is null ? job : job with { IgnoresSchedule = false });
+            // A task that starts in its own time has to stop when that is over. What a library wants with the scan does not.
+            var isLimited = timing.ClosesAt is not null && job.CorrelationId is null;
+            accepted.Add(isLimited ? job with { IgnoresSchedule = false } : job);
         }
 
         if (accepted.Count == 0)

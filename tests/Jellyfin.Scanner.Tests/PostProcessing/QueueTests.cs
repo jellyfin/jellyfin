@@ -390,6 +390,59 @@ public class QueueTests
         Assert.Single(host.GetStored());
     }
 
+    // The library wants the work with the scan. The time of the task is from 02:00 to 06:00, and the scan ends 2 minutes later.
+    [Theory]
+    [InlineData("05:59", false)]
+    [InlineData("06:01", false)]
+    [InlineData("05:59", true)]
+    public async Task WorkThatIsWantedWithTheScan_DoesNotWaitForTheNextTime(string foundAt, bool isWaitingForTask)
+    {
+        await using var host = new QueueHost(new ManualClock(new DateTime(2026, 6, 10, 0, 0, 0, DateTimeKind.Utc) + TimeSpan.Parse(foundAt, CultureInfo.InvariantCulture)));
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(true);
+        var item = host.AddItem();
+        var other = host.AddItem();
+        if (isWaitingForTask)
+        {
+            await host.EnqueueAsync(item, handler.JobType, ignoresSchedule: true);
+        }
+
+        await host.EnqueueAsync(item, handler.JobType, ignoresSchedule: true, scan: Guid.NewGuid());
+        await host.EnqueueAsync(other, handler.JobType, scan: Guid.NewGuid());
+        host.Clock.Advance(TimeSpan.FromMinutes(2));
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(false);
+        await host.RunAsync();
+
+        // The other one is in a library that leaves it to the task.
+        Assert.Equal(item, Assert.Single(handler.Jobs).ItemId);
+        Assert.Equal(other, Assert.Single(host.GetStored()).ItemId);
+    }
+
+    [Fact]
+    public async Task WorkThatIsWantedWithTheScan_IsNotStoppedWhenTheTimeIsOver()
+    {
+        await using var host = new QueueHost(new ManualClock(new DateTime(2026, 6, 10, 5, 0, 0, DateTimeKind.Utc)));
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: true, scan: Guid.NewGuid());
+        var canEnd = new TaskCompletionSource();
+        handler.Handle = async (_, cancellationToken) =>
+        {
+            await canEnd.Task.WaitAsync(cancellationToken);
+            return PostProcessingJobOutcome.Completed;
+        };
+
+        await host.Worker.StartReadyJobsAsync(TestContext.Current.CancellationToken);
+        await WaitUntilAsync(() => handler.Jobs.Count == 1);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        canEnd.SetResult();
+        await host.Worker.WaitForRunningJobsAsync().WaitAsync(_timeout, TestContext.Current.CancellationToken);
+        Assert.Empty(host.GetStored());
+    }
+
     // The clocks in New York were set back at 06:00 UTC. The task starts at 02:00 and has 4 hours.
     [Theory]
     [InlineData("2026-11-01T06:00Z", true)]

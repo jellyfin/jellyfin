@@ -79,6 +79,20 @@ public class ScanTests
     }
 
     [Fact]
+    public async Task WorkThatTheLibraryWantsWithTheScan_IsNotLimitedToTheTimeOfTheTask()
+    {
+        // It is always the time of the tasks, but it can be over before the scan is.
+        var trigger = new TaskTriggerInfo { Type = TaskTriggerInfoType.DailyTrigger, TimeOfDayTicks = 0, MaxRuntimeTicks = TimeSpan.FromDays(2).Ticks };
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A), s => s.AddSingleton(CreateTasks(trigger)));
+        host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).ExtractChapterImagesDuringLibraryScan = true;
+        await host.ScanAsync();
+
+        var jobs = GetJobs(host);
+        Assert.Equal(5, jobs.Count);
+        Assert.Equal([PostProcessingJobTypes.ChapterImages], jobs.Where(j => j.IgnoresSchedule).Select(j => j.JobType));
+    }
+
+    [Fact]
     public async Task Songs_HaveTheirOwnJobs()
     {
         const string Song = "Artist/Album/01 - Song.mp3";
@@ -114,14 +128,7 @@ public class ScanTests
     public async Task JobsOfTasksWithoutTriggers_AreNotCounted(bool chapterImagesWithScan)
     {
         // Without a trigger the tasks only run when somebody starts them, so the queue keeps nothing of them.
-        var tasks = JobSchedule.TaskKeys.Values.Select(key =>
-        {
-            var worker = new Mock<IScheduledTaskWorker>();
-            worker.Setup(w => w.ScheduledTask).Returns(Mock.Of<IScheduledTask>(t => t.Key == key));
-            worker.Setup(w => w.Triggers).Returns([]);
-            return worker.Object;
-        }).ToArray();
-        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A), s => s.AddSingleton(Mock.Of<ITaskManager>(t => t.ScheduledTasks == tasks)));
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A), s => s.AddSingleton(CreateTasks()));
         host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).ExtractChapterImagesDuringLibraryScan = chapterImagesWithScan;
 
         var (_, queued) = await ScanAsync(host);
@@ -138,6 +145,19 @@ public class ScanTests
         host.Scanner.ProgressChanged += (_, e) => queued = e.Progress.QueuedForPostProcessing;
         var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
         return (result, queued);
+    }
+
+    // All tasks that have jobs, each with the same triggers.
+    private static ITaskManager CreateTasks(params TaskTriggerInfo[] triggers)
+    {
+        var tasks = JobSchedule.TaskKeys.Values.Select(key =>
+        {
+            var worker = new Mock<IScheduledTaskWorker>();
+            worker.Setup(w => w.ScheduledTask).Returns(Mock.Of<IScheduledTask>(t => t.Key == key));
+            worker.Setup(w => w.Triggers).Returns(triggers);
+            return worker.Object;
+        }).ToArray();
+        return Mock.Of<ITaskManager>(t => t.ScheduledTasks == tasks);
     }
 
     private static FixtureLibrary CreateLibrary(params string[] files) => new("Movies", CollectionType.movies, string.Join('\n', files));

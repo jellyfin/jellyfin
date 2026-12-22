@@ -19,7 +19,8 @@ namespace MediaBrowser.Controller.Scanning;
 /// When a job runs depends on the triggers of the scheduled task of its type. A task that runs at a time of the day
 /// with a time limit only lets jobs run in that time. One without a time limit lets the jobs wait until the task
 /// runs. An interval lets jobs run at any time. Without any trigger nothing runs unless somebody starts the task, so
-/// the jobs of scans are not even stored. <see cref="PostProcessingJob.IgnoresSchedule"/> overrides all of this.
+/// the jobs of scans are not even stored. <see cref="PostProcessingJob.IgnoresSchedule"/> overrides all of this, except for
+/// jobs without a scan that are added while their type has a time limit: that is the task itself, which has to keep to it.
 /// </para>
 /// </remarks>
 public interface IPostProcessingQueue
