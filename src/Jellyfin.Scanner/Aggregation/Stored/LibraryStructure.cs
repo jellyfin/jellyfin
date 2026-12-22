@@ -29,6 +29,7 @@ internal sealed class LibraryStructure
     private readonly ILookup<(string Type, IdentityKey Path), KnownItem> _foldersByPath;
     private readonly ILookup<string, KnownItem> _foldersByType;
     private readonly ILookup<Guid, KnownItem> _seasonsBySeries;
+    private readonly ILookup<Guid, KnownItem> _filesByOwner;
     private readonly Dictionary<Guid, int> _positions;
     private readonly List<Guid> _sortedFolderIds;
     private readonly OnDemand<int, Dictionary<Guid, BaseItem>> _folders = new();
@@ -49,6 +50,7 @@ internal sealed class LibraryStructure
 
         var folders = _byId.Values.Where(i => i.IsFolder).ToList();
         _filesByPath = _byId.Values.Where(i => !i.IsFolder && i.Path is not null).ToLookup(i => i.Path!, IdentityKey.PathComparer);
+        _filesByOwner = _byId.Values.Where(i => i is { IsFolder: false, IsVersion: false, Path: not null } && !i.OwnerId.Equals(Guid.Empty)).ToLookup(i => i.OwnerId);
         _foldersByPath = folders.Where(i => !string.IsNullOrEmpty(i.Path)).ToLookup(i => (i.Type, IdentityKey.FromPath(i.Path!)));
         _foldersByType = folders.Where(i => i.IsInLibrary).ToLookup(i => i.Type, StringComparer.Ordinal);
         _seasonsBySeries = folders.Where(i => i.Type == typeof(Season).FullName).ToLookup(i => i.ParentId);
@@ -72,6 +74,14 @@ internal sealed class LibraryStructure
     /// <param name="path">The path.</param>
     /// <returns>The item, or <c>null</c> if there is none.</returns>
     public KnownItem? FindFile(string path) => _filesByPath[path].Where(i => i.OwnerId.Equals(Guid.Empty)).MaxBy(i => i.DateCreated);
+
+    /// <summary>
+    /// Gets the files of the extras and parts of an item. If the item is deleted, one of its versions takes its place, which Stage 4
+    /// takes care of.
+    /// </summary>
+    /// <param name="ownerId">The ID of the item.</param>
+    /// <returns>The items of the files.</returns>
+    public IEnumerable<KnownItem> GetOwnedFiles(Guid ownerId) => _filesByOwner[ownerId];
 
     /// <summary>
     /// Finds a folder.

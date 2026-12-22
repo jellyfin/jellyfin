@@ -20,6 +20,13 @@ internal sealed class RemovedFiles
     public void Add(ScannedFile file) => _files[file.KnownItemId!.Value] = file;
 
     /// <summary>
+    /// Checks whether the file of an item is gone.
+    /// </summary>
+    /// <param name="itemId">The ID of the item.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public bool Contains(Guid itemId) => _files.ContainsKey(itemId);
+
+    /// <summary>
     /// Takes out files whose items are somewhere else now.
     /// </summary>
     /// <param name="itemIds">The IDs of the items.</param>

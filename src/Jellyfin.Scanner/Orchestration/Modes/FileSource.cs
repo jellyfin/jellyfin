@@ -240,7 +240,7 @@ internal sealed class FileSource : ISubtreeSource
             CreateOptions(ScanStage.Identification),
             async (file, token) =>
             {
-                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, file.Context))
+                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, removedFiles, file.Context))
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }

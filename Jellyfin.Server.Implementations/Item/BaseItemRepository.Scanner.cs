@@ -298,6 +298,7 @@ public sealed partial class BaseItemRepository
                 e.Path,
                 e.ParentId,
                 e.OwnerId,
+                e.PrimaryVersionId,
                 e.SeasonId,
                 e.IsVirtualItem,
                 e.IsFolder,
@@ -312,6 +313,7 @@ public sealed partial class BaseItemRepository
             .Select(e => new KnownItem(e.Id, e.Type, string.IsNullOrEmpty(e.Path) ? null : _appHost.ExpandVirtualPath(e.Path), e.ParentId ?? Guid.Empty)
             {
                 OwnerId = e.OwnerId ?? Guid.Empty,
+                IsVersion = e.PrimaryVersionId is not null,
                 SeasonId = e.SeasonId ?? Guid.Empty,
                 IsVirtualItem = e.IsVirtualItem,
                 IsFolder = e.IsFolder,

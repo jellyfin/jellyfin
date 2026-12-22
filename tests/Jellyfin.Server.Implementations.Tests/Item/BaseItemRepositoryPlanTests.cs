@@ -407,6 +407,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", ParentId = series.Id, SeriesId = series.Id, IndexNumber = 1 };
         var episode = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1.mkv", ParentId = series.Id, SeriesId = series.Id, SeasonId = season.Id };
         var version = new Episode { Id = Guid.NewGuid(), Name = "Pilot", Path = "/config/metadata/Series/1 - 4k.mkv", ParentId = series.Id, OwnerId = episode.Id };
+        version.SetPrimaryVersionId(episode.Id);
         await ApplyAsync(Save(series), Save(season), Save(episode), Save(version));
         var otherSeries = new Series { Id = Guid.NewGuid(), Name = "Other", ParentId = _root.Id };
         var otherMovie = CreateMovie("other");
@@ -419,7 +420,8 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.False(string.IsNullOrEmpty(items[series.Id].CleanName));
         Assert.Equal((null, 1, true), (items[season.Id].Path, items[season.Id].IndexNumber, items[season.Id].IsFolder));
         Assert.Equal(("/config/metadata/Series/1.mkv", season.Id, false), (items[episode.Id].Path, items[episode.Id].SeasonId, items[episode.Id].IsFolder));
-        Assert.Equal((Guid.Empty, episode.Id), (items[episode.Id].OwnerId, items[version.Id].OwnerId));
+        Assert.Equal((Guid.Empty, false), (items[episode.Id].OwnerId, items[episode.Id].IsVersion));
+        Assert.Equal((episode.Id, true), (items[version.Id].OwnerId, items[version.Id].IsVersion));
         Assert.Equal((true, true, false), (items[series.Id].IsInLibrary, items[episode.Id].IsInLibrary, items[otherSeries.Id].IsInLibrary));
         Assert.DoesNotContain(otherMovie.Id, items.Keys);
     }

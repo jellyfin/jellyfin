@@ -142,6 +142,73 @@ public class DeletionTests
         Assert.True((await host.ScanAsync())[0].Plan.IsEmpty);
     }
 
+    /// <summary>
+    /// What belongs to a deleted file is deleted with it, but not if it belongs to something else from now on.
+    /// </summary>
+    /// <param name="type">The type of the library.</param>
+    /// <param name="extra">What belongs to the file.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(CollectionType.movies, "A (2000)/trailers/Teaser.mkv")]
+    [InlineData(CollectionType.movies, "A (2000)/A (2000)-trailer.mkv")]
+    [InlineData(CollectionType.movies, "A (2000)/theme.mp3")]
+    [InlineData(null, "A (2000)/trailers/Teaser.mkv")]
+    public async Task ReplacedFile_LeavesItsExtrasToTheNewOne(CollectionType? type, string extra)
+    {
+        const string Old = "A (2000)/A (2000) 720p.mkv";
+        const string New = "A (2000)/A (2000) 1080p.mkv";
+        await using var host = await CreateAsync(type, Old, extra, "B (2000)/B (2000).mkv");
+        var id = GetItem(extra).Id;
+        Assert.Equal(GetItem(Old).Id, GetItem(extra).OwnerId);
+
+        host.Remove(Old);
+        host.AddFile(New, 5555);
+        await host.ScanAsync();
+
+        Assert.Equal((id, GetItem(New).Id), (GetItem(extra).Id, GetItem(extra).OwnerId));
+        Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath(Old));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+
+        BaseItem GetItem(string path) => Assert.Single(host.GetItems(), i => i.Path == host.GetPath(path));
+    }
+
+    [Theory]
+    [InlineData(CollectionType.movies, "A (2000)/A (2000)-cd1.mkv", "A (2000)/A (2000)-cd2.mkv")]
+    [InlineData(null, "A (2000)/A (2000)-cd1.mkv", "A (2000)/A (2000)-cd2.mkv")]
+    [InlineData(CollectionType.homevideos, "A (2000)/A (2000)-cd1.mkv", "A (2000)/A (2000)-cd2.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Season 1/Show S01E01 part 1.mkv", "Show/Season 1/Show S01E01 part 2.mkv")]
+    public async Task RemovedFirstPart_LeavesTheSecondAsAVideoOfItsOwn(CollectionType? type, string first, string second)
+    {
+        await using var host = await CreateAsync(type, first, second, "Other/Season 1/Other S01E01.mkv");
+        var before = Assert.Single(host.GetItems(), i => i.Path == host.GetPath(first));
+        Assert.Equal(before.Id, Assert.Single(host.GetItems(), i => i.Path == host.GetPath(second)).OwnerId);
+
+        host.Remove(first);
+        await host.ScanAsync();
+
+        var after = Assert.Single(host.GetItems(), i => i.Path == host.GetPath(second));
+        Assert.Equal((before.GetType(), Guid.Empty), (after.GetType(), after.OwnerId));
+        Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath(first));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData("A (2000)/A (2000) - 1080p.mkv", "A (2000)/A (2000) - 720p.mkv")]
+    [InlineData("A (2000)/A (2000)-cd1.mkv", "A (2000)/A (2000)-cd2.mkv")]
+    public async Task RemovedVersionOrPart_LeavesExtrasToTheOther(string first, string second)
+    {
+        const string Trailer = "A (2000)/trailers/Teaser.mkv";
+        await using var host = await CreateAsync(CollectionType.movies, first, second, Trailer);
+        var id = host.GetItem<Trailer>(Trailer).Id;
+
+        host.Remove(first);
+        await host.ScanAsync();
+
+        Assert.Equal((id, host.GetItem<Movie>(second).Id), (host.GetItem<Trailer>(Trailer).Id, host.GetItem<Trailer>(Trailer).OwnerId));
+        Assert.Equal(2, host.GetItems().Count);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
     // While a folder is copied, the sample is often there first.
     [Theory]
     [InlineData(CollectionType.movies, ScanMode.Incremental)]

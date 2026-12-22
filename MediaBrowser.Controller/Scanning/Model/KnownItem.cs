@@ -18,6 +18,11 @@ public sealed record KnownItem(Guid ItemId, string Type, string? Path, Guid Pare
     public Guid OwnerId { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the item is another version of a video.
+    /// </summary>
+    public bool IsVersion { get; init; }
+
+    /// <summary>
     /// Gets the ID of the season of an episode, or an empty one.
     /// </summary>
     public Guid SeasonId { get; init; }
