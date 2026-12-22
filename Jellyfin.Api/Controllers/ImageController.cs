@@ -115,7 +115,7 @@ public class ImageController : BaseJellyfinApiController
             return NotFound();
         }
 
-        if (!RequestHelpers.AssertCanUpdateUser(HttpContext.User, user, true))
+        if (!RequestHelpers.AssertCanUpdateUser(HttpContext.User, user))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "User is not allowed to update the image.");
         }
@@ -154,53 +154,6 @@ public class ImageController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Sets the user image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <response code="204">Image updated.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpPost("Users/{userId}/Images/{imageType}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [AcceptsImageFile]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    public Task<ActionResult> PostUserImageLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType)
-        => PostUserImage(userId);
-
-    /// <summary>
-    /// Sets the user image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image updated.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpPost("Users/{userId}/Images/{imageType}/{index}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [AcceptsImageFile]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    public Task<ActionResult> PostUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute] int index)
-        => PostUserImage(userId);
-
-    /// <summary>
     /// Delete the user's image.
     /// </summary>
     /// <param name="userId">User Id.</param>
@@ -221,7 +174,7 @@ public class ImageController : BaseJellyfinApiController
             return NotFound();
         }
 
-        if (!RequestHelpers.AssertCanUpdateUser(HttpContext.User, user, true))
+        if (!RequestHelpers.AssertCanUpdateUser(HttpContext.User, user))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "User is not allowed to delete the image.");
         }
@@ -243,52 +196,6 @@ public class ImageController : BaseJellyfinApiController
         await _userManager.ClearProfileImageAsync(user).ConfigureAwait(false);
         return NoContent();
     }
-
-    /// <summary>
-    /// Delete the user's image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image deleted.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpDelete("Users/{userId}/Images/{imageType}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public Task<ActionResult> DeleteUserImageLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromQuery] int? index = null)
-        => DeleteUserImage(userId);
-
-    /// <summary>
-    /// Delete the user's image.
-    /// </summary>
-    /// <param name="userId">User Id.</param>
-    /// <param name="imageType">(Unused) Image type.</param>
-    /// <param name="index">(Unused) Image index.</param>
-    /// <response code="204">Image deleted.</response>
-    /// <response code="403">User does not have permission to delete the image.</response>
-    /// <returns>A <see cref="NoContentResult"/>.</returns>
-    [HttpDelete("Users/{userId}/Images/{imageType}/{index}")]
-    [Authorize]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "imageType", Justification = "Imported from ServiceStack")]
-    [SuppressMessage("Microsoft.Performance", "CA1801:ReviewUnusedParameters", MessageId = "index", Justification = "Imported from ServiceStack")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    public Task<ActionResult> DeleteUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute] int index)
-        => DeleteUserImage(userId);
 
     /// <summary>
     /// Delete an item's image.
@@ -1587,62 +1494,6 @@ public class ImageController : BaseJellyfinApiController
             format);
 
     /// <summary>
-    /// Get user profile image.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <param name="imageType">Image type.</param>
-    /// <param name="imageIndex">Image index.</param>
-    /// <param name="tag">Optional. Supply the cache tag from the item object to receive strong caching headers.</param>
-    /// <param name="format">Determines the output format of the image - original,gif,jpg,png.</param>
-    /// <param name="maxWidth">The maximum image width to return.</param>
-    /// <param name="maxHeight">The maximum image height to return.</param>
-    /// <param name="percentPlayed">Optional. Percent to render for the percent played overlay.</param>
-    /// <param name="unplayedCount">Optional. Unplayed count overlay to render.</param>
-    /// <param name="width">The fixed image width to return.</param>
-    /// <param name="height">The fixed image height to return.</param>
-    /// <param name="quality">Optional. Quality setting, from 0-100. Defaults to 90 and should suffice in most cases.</param>
-    /// <param name="fillWidth">Width of box to fill.</param>
-    /// <param name="fillHeight">Height of box to fill.</param>
-    /// <param name="blur">Optional. Blur image.</param>
-    /// <param name="backgroundColor">Optional. Apply a background color for transparent images.</param>
-    /// <param name="foregroundLayer">Optional. Apply a foreground layer on top of the image.</param>
-    /// <response code="200">Image stream returned.</response>
-    /// <response code="404">Item not found.</response>
-    /// <returns>
-    /// A <see cref="FileStreamResult"/> containing the file stream on success,
-    /// or a <see cref="NotFoundResult"/> if item not found.
-    /// </returns>
-    [HttpGet("Users/{userId}/Images/{imageType}/{imageIndex}")]
-    [HttpHead("Users/{userId}/Images/{imageType}/{imageIndex}", Name = "HeadUserImageByIndexLegacy")]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesImageFile]
-    public Task<ActionResult> GetUserImageByIndexLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] ImageType imageType,
-        [FromRoute, Required] int imageIndex,
-        [FromQuery] string? tag,
-        [FromQuery] ImageFormat? format,
-        [FromQuery] int? maxWidth,
-        [FromQuery] int? maxHeight,
-        [FromQuery] double? percentPlayed,
-        [FromQuery] int? unplayedCount,
-        [FromQuery] int? width,
-        [FromQuery] int? height,
-        [FromQuery] int? quality,
-        [FromQuery] int? fillWidth,
-        [FromQuery] int? fillHeight,
-        [FromQuery] int? blur,
-        [FromQuery] string? backgroundColor,
-        [FromQuery] string? foregroundLayer)
-        => GetUserImage(
-            userId,
-            tag,
-            format);
-
-    /// <summary>
     /// Generates or gets the splashscreen.
     /// </summary>
     /// <param name="tag">Supply the cache tag from the item object to receive strong caching headers.</param>
@@ -1691,7 +1542,8 @@ public class ImageController : BaseJellyfinApiController
         {
             Image = new ItemImageInfo
             {
-                Path = splashscreenPath
+                Path = splashscreenPath,
+                DateModified = _fileSystem.GetLastWriteTimeUtc(splashscreenPath)
             },
             Height = null,
             MaxHeight = null,
@@ -2019,13 +1871,16 @@ public class ImageController : BaseJellyfinApiController
         var disableCaching = Request.Headers[HeaderNames.CacheControl].Contains("no-cache");
         var hasTag = !string.IsNullOrEmpty(tag);
 
+        // HTTP dates only have whole-second precision, so truncate to keep Last-Modified and If-Modified-Since comparison consistent
+        var lastModifiedUtc = dateImageModified.ToUniversalTime();
+        lastModifiedUtc = new DateTime(lastModifiedUtc.Ticks - (lastModifiedUtc.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
+
         foreach (var (key, value) in headers)
         {
             Response.Headers.Append(key, value);
         }
 
         Response.ContentType = imageContentType ?? MediaTypeNames.Text.Plain;
-        Response.Headers.Append(HeaderNames.Age, Convert.ToInt64((DateTime.UtcNow - dateImageModified).TotalSeconds).ToString(CultureInfo.InvariantCulture));
         Response.Headers.Append(HeaderNames.Vary, HeaderNames.Accept);
 
         Response.Headers.ContentDisposition = "attachment";
@@ -2047,7 +1902,7 @@ public class ImageController : BaseJellyfinApiController
                 Response.Headers.Append(HeaderNames.CacheControl, "public");
             }
 
-            Response.Headers.Append(HeaderNames.LastModified, dateImageModified.ToUniversalTime().ToString("ddd, dd MMM yyyy HH:mm:ss \"GMT\"", CultureInfo.InvariantCulture));
+            Response.Headers.Append(HeaderNames.LastModified, lastModifiedUtc.ToString("ddd, dd MMM yyyy HH:mm:ss \"GMT\"", CultureInfo.InvariantCulture));
 
             // Add ETag header for stronger cache validation when tag is provided
             if (hasTag)
@@ -2066,10 +1921,11 @@ public class ImageController : BaseJellyfinApiController
             }
 
             // Check If-Modified-Since header for time-based validation
-            if (DateTime.TryParse(Request.Headers[HeaderNames.IfModifiedSince], CultureInfo.InvariantCulture, out var ifModifiedSinceHeader))
+            var ifModifiedSince = Request.GetTypedHeaders().IfModifiedSince;
+            if (ifModifiedSince.HasValue)
             {
                 // Return 304 if the image has not been modified since the client's cached version
-                if (dateImageModified <= ifModifiedSinceHeader)
+                if (lastModifiedUtc <= ifModifiedSince.Value.UtcDateTime)
                 {
                     Response.StatusCode = StatusCodes.Status304NotModified;
                     return new ContentResult();
