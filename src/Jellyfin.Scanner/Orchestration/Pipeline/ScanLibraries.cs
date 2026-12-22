@@ -38,24 +38,31 @@ internal sealed class ScanLibraries
     /// <summary>
     /// Gets the libraries with all their roots.
     /// </summary>
+    /// <remarks>
+    /// A folder that is in several libraries, also inside the folder of another one, is scanned with the type and options of the
+    /// library that the rest of the server takes for it, whichever library is scanned. Otherwise each of them would turn the items
+    /// of the others into its own. Not needed once libraries are type agnostic.
+    /// </remarks>
     /// <param name="ids">The IDs of the libraries. Empty for all.</param>
     /// <returns>The libraries. A folder that several of them have is only part of the first one.</returns>
     public IReadOnlyList<ScanLibrary> Get(IReadOnlyCollection<Guid> ids)
     {
         var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        return GetFolders()
+        var folders = GetFolders();
+        return folders
             .Where(f => ids.Count == 0 || ids.Contains(f.Id))
             .Select(f => new ScanLibrary(
                 f.Id,
                 f.Name,
                 f.PhysicalLocations
                     .Where(paths.Add)
-                    .Select(p => new LibraryScanRoot
+                    .Select(p => (Path: p, Owner: GetOwner(folders, p) ?? f))
+                    .Select(r => new LibraryScanRoot
                     {
                         LibraryId = f.Id,
-                        Path = p,
-                        CollectionType = f.CollectionType,
-                        LibraryOptions = _libraryManager.GetLibraryOptions(f)
+                        Path = r.Path,
+                        CollectionType = r.Owner.CollectionType,
+                        LibraryOptions = _libraryManager.GetLibraryOptions(r.Owner)
                     })
                     .ToList()))
             .ToList();
@@ -86,6 +93,16 @@ internal sealed class ScanLibraries
     /// <param name="itemIds">The IDs of the items.</param>
     /// <returns>The IDs. <see cref="Guid.Empty"/> stands for items that are in no library, such as people.</returns>
     public IReadOnlySet<Guid> GetIdsOfItems(IEnumerable<Guid> itemIds) => itemIds.SelectMany(GetLibraryIdsOfItem).ToHashSet();
+
+    // Like LibraryManager.GetTopFolderContentType: the first library with a type that has the top folder, or else the first one.
+    private CollectionFolder? GetOwner(List<CollectionFolder> folders, string path)
+    {
+        var top = folders.SelectMany(f => f.PhysicalLocations)
+            .Where(l => _fileSystem.AreEqual(l, path) || _fileSystem.ContainsSubPath(l, path))
+            .MinBy(l => l.Length);
+        var owners = folders.FindAll(f => top is not null && f.PhysicalLocations.Any(l => _fileSystem.AreEqual(l, top)));
+        return owners.Find(f => f.CollectionType is not null) ?? owners.FirstOrDefault();
+    }
 
     private List<CollectionFolder> GetFolders() => _libraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().ToList();
 
