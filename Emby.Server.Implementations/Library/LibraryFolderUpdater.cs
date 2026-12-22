@@ -28,6 +28,10 @@ internal sealed class LibraryFolderUpdater
     private const string ShortcutExtension = ".mblink";
     private const string LockMarker = "[dontfetchmeta]";
 
+    // An update first lists the libraries and then deletes the stored ones that are not in the list, so another one must not add any
+    // in between.
+    private static readonly SemaphoreSlim _gate = new(1, 1);
+
     private readonly ILibraryManager _libraryManager;
     private readonly Lazy<IProviderManager> _providerManager;
     private readonly IItemPersistenceService _persistenceService;
@@ -87,11 +91,39 @@ internal sealed class LibraryFolderUpdater
     }
 
     /// <summary>
-    /// Adds, updates and deletes libraries and their folders, and refreshes their metadata.
+    /// Adds, updates and deletes libraries and their folders, and refreshes their metadata. If this is going on already, it waits.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     public async Task UpdateAsync(CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await UpdateAllAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static bool IsCollections(string path)
+        => string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), "collections", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAccessible(DirectoryService directoryService, string path)
+    {
+        try
+        {
+            return directoryService.IsAccessible(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private async Task UpdateAllAsync(CancellationToken cancellationToken)
     {
         var root = _libraryManager.RootFolder;
         var userRoot = (Folder)_libraryManager.GetUserRootFolder();
@@ -112,21 +144,6 @@ internal sealed class LibraryFolderUpdater
 
         root.Children = null;
         userRoot.Children = null;
-    }
-
-    private static bool IsCollections(string path)
-        => string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), "collections", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsAccessible(DirectoryService directoryService, string path)
-    {
-        try
-        {
-            return directoryService.IsAccessible(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 
     // Something that is missing here is deleted with everything in it, so an error must not look like a removed folder.

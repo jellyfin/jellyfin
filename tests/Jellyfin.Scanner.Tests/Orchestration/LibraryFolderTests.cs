@@ -1,11 +1,15 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Orchestration;
@@ -96,6 +100,56 @@ public class LibraryFolderTests
         Assert.Single(GetRootFolders(host));
     }
 
+    /// <summary>
+    /// Every scan updates the libraries when it starts. One that has already listed them must not delete a library that is added
+    /// right after that.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task LibraryAddedDuringAnUpdate_Stays()
+    {
+        var pause = new PauseBeforeSaving();
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, Film), s => s.AddSingleton<IPersistenceInterceptor>(pause));
+        var adding = Task.CompletedTask;
+        pause.Action = async () =>
+        {
+            host.FileSystem.AddFile(Path.Combine(_secondPath, "Song.mp3"));
+            AddLibrary(host, "Second", _secondPath, "music");
+            adding = Task.Run(() => UpdateAsync(host));
+
+            // It can wait for the update that is running, so that one must not wait for it.
+            await Task.WhenAny(adding, Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken));
+        };
+
+        // So that there is something to save after the libraries have been listed.
+        host.LibraryManager.RootFolder.PhysicalLocationsList = [];
+        await UpdateAsync(host);
+        await adding;
+
+        Assert.Null(pause.Action);
+        Assert.Single(GetLibrary(host, "Second").GetPhysicalFolders());
+        Assert.Equal(2, GetRootFolders(host).Length);
+    }
+
+    [Fact]
+    public async Task UpdatesAtTheSameTime_AddALibraryOnce()
+    {
+        await using var host = await CreateAsync();
+        for (var i = 0; i < 10; i++)
+        {
+            var path = Path.Combine(FixtureLibrary.MemoryRoot, "media", "New " + i);
+            host.FileSystem.AddFile(Path.Combine(path, Film));
+            AddLibrary(host, "New " + i, path, "movies");
+
+            await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Task.Run(() => UpdateAsync(host))));
+
+            Assert.Single(GetLibrary(host, "New " + i).GetPhysicalFolders());
+        }
+
+        Assert.Equal(11, GetRootFolders(host).Length);
+        Assert.Empty(host.Errors);
+    }
+
     private static async Task<PersistenceHost> CreateAsync()
     {
         var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, Film));
@@ -116,4 +170,27 @@ public class LibraryFolderTests
 
     private static string[] GetRootFolders(PersistenceHost host)
         => [.. host.LibraryManager.RootFolder.Children.Select(c => c.Path).Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Does something once, before the first plan is saved.
+    /// </summary>
+    private sealed class PauseBeforeSaving : IPersistenceInterceptor
+    {
+        public string Name => "Pause";
+
+        public int Order => 0;
+
+        public Func<Task>? Action { get; set; }
+
+        public async ValueTask<PersistencePlan> BeforeWriteAsync(PersistencePlan plan, CancellationToken cancellationToken)
+        {
+            if (Action is { } action)
+            {
+                Action = null;
+                await action();
+            }
+
+            return plan;
+        }
+    }
 }
