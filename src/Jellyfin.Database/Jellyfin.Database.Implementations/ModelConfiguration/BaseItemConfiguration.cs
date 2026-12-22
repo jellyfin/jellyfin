@@ -52,8 +52,12 @@ public class BaseItemConfiguration : IEntityTypeConfiguration<BaseItemEntity>
         builder.HasIndex(e => new { e.Type, e.TopParentId, e.StartDate });
         // covering index for getitemvalues
         builder.HasIndex(e => new { e.Type, e.TopParentId, e.Id });
-        // used by movie suggestions
-        builder.HasIndex(e => new { e.Type, e.TopParentId, e.PresentationUniqueKey });
+        // used by movie suggestions and PresentationUniqueKey grouping; also carries the columns of the
+        // owner/extra/primary-version predicates and Id so grouping queries are index-only
+        // count PresentationUniqueKey with Select(PresentationUniqueKey).Distinct().Count(), not a
+        // PresentationUniqueKey IS NOT NULL filter: with this index the filter makes SQLite walk
+        // IX_BaseItems_PresentationUniqueKey with a table lookup per row (3-6x slower)
+        builder.HasIndex(e => new { e.Type, e.TopParentId, e.PresentationUniqueKey, e.OwnerId, e.ExtraType, e.PrimaryVersionId, e.Id });
         // latest items
         builder.HasIndex(e => new { e.Type, e.TopParentId, e.IsVirtualItem, e.PresentationUniqueKey, e.DateCreated });
         builder.HasIndex(e => new { e.IsFolder, e.TopParentId, e.IsVirtualItem, e.PresentationUniqueKey, e.DateCreated });
