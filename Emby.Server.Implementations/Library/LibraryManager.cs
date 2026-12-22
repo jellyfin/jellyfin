@@ -3737,6 +3737,7 @@ namespace Emby.Server.Implementations.Library
             if (people is not null)
             {
                 people = WithArtistCredits(item, people.Where(e => e is not null).ToList());
+                UseArtistProviderKeys(people);
 
                 var personEntities = ResolvePeople(item, people);
                 _peopleRepository.UpdatePeople(item.Id, people);
@@ -3745,7 +3746,8 @@ namespace Emby.Server.Implementations.Library
         }
 
         // The artist lists are what the editor, the NFO readers, ffprobe and channels write, and the
-        // credits are all a query reads, so every name on them needs a credit of its own.
+        // credits are all a query reads, so every name on them needs a credit of its own, and a credit
+        // whose name has left them goes with it.
         private static List<PersonInfo> WithArtistCredits(BaseItem item, List<PersonInfo> people)
         {
             AddArtistCredits(people, (item as IHasAlbumArtist)?.AlbumArtists, PersonKind.AlbumArtist);
@@ -3760,6 +3762,9 @@ namespace Emby.Server.Implementations.Library
                 return;
             }
 
+            var listed = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.GetCleanValue()).ToHashSet(StringComparer.Ordinal);
+            people.RemoveAll(p => p.Type == kind && !listed.Contains(p.Name.GetCleanValue()));
+
             foreach (var name in names)
             {
                 if (string.IsNullOrWhiteSpace(name))
@@ -3772,6 +3777,20 @@ namespace Emby.Server.Implementations.Library
                 if (!people.Any(p => p.Type == kind && string.Equals(p.Name.GetCleanValue(), cleanName, StringComparison.Ordinal)))
                 {
                     people.Add(new PersonInfo { Name = name.Trim(), Type = kind });
+                }
+            }
+        }
+
+        // An album artist's id names the same MusicBrainz artist as a track artist's, and a MusicArtist
+        // only carries the latter key, so under its own key it could never tell two artists apart.
+        private static void UseArtistProviderKeys(IReadOnlyList<PersonInfo> people)
+        {
+            foreach (var person in people)
+            {
+                if (IsMusicArtistCredit(person.Type)
+                    && person.ProviderIds.Remove(nameof(MetadataProvider.MusicBrainzAlbumArtist), out var artistId))
+                {
+                    person.ProviderIds.TryAdd(nameof(MetadataProvider.MusicBrainzArtist), artistId);
                 }
             }
         }
@@ -3804,7 +3823,8 @@ namespace Emby.Server.Implementations.Library
                 if (attempted.Add(key))
                 {
                     // The id identifies the human, the spelling only how this release wrote it down.
-                    var entity = GetLinkedCreditItem(linkedId, person, isArtist)
+                    var entity = (isArtist ? GetFolderArtist(item, person, cleanName, claimedIds) : null)
+                        ?? GetLinkedCreditItem(linkedId, person, isArtist)
                         ?? FindByProviderIds(person, isArtist ? BaseItemKind.MusicArtist : BaseItemKind.Person)
                         ?? GetOrCreateCreditItem(person.Name, person.Type, person.ProviderIds, claimedIds);
                     if (entity is not null)
@@ -3890,6 +3910,27 @@ namespace Emby.Server.Implementations.Library
             }
 
             return new PersonInfo { ProviderIds = claimed }.FindConflictingProvider(providerIds);
+        }
+
+        // The artist whose folder holds the item, when the credit names it. The files in the folder are the
+        // artist's own, so their tags outrank an id its provider only found by searching for the name.
+        private static MusicArtist? GetFolderArtist(
+            BaseItem item,
+            PersonInfo person,
+            string cleanName,
+            Dictionary<Guid, Dictionary<string, string>> claimedIds)
+        {
+            var artist = item.FindParent<MusicArtist>();
+            if (artist?.Name is null || !string.Equals(artist.Name.GetCleanValue(), cleanName, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            // A second artist of the name on the same release is not the one the folder belongs to.
+            return claimedIds.TryGetValue(artist.Id, out var claimed)
+                && new PersonInfo { ProviderIds = claimed }.FindConflictingProvider(person.ProviderIds) is not null
+                    ? null
+                    : artist;
         }
 
         // Null when the linked item is gone, of the wrong kind, or known under a different provider id.
@@ -4257,7 +4298,10 @@ namespace Emby.Server.Implementations.Library
                 {
                     foreach (var id in person.ProviderIds)
                     {
-                        if (!string.Equals(personEntity.GetProviderId(id.Key), id.Value, StringComparison.OrdinalIgnoreCase))
+                        // An id on a locked item was put there by somebody, so it is only ever completed.
+                        var known = personEntity.GetProviderId(id.Key);
+                        if (!string.Equals(known, id.Value, StringComparison.OrdinalIgnoreCase)
+                            && (!personEntity.IsLocked || string.IsNullOrEmpty(known)))
                         {
                             personEntity.SetProviderId(id.Key, id.Value);
                             saveEntity = true;
