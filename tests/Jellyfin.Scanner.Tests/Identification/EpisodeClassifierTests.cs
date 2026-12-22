@@ -99,6 +99,73 @@ public class EpisodeClassifierTests
                 .Select(r => (host.GetRelativePath(r.File.Path), string.Join(',', r.Result!.Best.Info.AlternateVersions.Select(host.GetRelativePath)))));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(CollectionType.tvshows)]
+    public async Task Versions_NeedTheSameEpisodes(CollectionType? collectionType)
+    {
+        using var host = new IdentificationHost(
+            collectionType,
+            "Show/tvshow.nfo",
+            "Show/Show S01E01.mkv",
+            "Show/Show S01E01-E02.mkv",
+            "Show/Show S01E03 - 1080p.mkv",
+            "Show/Show S01E03 - 720p.mkv");
+
+        Assert.Equal(
+            [
+                ("Show/Show S01E01-E02.mkv", "1-2", string.Empty),
+                ("Show/Show S01E01.mkv", "1-", string.Empty),
+                ("Show/Show S01E03 - 1080p.mkv", "3-", "Show/Show S01E03 - 720p.mkv")
+            ],
+            await DescribeEpisodesAsync(host));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(CollectionType.tvshows)]
+    public async Task Versions_OfSeveralEpisodes_NeedTheSameRange(CollectionType? collectionType)
+    {
+        using var host = new IdentificationHost(
+            collectionType,
+            "Show/tvshow.nfo",
+            "Show/Show S01E01 - 1080p.mkv",
+            "Show/Show S01E01-E02 - 1080p.mkv",
+            "Show/Show S01E01-E02 - 720p.mkv",
+            "Show/Show S01E01E02 - 480p.mkv",
+            "Show/Show S01E01-E03.mkv",
+            "Show/Show S01E02-E03.mkv");
+
+        Assert.Equal(
+            [
+                ("Show/Show S01E01 - 1080p.mkv", "1-", string.Empty),
+                ("Show/Show S01E01-E02 - 1080p.mkv", "1-2", "Show/Show S01E01-E02 - 720p.mkv,Show/Show S01E01E02 - 480p.mkv"),
+                ("Show/Show S01E01-E03.mkv", "1-3", string.Empty),
+                ("Show/Show S01E02-E03.mkv", "2-3", string.Empty)
+            ],
+            await DescribeEpisodesAsync(host));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(CollectionType.tvshows)]
+    public async Task Versions_OfEpisodesNamedByDate_NeedTheSameDay(CollectionType? collectionType)
+    {
+        using var host = new IdentificationHost(
+            collectionType,
+            "News/tvshow.nfo",
+            "News/News 2023-07-14 - 1080p.mkv",
+            "News/News 2023-07-14 - 720p.mkv",
+            "News/News 2023-07-15.mkv");
+
+        Assert.Equal(
+            [
+                ("News/News 2023-07-14 - 1080p.mkv", "-", "News/News 2023-07-14 - 720p.mkv"),
+                ("News/News 2023-07-15.mkv", "-", string.Empty)
+            ],
+            await DescribeEpisodesAsync(host));
+    }
+
     [Fact]
     public async Task SeasonNumber_ComesFromNfoFiles()
     {
@@ -163,4 +230,13 @@ public class EpisodeClassifierTests
             ],
             await host.DescribeAsync());
     }
+
+    // The identified episodes, by path: their episode numbers and their versions.
+    private static async Task<(string Path, string Episodes, string Versions)[]> DescribeEpisodesAsync(IdentificationHost host)
+        => (await host.RunAsync())
+            .Where(r => r.Result is { Candidates.Count: > 0 })
+            .Select(r => (Path: host.GetRelativePath(r.File.Path), Info: r.Result!.Best.Info))
+            .OrderBy(r => r.Path, System.StringComparer.Ordinal)
+            .Select(r => (r.Path, $"{r.Info.IndexNumber}-{r.Info.IndexNumberEnd}", string.Join(',', r.Info.AlternateVersions.Select(host.GetRelativePath))))
+            .ToArray();
 }

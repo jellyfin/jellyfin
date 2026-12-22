@@ -544,6 +544,138 @@ namespace Jellyfin.Naming.Tests.Video
         }
 
         [Fact]
+        public void TestMultiVersionEpisodeRangeDontCollapse()
+        {
+            // A file with two episodes is not a version of the file with the first one
+            var files = new[]
+            {
+                "/TV/Dexter/Season 1/Dexter - S01E01.mkv",
+                "/TV/Dexter/Season 1/Dexter - S01E01-E02.mkv",
+                "/TV/Dexter/Season 1/Dexter - S01E03 - 1080p.mkv",
+                "/TV/Dexter/Season 1/Dexter - S01E03 - 720p.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Equal(3, result.Count);
+            Assert.Empty(result.Single(r => r.Files[0].Path.EndsWith("S01E01.mkv", StringComparison.Ordinal)).AlternateVersions);
+            Assert.Empty(result.Single(r => r.Files[0].Path.EndsWith("S01E01-E02.mkv", StringComparison.Ordinal)).AlternateVersions);
+            Assert.Single(result.Single(r => r.Files[0].Path.Contains("S01E03", StringComparison.Ordinal)).AlternateVersions);
+        }
+
+        [Theory]
+        [InlineData("S01E01-E02")]
+        [InlineData("S01E01E02")]
+        [InlineData("S01E01-02")]
+        [InlineData("s01e01-e02")]
+        [InlineData("1x01-1x02")]
+        [InlineData("01x01-E02")]
+        public void TestMultiVersionEpisodeRangeVersions(string range)
+        {
+            // Versions of a file with two episodes group with each other, not with the file with the first one
+            var result = ResolveEpisodes(
+                "/TV/Show/Season 1/Show - S01E01 - 1080p.mkv",
+                $"/TV/Show/Season 1/Show - {range} - 1080p.mkv",
+                $"/TV/Show/Season 1/Show - {range} - 720p.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.Empty(result.Single(r => r.Files[0].Path.Contains("S01E01 - ", StringComparison.Ordinal)).AlternateVersions);
+            var combined = result.Single(r => r.Files[0].Path.Contains(range, StringComparison.Ordinal));
+            Assert.Contains("1080p", combined.Files[0].Path, StringComparison.Ordinal);
+            Assert.Contains("720p", Assert.Single(combined.AlternateVersions).Files[0].Path, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void TestMultiVersionEpisodeRangeInOtherSpelling()
+        {
+            // The same episodes are versions of each other, however the range is written
+            var result = ResolveEpisodes(
+                "/TV/Show/Season 1/Show - S01E01-E02 - 1080p.mkv",
+                "/TV/Show/Season 1/Show - S01E01E02 - 720p.mkv",
+                "/TV/Show/Season 1/Show - 1x01-1x02 - 480p.mkv");
+
+            Assert.Single(result);
+            Assert.Contains("1080p", result[0].Files[0].Path, StringComparison.Ordinal);
+            Assert.Equal(2, result[0].AlternateVersions.Count);
+        }
+
+        [Theory]
+        [InlineData("S01E01", "S01E01-E02")]
+        [InlineData("S01E01-E02", "S01E01-E03")]
+        [InlineData("S01E01-E02", "S01E02-E03")]
+        [InlineData("S01E01-E02", "S02E01-E02")]
+        public void TestMultiVersionEpisodeOtherEpisodesDontCollapse(string first, string second)
+        {
+            // Files that do not hold exactly the same episodes are no versions of each other
+            var result = ResolveEpisodes(
+                $"/TV/Show/Season 1/Show - {first} - 1080p.mkv",
+                $"/TV/Show/Season 1/Show - {second} - 720p.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.All(result, r => Assert.Empty(r.AlternateVersions));
+        }
+
+        [Fact]
+        public void TestMultiVersionEpisodeRangeListingEveryEpisode()
+        {
+            // A range is its first and last episode: E01-E02-E03 holds what E01-E03 holds
+            var result = ResolveEpisodes(
+                "/TV/Show/Season 1/Show - S01E01-E02-E03 - 1080p.mkv",
+                "/TV/Show/Season 1/Show - S01E01-E03 - 720p.mkv");
+
+            Assert.Single(Assert.Single(result).AlternateVersions);
+        }
+
+        [Fact]
+        public void TestMultiVersionEpisodeRangeWithStackedParts()
+        {
+            // A version of a file with two episodes can itself have parts
+            var result = ResolveEpisodes(
+                "/TV/Show/Season 1/Show - S01E01 - 1080p.mkv",
+                "/TV/Show/Season 1/Show - S01E01-E02 - 1080p - part1.mkv",
+                "/TV/Show/Season 1/Show - S01E01-E02 - 1080p - part2.mkv",
+                "/TV/Show/Season 1/Show - S01E01-E02 - 720p.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.Empty(result.Single(r => r.Files[0].Path.Contains("S01E01 - ", StringComparison.Ordinal)).AlternateVersions);
+            var combined = result.Single(r => r.Files[0].Path.Contains("S01E01-E02", StringComparison.Ordinal));
+            Assert.Equal(2, combined.Files.Count);
+            Assert.Contains("720p", Assert.Single(combined.AlternateVersions).Files[0].Path, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData("S01E01-1080p", "S01E01-720p")]
+        [InlineData("S01E01-1080p", "S01E01-720i")]
+        [InlineData("S01E01 The 6-10 to Lubbock - 1080p", "S01E01 - 720p")]
+        [InlineData("S05E23 11-59 - 1080p", "S05E23 - 720p")]
+        [InlineData("S03E21 - E2 - 1080p", "S03E21 - 720p")]
+        public void TestMultiVersionEpisodeNumbersAfterEpisodeAreNoRange(string first, string second)
+        {
+            // A resolution, or numbers in the episode title, do not make a file hold more episodes
+            var result = ResolveEpisodes(
+                $"/TV/Show/Season 1/Show - {first}.mkv",
+                $"/TV/Show/Season 1/Show - {second}.mkv");
+
+            Assert.Single(Assert.Single(result).AlternateVersions);
+        }
+
+        [Fact]
+        public void TestMultiVersionDailyEpisodes()
+        {
+            // Episodes named by date are versions of each other if they aired on the same day
+            var result = ResolveEpisodes(
+                "/TV/News/News 2023-07-14 - 1080p.mkv",
+                "/TV/News/News 2023-07-14 - 720p.mkv",
+                "/TV/News/News 2023-07-15 - 1080p.mkv");
+
+            Assert.Equal(2, result.Count);
+            Assert.Single(result.Single(r => r.Files[0].Path.Contains("07-14", StringComparison.Ordinal)).AlternateVersions);
+            Assert.Empty(result.Single(r => r.Files[0].Path.Contains("07-15", StringComparison.Ordinal)).AlternateVersions);
+        }
+
+        [Fact]
         public void TestMultiVersionEpisodeWithVersionSuffix()
         {
             // Episodes with named versions (like Aired/Uncensored)
@@ -1170,5 +1302,10 @@ namespace Jellyfin.Naming.Tests.Video
             Assert.Equal(3, result.Count);
             Assert.All(result, r => Assert.Empty(r.AlternateVersions));
         }
+
+        private List<VideoInfo> ResolveEpisodes(params string[] files)
+            => _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
     }
 }

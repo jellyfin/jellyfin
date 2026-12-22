@@ -8,6 +8,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
@@ -43,6 +44,27 @@ public class VersionTests
         Assert.Equal((primary.Id, primary.Id, primary.ParentId), (version.OwnerId, version.PrimaryVersionId, version.ParentId));
         Assert.Equal((primary.Name, primary.PresentationUniqueKey, 1001L), (version.Name, version.PresentationUniqueKey, version.Size));
         Assert.Equal([version.Id], host.LibraryManager.GetLocalAlternateVersionIds(primary));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(CollectionType.tvshows)]
+    public async Task EpisodeVersions_HoldTheSameEpisodes(CollectionType? type)
+    {
+        const string Single = "Show/Show S01E01.mkv";
+        const string Combined = "Show/Show S01E01-E02 - 1080p.mkv";
+        const string Version = "Show/Show S01E01-E02 - 720p.mkv";
+        await using var host = await CreateAsync(type, "Show/tvshow.nfo", Single, Combined, Version);
+
+        var single = host.GetItem<Episode>(Single);
+        var combined = host.GetItem<Episode>(Combined);
+        var version = host.GetItem<Episode>(Version);
+        Assert.Empty(single.LocalAlternateVersions);
+        Assert.Equal([version.Path], combined.LocalAlternateVersions);
+        Assert.Equal(combined.Id, version.PrimaryVersionId);
+        Assert.Equal(
+            [(1, null), (1, 2), (1, 2)],
+            new[] { single, combined, version }.Select(e => (e.IndexNumber, e.IndexNumberEnd)));
     }
 
     [Fact]
@@ -291,9 +313,11 @@ public class VersionTests
 
     private static Guid? GetCollectedId(PersistenceHost host) => Assert.Single(host.GetItems().OfType<BoxSet>().Single().LinkedChildren).ItemId;
 
-    private async Task<PersistenceHost> CreateAsync(params string[] files)
+    private Task<PersistenceHost> CreateAsync(params string[] files) => CreateAsync(CollectionType.movies, files);
+
+    private async Task<PersistenceHost> CreateAsync(CollectionType? type, params string[] files)
     {
-        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', files)), AddProbe);
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, string.Join('\n', files)), AddProbe);
         for (var i = 0; i < files.Length; i++)
         {
             host.AddFile(files[i], 1000 + i);
