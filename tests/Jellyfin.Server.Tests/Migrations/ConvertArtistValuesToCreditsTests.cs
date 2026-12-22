@@ -6,7 +6,6 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
-using Jellyfin.Extensions;
 using Jellyfin.Server.Migrations.Routines;
 using Jellyfin.Server.ServerSetupApp;
 using Microsoft.Data.Sqlite;
@@ -38,6 +37,8 @@ public sealed class ConvertArtistValuesToCreditsTests : IDisposable
 
         using var ctx = CreateDbContext();
         ctx.Database.EnsureCreated();
+        ctx.Database.ExecuteSqlRaw("CREATE TABLE ItemValues (ItemValueId TEXT PRIMARY KEY, Type INTEGER NOT NULL, Value TEXT NOT NULL, CleanValue TEXT NOT NULL)");
+        ctx.Database.ExecuteSqlRaw("CREATE TABLE ItemValuesMap (ItemValueId TEXT NOT NULL, ItemId TEXT NOT NULL, PRIMARY KEY (ItemValueId, ItemId))");
         ctx.BaseItems.Add(new BaseItemEntity { Id = _trackId, Type = "MediaBrowser.Controller.Entities.Audio.Audio", Name = "Track" });
         ctx.BaseItems.Add(new BaseItemEntity { Id = _albumId, Type = "MediaBrowser.Controller.Entities.Audio.MusicAlbum", Name = "Album" });
         ctx.BaseItems.Add(new BaseItemEntity { Id = _artistId, Type = ArtistType, Name = "Björk", CleanName = "bjork", DateCreated = DateTime.UtcNow });
@@ -51,9 +52,13 @@ public sealed class ConvertArtistValuesToCreditsTests : IDisposable
     {
         using (var ctx = CreateDbContext())
         {
-            AddValue(ctx, ItemValueType.Artist, "Björk", _trackId);
-            AddValue(ctx, ItemValueType.AlbumArtist, "Björk", _trackId, _albumId);
-            AddValue(ctx, ItemValueType.Genre, "Pop", _trackId);
+            LegacyItemValues.Write(
+                ctx,
+                [
+                    (Guid.NewGuid(), LegacyItemValues.Artist, "Björk", "bjork", [_trackId]),
+                    (Guid.NewGuid(), LegacyItemValues.AlbumArtist, "Björk", "bjork", [_trackId, _albumId]),
+                    (Guid.NewGuid(), LegacyItemValues.Genre, "Pop", "pop", [_trackId])
+                ]);
 
             // Already credited, but not linked to the artist yet.
             var credit = new People { Id = Guid.NewGuid(), Name = "Bjork", CleanName = "bjork", PersonType = "Artist" };
@@ -74,18 +79,12 @@ public sealed class ConvertArtistValuesToCreditsTests : IDisposable
         Assert.Equal(
             [_trackId, _albumId],
             result.PeopleBaseItemMap.Where(m => m.People.PersonType == "AlbumArtist").Select(m => m.ItemId).AsEnumerable().OrderBy(id => id.ToString(), StringComparer.Ordinal));
-        Assert.Equal(ItemValueType.Genre, Assert.Single(result.ItemValues).Type);
-        Assert.Single(result.ItemValuesMap);
-    }
-
-    private static void AddValue(JellyfinDbContext ctx, ItemValueType type, string value, params Guid[] itemIds)
-    {
-        var itemValue = new ItemValue { ItemValueId = Guid.NewGuid(), Type = type, Value = value, CleanValue = value.GetCleanValue() };
-        ctx.ItemValues.Add(itemValue);
-        foreach (var itemId in itemIds)
-        {
-            ctx.ItemValuesMap.Add(new ItemValueMap { Item = null!, ItemId = itemId, ItemValue = null!, ItemValueId = itemValue.ItemValueId });
-        }
+        var remaining = await LegacyItemValues.ReadValuesAsync(
+            result,
+            [LegacyItemValues.Artist, LegacyItemValues.AlbumArtist, LegacyItemValues.Genre],
+            TestContext.Current.CancellationToken);
+        Assert.Equal(LegacyItemValues.Genre, Assert.Single(remaining).Type);
+        Assert.Single(await LegacyItemValues.ReadLinksAsync(result, remaining, TestContext.Current.CancellationToken));
     }
 
     private JellyfinDbContext CreateDbContext() => new(
