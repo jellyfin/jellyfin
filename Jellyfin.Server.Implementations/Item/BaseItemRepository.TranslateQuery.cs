@@ -18,6 +18,7 @@ using Jellyfin.Extensions;
 using Jellyfin.Server.Implementations.Extensions;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using Microsoft.EntityFrameworkCore;
 using BaseItemEntity = Jellyfin.Database.Implementations.Entities.BaseItemEntity;
 
@@ -71,6 +72,9 @@ public sealed partial class BaseItemRepository
     // "und" is the language filters' stand-in for a track that declares no language at all.
     private static string NormalizeLanguage(string language)
         => string.Equals(language, "und", StringComparison.OrdinalIgnoreCase) ? "und" : language;
+
+    private IReadOnlyList<string> GetStreamLanguageCodes(string language)
+        => _localizationManager.GetMediaStreamLanguageCodes(NormalizeLanguage(language));
 
     // The primary versions whose alternate version satisfies a dimension bound. Anchored on
     // PrimaryVersionId so the filtered index carries it rather than a scan of every item.
@@ -497,16 +501,8 @@ public sealed partial class BaseItemRepository
 
         if (!string.IsNullOrWhiteSpace(filter.Name))
         {
-            if (filter.UseRawName == true)
-            {
-                var nameLower = filter.Name.ToLowerInvariant();
-                baseQuery = baseQuery.Where(e => e.Name!.ToLower() == nameLower);
-            }
-            else
-            {
-                var cleanName = filter.Name.GetCleanValue();
-                baseQuery = baseQuery.Where(e => e.CleanName == cleanName);
-            }
+            var cleanName = filter.Name.GetCleanValue();
+            baseQuery = baseQuery.Where(e => e.CleanName == cleanName);
         }
 
         var nameContains = filter.NameContains;
@@ -592,9 +588,20 @@ public sealed partial class BaseItemRepository
             // Resume queries surface the version that was actually played, which may be an alternate.
             // Match each version on its own progress rather than coalescing onto the primary.
             var inProgressIds = inProgress.Select(ud => ud.ItemId);
-            var playedIds = context.UserData
+
+            // Playing any version counts for its whole group, matching BuildLeafIsPlayedFilter.
+            // Spelled out as a set of ids so that the played rows can seed the folder lookup.
+            var playedRowIds = context.UserData
                 .Where(ud => ud.UserId == userId && ud.Played)
                 .Select(ud => ud.ItemId);
+            var playedOrPrimaryIds = playedRowIds
+                .Concat(context.BaseItems
+                    .Where(v => v.PrimaryVersionId != null && playedRowIds.Contains(v.Id))
+                    .Select(v => v.PrimaryVersionId!.Value));
+            var playedIds = playedOrPrimaryIds
+                .Concat(context.BaseItems
+                    .Where(v => v.PrimaryVersionId != null && playedOrPrimaryIds.Contains(v.PrimaryVersionId.Value))
+                    .Select(v => v.Id));
 
             // Whether the query can return folders at all.
             var canReturnFolders = filter.IsFolder != false
@@ -625,7 +632,7 @@ public sealed partial class BaseItemRepository
                 resumableFolderCondition = isResumableFolderType
                     .And(BuildHasSeededDescendantFilter(context, inProgressIds, ownedLeafItems)
                         .Or(BuildHasSeededDescendantFilter(context, playedIds, leafItems)
-                            .And(BuildHasDescendantFilter(context, leafItems.Where(e => !e.UserData!.Any(ud => ud.UserId == userId && ud.Played))))));
+                            .And(BuildHasDescendantFilter(context, leafItems.Where(BuildLeafIsPlayedFilter(context, userId).Not())))));
             }
 
             if (isResumable)
@@ -860,11 +867,16 @@ public sealed partial class BaseItemRepository
         {
             // Exclude owned non-extra items from general queries.
             // Extras (trailers, etc.) have OwnerId set but also have ExtraType set - keep those.
-            // Alternate versions (PrimaryVersionId set) are normally excluded too, but resume queries
-            // keep them so the actually-played version can surface instead of collapsing onto the primary.
-            baseQuery = filter.IsResumable == true
-                ? baseQuery.Where(e => e.OwnerId == null || e.ExtraType != null)
-                : baseQuery.Where(e => e.PrimaryVersionId == null && (e.OwnerId == null || e.ExtraType != null));
+            baseQuery = baseQuery.Where(e => e.OwnerId == null || e.ExtraType != null);
+
+            // Alternate versions (PrimaryVersionId set) are normally hidden behind their primary, but
+            // resume queries keep them so the actually-played version can surface instead of collapsing
+            // onto the primary, and the library scan keeps them so a merged version is not mistaken for
+            // a new item.
+            if (filter.IsResumable != true && !filter.IncludeAlternateVersions)
+            {
+                baseQuery = ApplyAlternateVersionFiltering(context, baseQuery);
+            }
         }
 
         if (filter.OwnerIds.Length > 0)
@@ -881,8 +893,8 @@ public sealed partial class BaseItemRepository
 
         if (!string.IsNullOrWhiteSpace(filter.HasNoAudioTrackWithLanguage))
         {
-            var lang = NormalizeLanguage(filter.HasNoAudioTrackWithLanguage);
-            var undetermined = string.Equals(lang, "und", StringComparison.Ordinal);
+            var lang = GetStreamLanguageCodes(filter.HasNoAudioTrackWithLanguage);
+            var undetermined = lang.Contains("und", StringComparer.Ordinal);
             var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Audio, lang);
             // A track only an alternate version carries still belongs to the item a caller sees, so the
             // item's own streams alone do not decide this. Same for every stream filter below.
@@ -893,15 +905,15 @@ public sealed partial class BaseItemRepository
                 .Where(e =>
                     (!e.IsFolder
                         && !e.MediaStreams!.Any(ms => ms.StreamType == MediaStreamTypeEntity.Audio
-                            && (ms.Language == lang || (undetermined && string.IsNullOrEmpty(ms.Language))))
+                            && (lang.Contains(ms.Language) || (undetermined && string.IsNullOrEmpty(ms.Language))))
                         && !versionsWithAudio.Contains(e.Id))
                     || (e.IsFolder && !foldersWithAudio.Contains(e.Id)));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.HasNoInternalSubtitleTrackWithLanguage))
         {
-            var lang = NormalizeLanguage(filter.HasNoInternalSubtitleTrackWithLanguage);
-            var undetermined = string.Equals(lang, "und", StringComparison.Ordinal);
+            var lang = GetStreamLanguageCodes(filter.HasNoInternalSubtitleTrackWithLanguage);
+            var undetermined = lang.Contains("und", StringComparer.Ordinal);
             var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Subtitle, lang, IsExternal: false);
             var versionsWithSubtitles = DescendantQueryHelper.GetPrimaryVersionIdsMatching(context, criteria);
             var foldersWithSubtitles = DescendantQueryHelper.GetFolderIdsMatching(context, criteria);
@@ -910,15 +922,15 @@ public sealed partial class BaseItemRepository
                 .Where(e =>
                     (!e.IsFolder
                         && !e.MediaStreams!.Any(ms => ms.StreamType == MediaStreamTypeEntity.Subtitle && !ms.IsExternal
-                            && (ms.Language == lang || (undetermined && string.IsNullOrEmpty(ms.Language))))
+                            && (lang.Contains(ms.Language) || (undetermined && string.IsNullOrEmpty(ms.Language))))
                         && !versionsWithSubtitles.Contains(e.Id))
                     || (e.IsFolder && !foldersWithSubtitles.Contains(e.Id)));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.HasNoExternalSubtitleTrackWithLanguage))
         {
-            var lang = NormalizeLanguage(filter.HasNoExternalSubtitleTrackWithLanguage);
-            var undetermined = string.Equals(lang, "und", StringComparison.Ordinal);
+            var lang = GetStreamLanguageCodes(filter.HasNoExternalSubtitleTrackWithLanguage);
+            var undetermined = lang.Contains("und", StringComparer.Ordinal);
             var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Subtitle, lang, IsExternal: true);
             var versionsWithSubtitles = DescendantQueryHelper.GetPrimaryVersionIdsMatching(context, criteria);
             var foldersWithSubtitles = DescendantQueryHelper.GetFolderIdsMatching(context, criteria);
@@ -927,15 +939,15 @@ public sealed partial class BaseItemRepository
                 .Where(e =>
                     (!e.IsFolder
                         && !e.MediaStreams!.Any(ms => ms.StreamType == MediaStreamTypeEntity.Subtitle && ms.IsExternal
-                            && (ms.Language == lang || (undetermined && string.IsNullOrEmpty(ms.Language))))
+                            && (lang.Contains(ms.Language) || (undetermined && string.IsNullOrEmpty(ms.Language))))
                         && !versionsWithSubtitles.Contains(e.Id))
                     || (e.IsFolder && !foldersWithSubtitles.Contains(e.Id)));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.HasNoSubtitleTrackWithLanguage))
         {
-            var lang = NormalizeLanguage(filter.HasNoSubtitleTrackWithLanguage);
-            var undetermined = string.Equals(lang, "und", StringComparison.Ordinal);
+            var lang = GetStreamLanguageCodes(filter.HasNoSubtitleTrackWithLanguage);
+            var undetermined = lang.Contains("und", StringComparer.Ordinal);
             var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Subtitle, lang);
             var versionsWithSubtitles = DescendantQueryHelper.GetPrimaryVersionIdsMatching(context, criteria);
             var foldersWithSubtitles = DescendantQueryHelper.GetFolderIdsMatching(context, criteria);
@@ -944,7 +956,7 @@ public sealed partial class BaseItemRepository
                 .Where(e =>
                     (!e.IsFolder
                         && !e.MediaStreams!.Any(ms => ms.StreamType == MediaStreamTypeEntity.Subtitle
-                            && (ms.Language == lang || (undetermined && string.IsNullOrEmpty(ms.Language))))
+                            && (lang.Contains(ms.Language) || (undetermined && string.IsNullOrEmpty(ms.Language))))
                         && !versionsWithSubtitles.Contains(e.Id))
                     || (e.IsFolder && !foldersWithSubtitles.Contains(e.Id)));
         }
@@ -1166,8 +1178,10 @@ public sealed partial class BaseItemRepository
         }
         else if (filter.AncestorIds.Length > 0)
         {
-            var ancestorFilter = filter.AncestorIds.OneOrManyExpressionBuilder<AncestorId, Guid>(f => f.ParentItemId);
-            baseQuery = baseQuery.Where(e => e.Parents!.AsQueryable().Any(ancestorFilter));
+            var descendantIds = context.AncestorIds
+                .WhereOneOrMany(filter.AncestorIds, a => a.ParentItemId)
+                .Select(a => a.ItemId);
+            baseQuery = baseQuery.Where(e => descendantIds.Contains(e.Id));
         }
 
         if (filter.DescendantOfId.HasValue)
@@ -1187,8 +1201,14 @@ public sealed partial class BaseItemRepository
 
         if (!string.IsNullOrWhiteSpace(filter.AncestorWithPresentationUniqueKey))
         {
-            baseQuery = baseQuery
-                .Where(e => context.BaseItems.Where(e => e.Id != EF.Constant(PlaceholderId)).Where(f => f.PresentationUniqueKey == filter.AncestorWithPresentationUniqueKey).Any(f => f.Children!.Any(w => w.ItemId == e.Id)));
+            var ancestorKey = filter.AncestorWithPresentationUniqueKey;
+            var keyedAncestorIds = context.BaseItems
+                .Where(f => f.Id != EF.Constant(PlaceholderId) && f.PresentationUniqueKey == ancestorKey)
+                .Select(f => f.Id);
+            var descendantIds = context.AncestorIds
+                .Where(a => keyedAncestorIds.Contains(a.ParentItemId))
+                .Select(a => a.ItemId);
+            baseQuery = baseQuery.Where(e => descendantIds.Contains(e.Id));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.SeriesPresentationUniqueKey))
@@ -1204,11 +1224,12 @@ public sealed partial class BaseItemRepository
             var blockedTagItemIds = context.ItemValuesMap
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && excludedTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
+            var blockedByAncestor = ItemsBelowTaggedAncestor(context, blockedTagItemIds);
 
             baseQuery = baseQuery.Where(e =>
                 !blockedTagItemIds.Contains(e.Id)
                 && !(e.SeriesId.HasValue && blockedTagItemIds.Contains(e.SeriesId.Value))
-                && !e.Parents!.Any(p => blockedTagItemIds.Contains(p.ParentItemId))
+                && !blockedByAncestor.Contains(e.Id)
                 && !(e.TopParentId.HasValue && blockedTagItemIds.Contains(e.TopParentId.Value)));
         }
 
@@ -1220,11 +1241,12 @@ public sealed partial class BaseItemRepository
             var allowedTagItemIds = context.ItemValuesMap
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && includeTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
+            var allowedByAncestor = ItemsBelowTaggedAncestor(context, allowedTagItemIds);
 
             baseQuery = baseQuery.Where(e =>
                 allowedTagItemIds.Contains(e.Id)
                 || (e.SeriesId.HasValue && allowedTagItemIds.Contains(e.SeriesId.Value))
-                || e.Parents!.Any(p => allowedTagItemIds.Contains(p.ParentItemId))
+                || allowedByAncestor.Contains(e.Id)
                 || (e.TopParentId.HasValue && allowedTagItemIds.Contains(e.TopParentId.Value))
 
                 // People don't carry the tags of the media they appear in and would never match
