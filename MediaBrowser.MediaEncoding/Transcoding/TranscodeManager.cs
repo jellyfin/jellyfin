@@ -246,7 +246,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         }
     }
 
-    private async Task DeletePartialStreamFiles(string path, TranscodingJobType jobType, int retryCount, int delayMs)
+    internal async Task DeletePartialStreamFiles(string path, TranscodingJobType jobType, int retryCount, int delayMs)
     {
         if (retryCount >= 10)
         {
@@ -268,7 +268,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
                 DeleteHlsPartialStreamFiles(path);
             }
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException || (ex is AggregateException agg && agg.InnerExceptions.All(e => e is IOException)))
         {
             _logger.LogError(ex, "Error deleting partial stream file(s) {Path}", path);
 
