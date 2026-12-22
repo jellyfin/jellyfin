@@ -31,6 +31,9 @@ internal sealed class StudioAggregator : ByNameAggregator<Studio>
     }
 
     /// <inheritdoc />
+    protected override BaseItemKind Kind => BaseItemKind.Studio;
+
+    /// <inheritdoc />
     protected override IEnumerable<string> GetNames(PersistenceOperation operation) => operation.Item!.Studios;
 
     /// <inheritdoc />

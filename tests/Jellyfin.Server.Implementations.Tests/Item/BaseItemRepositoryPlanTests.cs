@@ -529,6 +529,44 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public async Task UsedNames_AreThoseThatItemsStillHave()
+    {
+        var movie = CreateMovie("a");
+        (movie.Genres, movie.Studios) = (["Sci-Fi", "Drama"], ["Studio"]);
+        var song = new Audio { Id = Guid.NewGuid(), Name = "Song", Path = "/media/movies/song.mp3", ParentId = _root.Id, Genres = ["Rock"], Artists = ["Björk"], AlbumArtists = ["AC/DC"] };
+        await ApplyAsync(Save(movie, CreateSource(movie, "Émile") with { People = [new PersonInfo { Name = "Émile", Type = PersonKind.Actor }, new PersonInfo { Name = "Actor ", Type = PersonKind.Actor }] }), Save(song));
+
+        Assert.Equal(["Drama", "Sci-Fi"], GetUsed(BaseItemKind.Genre, "sci fi", "Drama", "Rock", "Comedy"));
+        Assert.Equal(["Rock"], GetUsed(BaseItemKind.MusicGenre, "rock", "Drama"));
+        Assert.Equal(["Studio"], GetUsed(BaseItemKind.Studio, "Studio", "Björk"));
+        Assert.Equal(["AC/DC", "Björk"], GetUsed(BaseItemKind.MusicArtist, "Bjork", "ac dc", "Émile"));
+        Assert.Equal(["Actor", "Émile"], GetUsed(BaseItemKind.Person, "Émile ", "actor", "Writer"));
+        Assert.Empty(GetUsed(BaseItemKind.Person));
+
+        // Nobody is credited any more, whether or not the name is still there.
+        await ApplyAsync(Delete(movie));
+        Assert.Empty(GetUsed(BaseItemKind.Person, "Émile", "Actor"));
+        Assert.Empty(GetUsed(BaseItemKind.Genre, "Drama"));
+
+        string[] GetUsed(BaseItemKind kind, params string[] names) => _repository.GetUsedNames(kind, names).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    [Fact]
+    public async Task MoviesOfCollection_AreFoundByTheExactName()
+    {
+        const string Name = "Ocean's \"Trilogy\" & Müller";
+        var (first, second, other, version) = (CreateMovie("a"), CreateMovie("b"), CreateMovie("c"), CreateMovie("d"));
+        (first.CollectionName, second.CollectionName, other.CollectionName, version.CollectionName) = (Name, Name, Name + " 2", Name);
+        version.PrimaryVersionId = first.Id;
+        await ApplyAsync(Save(first), Save(second), Save(other), Save(version));
+
+        Assert.Equal(new[] { first.Id, second.Id }.Order(), _repository.GetMoviesOfCollection(Name, [_root.Id]).Order());
+        Assert.Equal([other.Id], _repository.GetMoviesOfCollection(Name + " 2", [_root.Id]));
+        Assert.Empty(_repository.GetMoviesOfCollection(Name, [Guid.NewGuid()]));
+        Assert.Empty(_repository.GetMoviesOfCollection("Ocean", [_root.Id]));
+    }
+
+    [Fact]
     public async Task DateLastSaved_IsTheOnlyThingChanged()
     {
         var first = CreateMovie("a");

@@ -33,6 +33,9 @@ internal sealed class ArtistAggregator : ByNameAggregator<MusicArtist>
     }
 
     /// <inheritdoc />
+    protected override BaseItemKind Kind => BaseItemKind.MusicArtist;
+
+    /// <inheritdoc />
     protected override IEnumerable<string> GetNames(PersistenceOperation operation)
         => ((operation.Item as IHasArtist)?.Artists ?? []).Concat((operation.Item as IHasAlbumArtist)?.AlbumArtists ?? []);
 
@@ -60,14 +63,20 @@ internal sealed class ArtistAggregator : ByNameAggregator<MusicArtist>
     /// <inheritdoc />
     protected override IReadOnlyList<BaseItem> GetDead(IReadOnlyList<string> names)
     {
-        var distinctNames = GetDistinct(names);
-        var existing = GetExisting(distinctNames);
-        var usedIds = distinctNames.Select(n => existing.TryGetValue(n, out var id) ? id : GetId(n)).ToHashSet();
+        var usedIds = GetIds(names).ToHashSet();
         return LibraryManager
             .GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.MusicArtist], IsLocked = false })
             .OfType<MusicArtist>()
             .Where(a => a.IsAccessedByName && !usedIds.Contains(a.Id))
             .ToList();
+    }
+
+    /// <inheritdoc />
+    protected override IEnumerable<Guid> GetIds(IReadOnlyCollection<string> names)
+    {
+        var distinctNames = GetDistinct(names);
+        var existing = GetExisting(distinctNames);
+        return distinctNames.Select(n => existing.TryGetValue(n, out var id) ? id : GetId(n));
     }
 
     private static List<string> GetDistinct(IEnumerable<string> names)

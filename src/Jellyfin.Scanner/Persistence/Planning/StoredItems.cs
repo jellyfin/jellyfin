@@ -220,6 +220,14 @@ internal sealed class StoredItems
             .ToList();
 
     /// <summary>
+    /// Gets which of some names items still have.
+    /// </summary>
+    /// <param name="kind">What the names stand for.</param>
+    /// <param name="names">The names.</param>
+    /// <returns>Those that are used, as the items spell them.</returns>
+    public IReadOnlyList<string> GetUsedNames(BaseItemKind kind, IReadOnlyCollection<string> names) => _itemRepository.GetUsedNames(kind, names);
+
+    /// <summary>
     /// Gets the items for names, such as genres, whose metadata nobody has looked for yet.
     /// </summary>
     /// <param name="types">The types of the items.</param>

@@ -36,6 +36,9 @@ internal sealed class MusicGenreAggregator : ByNameAggregator<MusicGenre>
     }
 
     /// <inheritdoc />
+    protected override BaseItemKind Kind => BaseItemKind.MusicGenre;
+
+    /// <inheritdoc />
     protected override IEnumerable<string> GetNames(PersistenceOperation operation)
         => _itemTypes.MusicGenreTypes.Contains(operation.Item!.GetType().FullName) ? operation.Item.Genres : [];
 

@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -21,6 +24,10 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
     where T : BaseItem, new()
 {
     private readonly IItemIdGenerator _ids;
+
+    // The names that changed and deleted items had, for each scan that is not about whole libraries. Stage 4 handles one subtree after
+    // the other.
+    private readonly ConditionalWeakTable<ScanRequest, HashSet<string>> _droppedNames = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ByNameAggregator{T}"/> class.
@@ -51,10 +58,21 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
     /// </summary>
     protected StoredItems StoredItems { get; }
 
+    /// <summary>
+    /// Gets what the names stand for.
+    /// </summary>
+    protected abstract BaseItemKind Kind { get; }
+
     /// <inheritdoc />
     public ValueTask<IReadOnlyList<PersistenceOperation>> AggregateSubtreeAsync(PersistencePlan plan, ScanRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!IsOfLibraries(request))
+        {
+            _droppedNames.GetOrCreateValue(request).UnionWith(GetDroppedNames(plan.Operations));
+        }
 
         var saves = plan.Operations.Where(o => o.Kind != PersistenceOperationKind.Delete).ToList();
         return ValueTask.FromResult<IReadOnlyList<PersistenceOperation>>(saves.Count == 0 ? [] : Aggregate(saves));
@@ -71,9 +89,23 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
             return ValueTask.FromResult<PersistencePlan?>(null);
         }
 
-        var names = GetStoredNames();
-        var operations = CreateMissing(names)
-            .Concat(GetDead(names).Where(i => !i.IsLocked).Select(i => new PersistenceOperation { Kind = PersistenceOperationKind.Delete, ItemId = i.Id, Item = i }))
+        // To look for all unused names, everything on the server has to be read. That is too much for every file that the library
+        // monitor finds, and only what the scan has changed can be unused now.
+        IReadOnlyList<PersistenceOperation> missing = [];
+        IReadOnlyList<BaseItem> unused;
+        if (IsOfLibraries(result.Request))
+        {
+            var names = GetStoredNames();
+            missing = CreateMissing(names);
+            unused = GetDead(names);
+        }
+        else
+        {
+            unused = _droppedNames.TryGetValue(result.Request, out var names) ? GetUnused(names) : [];
+        }
+
+        var operations = missing
+            .Concat(unused.Where(i => !i.IsLocked).Select(i => new PersistenceOperation { Kind = PersistenceOperationKind.Delete, ItemId = i.Id, Item = i }))
             .ToList();
         return ValueTask.FromResult(operations.Count == 0
             ? null
@@ -108,6 +140,26 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
     protected abstract IReadOnlyList<BaseItem> GetDead(IReadOnlyList<string> names);
 
     /// <summary>
+    /// Gets the names that items had before a plan and do not have after it.
+    /// </summary>
+    /// <param name="operations">The operations of the plan, which is not written yet.</param>
+    /// <returns>The names. Other items can still have them.</returns>
+    protected virtual IEnumerable<string> GetDroppedNames(IReadOnlyList<PersistenceOperation> operations)
+        => operations.SelectMany(o => o switch
+        {
+            { Kind: PersistenceOperationKind.Delete } => GetNames(o),
+            { Previous: { } previous } => GetNames(o with { Item = previous }).Except(GetNames(o)),
+            _ => []
+        });
+
+    /// <summary>
+    /// Gets the IDs of the items for some names.
+    /// </summary>
+    /// <param name="names">The names.</param>
+    /// <returns>The IDs.</returns>
+    protected virtual IEnumerable<Guid> GetIds(IReadOnlyCollection<string> names) => names.Select(GetId);
+
+    /// <summary>
     /// Gets the ID of the item with a name. The server only finds the item by this one, so an item that has the same name but
     /// another ID does not count.
     /// </summary>
@@ -139,6 +191,13 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
         var existing = StoredItems.GetExistingIds(byId.Keys);
         return byId.Where(n => !existing.Contains(n.Key)).Select(n => CreateInsert(n.Key, n.Value)).ToList();
     }
+
+    private static bool IsOfLibraries(ScanRequest request) => request.Mode is ScanMode.Full or ScanMode.Incremental;
+
+    private IReadOnlyList<BaseItem> GetUnused(HashSet<string> names)
+        => names.Count == 0
+            ? []
+            : StoredItems.GetByIds(GetIds(names).Except(GetIds(StoredItems.GetUsedNames(Kind, names)))).Values.Where(i => i is T and not MusicArtist { IsAccessedByName: false }).ToList();
 
     private PersistenceOperation CreateInsert(Guid id, string name)
     {

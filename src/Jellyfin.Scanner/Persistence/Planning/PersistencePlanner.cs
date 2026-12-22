@@ -154,6 +154,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             Kind = item.Stored is null ? PersistenceOperationKind.Insert : hasMoved ? PersistenceOperationKind.Move : PersistenceOperationKind.Update,
             ItemId = item.Id,
             Item = item.Item,
+            Previous = item.Stored,
             Source = item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
             ParentId = item.Item.ParentId.Equals(Guid.Empty) ? null : item.Item.ParentId,
             PreviousPath = hasMoved ? item.StoredPath : null,

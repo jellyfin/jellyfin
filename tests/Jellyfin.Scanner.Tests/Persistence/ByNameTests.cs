@@ -223,6 +223,129 @@ public class ByNameTests
         collections.Verify(m => m.AddToCollectionAsync(collection.Id, It.IsAny<IEnumerable<Guid>>()), Times.Exactly(2));
     }
 
+    /// <summary>
+    /// Only what the changed items used can be unused now. Everything else on the server is too much to read for a single file.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task TargetedScan_DeletesNamesThatItMadeUnused()
+    {
+        const string New = "C (2002)/C (2002).mkv";
+        var library = CreateMovies();
+        library.People[A] = [.. library.People[A], new PersonInfo { Name = "Émile", Type = PersonKind.Actor }];
+        library.People[B] = [new PersonInfo { Name = "Actor ", Type = PersonKind.Actor }, new PersonInfo { Name = "Émile", Type = PersonKind.Writer }];
+        library.SetMetadata(New, i => (i.Genres, i.Studios) = (["Horror"], ["Studio"]));
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        host.Save(new Genre { Id = Guid.NewGuid(), Name = "Unused before", Path = "/genres/Unused before" });
+
+        await ScanFolderAsync("B (2000)");
+        Assert.DoesNotContain(host.Queries.Queries, q => q.Contains("\"Peoples\"", StringComparison.Ordinal) || q.Contains("\"ItemValues\"", StringComparison.Ordinal));
+
+        host.AddFile(New);
+        await ScanFolderAsync("C (2002)");
+        Assert.Equal(["Comedy", "Drama", "Horror", "Unused before"], GetNames<Genre>(host));
+
+        // B still has "Drama" and the actor, and C the studio.
+        host.Remove("A (2000)");
+        await ScanFolderAsync("A (2000)");
+        Assert.Equal(["Drama", "Horror", "Unused before"], GetNames<Genre>(host));
+        Assert.Equal(["Studio"], GetNames<Studio>(host));
+        Assert.Equal(["Actor", "Émile"], GetNames<Person>(host));
+
+        // Not deleted, but it has other names now.
+        library.SetMetadata(B, i => i.AddGenre("Romance"));
+        library.People[B] = [new PersonInfo { Name = "Actor", Type = PersonKind.Actor }];
+        host.FileSystem.AddFile(host.GetPath(B), 5000, DateTime.UtcNow);
+        await ScanFolderAsync("B (2000)", new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true });
+        Assert.Equal(["Horror", "Romance", "Unused before"], GetNames<Genre>(host));
+        Assert.Equal(["Actor"], GetNames<Person>(host));
+
+        await host.ScanAsync();
+        Assert.Equal(["Horror", "Romance"], GetNames<Genre>(host));
+        AssertAllNamesHaveItems(host);
+
+        Task ScanFolderAsync(string folder, ScanRefreshOptions? options = null)
+            => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(folder)], RefreshOptions = options ?? ScanRefreshOptions.Default });
+    }
+
+    [Fact]
+    public async Task TargetedScan_DeletesUnusedArtistsAndMusicGenres()
+    {
+        const string Other = "Various/Compilation/01 - Song.mp3";
+        var library = new FixtureLibrary("Music", CollectionType.music, Track + "\nArtist/Second/01 - Other.mp3\n" + Other);
+        library.SetMetadata(Track, i => (((Audio)i).Artists, i.Genres) = (["Artist", "Guest"], ["Rock", "Pop"]));
+        library.SetMetadata("Artist/Second/01 - Other.mp3", i => (((Audio)i).Artists, i.Genres) = (["Artist", "Björk"], ["Pop"]));
+        library.SetMetadata(Other, i => (((Audio)i).Artists, i.Genres) = (["bjork"], ["Pop"]));
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        Assert.Contains("Guest", GetNames<MusicArtist>(host));
+        var artist = host.GetItems().OfType<MusicArtist>().Single(a => a.Name.StartsWith('B') || a.Name.StartsWith('b'));
+
+        host.Remove(Track);
+        await ScanArtistAsync();
+
+        // The folder of the artist is still there.
+        Assert.Equal(new[] { artist.Name, "Artist", "Various" }.Order(StringComparer.Ordinal), GetNames<MusicArtist>(host));
+        Assert.Equal(artist.Id, host.GetItems().OfType<MusicArtist>().Single(a => a.Name == artist.Name).Id);
+
+        // The artist has the genres of the songs too. The song that is left spells the name of the other artist differently.
+        host.Remove("Artist");
+        await ScanArtistAsync();
+        Assert.Equal(new[] { artist.Name, "Various" }.Order(StringComparer.Ordinal), GetNames<MusicArtist>(host));
+        Assert.Equal(["Pop"], GetNames<MusicGenre>(host));
+
+        Task ScanArtistAsync() => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Artist")] });
+    }
+
+    /// <summary>
+    /// The movies that were there before are found without reading all of them.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task TargetedScan_AddsMovieToItsCollection()
+    {
+        const string Name = "Ocean's \"Trilogy\" & Müller";
+        const string Other = "C (2002)/C (2002).mkv";
+        const string Third = "D (2003)/D (2003).mkv";
+        var collections = new Mock<ICollectionManager>();
+        var collection = new BoxSet { Id = Guid.NewGuid(), Name = Name };
+        collections.Setup(m => m.CreateCollectionAsync(It.IsAny<CollectionCreationOptions>())).ReturnsAsync(collection);
+        var library = new FixtureLibrary("Movies", CollectionType.movies, A + "\n" + Other);
+        library.SetMetadata(A, i => ((Movie)i).CollectionName = Name);
+        library.SetMetadata(Other, i => ((Movie)i).CollectionName = "Other");
+        library.SetMetadata(B, i => ((Movie)i).CollectionName = Name);
+        library.SetMetadata(Third, i => ((Movie)i).CollectionName = Name);
+        await using var host = await PersistenceHost.CreateAsync(library, s => s.AddSingleton(collections.Object));
+        host.LibraryManager.GetLibraryOptions(host.LibraryManager.GetItemById(host.LibraryId)!).AutomaticallyAddToCollection = true;
+        await host.ScanAsync();
+
+        // One movie does not make a collection.
+        host.FileSystem.AddFile(host.GetPath(Other), 5000, DateTime.UtcNow);
+        await ScanFolderAsync("C (2002)");
+        collections.VerifyNoOtherCalls();
+
+        host.AddFile(B);
+        await ScanFolderAsync("B (2000)");
+        var ids = new HashSet<Guid> { host.GetItem<Movie>(A).Id, host.GetItem<Movie>(B).Id };
+        collections.Verify(m => m.CreateCollectionAsync(It.Is<CollectionCreationOptions>(o => o.Name == Name)), Times.Once);
+        collections.Verify(m => m.AddToCollectionAsync(collection.Id, It.Is<IEnumerable<Guid>>(i => i.Count() == 2 && ids.Contains(i.First()) && ids.Contains(i.Last()))), Times.Once);
+
+        // Now it exists.
+        host.Save(collection);
+        host.AddFile(Third);
+        await ScanFolderAsync("D (2003)");
+        ids.Add(host.GetItem<Movie>(Third).Id);
+        collections.Verify(m => m.AddToCollectionAsync(collection.Id, It.Is<IEnumerable<Guid>>(i => ids.SetEquals(i))), Times.Once);
+
+        // It is in the same collection as before.
+        host.FileSystem.AddFile(host.GetPath(B), 6000, DateTime.UtcNow.AddMinutes(1));
+        await ScanFolderAsync("B (2000)");
+        collections.VerifyNoOtherCalls();
+
+        Task ScanFolderAsync(string folder) => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(folder)] });
+    }
+
     [Fact]
     public async Task Splashscreen_IsOnlyCreatedIfImagesChanged()
     {

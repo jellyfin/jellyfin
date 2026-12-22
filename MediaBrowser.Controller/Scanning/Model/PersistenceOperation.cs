@@ -26,6 +26,11 @@ public sealed record PersistenceOperation
     public BaseItem? Item { get; init; }
 
     /// <summary>
+    /// Gets the item as it was stored before, for an update or a move of something that a scan found. It must not be changed.
+    /// </summary>
+    public BaseItem? Previous { get; init; }
+
+    /// <summary>
     /// Gets the enriched data the item came from. <c>null</c> for deletes and for operations added by aggregators.
     /// </summary>
     public EnrichedItem? Source { get; init; }

@@ -228,6 +228,22 @@ public interface IItemRepository
     IReadOnlyList<BaseItem> GetEmptyFolders(Guid libraryId);
 
     /// <summary>
+    /// Gets which of some names items still have, such as the genres of movies.
+    /// </summary>
+    /// <param name="kind">What the names stand for: genres, music genres, studios, artists or persons.</param>
+    /// <param name="names">The names.</param>
+    /// <returns>Those that are used, as the items spell them. Differences such as upper and lower case do not matter.</returns>
+    IReadOnlyList<string> GetUsedNames(BaseItemKind kind, IReadOnlyCollection<string> names);
+
+    /// <summary>
+    /// Gets the movies that belong to a collection according to their metadata, without loading any movies.
+    /// </summary>
+    /// <param name="collectionName">The name of the collection.</param>
+    /// <param name="folderIds">The IDs of the folders that the movies have to be in, at any depth.</param>
+    /// <returns>The IDs of the movies. Other versions of a movie are not included.</returns>
+    IReadOnlyList<Guid> GetMoviesOfCollection(string collectionName, IReadOnlyList<Guid> folderIds);
+
+    /// <summary>
     /// Writes a plan of the library scanner in one transaction: either all of it or nothing.
     /// </summary>
     /// <remarks>

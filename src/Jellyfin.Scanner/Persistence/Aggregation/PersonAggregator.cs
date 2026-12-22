@@ -6,6 +6,7 @@ using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 
@@ -16,16 +17,23 @@ namespace Jellyfin.Scanner.Persistence.Aggregation;
 /// </summary>
 internal sealed class PersonAggregator : ByNameAggregator<Person>
 {
+    private readonly IPeopleRepository _peopleRepository;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="PersonAggregator"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="storedItems">The stored items.</param>
     /// <param name="ids">Knows the IDs that the server gives to names.</param>
-    public PersonAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids)
+    /// <param name="peopleRepository">The people repository.</param>
+    public PersonAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids, IPeopleRepository peopleRepository)
         : base(libraryManager, storedItems, ids)
     {
+        _peopleRepository = peopleRepository;
     }
+
+    /// <inheritdoc />
+    protected override BaseItemKind Kind => BaseItemKind.Person;
 
     /// <inheritdoc />
     protected override IEnumerable<string> GetNames(PersistenceOperation operation) => GetPeople(operation).Select(p => p.Name.Trim());
@@ -70,6 +78,20 @@ internal sealed class PersonAggregator : ByNameAggregator<Person>
         var usedIds = names.Select(GetId).ToHashSet();
         var deadIds = LibraryManager.GetItemIds(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.Person] }).Where(id => !usedIds.Contains(id));
         return StoredItems.GetByIds(deadIds).Values.ToList();
+    }
+
+    /// <inheritdoc />
+    protected override IEnumerable<string> GetDroppedNames(IReadOnlyList<PersistenceOperation> operations)
+    {
+        // The credits are not in the items. Without a result of Stage 3, they stay as they are.
+        var changed = operations.Where(o => o.Kind != PersistenceOperationKind.Insert && o.Item!.SupportsPeople && (o.Source is not null || o.Kind == PersistenceOperationKind.Delete)).ToList();
+        if (changed.Count == 0)
+        {
+            return [];
+        }
+
+        var stored = _peopleRepository.GetPeopleNamesByItems(changed.Select(o => o.ItemId).Distinct().ToList(), []);
+        return changed.SelectMany(o => (stored.GetValueOrDefault(o.ItemId) ?? []).Select(n => n.Trim()).Except(GetNames(o)));
     }
 
     private static IEnumerable<PersonInfo> GetPeople(PersistenceOperation operation)

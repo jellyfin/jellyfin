@@ -4,11 +4,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Extensions;
+using Jellyfin.Extensions.Json;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -195,6 +198,77 @@ public sealed partial class BaseItemRepository
             .AsEnumerable()
             .Select(e => DeserializeBaseItem(e))
             .OfType<BaseItemDto>()
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> GetUsedNames(BaseItemKind kind, IReadOnlyCollection<string> names)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        if (names.Count == 0)
+        {
+            return [];
+        }
+
+        using var context = _dbProvider.CreateDbContext();
+        if (kind == BaseItemKind.Person)
+        {
+            // There is no clean name for people. The database only knows the lower case of ASCII letters, so the exact name comes first.
+            var exactNames = names.Select(n => n.Trim()).Distinct().ToList();
+            var lowerNames = exactNames.Select(n => n.ToLowerInvariant()).Distinct().ToList();
+            return context.Peoples
+                .AsNoTracking()
+#pragma warning disable CA1304, CA1311, CA1862 // The database does that.
+                .Where(p => exactNames.Contains(p.Name.Trim()) || lowerNames.Contains(p.Name.Trim().ToLower()))
+#pragma warning restore CA1304, CA1311, CA1862
+                .Where(p => p.BaseItems!.Any())
+                .Select(p => p.Name)
+                .Distinct()
+                .ToList();
+        }
+
+        var valueTypes = kind switch
+        {
+            BaseItemKind.Genre or BaseItemKind.MusicGenre => _getGenreValueTypes,
+            BaseItemKind.Studio => _getStudiosValueTypes,
+            BaseItemKind.MusicArtist => _getAllArtistsValueTypes,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Items do not refer to it by its name.")
+        };
+        var maps = context.ItemValuesMap.AsNoTracking();
+        var musicTypes = _itemTypeLookup.MusicGenreTypes;
+        maps = kind switch
+        {
+            BaseItemKind.Genre => maps.Where(m => !musicTypes.Contains(m.Item.Type)),
+            BaseItemKind.MusicGenre => maps.Where(m => musicTypes.Contains(m.Item.Type)),
+            _ => maps
+        };
+        var cleanNames = names.Select(n => n.GetCleanValue()).Distinct().ToList();
+        return context.ItemValues
+            .AsNoTracking()
+            .WhereOneOrMany(valueTypes, v => v.Type)
+            .WhereOneOrMany(cleanNames, v => v.CleanValue)
+            .Where(v => maps.Any(m => m.ItemValueId == v.ItemValueId))
+            .Select(v => v.Value)
+            .Distinct()
+            .ToList();
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<Guid> GetMoviesOfCollection(string collectionName, IReadOnlyList<Guid> folderIds)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(collectionName);
+        ArgumentNullException.ThrowIfNull(folderIds);
+
+        // The name is only in the serialized data, written in exactly this way.
+        var data = $"\"{nameof(Movie.TmdbCollectionName)}\":{JsonSerializer.Serialize(collectionName, JsonDefaults.Options)}";
+        var movieType = typeof(Movie).FullName;
+        using var context = _dbProvider.CreateDbContext();
+        return context.BaseItems
+            .AsNoTracking()
+            .Where(e => e.Type == movieType && !e.IsVirtualItem && e.OwnerId == null && e.PrimaryVersionId == null)
+            .Where(e => e.Data!.Contains(data))
+            .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && folderIds.Contains(a.ParentItemId)))
+            .Select(e => e.Id)
             .ToList();
     }
 
