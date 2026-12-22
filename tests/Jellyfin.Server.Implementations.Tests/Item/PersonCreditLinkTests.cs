@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Querying;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -107,6 +108,7 @@ public sealed class PersonCreditLinkTests : IDisposable
             new Mock<IServerApplicationHost>().Object,
             itemTypeLookup,
             serverConfigurationManager.Object,
+            Mock.Of<ILocalizationManager>(),
             NullLogger<BaseItemRepository>.Instance);
     }
 
