@@ -283,6 +283,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<AmbiguityResolver>();
 
         // In the order they run.
+        services.AddSingleton<IAmbiguityCheck, NameCheck>();
         services.AddSingleton<IAmbiguityCheck, FolderCheck>();
         services.AddSingleton<IAmbiguityCheck, OnlineCheck>();
     }

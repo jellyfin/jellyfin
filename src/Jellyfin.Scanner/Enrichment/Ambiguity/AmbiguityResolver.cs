@@ -55,7 +55,7 @@ internal sealed class AmbiguityResolver
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>
     /// The result with only the right candidate. If it is still not clear which one that is, all of them with their new
-    /// confidence, and the item counts as unidentified.
+    /// confidence, and the item counts as unidentified. The first one is then the best guess.
     /// </returns>
     public async ValueTask<IdentificationResult> ResolveAsync(
         IdentificationResult result,
@@ -68,7 +68,8 @@ internal sealed class AmbiguityResolver
         ArgumentNullException.ThrowIfNull(options);
 
         var candidates = Sort(result.Candidates);
-        if (!IsDecided(candidates) && FindStored(result, context) is { } stored)
+        var (stored, isGuess) = IsDecided(candidates) ? default : FindStored(result, context);
+        if (stored is not null && !isGuess)
         {
             candidates = [stored];
         }
@@ -99,6 +100,14 @@ internal sealed class AmbiguityResolver
             "{Path} could be any of {Kinds}, adding it as unidentified",
             result.File.Path,
             string.Join(", ", candidates.Select(c => c.Kind)));
+
+        // Without anything new, it stays what it was stored as.
+        if (candidates.Find(c => c.Kind == stored?.Kind) is { } previous)
+        {
+            var best = previous with { Confidence = candidates[0].Confidence };
+            candidates = [best, .. candidates.Where(c => c != previous)];
+        }
+
         return result with { Candidates = candidates };
     }
 
@@ -108,14 +117,10 @@ internal sealed class AmbiguityResolver
     private static List<IdentificationCandidate> Sort(IEnumerable<IdentificationCandidate> candidates)
         => candidates.OrderByDescending(c => c.Confidence).ToList();
 
-    // The decision was made when the file was added, or by the user since then.
-    private IdentificationCandidate? FindStored(IdentificationResult result, ScanContext context)
-    {
-        if (result.File.KnownItemId is not { } id || _structures.Get(context).Find(id)?.Type is not { } type)
-        {
-            return null;
-        }
-
-        return result.Candidates.FirstOrDefault(c => _carriers.Create(result.File, c, context)?.GetType().FullName == type);
-    }
+    // The decision was made when the file was added, or by the user since then. An item that was never refreshed can also be the
+    // best guess of an earlier scan.
+    private (IdentificationCandidate? Candidate, bool IsGuess) FindStored(IdentificationResult result, ScanContext context)
+        => result.File.KnownItemId is { } id && _structures.Get(context).Find(id) is { } item
+            ? (result.Candidates.FirstOrDefault(c => _carriers.Create(result.File, c, context)?.GetType().FullName == item.Type), item is { DateLastRefreshedUtc: null, IsLocked: false })
+            : default;
 }

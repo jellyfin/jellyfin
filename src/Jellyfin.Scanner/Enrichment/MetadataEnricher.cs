@@ -134,8 +134,10 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             changes |= UpdateDerivedValues(target, run);
         }
 
-        // Images alone do not end the first refresh: the next scan still has to look for the metadata of a new item.
+        // Images alone do not end the first refresh: the next scan still has to look for the metadata of a new item. And as long as
+        // it is not clear what the item is, it has to look for that too.
         var isRefreshed = failures == 0
+            && !isUnidentified
             && (run.RefreshOptions.MetadataRefreshMode > MetadataRefreshMode.ValidationOnly
                 || (!run.IsFirstRefresh && run.RefreshOptions.ImageRefreshMode > MetadataRefreshMode.ValidationOnly));
         if (isRefreshed)
@@ -149,7 +151,10 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         // Without the new date of a full refresh, the same items would be due again in every scan.
         var isFullyRefreshed = isRefreshed
             && (run.RefreshOptions.MetadataRefreshMode == MetadataRefreshMode.FullRefresh || run.RefreshOptions.ImageRefreshMode == MetadataRefreshMode.FullRefresh);
-        var hasMetadataChanged = (changes & ~(ItemUpdateType.None | ItemUpdateType.ImageUpdate)) != 0 || run.IsFullRefresh || isFullyRefreshed;
+
+        // Something that stays unidentified would be written in every scan too.
+        var isRefreshedAsAWhole = isUnidentified && item.ExistingItemId is not null ? run.IsForced : run.IsFullRefresh;
+        var hasMetadataChanged = (changes & ~(ItemUpdateType.None | ItemUpdateType.ImageUpdate)) != 0 || isRefreshedAsAWhole || isFullyRefreshed;
         var hasImagesChanged = changes.HasFlag(ItemUpdateType.ImageUpdate);
         if (hasMetadataChanged || hasImagesChanged)
         {

@@ -215,6 +215,9 @@ public class EnrichmentTests
         Assert.True(result.MetadataChanged);
         Assert.Empty(online.Lookups);
         Assert.Equal(0, images.Calls);
+
+        // The next scan has to look at it again.
+        Assert.Equal(default, result.Item.DateLastRefreshed);
     }
 
     [Theory]

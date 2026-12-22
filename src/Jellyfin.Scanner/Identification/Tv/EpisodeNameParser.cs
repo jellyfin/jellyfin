@@ -1,14 +1,17 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using Emby.Naming.Common;
 using Emby.Naming.TV;
+using Jellyfin.Extensions;
 
 namespace Jellyfin.Scanner.Identification.Tv;
 
 /// <summary>
 /// Reads series, season and episode from file and folder names.
 /// </summary>
-internal sealed class EpisodeNameParser
+internal sealed partial class EpisodeNameParser
 {
     private readonly NamingOptions _namingOptions;
     private readonly EpisodeResolver _resolver;
@@ -32,7 +35,8 @@ internal sealed class EpisodeNameParser
     public EpisodeInfo? Parse(string path, bool isDirectory) => _resolver.Resolve(path, isDirectory);
 
     /// <summary>
-    /// Parses a path that may or may not be an episode, accepting only unmistakable names such as <c>Firefly S01E01</c>.
+    /// Parses a path that may or may not be an episode, accepting only names with both numbers, such as <c>Firefly S01E01</c> and
+    /// <c>Firefly 1x01</c>. See <see cref="IsUnmistakable"/> for whether that is enough to call it one.
     /// </summary>
     /// <param name="path">The path.</param>
     /// <param name="isDirectory">Whether it is a folder.</param>
@@ -47,6 +51,42 @@ internal sealed class EpisodeNameParser
     }
 
     /// <summary>
+    /// Checks whether the names alone make a file an episode. <c>S01E01</c> always does. <c>1x01</c> also occurs in the names of
+    /// movies, so the folder has to be named after the same series.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="isDirectory">Whether it is a folder, such as that of a DVD.</param>
+    /// <returns><c>true</c> if it cannot be anything else.</returns>
+    public bool IsUnmistakable(string path, bool isDirectory)
+    {
+        if (ParseStrictly(path, isDirectory) is not { } info)
+        {
+            return false;
+        }
+
+        var name = Path.GetFileName(path);
+        return LetteredNumbersRegex().IsMatch(name)
+            || (CrossedNumbersRegex().IsMatch(name)
+                && Simplify(GetSeriesName(info.SeriesName)) is { Length: > 0 } series
+                && string.Equals(series, Simplify(GetSeriesName(Path.GetDirectoryName(path))), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Checks whether a folder can be that of the series in the name of a file. Often one of the names is longer than the other,
+    /// such as <c>Doctor Who (2005)</c> and <c>Doctor.Who.2005.S01E01</c>.
+    /// </summary>
+    /// <param name="folderPath">The path of the folder.</param>
+    /// <param name="fileNamePart">The part of the file name with the series name.</param>
+    /// <returns><c>false</c> if the file names another series.</returns>
+    public bool CanBeFolderOf(string folderPath, string? fileNamePart)
+    {
+        var series = Simplify(GetSeriesName(fileNamePart));
+        var folder = Simplify(GetSeriesName(folderPath));
+        return folder.Contains(series, StringComparison.OrdinalIgnoreCase)
+            || (folder.Length > 0 && series.Contains(folder, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
     /// Cleans up the name of a series.
     /// </summary>
     /// <param name="folderOrFileNamePart">The name of the series folder, or the part of a file name with the series name.</param>
@@ -55,4 +95,14 @@ internal sealed class EpisodeNameParser
         => string.IsNullOrWhiteSpace(folderOrFileNamePart)
             ? null
             : SeriesResolver.Resolve(_namingOptions, folderOrFileNamePart).Name;
+
+    private static string Simplify(string? name) => string.Concat((name ?? string.Empty).RemoveDiacritics().Where(char.IsLetterOrDigit));
+
+    // "S01E01", "s1.e1" and "Season 1 Episode 1".
+    [GeneratedRegex(@"(?<![\p{L}\p{N}])s(eason)?[ ._-]*[0-9]+[][ ._x-]*e(p|pisode)?[ ._-]*[0-9]+", RegexOptions.IgnoreCase)]
+    private static partial Regex LetteredNumbersRegex();
+
+    // "1x01", but neither "16x9" nor "1920x1080".
+    [GeneratedRegex("(?<![0-9])[0-9]{1,2}x[0-9]{2,3}(?![0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex CrossedNumbersRegex();
 }

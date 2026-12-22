@@ -46,6 +46,7 @@ namespace Jellyfin.Scanner.Tests.Persistence;
 /// </remarks>
 internal sealed class PersistenceHost : IAsyncDisposable
 {
+    private readonly Dictionary<string, string> _texts = new(StringComparer.Ordinal);
     private readonly FixtureLibrary _library;
     private readonly ServerHost _host;
 
@@ -66,7 +67,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
                 Plans.Executor ??= p.GetRequiredService<PersistenceExecutor>();
                 return Plans;
             });
-            services.AddSingleton(new SidecarHintReader(_ => string.Empty, NullLogger<SidecarHintReader>.Instance));
+            services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
             services.AddSingleton(new AudioTagReader(_ => new Track(), NullLogger<AudioTagReader>.Instance));
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
@@ -141,6 +142,17 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public string GetPath(string relativePath) => _library.GetFullPath(relativePath);
 
     public void AddFile(string relativePath, long length = 1024) => FileSystem.AddFile(GetPath(relativePath), length);
+
+    /// <summary>
+    /// Adds an NFO file. Stage 2 reads it. The metadata that a provider would read in Stage 3 comes from the <see cref="Library"/>.
+    /// </summary>
+    /// <param name="relativePath">The path.</param>
+    /// <param name="content">The content.</param>
+    public void AddText(string relativePath, string content)
+    {
+        AddFile(relativePath);
+        _texts[GetPath(relativePath)] = content;
+    }
 
     public void Move(string source, string destination) => FileSystem.Move(GetPath(source), GetPath(destination));
 

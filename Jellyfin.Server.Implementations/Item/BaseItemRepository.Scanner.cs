@@ -302,6 +302,8 @@ public sealed partial class BaseItemRepository
                 e.IsVirtualItem,
                 e.IsFolder,
                 e.DateCreated,
+                e.DateLastRefreshed,
+                e.IsLocked,
                 e.IndexNumber,
                 CleanName = e.IsFolder ? e.CleanName : null,
                 IsInLibrary = libraryId != null && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId)
@@ -315,6 +317,8 @@ public sealed partial class BaseItemRepository
                 IsFolder = e.IsFolder,
                 IsInLibrary = e.IsInLibrary,
                 DateCreated = e.DateCreated,
+                DateLastRefreshedUtc = e.DateLastRefreshed,
+                IsLocked = e.IsLocked,
                 IndexNumber = e.IndexNumber,
                 CleanName = e.CleanName,
                 ProviderIds = providerIds is not null && providerIds.Contains(e.Id) ? providerIds[e.Id].ToList() : []

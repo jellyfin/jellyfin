@@ -73,6 +73,13 @@ internal sealed class EpisodeClassifier : IFileClassificationProvider
         }
 
         var series = folders.FirstOrDefault(f => f.Kind == ContainerKind.Series);
+        if (series is { IsGuess: true } && !_episodeNames.CanBeFolderOf(series.Path, _episodeNames.ParseStrictly(file.Path, file.IsDirectory)?.SeriesName))
+        {
+            // All its episodes are of one series, but only by chance, such as in "Downloads".
+            folders = folders.Select(f => f == series ? new LibraryFolder(f.Path, ContainerKind.Folder) : f).ToList();
+            series = null;
+        }
+
         var isNameOnly = context.CollectionType is null && series is null or { IsGuess: true };
         if (isNameOnly && _episodeNames.ParseStrictly(file.Path, file.IsDirectory) is null)
         {

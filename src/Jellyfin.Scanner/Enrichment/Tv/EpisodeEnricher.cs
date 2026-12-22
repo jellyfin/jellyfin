@@ -37,10 +37,13 @@ internal sealed class EpisodeEnricher : MetadataEnricher<Episode, EpisodeInfo>
             changes |= ItemUpdateType.MetadataImport;
         }
 
-        changes |= Update(item.SeriesId, item.FindSeriesId(), v => item.SeriesId = v);
+        // Without a folder of their own, neither the series nor the season is a parent of the episode, and new ones cannot be found
+        // by name or number.
+        var containers = run.Source.Containers.Select(c => c.Item).ToList();
+        var series = containers.OfType<Series>().FirstOrDefault();
+        changes |= Update(item.SeriesId, series?.Id ?? item.FindSeriesId(), v => item.SeriesId = v);
 
-        // The season of an episode without a season folder is not its parent, and a new one cannot be found by its number.
-        var season = run.Source.Containers.Select(c => c.Item).OfType<Season>().FirstOrDefault();
+        var season = containers.OfType<Season>().FirstOrDefault();
         changes |= Update(item.SeasonId, season?.Id ?? item.FindSeasonId(), v => item.SeasonId = v);
 
         changes |= Update(item.SeriesName, item.FindSeriesName(), v => item.SeriesName = v);

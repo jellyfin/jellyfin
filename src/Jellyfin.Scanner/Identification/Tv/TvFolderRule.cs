@@ -20,6 +20,7 @@ internal sealed class TvFolderRule : IFolderRule
     private readonly NamingOptions _namingOptions;
     private readonly EpisodeNameParser _episodeNames;
     private readonly SidecarHintReader _sidecars;
+    private readonly FolderReader _folders;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TvFolderRule"/> class.
@@ -27,11 +28,13 @@ internal sealed class TvFolderRule : IFolderRule
     /// <param name="namingOptions">The naming options.</param>
     /// <param name="episodeNames">The episode name parser.</param>
     /// <param name="sidecars">The sidecar reader.</param>
-    public TvFolderRule(NamingOptions namingOptions, EpisodeNameParser episodeNames, SidecarHintReader sidecars)
+    /// <param name="folders">The folder reader.</param>
+    public TvFolderRule(NamingOptions namingOptions, EpisodeNameParser episodeNames, SidecarHintReader sidecars, FolderReader folders)
     {
         _namingOptions = namingOptions;
         _episodeNames = episodeNames;
         _sidecars = sidecars;
+        _folders = folders;
     }
 
     /// <inheritdoc />
@@ -58,7 +61,8 @@ internal sealed class TvFolderRule : IFolderRule
 
         if (context.CollectionType == CollectionType.tvshows
             || metadataPaths.FindMetadata("tvshow.nfo") is not null
-            || folder.Subfolders.Any(f => SeasonPathParser.Parse(f.FullName, folder.Path, false, false).SeasonNumber.HasValue))
+            || folder.Subfolders.Any(f => SeasonPathParser.Parse(f.FullName, folder.Path, false, false).SeasonNumber.HasValue)
+            || HoldsOnlyFoldersWithSeasonMetadata(folder, context))
         {
             return new LibraryFolder(folder.Path, ContainerKind.Series);
         }
@@ -66,6 +70,27 @@ internal sealed class TvFolderRule : IFolderRule
         return HoldsOnlyEpisodesOfOneSeries(folder)
             ? new LibraryFolder(folder.Path, ContainerKind.Series) { IsGuess = true }
             : null;
+    }
+
+    // A single file of this kind must not turn a folder of movies or series into a series. The first of those ends the search, so
+    // it does not have to look through thousands of them.
+    private bool HoldsOnlyFoldersWithSeasonMetadata(FolderListing folder, ScanContext context)
+    {
+        var isFound = false;
+        foreach (var subfolder in folder.Subfolders.Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)))
+        {
+            var content = _folders.ReadNeighbour(subfolder.FullName, context);
+            if (content.HasFile("season.nfo"))
+            {
+                isFound = true;
+            }
+            else if (content.Subfolders.Count > 0 || content.Files.Any(f => VideoResolver.IsVideoFile(f.FullName, _namingOptions)))
+            {
+                return false;
+            }
+        }
+
+        return isFound;
     }
 
     private LibraryFolder ClassifyInSeries(FolderListing folder, LibraryFolder series, IReadOnlyList<string> metadataPaths)

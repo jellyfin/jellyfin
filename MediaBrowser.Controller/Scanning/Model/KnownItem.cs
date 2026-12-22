@@ -43,6 +43,16 @@ public sealed record KnownItem(Guid ItemId, string Type, string? Path, Guid Pare
     public DateTime? DateCreated { get; init; }
 
     /// <summary>
+    /// Gets when the item was refreshed without an error, or <c>null</c> if it never was.
+    /// </summary>
+    public DateTime? DateLastRefreshedUtc { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the user has locked the item.
+    /// </summary>
+    public bool IsLocked { get; init; }
+
+    /// <summary>
     /// Gets the number, for example of a season.
     /// </summary>
     public int? IndexNumber { get; init; }

@@ -35,6 +35,8 @@ internal sealed class InMemoryKnownItems(Func<IEnumerable<BaseItem>> getItems) :
             IsFolder = item.IsFolder,
             IsInLibrary = true,
             DateCreated = item.DateCreated,
+            DateLastRefreshedUtc = item.DateLastRefreshed == default ? null : item.DateLastRefreshed,
+            IsLocked = item.IsLocked,
             IndexNumber = item.IndexNumber,
             CleanName = item.IsFolder ? item.Name?.GetCleanValue() : null,
             ProviderIds = item.IsFolder ? item.ProviderIds.ToList() : []

@@ -184,9 +184,14 @@ internal sealed class StoredItemReader
             containers.Insert(0, parent);
         }
 
-        // The season of an episode without a season folder is not its parent.
+        // The season of an episode without a season folder is not its parent, and neither is a series without a folder.
         if (item is Episode episode && !containers.Exists(c => c is Season) && stored.GetValueOrDefault(episode.SeasonId) is Season season)
         {
+            if (!containers.Exists(c => c is Series) && GetParent(season, stored) is Series series)
+            {
+                containers.Add(series);
+            }
+
             containers.Add(season);
         }
 

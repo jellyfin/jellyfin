@@ -92,7 +92,8 @@ public sealed record EnrichedItem
 
     /// <summary>
     /// Gets a value indicating whether the item could not be identified with enough confidence.
-    /// It is persisted with basic data and offered for manual identification.
+    /// It is persisted as what it most likely is, with basic data and without a refresh date, so that every scan tries again until
+    /// it is known or the user refreshes it.
     /// </summary>
     public bool IsUnidentified { get; init; }
 }

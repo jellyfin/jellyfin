@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -93,8 +94,9 @@ internal sealed class SidecarClassifier : IFileClassificationProvider
             return null;
         }
 
+        var info = kind == MediaKind.Episode ? hints.Info with { SeriesName = hints.Info.SeriesName ?? FindSeriesName(file, folders) } : hints.Info;
         var containers = kind == MediaKind.Episode
-            ? _tvContainers.Get(folders, _episodeNames.GetSeriesName(hints.Info.SeriesName), hints.Info.ParentIndexNumber, context)
+            ? _tvContainers.Get(folders, _episodeNames.GetSeriesName(info.SeriesName), info.ParentIndexNumber, context)
             : folders.GetContainersWithoutSeries();
 
         return new IdentificationResult
@@ -106,12 +108,20 @@ internal sealed class SidecarClassifier : IFileClassificationProvider
                 {
                     Kind = kind,
                     Confidence = GetConfidence(hints, context),
-                    Info = hints.Info,
+                    Info = info,
                     Containers = containers
                 }
             ]
         };
     }
+
+    // Only the folder is left to name the series, unless it is a series folder anyway or the name of the file tells.
+    private string? FindSeriesName(ScannedFile file, IReadOnlyList<LibraryFolder> folders)
+        => folders is [.., { } folder]
+            && folders.All(f => f.Kind != ContainerKind.Series)
+            && _episodeNames.ParseStrictly(file.Path, file.IsDirectory) is null
+                ? _episodeNames.GetSeriesName(_episodeNames.ParseStrictly(folder.Path, true)?.SeriesName ?? folder.Path)
+                : null;
 
     private static double GetConfidence(SidecarHints hints, ScanContext context)
         => context.CollectionType is null && hints.RootElement is not null ? MixedLibraryConfidence : ContradictingConfidence;

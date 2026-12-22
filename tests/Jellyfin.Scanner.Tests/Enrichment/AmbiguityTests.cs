@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
+using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
@@ -39,16 +40,16 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Resolve_OtherEpisodesInFolder_AreEpisodes()
     {
-        Assert.Equal(["Episode", "Episode"], await ResolveAsync("Show/Show - S01E01.mkv", "Show/Show - S01E02.mkv"));
+        Assert.Equal(["Episode", "Episode"], await ResolveAsync("Files/Show - 1x01.mkv", "Files/Show - 1x02.mkv"));
         Assert.Empty(_series.Searches);
     }
 
     [Fact]
     public async Task Resolve_MovieFolderLooksLikeSeries_OnlineProviderKnowsMovie()
     {
-        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        _movies.SearchResults = [new() { Name = "Show - 1x01" }];
 
-        Assert.Equal(["Movie"], await ResolveAsync("Show/Show - S01E01.mkv"));
+        Assert.Equal(["Movie"], await ResolveAsync("Files/Show - 1x01.mkv"));
     }
 
     [Fact]
@@ -56,7 +57,7 @@ public sealed class AmbiguityTests : IDisposable
     {
         _series.SearchResults = [new() { Name = "SHOW" }];
 
-        Assert.Equal(["Episode"], await ResolveAsync("Show/Show - S01E01.mkv"));
+        Assert.Equal(["Episode"], await ResolveAsync("Files/Show - 1x01.mkv"));
     }
 
     [Theory]
@@ -67,7 +68,7 @@ public sealed class AmbiguityTests : IDisposable
         _series.SearchResults = [new() { Name = "Another Show" }];
         _movies.SearchResults = [new RemoteSearchResult { Name = name, ProductionYear = year }];
 
-        Assert.Equal(["Movie, Episode"], await ResolveAsync("Show/Show - S01E01.mkv"));
+        Assert.Equal(["Movie, Episode"], await ResolveAsync("Files/Show - 1x01.mkv"));
     }
 
     [Theory]
@@ -75,22 +76,22 @@ public sealed class AmbiguityTests : IDisposable
     [InlineData(2006, "Movie, Episode")]
     public async Task Resolve_FileNamesYear_OnlineYearMayDifferByOne(int year, string expected)
     {
-        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01 (2001).mkv"));
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Files/Show - 1x01 (2001).mkv"));
         var (_, undecided) = await _host.IdentifyAsync(null);
         var movie = Assert.Single(Assert.Single(undecided).Candidates, c => c.Kind == MediaKind.Movie).Info;
         Assert.Equal(2001, movie.Year);
         _movies.SearchResults = [new() { Name = movie.Name, ProductionYear = year }];
 
-        Assert.Equal([expected], await ResolveAsync("Show/Show - S01E01 (2001).mkv"));
+        Assert.Equal([expected], await ResolveAsync("Files/Show - 1x01 (2001).mkv"));
     }
 
     [Fact]
     public async Task Resolve_OnlineProviderKnowsBoth_Undecided()
     {
         _series.SearchResults = [new() { Name = "Show" }];
-        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        _movies.SearchResults = [new() { Name = "Show - 1x01" }];
 
-        Assert.Equal(["Movie, Episode"], await ResolveAsync("Show/Show - S01E01.mkv"));
+        Assert.Equal(["Movie, Episode"], await ResolveAsync("Files/Show - 1x01.mkv"));
     }
 
     [Fact]
@@ -99,7 +100,7 @@ public sealed class AmbiguityTests : IDisposable
         _series.SearchResults = [new() { Name = "Show" }];
 
         // The library itself is no evidence: everything is in it.
-        Assert.Equal(["Episode", "Episode"], await ResolveAsync("Show S01E01.mkv", "Show S01E02.mkv"));
+        Assert.Equal(["Episode", "Episode"], await ResolveAsync("Show 1x01.mkv", "Show 1x02.mkv"));
         Assert.Equal("Show", Assert.Single(_series.Searches).Name);
     }
 
@@ -109,7 +110,7 @@ public sealed class AmbiguityTests : IDisposable
         _series.SearchResults = [new() { Name = "Show" }];
         var options = _host.CreateOptions(new ScanRefreshOptions { EnableRemoteProviders = false });
 
-        Assert.Equal(["Movie, Episode"], await ResolveAsync(options, "Show/Show - S01E01.mkv"));
+        Assert.Equal(["Movie, Episode"], await ResolveAsync(options, "Files/Show - 1x01.mkv"));
         Assert.Empty(_series.Searches);
     }
 
@@ -126,7 +127,7 @@ public sealed class AmbiguityTests : IDisposable
     [InlineData("Series", "Movies", true)]
     public async Task Resolve_LibrariesWithOtherProviders_EachAsksItsOwn(string first, string second, bool isOneScan)
     {
-        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        _movies.SearchResults = [new() { Name = "Show - 1x01" }];
         _series.SearchResults = [new() { Name = "Show" }];
         var scope = CreateScope();
 
@@ -143,7 +144,7 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Resolve_LibrariesWithSameProvider_SearchedOnce()
     {
-        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
+        _movies.SearchResults = [new() { Name = "Show - 1x01" }];
         var scope = CreateScope();
 
         Assert.Equal("Movie", await ResolveInLibraryAsync("First", scope, [_movies.Name]));
@@ -162,7 +163,7 @@ public sealed class AmbiguityTests : IDisposable
     [InlineData("en", "de")]
     public async Task Resolve_LibrariesWithOtherLanguages_EachAsksInItsOwn(string first, string second)
     {
-        _movies.Search = info => info.MetadataLanguage == "de" ? [new() { Name = "Show - S01E01" }] : [new() { Name = "A Show" }];
+        _movies.Search = info => info.MetadataLanguage == "de" ? [new() { Name = "Show - 1x01" }] : [new() { Name = "A Show" }];
         var scope = CreateScope();
 
         var results = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -179,34 +180,48 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Resolve_NfoNamesType_DecidesAlone()
     {
-        _host.AddText("Show/Show - S01E01.nfo", "<movie><title>A Movie</title></movie>");
+        _host.AddText("Files/Show - 1x01.nfo", "<movie><title>A Movie</title></movie>");
 
-        Assert.Equal(["Movie"], await ResolveAsync("Show/Show - S01E01.mkv"));
+        Assert.Equal(["Movie"], await ResolveAsync("Files/Show - 1x01.mkv"));
         Assert.Empty(_movies.Searches);
     }
 
+    [Fact]
+    public async Task Resolve_UnmistakableName_DecidesAlone()
+    {
+        Assert.Equal(["Episode"], await ResolveAsync("Files/Show - S01E01.mkv"));
+        Assert.Empty(_series.Searches);
+    }
+
     /// <summary>
-    /// A decision stays, also if the folder looks different in the next scan.
+    /// A decision stays, also if the folder looks different in the next scan. An item that was never refreshed can be a guess, so
+    /// it is checked again. If that does not help, it stays what it is too.
     /// </summary>
     /// <param name="type">What the file is stored as.</param>
-    /// <param name="expected">What it has to be.</param>
+    /// <param name="isRefreshed">Whether the item was refreshed.</param>
+    /// <param name="expected">What it has to be, the best guess first.</param>
     /// <returns>A task.</returns>
     [Theory]
-    [InlineData(typeof(Movie), "Movie")]
-    [InlineData(typeof(Episode), "Episode")]
-    public async Task Resolve_KnownFile_StaysWhatItIs(Type type, string expected)
+    [InlineData(typeof(Movie), true, "Movie")]
+    [InlineData(typeof(Episode), true, "Episode")]
+    [InlineData(typeof(Movie), false, "Movie, Episode")]
+    [InlineData(typeof(Episode), false, "Episode, Movie")]
+    public async Task Resolve_KnownFile_StaysWhatItIs(Type type, bool isRefreshed, string expected)
     {
         var stored = (BaseItem)Activator.CreateInstance(type)!;
         stored.Id = Guid.NewGuid();
+        stored.DateLastRefreshed = isRefreshed ? DateTime.UtcNow : default;
         _host.Library.Items.Add(stored);
-        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Files/Show - 1x01.mkv"));
         var (context, results) = await _host.IdentifyAsync(null);
-        var known = results[0] with { File = results[0].File with { KnownItemId = stored.Id } };
+        var file = results[0].File with { KnownItemId = stored.Id };
+        var known = await _host.GetService<ClassificationRunner>().ClassifyAsync(file, context, TestContext.Current.CancellationToken);
 
         var result = await _host.GetService<Scanner.Enrichment.Ambiguity.AmbiguityResolver>()
-            .ResolveAsync(known, context, _host.CreateOptions(), TestContext.Current.CancellationToken);
+            .ResolveAsync(known!, context, _host.CreateOptions(), TestContext.Current.CancellationToken);
 
-        Assert.Equal(expected, Assert.Single(result.Candidates).Kind.ToString());
+        Assert.Equal(expected, string.Join(", ", result.Candidates.Select(c => c.Kind)));
+        Assert.Equal(result.Candidates[0], result.Best);
     }
 
     [Fact]
@@ -214,7 +229,7 @@ public sealed class AmbiguityTests : IDisposable
     {
         using var host = new EnrichmentHost([new BrokenProvider(), _series, _movies]);
         _series.SearchResults = [new() { Name = "Show" }];
-        host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
+        host.FileSystem.AddFile(EnrichmentHost.GetPath("Files/Show - 1x01.mkv"));
 
         var (_, results) = await host.IdentifyAsync(null);
 
@@ -229,8 +244,8 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Scan_FileIsMovie_NoSeriesIsCreated()
     {
-        _movies.SearchResults = [new() { Name = "Show - S01E01" }];
-        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
+        _movies.SearchResults = [new() { Name = "Show - 1x01" }];
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Files/Show - 1x01.mkv"));
 
         var items = await _host.ScanAsync(null);
 
@@ -241,13 +256,13 @@ public sealed class AmbiguityTests : IDisposable
     [Fact]
     public async Task Scan_Undecided_IsInLibraryWithoutMetadata()
     {
-        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Show/Show - S01E01.mkv"));
+        _host.FileSystem.AddFile(EnrichmentHost.GetPath("Files/Show - 1x01.mkv"));
 
         var items = await _host.ScanAsync(null);
 
         var item = Assert.Single(items, i => i.Source.File is not null);
         Assert.True(item.IsUnidentified);
-        Assert.Equal("Show - S01E01", item.Item.Name);
+        Assert.Equal("Show - 1x01", item.Item.Name);
         Assert.Empty(_movies.Lookups);
     }
 
@@ -269,7 +284,7 @@ public sealed class AmbiguityTests : IDisposable
     {
         var path = EnrichmentHost.GetPath(library);
         _host.FileSystem.AddDirectory(path);
-        _host.FileSystem.AddFile(Path.Combine(path, "Show", "Show - S01E01.mkv"));
+        _host.FileSystem.AddFile(Path.Combine(path, "Files", "Show - 1x01.mkv"));
         var options = new LibraryOptions
         {
             PathInfos = [new MediaPathInfo(path)],
