@@ -72,13 +72,13 @@ internal sealed class CarrierFactory
         switch (item)
         {
             case Video video:
-                SetVideoFields(video, file, info, context);
+                SetVideoFields(video, info);
                 break;
             case Audio audio:
                 audio.Album = info.Album;
                 audio.Artists = info.Artists;
                 audio.AlbumArtists = info.AlbumArtists;
-                audio.IsShortcut = IsShortcut(file);
+                audio.IsShortcut = info.IsShortcut;
                 break;
             case Book book:
                 book.SeriesName = info.SeriesName;
@@ -114,28 +114,15 @@ internal sealed class CarrierFactory
             _ => null
         };
 
-    private static bool IsShortcut(ScannedFile file)
-        => !file.IsDirectory && string.Equals(Path.GetExtension(file.Path), ".strm", StringComparison.OrdinalIgnoreCase);
-
-    private static bool HasExtension(string path, params ReadOnlySpan<string> extensions)
-        => extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
-
-    private void SetVideoFields(Video video, ScannedFile file, ParsedMediaInfo info, ScanContext context)
+    private static void SetVideoFields(Video video, ParsedMediaInfo info)
     {
         video.Video3DFormat = info.Video3DFormat;
         video.AdditionalParts = info.AdditionalParts.ToArray();
         video.LocalAlternateVersions = info.AlternateVersions.ToArray();
-        video.IsShortcut = IsShortcut(file);
+        video.IsShortcut = info.IsShortcut;
         video.IsPlaceHolder = info.IsStub;
-        video.VideoType = GetVideoType(file, info, context);
-
-        // Without a hint in the path the image has to be opened, which is left to the probe in Stage 3.
-        if (video.VideoType == VideoType.Iso)
-        {
-            video.IsoType = file.Path.Contains("dvd", StringComparison.OrdinalIgnoreCase) ? IsoType.Dvd
-                : file.Path.Contains("bluray", StringComparison.OrdinalIgnoreCase) ? IsoType.BluRay
-                : null;
-        }
+        video.VideoType = info.VideoType ?? VideoType.VideoFile;
+        video.IsoType = info.IsoType;
 
         if (video is Episode episode)
         {
@@ -147,26 +134,6 @@ internal sealed class CarrierFactory
             musicVideo.Album = info.Album;
             musicVideo.Artists = info.Artists;
         }
-    }
-
-    private VideoType GetVideoType(ScannedFile file, ParsedMediaInfo info, ScanContext context)
-    {
-        if (file.IsDirectory)
-        {
-            return _folders.GetDiscKind(_folders.Read(file.Path, context), context) == DiscKind.BluRay ? VideoType.BluRay : VideoType.Dvd;
-        }
-
-        if (string.Equals(info.StubType, "dvd", StringComparison.OrdinalIgnoreCase))
-        {
-            return VideoType.Dvd;
-        }
-
-        if (string.Equals(info.StubType, "bluray", StringComparison.OrdinalIgnoreCase))
-        {
-            return VideoType.BluRay;
-        }
-
-        return HasExtension(file.Path, ".iso", ".img") ? VideoType.Iso : VideoType.VideoFile;
     }
 
     // Whether the folder has other items in it, so that a "poster.jpg" there is not about this one.

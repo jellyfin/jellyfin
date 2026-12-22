@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identification.Video;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging;
@@ -16,16 +17,19 @@ namespace Jellyfin.Scanner.Identification;
 internal sealed class ClassificationRunner
 {
     private readonly IReadOnlyList<IFileClassificationProvider> _classifiers;
+    private readonly VideoTypeReader _videoTypes;
     private readonly ILogger<ClassificationRunner> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ClassificationRunner"/> class.
     /// </summary>
     /// <param name="classifiers">The classifiers.</param>
+    /// <param name="videoTypes">Tells how videos are stored.</param>
     /// <param name="logger">The logger.</param>
-    public ClassificationRunner(IEnumerable<IFileClassificationProvider> classifiers, ILogger<ClassificationRunner> logger)
+    public ClassificationRunner(IEnumerable<IFileClassificationProvider> classifiers, VideoTypeReader videoTypes, ILogger<ClassificationRunner> logger)
     {
         _classifiers = classifiers.OrderBy(c => c.Order).ToList();
+        _videoTypes = videoTypes;
         _logger = logger;
     }
 
@@ -103,11 +107,19 @@ internal sealed class ClassificationRunner
             return null;
         }
 
-        return new IdentificationResult
+        try
         {
-            File = file,
-            Candidates = candidates.OrderByDescending(c => c.Confidence).Select(c => EnsureName(c, file)).ToList()
-        };
+            return new IdentificationResult
+            {
+                File = file,
+                Candidates = candidates.OrderByDescending(c => c.Confidence).Select(c => Complete(c, file, context)).ToList()
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogError(ex, "Unable to identify {Path}, leaving it as it is", file.Path);
+            return null;
+        }
     }
 
     private static void Add(List<IdentificationCandidate> candidates, IdentificationCandidate candidate)
@@ -152,18 +164,31 @@ internal sealed class ClassificationRunner
             Video3DFormat = second.Video3DFormat ?? first.Video3DFormat,
             IsStub = second.IsStub || first.IsStub,
             StubType = second.StubType ?? first.StubType,
+            VideoType = second.VideoType ?? first.VideoType,
+            IsoType = second.IsoType ?? first.IsoType,
             AdditionalParts = second.AdditionalParts.Count > 0 ? second.AdditionalParts : first.AdditionalParts,
             AlternateVersions = second.AlternateVersions.Count > 0 ? second.AlternateVersions : first.AlternateVersions,
             ProviderIds = providerIds
         };
     }
 
-    // An extra without a name is called after its type later.
-    private static IdentificationCandidate EnsureName(IdentificationCandidate candidate, ScannedFile file)
-        => candidate.Kind == MediaKind.Extra || !string.IsNullOrEmpty(candidate.Info.Name)
-            ? candidate
-            : candidate with
-            {
-                Info = candidate.Info with { Name = file.IsDirectory ? Path.GetFileName(file.Path) : Path.GetFileNameWithoutExtension(file.Path) }
-            };
+    // What follows from the file itself, whichever classifier recognised it.
+    private IdentificationCandidate Complete(IdentificationCandidate candidate, ScannedFile file, ScanContext context)
+    {
+        var info = candidate.Info with { IsShortcut = !file.IsDirectory && VideoTypeReader.IsShortcut(file.Path) };
+
+        // An extra without a name is called after its type later.
+        if (candidate.Kind != MediaKind.Extra && string.IsNullOrEmpty(info.Name))
+        {
+            info = info with { Name = file.IsDirectory ? Path.GetFileName(file.Path) : Path.GetFileNameWithoutExtension(file.Path) };
+        }
+
+        if (info.VideoType is null && candidate.Kind is (MediaKind.Movie or MediaKind.Video or MediaKind.Episode or MediaKind.MusicVideo or MediaKind.Extra))
+        {
+            var (videoType, isoType) = _videoTypes.Read(file, info, context);
+            info = info with { VideoType = videoType, IsoType = isoType };
+        }
+
+        return candidate with { Info = info };
+    }
 }

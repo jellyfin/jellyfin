@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -228,6 +229,14 @@ internal static class ScannerArchitectureRules
             ? _itemWritingTypes.Contains(type)
             : target is MethodBase { DeclaringType: { } declaringType } method
                 && ((typeof(IItemRepository).IsAssignableFrom(declaringType) && _itemRepositoryWriteMembers.Contains(method.Name)) || IsWriteThroughManager(method, declaringType));
+
+    /// <summary>
+    /// Checks whether a referenced member tells the kind of a file from its extension.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if only Stages 1 and 2 may use it for the files that a scan finds.</returns>
+    public static bool IsExtensionCheck(MemberInfo target)
+        => target is MethodBase { Name: nameof(Path.GetExtension) or nameof(Path.HasExtension) } method && method.DeclaringType == typeof(Path);
 
     /// <summary>
     /// Checks whether a referenced member creates a plan or something in it, or belongs to the planner.

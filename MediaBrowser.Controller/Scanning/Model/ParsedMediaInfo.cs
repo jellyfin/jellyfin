@@ -87,6 +87,22 @@ public sealed record ParsedMediaInfo
     public string? StubType { get; init; }
 
     /// <summary>
+    /// Gets how a video is stored: as a file, the image of a disc or a folder with the content of one. If no classifier sets it, it is
+    /// worked out from the path.
+    /// </summary>
+    public VideoType? VideoType { get; init; }
+
+    /// <summary>
+    /// Gets what kind of disc an image is of, if that is known.
+    /// </summary>
+    public IsoType? IsoType { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the file only has the address of the video or song. It is worked out from the path.
+    /// </summary>
+    public bool IsShortcut { get; init; }
+
+    /// <summary>
     /// Gets the additional parts of a stacked file, in order. The scanned file is the first part.
     /// </summary>
     public IReadOnlyList<string> AdditionalParts { get; init; } = [];

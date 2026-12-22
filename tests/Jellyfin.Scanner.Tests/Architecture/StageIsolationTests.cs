@@ -60,6 +60,16 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    // Stage 2 has told what the file is. Stage 2.5 only makes an item of it.
+    [Fact]
+    public void Aggregation_DoesNotIdentifyFiles()
+    {
+        var rule = new ArchitectureRule("Stage 2.5 does not look at extensions", ["Jellyfin.Scanner.Aggregation"], ScannerArchitectureRules.IsExtensionCheck);
+
+        Assert.Empty(rule.Check(_scannerTypes));
+        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsExtensionCheck).Check(_scannerTypes));
+    }
+
     // Files are found in the same way in every library. What they are is up to Stage 2.
     [Fact]
     public void FileScan_DoesNotAskForTheTypeOfTheLibrary()

@@ -246,6 +246,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<FolderReader>();
         services.AddSingleton<FolderChainReader>();
         services.AddSingleton<VideoFolderReader>();
+        services.AddSingleton<VideoTypeReader>();
         services.AddSingleton<BookFolderReader>();
         services.AddSingleton<EpisodeNameParser>();
         services.AddSingleton<TvContainers>();

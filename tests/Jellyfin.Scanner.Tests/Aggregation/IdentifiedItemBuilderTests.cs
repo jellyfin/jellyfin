@@ -254,6 +254,19 @@ public class IdentifiedItemBuilderTests
         Assert.Equal(file.EndsWith(".strm", StringComparison.Ordinal), video.IsShortcut);
     }
 
+    [Theory]
+    [InlineData("Up/VIDEO_TS/VTS_01_1.VOB", VideoType.Dvd)]
+    [InlineData("Up/VIDEO_TS.IFO", VideoType.Dvd)]
+    [InlineData("Up/BDMV/index.bdmv", VideoType.BluRay)]
+    public async Task VideoType_ComesFromTheContentOfTheFolder(string file, VideoType videoType)
+    {
+        using var host = new IdentificationHost(CollectionType.movies, file);
+
+        var item = Assert.Single(await host.BuildAsync());
+
+        Assert.Equal((host.GetFullPath("Up"), videoType, (IsoType?)null), (item.Item.Path, ((Movie)item.Item).VideoType, ((Movie)item.Item).IsoType));
+    }
+
     [Fact]
     public async Task MusicAndPlaylists_TakeTagsAndType()
     {

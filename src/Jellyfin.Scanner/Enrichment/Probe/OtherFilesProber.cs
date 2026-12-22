@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
@@ -62,7 +63,7 @@ internal sealed class OtherFilesProber
     /// <returns>The type.</returns>
     public static VideoType GetVideoType(string path, VideoItem primary)
         => primary.VideoType is VideoType.Dvd or VideoType.BluRay ? primary.VideoType
-            : Path.GetExtension(path).ToUpperInvariant() is ".ISO" or ".IMG" ? VideoType.Iso
+            : VideoTypeReader.IsDiscImage(path) ? VideoType.Iso
             : VideoType.VideoFile;
 
     /// <summary>
@@ -148,7 +149,7 @@ internal sealed class OtherFilesProber
         file.ParentId = primary.ParentId;
         file.IsInMixedFolder = primary.IsInMixedFolder;
         file.VideoType = GetVideoType(path, primary);
-        file.IsShortcut = string.Equals(Path.GetExtension(path), ".strm", StringComparison.OrdinalIgnoreCase);
+        file.IsShortcut = VideoTypeReader.IsShortcut(path);
 
         // The tags in the file are not used, because the metadata is that of the primary video.
         file.IsLocked = true;

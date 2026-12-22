@@ -5,11 +5,15 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.FileScan;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -119,7 +123,7 @@ public class ClassificationRunnerTests
     [Fact]
     public async Task RemovedFile_IsNotClassified()
     {
-        var runner = new ClassificationRunner([Classifier(1, "Never")], NullLogger<ClassificationRunner>.Instance);
+        var runner = CreateRunner(Classifier(1, "Never"));
 
         Assert.Null(await runner.ClassifyAsync(File() with { ChangeKind = FileChangeKind.Removed }, CreateContext(), TestContext.Current.CancellationToken));
         Assert.Empty(_calls);
@@ -135,6 +139,45 @@ public class ClassificationRunnerTests
         Assert.Null(extra!.Best.Info.Name);
     }
 
+    /// <summary>
+    /// Whoever recognises a file, the next stages learn how it is stored. A classifier that knows better decides.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <param name="kind">What the classifier takes it for.</param>
+    /// <param name="found">What it says about the type.</param>
+    /// <param name="expected">The type.</param>
+    /// <param name="isShortcut">Whether it is only an address.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("/media/Up.iso", MediaKind.Movie, null, VideoType.Iso, false)]
+    [InlineData("/media/Up.iso", MediaKind.Movie, VideoType.BluRay, VideoType.BluRay, false)]
+    [InlineData("/media/Up.img", MediaKind.Extra, null, VideoType.Iso, false)]
+    [InlineData("/media/Up.mkv", MediaKind.Episode, null, VideoType.VideoFile, false)]
+    [InlineData("/media/Up.strm", MediaKind.Video, null, VideoType.VideoFile, true)]
+    [InlineData("/media/Up.strm", MediaKind.Audio, null, null, true)]
+    [InlineData("/media/Up.epub", MediaKind.Book, null, null, false)]
+    public async Task HowTheFileIsStored_IsPartOfTheResult(string path, MediaKind kind, VideoType? found, VideoType? expected, bool isShortcut)
+    {
+        var candidate = new IdentificationCandidate { Kind = kind, Confidence = 1, Info = new ParsedMediaInfo { Name = "Up", VideoType = found } };
+
+        var result = await CreateRunner(Classifier(1, "Plugin", candidate)).ClassifyAsync(File() with { Path = path }, CreateContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal((expected, isShortcut), (result!.Best.Info.VideoType, result.Best.Info.IsShortcut));
+    }
+
+    [Fact]
+    public async Task FolderThatCannotBeRead_IsLeftAsItIs()
+    {
+        var fileSystem = new InMemoryFileSystem();
+        fileSystem.AddFile("/media/Up/VIDEO_TS/VTS_01_1.VOB");
+        fileSystem.MakeUnreadable("/media/Up");
+
+        var result = await CreateRunner(Classifier(1, "Plugin", Candidate(MediaKind.Movie, 1, "Up")))
+            .ClassifyAsync(File() with { Path = "/media/Up", IsDirectory = true }, ScanContextFactory.Create(fileSystem, "/media", CollectionType.movies), TestContext.Current.CancellationToken);
+
+        Assert.Null(result);
+    }
+
     private static Dictionary<string, string> Ids(params (string Provider, string Id)[] ids) => ids.ToDictionary(i => i.Provider, i => i.Id);
 
     private static ScannedFile File() => new() { Path = "/media/Up (2009).mkv", LibraryId = Guid.Empty };
@@ -144,8 +187,14 @@ public class ClassificationRunnerTests
     private static IdentificationCandidate Candidate(MediaKind kind, double confidence, string? name)
         => new() { Kind = kind, Confidence = confidence, Info = new ParsedMediaInfo { Name = name } };
 
+    private static ClassificationRunner CreateRunner(params IFileClassificationProvider[] classifiers)
+    {
+        var folders = new FolderReader(new ScanIgnoreRuleSet([], NullLogger<ScanIgnoreRuleSet>.Instance), NullLogger<FolderReader>.Instance);
+        return new ClassificationRunner(classifiers, new VideoTypeReader(folders), NullLogger<ClassificationRunner>.Instance);
+    }
+
     private static async Task<IdentificationResult?> RunAsync(params IFileClassificationProvider[] classifiers)
-        => await new ClassificationRunner(classifiers, NullLogger<ClassificationRunner>.Instance)
+        => await CreateRunner(classifiers)
             .ClassifyAsync(File(), CreateContext(), TestContext.Current.CancellationToken);
 
     private FakeClassifier Classifier(int order, string name, params IdentificationCandidate[] candidates)
