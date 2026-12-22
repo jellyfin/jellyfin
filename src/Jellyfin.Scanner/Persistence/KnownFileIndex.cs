@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Jellyfin.Scanner.FileScan.Delta;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
@@ -8,7 +9,7 @@ using MediaBrowser.Controller.Scanning.Model;
 namespace Jellyfin.Scanner.Persistence;
 
 /// <summary>
-/// Reads the known files from the item repository.
+/// Reads the known files and containers from the item repository.
 /// </summary>
 internal sealed class KnownFileIndex : IKnownFileIndex
 {
@@ -26,4 +27,8 @@ internal sealed class KnownFileIndex : IKnownFileIndex
     /// <inheritdoc />
     public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken)
         => _itemRepository.GetKnownFilesAsync(libraryId, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
+        => _itemRepository.GetKnownFoldersAsync(libraryId, cancellationToken);
 }

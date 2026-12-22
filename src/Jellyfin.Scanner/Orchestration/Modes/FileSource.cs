@@ -44,7 +44,8 @@ internal sealed class FileSource : ISubtreeSource
     private readonly AmbiguityResolver _ambiguityResolver;
     private readonly IdentifiedItemBuilder _builder;
     private readonly OutdatedFolders _outdatedFolders;
-    private readonly MisplacedFiles _misplacedFiles;
+    private readonly NeighbourWalker _neighbourWalker;
+    private readonly MisplacedItems _misplacedItems;
     private readonly StoredItemReader _storedItems;
     private readonly LibraryStructures _structures;
     private readonly InterceptorChain<IFileScanInterceptor> _fileInterceptors;
@@ -65,7 +66,8 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="ambiguityResolver">Decides about files that can be more than one thing.</param>
     /// <param name="builder">Stage 2.5.</param>
     /// <param name="outdatedFolders">Finds containers whose own metadata changed.</param>
-    /// <param name="misplacedFiles">Finds unchanged files that changes around them affect.</param>
+    /// <param name="neighbourWalker">Finds unchanged files that changes around them can affect.</param>
+    /// <param name="misplacedItems">Tells whether they do.</param>
     /// <param name="storedItems">Loads those containers.</param>
     /// <param name="structures">The structure of the libraries.</param>
     /// <param name="fileInterceptors">The interceptors of Stage 1.</param>
@@ -83,7 +85,8 @@ internal sealed class FileSource : ISubtreeSource
         AmbiguityResolver ambiguityResolver,
         IdentifiedItemBuilder builder,
         OutdatedFolders outdatedFolders,
-        MisplacedFiles misplacedFiles,
+        NeighbourWalker neighbourWalker,
+        MisplacedItems misplacedItems,
         StoredItemReader storedItems,
         LibraryStructures structures,
         InterceptorChain<IFileScanInterceptor> fileInterceptors,
@@ -101,7 +104,8 @@ internal sealed class FileSource : ISubtreeSource
         _ambiguityResolver = ambiguityResolver;
         _builder = builder;
         _outdatedFolders = outdatedFolders;
-        _misplacedFiles = misplacedFiles;
+        _neighbourWalker = neighbourWalker;
+        _misplacedItems = misplacedItems;
         _storedItems = storedItems;
         _structures = structures;
         _fileInterceptors = fileInterceptors;
@@ -231,7 +235,7 @@ internal sealed class FileSource : ISubtreeSource
         var neighbours = contexts.SelectMany(c => siblings[c].GetAll().Select(f => (File: f, Context: c))).ToList();
         foreach (var removed in removedFiles.GetAll().GroupBy(f => GetContext(f.Path, contexts)))
         {
-            var remaining = await _misplacedFiles.GetNeighboursAsync(removed, removed.Key.Root, run, cancellationToken).ConfigureAwait(false);
+            var remaining = await _neighbourWalker.WalkAsync(removed, removed.Key.Root, run, cancellationToken).ConfigureAwait(false);
             neighbours.AddRange(remaining.Select(f => (f, removed.Key)));
         }
 
@@ -241,7 +245,7 @@ internal sealed class FileSource : ISubtreeSource
             CreateOptions(ScanStage.Identification),
             async (file, token) =>
             {
-                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, removedFiles, file.Context))
+                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }
@@ -253,7 +257,7 @@ internal sealed class FileSource : ISubtreeSource
             containers[i] = new ScanItem(await InterceptAsync(containers[i].Source, containers[i].Context, cancellationToken).ConfigureAwait(false), containers[i].Context);
         }
 
-        var outdatedIds = await _outdatedFolders.FindAsync(library, contexts, cancellationToken).ConfigureAwait(false);
+        var outdatedIds = await _outdatedFolders.FindAsync(library.Id, contexts, cancellationToken).ConfigureAwait(false);
         // A box set without media is a folder to the server, but the scan finds it as a file.
         var foundIds = containers.Select(c => c.Source.Item.Id).Concat(items.Select(i => i.Source.ExistingItemId).OfType<Guid>()).ToHashSet();
         containers.AddRange(_storedItems.Read(outdatedIds.Where(id => !foundIds.Contains(id)), i => GetContext(i.Path, contexts)).Containers);

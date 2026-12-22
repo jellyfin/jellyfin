@@ -38,6 +38,19 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    // It asks the stages for what is stored, and has them store what they find. There are two exceptions:
+    // - LibraryScanner tells the database when scans start and end, so that it can prepare for many writes.
+    // - ScanLibraries has the libraries themselves updated before the scan.
+    [Fact]
+    public void Orchestration_DoesNotAccessTheDatabase()
+    {
+        var rule = new ArchitectureRule("The orchestration never touches the database", ["Jellyfin.Scanner.Orchestration"], ScannerArchitectureRules.IsDatabaseAccess);
+
+        var users = _scannerTypes.Where(t => rule.Check([t]).Any()).Select(t => t.Name).Order(StringComparer.Ordinal);
+
+        Assert.Equal(["LibraryScanner", "ScanLibraries"], users);
+    }
+
     // It passes on what Stage 3 returns. What that means for the database is up to Stage 4.
     [Fact]
     public void Orchestration_LeavesPlanningToStage4()

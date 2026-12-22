@@ -360,5 +360,8 @@ public class ChangeDetectorTests
     {
         public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken)
             => files.ToAsyncEnumerable();
+
+        public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
+            => Task.FromResult<IReadOnlyList<KnownFolder>>([]);
     }
 }

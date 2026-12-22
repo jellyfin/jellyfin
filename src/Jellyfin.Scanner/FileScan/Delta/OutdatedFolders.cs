@@ -4,15 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Scanner.FileScan;
-using Jellyfin.Scanner.Orchestration.Pipeline;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
 
-namespace Jellyfin.Scanner.Orchestration.Modes;
+namespace Jellyfin.Scanner.FileScan.Delta;
 
 /// <summary>
 /// Finds stored containers whose own metadata changed, such as a series with an edited <c>tvshow.nfo</c>. Nothing about the
@@ -22,28 +19,28 @@ internal sealed class OutdatedFolders
 {
     private static readonly string[] _extensions = [".nfo", ".xml", .. BaseItem.SupportedImageExtensions];
 
-    private readonly IItemRepository _itemRepository;
+    private readonly IKnownFileIndex _knownFiles;
     private readonly IFileSystem _fileSystem;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="OutdatedFolders"/> class.
     /// </summary>
-    /// <param name="itemRepository">The item repository.</param>
+    /// <param name="knownFiles">Knows the containers of the database.</param>
     /// <param name="fileSystem">The file system.</param>
-    public OutdatedFolders(IItemRepository itemRepository, IFileSystem fileSystem)
+    public OutdatedFolders(IKnownFileIndex knownFiles, IFileSystem fileSystem)
     {
-        _itemRepository = itemRepository;
+        _knownFiles = knownFiles;
         _fileSystem = fileSystem;
     }
 
     /// <summary>
     /// Finds the containers.
     /// </summary>
-    /// <param name="library">The library.</param>
+    /// <param name="libraryId">The ID of the library.</param>
     /// <param name="contexts">The contexts of the roots that were scanned.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The IDs of the containers.</returns>
-    public async Task<IReadOnlyList<Guid>> FindAsync(ScanLibrary library, IReadOnlyList<ScanContext> contexts, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<Guid>> FindAsync(Guid libraryId, IReadOnlyList<ScanContext> contexts, CancellationToken cancellationToken)
     {
         if (contexts.Count == 0)
         {
@@ -52,7 +49,7 @@ internal sealed class OutdatedFolders
 
         var intervalDays = contexts[0].LibraryOptions.AutomaticRefreshIntervalDays;
         var isWholeLibrary = contexts.All(c => c.Root.StartPath is null);
-        var folders = await _itemRepository.GetKnownFoldersAsync(library.Id, cancellationToken).ConfigureAwait(false);
+        var folders = await _knownFiles.GetKnownFoldersAsync(libraryId, cancellationToken).ConfigureAwait(false);
         var posters = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         var result = new List<Guid>();
         foreach (var folder in folders)
@@ -113,7 +110,7 @@ internal sealed class OutdatedFolders
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Stage 1 has reported it already.
+            // The walk has reported it already.
             return default;
         }
     }

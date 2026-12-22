@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -13,7 +15,7 @@ using MediaBrowser.Controller.Scanning.Model;
 namespace Jellyfin.Scanner.Persistence.Planning;
 
 /// <summary>
-/// Reads stored items for the planner. Every call is one query, whatever the number of items.
+/// Reads stored items. Every call is one query, whatever the number of items.
 /// </summary>
 /// <remarks>
 /// The items are new objects and not those in the cache of the library manager, which the rest of the server uses.
@@ -216,6 +218,15 @@ internal sealed class StoredItems
         })
             .Where(i => i.GetType() == type)
             .ToList();
+
+    /// <summary>
+    /// Gets the items for names, such as genres, whose metadata nobody has looked for yet.
+    /// </summary>
+    /// <param name="types">The types of the items.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The IDs.</returns>
+    public Task<IReadOnlyList<Guid>> GetNeverRefreshedNamesAsync(IReadOnlyCollection<BaseItemKind> types, CancellationToken cancellationToken)
+        => _itemRepository.GetNeverRefreshedNamesAsync(types, cancellationToken);
 
     private static InternalItemsQuery CreateQuery()
         => new()

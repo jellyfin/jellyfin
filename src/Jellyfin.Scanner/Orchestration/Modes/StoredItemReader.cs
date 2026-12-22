@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
-using MediaBrowser.Controller.Entities.Movies;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Scanning;
@@ -17,7 +15,7 @@ using MediaBrowser.Controller.Scanning.Model;
 namespace Jellyfin.Scanner.Orchestration.Modes;
 
 /// <summary>
-/// Loads stored items in the form in which Stage 2.5 describes what it finds on disk.
+/// Loads stored items, for a scan that does not look for them on disk.
 /// </summary>
 internal sealed class StoredItemReader
 {
@@ -45,13 +43,13 @@ internal sealed class StoredItemReader
     {
         // Libraries and their root folders have no metadata of their own.
         var loaded = _storedItems.GetByIds(ids)
-            .Where(i => !IsLibraryFolder(i.Value))
+            .Where(i => !StoredItemDescriber.IsLibraryFolder(i.Value))
             .ToDictionary(i => i.Key, i => i.Value);
 
         // What the items are in, if it is not refreshed itself.
         var parents = _storedItems.GetWithParents(
             loaded.Values
-                .SelectMany(GetParentIds)
+                .SelectMany(StoredItemDescriber.GetParentIds)
                 .Where(id => !loaded.ContainsKey(id)));
         foreach (var (id, item) in loaded)
         {
@@ -62,7 +60,7 @@ internal sealed class StoredItemReader
         var items = new List<ScanItem>();
         foreach (var item in loaded.Values)
         {
-            var source = Describe(item, parents);
+            var source = StoredItemDescriber.Describe(item, parents);
             (source.IsContainer ? containers : items).Add(new ScanItem(source, getContext(item)));
         }
 
@@ -75,7 +73,7 @@ internal sealed class StoredItemReader
     /// <param name="item">The item.</param>
     /// <returns>The description.</returns>
     public IdentifiedItem Describe(BaseItem item)
-        => Describe(item, _storedItems.GetWithParents(GetParentIds(item).Where(id => !id.Equals(Guid.Empty))));
+        => StoredItemDescriber.Describe(item, _storedItems.GetWithParents(StoredItemDescriber.GetParentIds(item).Where(id => !id.Equals(Guid.Empty))));
 
     /// <summary>
     /// Adds the IDs of everything in the items.
@@ -133,73 +131,6 @@ internal sealed class StoredItemReader
 
         return result;
     }
-
-    private static Guid[] GetParentIds(BaseItem item) => item is Episode episode ? [item.ParentId, episode.SeasonId] : [item.ParentId];
-
-    private static IdentifiedItem Describe(BaseItem item, Dictionary<Guid, BaseItem> parents)
-        => new()
-        {
-            Item = item,
-            Container = IsContainer(item) ? CreateContainer(item, GetParent(item, parents)) : null,
-            Containers = GetContainers(item, parents),
-            ExistingItemId = item.Id
-        };
-
-    private static bool IsLibraryFolder(BaseItem item) => item is AggregateFolder or UserRootFolder or ICollectionFolder || (item.GetType() == typeof(Folder) && item.IsTopParent);
-
-    private static bool IsContainer(BaseItem item) => item is Folder and not Playlist;
-
-    private static ContainerInfo CreateContainer(BaseItem item, BaseItem? parent)
-    {
-        var kind = GetKind(item);
-        return new ContainerInfo
-        {
-            Key = CreateKey(item, kind),
-            ParentKey = parent is null ? null : CreateKey(parent, GetKind(parent)),
-            Item = item,
-            ExistingItemId = item.Id
-        };
-    }
-
-    private static ContainerKey CreateKey(BaseItem item, ContainerKind kind)
-        => string.IsNullOrEmpty(item.Path) ? ContainerKey.FromNames(kind, item.Id.ToString("N", CultureInfo.InvariantCulture)) : ContainerKey.FromPath(kind, item.Path);
-
-    private static ContainerKind GetKind(BaseItem item)
-        => item switch
-        {
-            Series => ContainerKind.Series,
-            Season => ContainerKind.Season,
-            MusicArtist => ContainerKind.MusicArtist,
-            MusicAlbum => ContainerKind.MusicAlbum,
-            BoxSet => ContainerKind.BoxSet,
-            PhotoAlbum => ContainerKind.PhotoAlbum,
-            _ => ContainerKind.Folder
-        };
-
-    private static List<ContainerInfo> GetContainers(BaseItem item, Dictionary<Guid, BaseItem> stored)
-    {
-        var containers = new List<BaseItem>();
-        for (var parent = GetParent(item, stored); parent is not null; parent = GetParent(parent, stored))
-        {
-            containers.Insert(0, parent);
-        }
-
-        // The season of an episode without a season folder is not its parent, and neither is a series without a folder.
-        if (item is Episode episode && !containers.Exists(c => c is Season) && stored.GetValueOrDefault(episode.SeasonId) is Season season)
-        {
-            if (!containers.Exists(c => c is Series) && GetParent(season, stored) is Series series)
-            {
-                containers.Add(series);
-            }
-
-            containers.Add(season);
-        }
-
-        return containers.ConvertAll(c => CreateContainer(c, GetParent(c, stored)));
-    }
-
-    private static BaseItem? GetParent(BaseItem item, Dictionary<Guid, BaseItem> stored)
-        => stored.GetValueOrDefault(item.ParentId) is { } parent && IsContainer(parent) && !IsLibraryFolder(parent) ? parent : null;
 
     // An artist without a folder is the artist of albums in folders of their own.
     private IReadOnlyList<Guid>? GetAlbums(BaseItem item)

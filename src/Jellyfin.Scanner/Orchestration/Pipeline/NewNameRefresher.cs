@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using Microsoft.Extensions.Logging;
@@ -23,7 +23,7 @@ internal sealed class NewNameRefresher
 {
     private static readonly BaseItemKind[] _types = [BaseItemKind.Genre, BaseItemKind.MusicGenre, BaseItemKind.Studio, BaseItemKind.MusicArtist];
 
-    private readonly IItemRepository _itemRepository;
+    private readonly StoredItems _storedItems;
     private readonly ILibraryManager _libraryManager;
     private readonly IItemRefresher _refresher;
     private readonly ILogger<NewNameRefresher> _logger;
@@ -31,13 +31,13 @@ internal sealed class NewNameRefresher
     /// <summary>
     /// Initializes a new instance of the <see cref="NewNameRefresher"/> class.
     /// </summary>
-    /// <param name="itemRepository">The item repository.</param>
+    /// <param name="storedItems">The stored items.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="refresher">Refreshes the items.</param>
     /// <param name="logger">The logger.</param>
-    public NewNameRefresher(IItemRepository itemRepository, ILibraryManager libraryManager, IItemRefresher refresher, ILogger<NewNameRefresher> logger)
+    public NewNameRefresher(StoredItems storedItems, ILibraryManager libraryManager, IItemRefresher refresher, ILogger<NewNameRefresher> logger)
     {
-        _itemRepository = itemRepository;
+        _storedItems = storedItems;
         _libraryManager = libraryManager;
         _refresher = refresher;
         _logger = logger;
@@ -54,7 +54,7 @@ internal sealed class NewNameRefresher
     {
         ArgumentNullException.ThrowIfNull(progress);
 
-        IReadOnlyList<Guid> ids = await _itemRepository.GetNeverRefreshedNamesAsync(_types, cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<Guid> ids = await _storedItems.GetNeverRefreshedNamesAsync(_types, cancellationToken).ConfigureAwait(false);
         for (var i = 0; i < ids.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();

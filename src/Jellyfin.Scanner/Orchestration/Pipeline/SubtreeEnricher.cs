@@ -4,8 +4,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Enrichment;
+using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
-using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
@@ -16,7 +16,7 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 internal sealed class SubtreeEnricher
 {
     private readonly EnrichmentRunner _runner;
-    private readonly SubtreePreloader _preloader;
+    private readonly StoredItemPreloader _preloader;
     private readonly UnreadLists _unreadLists;
 
     /// <summary>
@@ -25,7 +25,7 @@ internal sealed class SubtreeEnricher
     /// <param name="runner">Runs Stage 3 for one item.</param>
     /// <param name="preloader">Loads what is stored about the items.</param>
     /// <param name="unreadLists">Holds back the lists that cannot be read yet.</param>
-    public SubtreeEnricher(EnrichmentRunner runner, SubtreePreloader preloader, UnreadLists unreadLists)
+    public SubtreeEnricher(EnrichmentRunner runner, StoredItemPreloader preloader, UnreadLists unreadLists)
     {
         _runner = runner;
         _preloader = preloader;
@@ -77,7 +77,7 @@ internal sealed class SubtreeEnricher
         => run.EnrichmentLimit.RunAsync(
             () =>
             {
-                _preloader.Load(items);
+                _preloader.Load(items.Select(i => i.Source));
                 return Task.FromResult(true);
             },
             cancellationToken);

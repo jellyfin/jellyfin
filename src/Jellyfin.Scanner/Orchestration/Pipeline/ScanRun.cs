@@ -52,7 +52,7 @@ internal sealed class ScanRun
     /// <summary>
     /// Gets the playlists and box sets that are read once everything else is stored.
     /// </summary>
-    public ConcurrentQueue<(Folder List, ScanContext Context)> UnreadLists { get; } = new();
+    public ConcurrentQueue<(BaseItem List, ScanContext Context)> UnreadLists { get; } = new();
 
     /// <summary>
     /// Gets or sets a value indicating whether everything that a playlist or box set can name is stored.

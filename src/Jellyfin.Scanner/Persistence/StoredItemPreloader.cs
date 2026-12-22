@@ -9,12 +9,12 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
 
-namespace Jellyfin.Scanner.Orchestration.Pipeline;
+namespace Jellyfin.Scanner.Persistence;
 
 /// <summary>
 /// Loads what Stage 3 needs to know about stored items, for many items at once.
 /// </summary>
-internal sealed class SubtreePreloader
+internal sealed class StoredItemPreloader
 {
     // Everything that is loaded stays in memory until the subtree is stored.
     private const int ItemsPerQuery = 500;
@@ -24,12 +24,12 @@ internal sealed class SubtreePreloader
     private readonly PreloadedItems _preloadedItems;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="SubtreePreloader"/> class.
+    /// Initializes a new instance of the <see cref="StoredItemPreloader"/> class.
     /// </summary>
     /// <param name="storedItems">The stored items.</param>
     /// <param name="peopleRepository">The people repository.</param>
     /// <param name="preloadedItems">Takes what was loaded.</param>
-    public SubtreePreloader(StoredItems storedItems, IPeopleRepository peopleRepository, PreloadedItems preloadedItems)
+    public StoredItemPreloader(StoredItems storedItems, IPeopleRepository peopleRepository, PreloadedItems preloadedItems)
     {
         _storedItems = storedItems;
         _peopleRepository = peopleRepository;
@@ -40,9 +40,9 @@ internal sealed class SubtreePreloader
     /// Loads items.
     /// </summary>
     /// <param name="items">The items. Those that are not stored yet are skipped.</param>
-    public void Load(IEnumerable<ScanItem> items)
+    public void Load(IEnumerable<IdentifiedItem> items)
     {
-        foreach (var batch in items.Select(i => i.Source).Where(i => i.ExistingItemId is not null).Chunk(ItemsPerQuery))
+        foreach (var batch in items.Where(i => i.ExistingItemId is not null).Chunk(ItemsPerQuery))
         {
             // Stage 2.5 and a refresh of stored items have loaded the others already.
             var stored = _storedItems.GetByIds(batch.Where(i => i.File is not null).Select(i => i.ExistingItemId!.Value));
