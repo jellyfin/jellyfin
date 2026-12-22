@@ -112,6 +112,12 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
 
             var tvSearchResults = await _tmdbClientManager.SearchSeriesAsync(searchInfo.Name, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
+            tvSearchResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                tvSearchResults,
+                searchInfo.Name,
+                searchInfo.Name,
+                umlautName => _tmdbClientManager.SearchSeriesAsync(umlautName, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken: cancellationToken),
+                TmdbUtils.HasTitleMatch).ConfigureAwait(false);
             if (tvSearchResults is null)
             {
                 return [];
@@ -209,18 +215,12 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
 
                 // TMDb does not know the digraph spelling of German umlauts, so a name such as
                 // "Die Bruecke" only finds the show once it is searched as "Die Brücke".
-                if (!TmdbUtils.HasTitleMatch(searchResults, parsedName.Name))
-                {
-                    foreach (var umlautName in TmdbUtils.GetUmlautSearchNames(cleanedName))
-                    {
-                        var umlautResults = await _tmdbClientManager.SearchSeriesAsync(umlautName, info.MetadataLanguage, info.MetadataCountryCode, searchYear, cancellationToken).ConfigureAwait(false);
-                        if (TmdbUtils.HasTitleMatch(umlautResults, parsedName.Name))
-                        {
-                            searchResults = umlautResults;
-                            break;
-                        }
-                    }
-                }
+                searchResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                    searchResults,
+                    cleanedName,
+                    parsedName.Name,
+                    umlautName => _tmdbClientManager.SearchSeriesAsync(umlautName, info.MetadataLanguage, info.MetadataCountryCode, searchYear, cancellationToken),
+                    TmdbUtils.HasTitleMatch).ConfigureAwait(false);
 
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 

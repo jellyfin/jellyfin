@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.Plugins.Tmdb;
@@ -127,6 +128,10 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("WALL E", "wall e")]
         [InlineData("8½", "8½")]
         [InlineData("Ocean's Eleven", "ocean s eleven")]
+        // Titles that merely hold the same letters keep the form they had before the umlauts fold.
+        [InlineData("Queen", "queen")]
+        [InlineData("Michael", "michael")]
+        [InlineData("Mission Impossible", "mission impossible")]
         // German umlauts are spelled as digraphs in file names, so both spellings fold to the same form.
         [InlineData("Die Brücke", "die bruecke")]
         [InlineData("Die Bruecke", "die bruecke")]
@@ -139,24 +144,90 @@ namespace Jellyfin.Providers.Tests.Tmdb
         }
 
         [Theory]
-        [InlineData("Die Bruecke", new[] { "Die Brücke" })]
-        [InlineData("Das Boese", new[] { "Das Böse" })]
-        [InlineData("Der Baer und die Buehne", new[] { "Der Bär und die Buehne", "Der Baer und die Bühne", "Der Bär und die Bühne" })]
-        [InlineData("BRUECKE", new[] { "BRÜCKE" })]
-        // The eszett is spelled "ss" in ASCII, so it folds like the umlaut digraphs.
-        [InlineData("Die Strasse", new[] { "Die Straße" })]
-        [InlineData("STRASSE", new[] { "STRAẞE" })]
-        // An ordinary word holding the same letters is respelled as well; the spellings are only
+        [InlineData("Die Bruecke", "Die Brücke")]
+        [InlineData("Das Boese", "Das Böse")]
+        // Every digraph is replaced at once, so one lookup costs one extra search request.
+        [InlineData("Der Baer und die Buehne", "Der Bär und die Bühne")]
+        [InlineData("BRUECKE", "BRÜCKE")]
+        // The eszett is not respelled: TMDb folds it on its own and "ss" is far too common.
+        [InlineData("Die Strasse", null)]
+        [InlineData("STRASSE", null)]
+        // An ordinary word holding the same letters is respelled as well; the spelling is only
         // searched when the name itself found nothing.
-        [InlineData("Michael", new[] { "Michäl" })]
+        [InlineData("Michael", "Michäl")]
         // A name spelled with umlauts has no digraph to replace.
-        [InlineData("Die Brücke", new string[0])]
-        [InlineData("Mulan", new string[0])]
-        [InlineData("", new string[0])]
-        [InlineData(null, new string[0])]
-        public static void GetUmlautSearchNames_Valid_Success(string? name, string[] expected)
+        [InlineData("Die Brücke", null)]
+        [InlineData("Mulan", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        public static void GetUmlautSearchName_Valid_Success(string? name, string? expected)
         {
-            Assert.Equal(expected, TmdbUtils.GetUmlautSearchNames(name));
+            Assert.Equal(expected, TmdbUtils.GetUmlautSearchName(name));
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_SearchesOnceAndKeepsTheMatch()
+        {
+            var searched = new List<string>();
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched.Add(name);
+                IReadOnlyList<SearchMovie> results = name == "Der Bär und die Bühne" ? [Movie(9, "Der Bär und die Bühne", "Der Bär und die Bühne", 1990)] : [];
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>(results);
+            }
+
+            var results = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                Array.Empty<SearchMovie>(),
+                "Der Baer und die Buehne",
+                "Der Baer und die Buehne",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(["Der Bär und die Bühne"], searched);
+            Assert.Equal(9, Assert.Single(results!).Id);
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_KeepsResultsWithTheName()
+        {
+            var searched = 0;
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched++;
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>([]);
+            }
+
+            IReadOnlyList<SearchMovie> results = [Movie(7, "Michael", "Michael", 1996)];
+            var returned = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                results,
+                "Michael",
+                "Michael",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(0, searched);
+            Assert.Same(results, returned);
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_SkipsNamesWithoutDigraph()
+        {
+            var searched = 0;
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched++;
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>([]);
+            }
+
+            var returned = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                Array.Empty<SearchMovie>(),
+                "Mulan",
+                "Mulan",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(0, searched);
+            Assert.Empty(returned!);
         }
 
         [Theory]

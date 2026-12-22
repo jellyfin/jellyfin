@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Model.Entities;
 using TMDbLib.Objects.General;
@@ -156,23 +157,23 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
         }
 
         /// <summary>
-        /// Gets the spellings of a name in which ASCII digraphs standing in for German umlauts
-        /// ("ae", "oe" and "ue") or for the eszett ("ss") are written as the letters they represent.
+        /// Gets the spelling of a name in which ASCII digraphs standing in for German umlauts
+        /// ("ae", "oe" and "ue") are written as the letters they represent.
         /// </summary>
         /// <remarks>
         /// TMDb matches titles without their diacritics but not their digraph spellings, so a file
-        /// named "Die.Bruecke.1959" finds nothing while "Die Brücke" resolves. The digraphs are also
-        /// replaced one at a time, so an ordinary word that happens to hold the same letters
-        /// ("Michael") does not stop the umlaut in another word from being found. The name itself is
-        /// never returned.
+        /// named "Die.Bruecke.1959" finds nothing while "Die Brücke" resolves. Every digraph is
+        /// replaced at once, so a lookup costs at most one extra search request. The eszett is left
+        /// alone: TMDb already folds it, and "ss" is far too common in ordinary titles. The name
+        /// itself is never returned.
         /// </remarks>
         /// <param name="name">The name to respell.</param>
-        /// <returns>The spellings, fewest replacements first; empty when the name holds no digraph.</returns>
-        public static IReadOnlyList<string> GetUmlautSearchNames(string? name)
+        /// <returns>The respelled name, or <c>null</c> when the name holds no digraph.</returns>
+        public static string? GetUmlautSearchName(string? name)
         {
             if (string.IsNullOrEmpty(name))
             {
-                return [];
+                return null;
             }
 
             var digraphs = new List<(int Start, char Umlaut)>();
@@ -188,25 +189,40 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
                 }
             }
 
-            if (digraphs.Count == 0)
+            return digraphs.Count == 0 ? null : ReplaceDigraphs(name, digraphs);
+        }
+
+        /// <summary>
+        /// Searches again with the umlaut spelling of a name when the results TMDb returned do not
+        /// hold the name itself.
+        /// </summary>
+        /// <typeparam name="T">The type of the search results.</typeparam>
+        /// <param name="results">The results of the search with the name as given, if any.</param>
+        /// <param name="name">The name searched for.</param>
+        /// <param name="parsedName">The parsed name of the local item.</param>
+        /// <param name="searchAsync">Searches TMDb for one name.</param>
+        /// <param name="hasTitleMatch">Determines whether results hold the name searched for.</param>
+        /// <returns>The umlaut spelling results when they hold the name, the given results otherwise.</returns>
+        public static async Task<IReadOnlyList<T>?> SearchWithUmlautFallbackAsync<T>(
+            IReadOnlyList<T>? results,
+            string name,
+            string? parsedName,
+            Func<string, Task<IReadOnlyList<T>?>> searchAsync,
+            Func<IReadOnlyList<T>?, string?, bool> hasTitleMatch)
+        {
+            if (hasTitleMatch(results, parsedName))
             {
-                return [];
+                return results;
             }
 
-            if (digraphs.Count == 1)
+            var umlautName = GetUmlautSearchName(name);
+            if (umlautName is null)
             {
-                return [ReplaceDigraphs(name, digraphs)];
+                return results;
             }
 
-            var spellings = new List<string>(digraphs.Count + 1);
-            foreach (var digraph in digraphs)
-            {
-                spellings.Add(ReplaceDigraphs(name, [digraph]));
-            }
-
-            spellings.Add(ReplaceDigraphs(name, digraphs));
-
-            return spellings;
+            var umlautResults = await searchAsync(umlautName).ConfigureAwait(false);
+            return hasTitleMatch(umlautResults, parsedName) ? umlautResults : results;
         }
 
         /// <summary>
@@ -286,11 +302,6 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
 
         private static char GetUmlaut(char first, char second)
         {
-            if (first is 's' or 'S' && second == first)
-            {
-                return char.IsUpper(first) ? 'ẞ' : 'ß';
-            }
-
             if (second is not ('e' or 'E'))
             {
                 return '\0';
