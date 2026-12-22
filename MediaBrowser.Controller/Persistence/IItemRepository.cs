@@ -178,17 +178,20 @@ public interface IItemRepository
     /// videos. Folders that only group items, such as a series, are not included.
     /// </summary>
     /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="scope">Limits the files to a folder, or <c>null</c> for all. Nothing in it is missing, but there can be a few files from elsewhere.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The files.</returns>
-    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken);
+    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, FolderScope scope, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets what the database knows about the containers of a library, such as its series and albums.
     /// </summary>
     /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="scope">Limits the containers to a folder, or <c>null</c> for all, also those without a folder. Nothing in it is missing,
+    /// but there can be a few containers from elsewhere.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The containers.</returns>
-    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, FolderScope scope, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets the items that only exist because others name them, such as genres, and that were never refreshed successfully.

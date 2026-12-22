@@ -18,18 +18,21 @@ namespace Jellyfin.Scanner.FileScan.Delta;
 internal interface IKnownFileIndex
 {
     /// <summary>
-    /// Gets the known files of a library with one read-only query.
+    /// Gets the known files of a library.
     /// </summary>
     /// <param name="libraryId">The library ID.</param>
+    /// <param name="scope">Limits the files to a folder. A few from elsewhere can still be there.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The known files of all roots of the library.</returns>
-    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken);
+    IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets the known containers of a library, such as series and albums.
     /// </summary>
     /// <param name="libraryId">The library ID.</param>
+    /// <param name="scope">Limits the containers to a folder, or <c>null</c> to get those without one as well. A few from elsewhere can
+    /// still be there.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The containers.</returns>
-    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken);
 }

@@ -25,10 +25,10 @@ internal sealed class KnownFileIndex : IKnownFileIndex
     }
 
     /// <inheritdoc />
-    public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken)
-        => _itemRepository.GetKnownFilesAsync(libraryId, cancellationToken);
+    public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken)
+        => _itemRepository.GetKnownFilesAsync(libraryId, scope, cancellationToken);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
-        => _itemRepository.GetKnownFoldersAsync(libraryId, cancellationToken);
+    public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken)
+        => _itemRepository.GetKnownFoldersAsync(libraryId, scope, cancellationToken);
 }

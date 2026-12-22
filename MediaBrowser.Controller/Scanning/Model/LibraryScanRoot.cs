@@ -31,6 +31,11 @@ public sealed record LibraryScanRoot
     public bool IsRecursive { get; init; } = true;
 
     /// <summary>
+    /// Gets what of the root is scanned.
+    /// </summary>
+    public FolderScope Scope => new(StartPath ?? Path, IsRecursive);
+
+    /// <summary>
     /// Gets the content type configured for the library, if any. Classifiers use it as a hint only.
     /// </summary>
     public CollectionType? CollectionType { get; init; }

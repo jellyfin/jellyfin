@@ -10,6 +10,7 @@ using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -25,6 +26,7 @@ public class ChangeDetectorTests
 
     private readonly InMemoryFileSystem _fileSystem = new();
     private readonly List<KnownFile> _knownFiles = [];
+    private readonly List<FolderScope?> _scopes = [];
 
     public ChangeDetectorTests()
     {
@@ -215,6 +217,28 @@ public class ChangeDetectorTests
         Assert.Equal(expected, await NeedsRefreshAsync(Found("Up.mkv")));
     }
 
+    /// <summary>
+    /// A library can be large, and a scan often is about one folder in it. Also, a library with several roots is not read for each of them.
+    /// </summary>
+    /// <returns>A task.</returns>
+    [Fact]
+    public async Task OnlyTheScannedFolder_IsReadFromTheDatabase()
+    {
+        var context = ScanContextFactory.Create(_fileSystem, _root);
+        var folder = new ScanContext(context.Request, context.Root with { StartPath = GetFullPath("Show"), IsRecursive = false }, context.Scope, context.DirectoryService);
+        var folders = new OutdatedFolders(new KnownFileList([], _scopes), _fileSystem);
+
+        await CreateDetector().DetectAsync(AsyncEnumerable.Empty<ScannedFile>(), context, TestContext.Current.CancellationToken).ToListAsync(TestContext.Current.CancellationToken);
+        await CreateDetector().DetectAsync(AsyncEnumerable.Empty<ScannedFile>(), folder, TestContext.Current.CancellationToken).ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal([new FolderScope(_root), new FolderScope(GetFullPath("Show"), false)], _scopes);
+
+        // Of a whole library, also those without a folder are looked at.
+        _scopes.Clear();
+        await folders.FindAsync(Guid.Empty, [context], TestContext.Current.CancellationToken);
+        await folders.FindAsync(Guid.Empty, [folder], TestContext.Current.CancellationToken);
+        Assert.Equal([null, new FolderScope(GetFullPath("Show"), false)], _scopes);
+    }
+
     [Fact]
     public async Task DetectAsync_FullScan_ReportsKnownFilesAsChanged()
     {
@@ -334,7 +358,7 @@ public class ChangeDetectorTests
     private ChangeDetector CreateDetector()
     {
         var (namingOptions, subtitles) = (new NamingOptions(), new MultiFileSubtitles([new VobSub()]));
-        return new(new KnownFileList(_knownFiles), _fileSystem, new FileComparer(_fileSystem), namingOptions, subtitles, new ExternalFileExtensions(namingOptions, subtitles), NullLogger<ChangeDetector>.Instance);
+        return new(new KnownFileList(_knownFiles, _scopes), _fileSystem, new FileComparer(_fileSystem), namingOptions, subtitles, new ExternalFileExtensions(namingOptions, subtitles), NullLogger<ChangeDetector>.Instance);
     }
 
     // Whatever is next to it, the file itself did not change.
@@ -356,12 +380,18 @@ public class ChangeDetectorTests
             .DetectAsync(files.ToAsyncEnumerable(), ScanContextFactory.Create(_fileSystem, _root, mode: mode), TestContext.Current.CancellationToken)
             .ToListAsync(TestContext.Current.CancellationToken);
 
-    private sealed class KnownFileList(IReadOnlyList<KnownFile> files) : IKnownFileIndex
+    private sealed class KnownFileList(IReadOnlyList<KnownFile> files, List<FolderScope?> scopes) : IKnownFileIndex
     {
-        public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, CancellationToken cancellationToken)
-            => files.ToAsyncEnumerable();
+        public IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken)
+        {
+            scopes.Add(scope);
+            return files.ToAsyncEnumerable();
+        }
 
-        public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<KnownFolder>>([]);
+        public Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken)
+        {
+            scopes.Add(scope);
+            return Task.FromResult<IReadOnlyList<KnownFolder>>([]);
+        }
     }
 }

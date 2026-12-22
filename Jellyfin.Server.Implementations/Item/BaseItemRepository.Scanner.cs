@@ -2,8 +2,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,7 +31,7 @@ namespace Jellyfin.Server.Implementations.Item;
 public sealed partial class BaseItemRepository
 {
     /// <inheritdoc />
-    public async IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<KnownFile> GetKnownFilesAsync(Guid libraryId, FolderScope? scope, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
@@ -42,15 +44,19 @@ public sealed partial class BaseItemRepository
                 .Where(e => e.Path != null && !e.IsVirtualItem)
                 .Where(e => !e.IsFolder || e.Type == playlistType || (e.Type == boxSetType && !context.BaseItems.Any(c => c.ParentId == e.Id)))
                 .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+            items = LimitToFolder(items, scope);
 
             // The streams that the probe takes from other files: subtitles and audio tracks of videos, and lyrics of audio. The latter are
             // not marked as external.
-            var externalFiles = await context.MediaStreamInfos
-                .AsNoTracking()
-                .Where(s => s.Path != null
-                    && ((s.IsExternal && (s.StreamType == MediaStreamTypeEntity.Subtitle || s.StreamType == MediaStreamTypeEntity.Audio)) || s.StreamType == MediaStreamTypeEntity.Lyric))
-                .Where(s => items.Any(e => e.Id == s.ItemId))
-                .Select(s => new { s.ItemId, s.Path })
+            var externalFiles = await items
+                .Join(
+                    context.MediaStreamInfos
+                        .AsNoTracking()
+                        .Where(s => s.Path != null
+                            && ((s.IsExternal && (s.StreamType == MediaStreamTypeEntity.Subtitle || s.StreamType == MediaStreamTypeEntity.Audio)) || s.StreamType == MediaStreamTypeEntity.Lyric)),
+                    e => e.Id,
+                    s => s.ItemId,
+                    (e, s) => new { s.ItemId, s.Path })
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
             var externalFilesByItem = externalFiles.ToLookup(s => s.ItemId, s => _appHost.ExpandVirtualPath(s.Path!));
@@ -79,7 +85,7 @@ public sealed partial class BaseItemRepository
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<KnownFolder>> GetKnownFoldersAsync(Guid libraryId, FolderScope? scope, CancellationToken cancellationToken)
     {
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
@@ -89,6 +95,7 @@ public sealed partial class BaseItemRepository
                 .AsNoTracking()
                 .Where(e => e.IsFolder && !e.IsVirtualItem && e.Type != playlistType)
                 .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+            items = LimitToFolder(items, scope);
             var imagesByItem = await GetImagePathsAsync(context, items, cancellationToken).ConfigureAwait(false);
             var rows = await items
                 .Select(e => new { e.Id, e.Path, e.DateLastSaved, e.DateLastRefreshed })
@@ -413,12 +420,58 @@ public sealed partial class BaseItemRepository
             })
             .ToList();
 
+    /// <summary>
+    /// Limits items to a folder. This is only as exact as the database can do it quickly: nothing in the folder is missing, but items from
+    /// elsewhere can be left.
+    /// </summary>
+    /// <param name="items">The items.</param>
+    /// <param name="path">The path of the folder, as it is stored.</param>
+    /// <param name="includesSubfolders">Whether what is in the subfolders is included as well.</param>
+    /// <param name="ignoresCase">Whether paths are the same that only differ in upper and lower case.</param>
+    /// <returns>Those that can be in the folder.</returns>
+    internal static IQueryable<BaseItemEntity> LimitToFolder(IQueryable<BaseItemEntity> items, string path, bool includesSubfolders, bool ignoresCase)
+    {
+        // The database only knows the lower case of ASCII letters.
+        if (ignoresCase && !Ascii.IsValid(path))
+        {
+            return items;
+        }
+
+        var folder = Path.TrimEndingDirectorySeparator(path);
+        var start = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+        var separator = Path.DirectorySeparatorChar.ToString();
+
+        // The data folders of the server are stored as placeholders that start with a percent sign. They can be anywhere on the disk, so
+        // what is in them always comes along.
+#pragma warning disable CA1304, CA1309, CA1310, CA1311, CA1862, CA1866 // The database compares them.
+        if (ignoresCase)
+        {
+            folder = folder.ToLowerInvariant();
+            start = start.ToLowerInvariant();
+            items = items.Where(e => e.Path!.ToLower() == folder || e.Path.ToLower().StartsWith(start) || e.Path.StartsWith("%"));
+        }
+        else
+        {
+            // Unlike StartsWith, this uses the index.
+            var end = start[..^1] + (char)(start[^1] + 1);
+            items = items.Where(e => e.Path == folder
+                || (string.Compare(e.Path, start) >= 0 && string.Compare(e.Path, end) < 0)
+                || (string.Compare(e.Path, "%") >= 0 && string.Compare(e.Path, "&") < 0));
+        }
+
+        return includesSubfolders
+            ? items
+            : items.Where(e => e.Path!.Length <= start.Length || !e.Path.Substring(start.Length).Contains(separator) || e.Path.StartsWith("%"));
+#pragma warning restore CA1304, CA1309, CA1310, CA1311, CA1862, CA1866
+    }
+
+    private IQueryable<BaseItemEntity> LimitToFolder(IQueryable<BaseItemEntity> items, FolderScope? scope)
+        => scope is null ? items : LimitToFolder(items, GetPathToSave(scope.Path)!, scope.IncludesSubfolders, OperatingSystem.IsWindows());
+
     private async Task<ILookup<Guid, string>> GetImagePathsAsync(JellyfinDbContext context, IQueryable<BaseItemEntity> items, CancellationToken cancellationToken)
     {
-        var images = await context.BaseItemImageInfos
-            .AsNoTracking()
-            .Where(i => items.Any(e => e.Id == i.ItemId))
-            .Select(i => new { i.ItemId, i.Path })
+        var images = await items
+            .Join(context.BaseItemImageInfos.AsNoTracking(), e => e.Id, i => i.ItemId, (e, i) => new { i.ItemId, i.Path })
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         return images

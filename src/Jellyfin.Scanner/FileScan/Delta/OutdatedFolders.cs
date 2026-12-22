@@ -49,10 +49,18 @@ internal sealed class OutdatedFolders
 
         var intervalDays = contexts[0].LibraryOptions.AutomaticRefreshIntervalDays;
         var isWholeLibrary = contexts.All(c => c.Root.StartPath is null);
-        var folders = await _knownFiles.GetKnownFoldersAsync(libraryId, cancellationToken).ConfigureAwait(false);
+        var folders = new Dictionary<Guid, KnownFolder>();
+        foreach (var scope in isWholeLibrary ? [null] : contexts.Select(c => (FolderScope?)c.Root.Scope))
+        {
+            foreach (var folder in await _knownFiles.GetKnownFoldersAsync(libraryId, scope, cancellationToken).ConfigureAwait(false))
+            {
+                folders[folder.ItemId] = folder;
+            }
+        }
+
         var posters = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         var result = new List<Guid>();
-        foreach (var folder in folders)
+        foreach (var folder in folders.Values)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (folder.Path is null ? !isWholeLibrary : !contexts.Any(c => IsInScope(folder.Path, c.Root)))

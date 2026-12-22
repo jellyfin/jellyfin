@@ -66,7 +66,7 @@ internal sealed class ChangeDetector
     {
         // A library can have several roots, each scanned on its own. Only files below this one can be missing here.
         var knownFiles = new Dictionary<string, KnownFile>(IdentityKey.PathComparer);
-        await foreach (var knownFile in _knownFiles.GetKnownFilesAsync(context.Root.LibraryId, cancellationToken).ConfigureAwait(false))
+        await foreach (var knownFile in _knownFiles.GetKnownFilesAsync(context.Root.LibraryId, context.Root.Scope, cancellationToken).ConfigureAwait(false))
         {
             if (IsInScope(knownFile.Path, context.Root))
             {
