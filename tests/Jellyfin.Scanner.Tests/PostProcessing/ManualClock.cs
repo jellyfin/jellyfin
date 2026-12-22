@@ -13,12 +13,13 @@ internal sealed class ManualClock : TimeProvider
 {
     private State _state;
 
-    public ManualClock(DateTime now)
+    public ManualClock(DateTime now, TimeZoneInfo? timeZone = null)
     {
+        LocalTimeZone = timeZone ?? TimeZoneInfo.Utc;
         _state = new State(new DateTimeOffset(now, TimeSpan.Zero), ImmutableDictionary<ManualTimer, DateTimeOffset>.Empty);
     }
 
-    public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    public override TimeZoneInfo LocalTimeZone { get; }
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 

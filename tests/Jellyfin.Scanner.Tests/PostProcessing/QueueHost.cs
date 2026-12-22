@@ -41,8 +41,10 @@ internal sealed class QueueHost : IAsyncDisposable
     private readonly List<JobStore> _stores = [];
     private int _itemCount;
 
-    public QueueHost()
+    public QueueHost(ManualClock? clock = null)
     {
+        Clock = clock ?? new ManualClock(new DateTime(2026, 6, 10, 12, 0, 0, DateTimeKind.Utc));
+
         // Contexts are used at the same time, so each needs its own connection. The database lives as long as this one.
         var connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _connection = new SqliteConnection(connectionString);
@@ -56,7 +58,7 @@ internal sealed class QueueHost : IAsyncDisposable
         Start();
     }
 
-    public ManualClock Clock { get; } = new(new DateTime(2026, 6, 10, 12, 0, 0, DateTimeKind.Utc));
+    public ManualClock Clock { get; }
 
     public ScannerOptions Options { get; } = new();
 

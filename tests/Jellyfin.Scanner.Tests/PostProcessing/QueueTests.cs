@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -384,6 +385,25 @@ public class QueueTests
         await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: true);
         host.Clock.Advance(TimeSpan.FromHours(5));
 
+        await host.RunAsync();
+        Assert.Empty(handler.Jobs);
+        Assert.Single(host.GetStored());
+    }
+
+    // The clocks in New York were set back at 06:00 UTC. The task starts at 02:00 and has 4 hours.
+    [Theory]
+    [InlineData("2026-11-01T06:00Z", true)]
+    [InlineData("2026-11-01T07:00Z", false)]
+    public async Task ClocksAreSetBack_JobsStopWhenTheTimeIsOver(string startedAt, bool isStartedByTrigger)
+    {
+        var start = DateTimeOffset.Parse(startedAt, CultureInfo.InvariantCulture).UtcDateTime;
+        await using var host = new QueueHost(new ManualClock(start, TimeZoneInfo.FindSystemTimeZoneById("America/New_York")));
+        var handler = new FakeHandler(PostProcessingJobTypes.ChapterImages);
+        host.AddHandler(handler);
+        host.SetTask(handler.JobType, _nightly);
+        await host.EnqueueAsync(host.AddItem(), handler.JobType, ignoresSchedule: isStartedByTrigger, scan: isStartedByTrigger ? null : Guid.NewGuid());
+
+        host.Clock.Advance(TimeSpan.FromHours(5));
         await host.RunAsync();
         Assert.Empty(handler.Jobs);
         Assert.Single(host.GetStored());

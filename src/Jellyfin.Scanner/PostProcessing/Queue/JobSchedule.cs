@@ -79,13 +79,12 @@ internal sealed class JobSchedule
             return JobTiming.Anytime;
         }
 
-        // Triggers are set in local time.
         var now = _timeProvider.GetLocalNow();
-        var closesAt = triggers.Max(t => GetEnd(t, now.DateTime));
-        return closesAt is null ? JobTiming.Closed : new JobTiming(true, true, now + (closesAt.Value - now.DateTime));
+        var closesAt = triggers.Max(t => GetEnd(t, now));
+        return closesAt is null ? JobTiming.Closed : new JobTiming(true, true, closesAt);
     }
 
-    private static DateTime? GetEnd(TaskTriggerInfo trigger, DateTime now)
+    private DateTimeOffset? GetEnd(TaskTriggerInfo trigger, DateTimeOffset now)
     {
         if (trigger.TimeOfDayTicks is not { } timeOfDay
             || trigger.MaxRuntimeTicks is not > 0
@@ -94,14 +93,30 @@ internal sealed class JobSchedule
             return null;
         }
 
-        // The latest start, which can be yesterday or longer ago.
-        var start = now.Date.AddTicks(timeOfDay);
-        while (start - _tolerance > now || (trigger.Type == TaskTriggerInfoType.WeeklyTrigger && start.DayOfWeek != trigger.DayOfWeek))
+        // The latest start, which can be yesterday or longer ago. Just before midnight, it can be that of tomorrow.
+        var isWeekly = trigger.Type == TaskTriggerInfoType.WeeklyTrigger;
+        var time = now.Date.AddDays(1).AddTicks(timeOfDay);
+        while ((isWeekly && time.DayOfWeek != trigger.DayOfWeek) || GetStart(time, isWeekly ? 7 : 1) - _tolerance > now)
         {
-            start = start.AddDays(-1);
+            time = time.AddDays(-1);
         }
 
-        var end = start.AddTicks(trigger.MaxRuntimeTicks.Value);
+        var end = GetStart(time, isWeekly ? 7 : 1).AddTicks(trigger.MaxRuntimeTicks.Value);
         return end > now ? end : null;
     }
+
+    // Triggers are set in local time. When one has fired, its timer is set for as long as the clocks differ from the next time.
+    // If they are set back before that, it fires that much too early, and the task must find its own window open.
+    private DateTimeOffset GetStart(DateTime time, int daysBetween)
+    {
+        var offset = GetOffset(time);
+        var offsetOfTimer = GetOffset(time.AddDays(-daysBetween));
+        return new DateTimeOffset(time, offsetOfTimer > offset ? offsetOfTimer : offset);
+    }
+
+    // A time that the clocks show twice is the first of the two.
+    private TimeSpan GetOffset(DateTime time)
+        => _timeProvider.LocalTimeZone.IsAmbiguousTime(time)
+            ? _timeProvider.LocalTimeZone.GetAmbiguousTimeOffsets(time).Max()
+            : _timeProvider.LocalTimeZone.GetUtcOffset(time);
 }
