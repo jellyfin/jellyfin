@@ -2,10 +2,13 @@ using System.Collections.Generic;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Controller.Tests.Entities;
 
+[Collection("LibraryManagerTests")]
 public class PeopleHelperTests
 {
     [Fact]
@@ -58,6 +61,11 @@ public class PeopleHelperTests
     [InlineData("/people/j/John Smith [Tmdb-2]", "Person-John Smith [Tmdb-2]")]
     public void GetUserDataKeys_TellTwoPeopleOfOneNameApart(string path, string expected)
     {
+        // The file system is static, so set it here instead of relying on what another test left behind.
+        var fileSystem = new Mock<IFileSystem>();
+        fileSystem.Setup(f => f.GetValidFilename(It.IsAny<string>())).Returns<string>(name => name);
+        BaseItem.FileSystem = fileSystem.Object;
+
         // Listings collapse rows sharing the presentation key, and a deletion parks user data under it.
         var person = new Person { Name = "John Smith", Path = path };
 
