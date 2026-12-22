@@ -156,9 +156,10 @@ public static class HttpClientExtension
 
     /// <summary>
     /// Returns whether the address must not be connected to.
-    /// Unique local addresses (fc00::/7) and RFC1918 ranges are deliberately allowed so LAN tuners
-    /// and local metadata services keep working; only host-scoped and link-scoped destinations,
-    /// which is where the interesting server-side targets live, are rejected.
+    /// Loopback, unique local addresses (fc00::/7) and RFC1918 ranges are deliberately allowed so
+    /// tuners, guide sources and metadata services on this machine or the LAN keep working. Link-local
+    /// destinations, which include the cloud metadata endpoints, and addresses that are no valid
+    /// unicast destination are rejected.
     /// </summary>
     /// <param name="address">The resolved destination address.</param>
     /// <returns><c>true</c> if the address must not be connected to; otherwise <c>false</c>.</returns>
@@ -169,15 +170,18 @@ public static class HttpClientExtension
             address = address.MapToIPv4();
         }
 
+        if (IPAddress.IsLoopback(address))
+        {
+            return false;
+        }
+
         if (address.AddressFamily == AddressFamily.InterNetwork)
         {
             var bytes = address.GetAddressBytes();
             return bytes[0] switch
             {
-                // "This network" (0.0.0.0/8). 0.0.0.0 reaches the local host on Linux and Windows.
+                // "This network" (0.0.0.0/8), not a valid destination.
                 0 => true,
-                // Loopback (127.0.0.0/8).
-                127 => true,
                 // Link-local (169.254.0.0/16), which contains the 169.254.169.254 cloud metadata endpoint.
                 169 when bytes[1] == 254 => true,
                 // Multicast (224.0.0.0/4) plus reserved and limited broadcast (240.0.0.0/4).
@@ -186,8 +190,7 @@ public static class HttpClientExtension
             };
         }
 
-        return IPAddress.IsLoopback(address)
-            || address.IsIPv6LinkLocal
+        return address.IsIPv6LinkLocal
             || address.IsIPv6SiteLocal
             || address.IsIPv6Multicast
             || IsRestrictedEmbeddedIPv4(address);
