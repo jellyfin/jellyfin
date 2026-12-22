@@ -548,9 +548,19 @@ public class PeopleRepository(IDbContextFactory<JellyfinDbContext> dbProvider, I
         if (!string.IsNullOrWhiteSpace(filter.NameContains))
         {
             var value = filter.NameContains.GetCleanValue();
-            query = value.Length > 0
-                ? query.Where(e => e.CleanName.Contains(value))
-                : query.Where(e => e.Name.Contains(filter.NameContains));
+            if (value.Length > 0)
+            {
+                // A renamed person keeps the spelling of its credits, so the name it carries now is looked up too.
+                var personType = itemTypeLookup.BaseItemKindNames[BaseItemKind.Person];
+                var namedPersonIds = context.BaseItems
+                    .Where(b => b.Type == personType && b.CleanName!.Contains(value))
+                    .Select(b => b.Id);
+                query = query.Where(e => e.CleanName.Contains(value) || namedPersonIds.Contains(e.ItemId));
+            }
+            else
+            {
+                query = query.Where(e => e.Name.Contains(filter.NameContains));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(filter.NameStartsWith))

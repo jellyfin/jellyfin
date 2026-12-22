@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Emby.Server.Implementations.Data;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
 using Jellyfin.Server.Implementations.Item;
@@ -58,5 +59,29 @@ public sealed class PeopleRepositoryNameRangeTests : SqliteDbTestFixture
         var result = _repository.GetPeople(new InternalPeopleQuery { NameContains = "!" });
 
         Assert.Equal(["P!nk"], result.Items.Select(p => p.Name));
+    }
+
+    [Theory]
+    [InlineData("Renamed")]
+    [InlineData("Dylan")]
+    public void GetPeople_NameContains_FindsARenamedPersonByEitherName(string searchTerm)
+    {
+        using (var context = CreateDbContext())
+        {
+            var personId = Guid.NewGuid();
+            context.BaseItems.Add(new BaseItemEntity
+            {
+                Id = personId,
+                Type = new ItemTypeLookup().BaseItemKindNames[BaseItemKind.Person],
+                Name = "Renamed Person",
+                CleanName = "Renamed Person".GetCleanValue()
+            });
+            context.Peoples.Single(p => p.Name == "bob dylan").ItemId = personId;
+            context.SaveChanges();
+        }
+
+        var result = _repository.GetPeople(new InternalPeopleQuery { NameContains = searchTerm });
+
+        Assert.Equal(["bob dylan"], result.Items.Select(p => p.Name));
     }
 }
