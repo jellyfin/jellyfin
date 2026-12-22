@@ -1644,7 +1644,7 @@ namespace MediaBrowser.MediaEncoding.Probing
 
             if (double.TryParse(secondsString, CultureInfo.InvariantCulture, out var seconds)
                 && double.IsFinite(seconds)
-                && Math.Abs(seconds) <= TimeSpan.MaxValue.TotalSeconds)
+                && Math.Abs(seconds) < TimeSpan.MaxValue.TotalSeconds - 1) // Rounding below must not exceed the range.
             {
                 var ms = Math.Round(TimeSpan.FromSeconds(seconds).TotalMilliseconds);
                 info.StartPositionTicks = TimeSpan.FromMilliseconds(ms).Ticks;
