@@ -10,6 +10,7 @@ using AutoFixture;
 using AutoFixture.AutoMoq;
 using Jellyfin.Api.Controllers;
 using Jellyfin.Api.Helpers;
+using Jellyfin.Api.Helpers.DynamicStreamObserver;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -297,7 +298,12 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         => File.WriteAllTextAsync(SegmentPath(segment), "controlled segment", TestContext.Current.CancellationToken);
 
     private void AssertSegment(int segment, ActionResult result)
-        => Assert.Equal(SegmentPath(segment), Assert.IsType<PhysicalFileResult>(result).FileName);
+        => Assert.Equal(SegmentPath(segment), result switch
+        {
+            // Segments of a known item are served through the stream observer so their bandwidth is recorded.
+            ObservableBlobActionResult observed => observed.FileName,
+            _ => Assert.IsType<PhysicalFileResult>(result).FileName
+        });
 
     private DefaultHttpContext Context(int segment, CancellationToken token)
     {

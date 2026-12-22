@@ -877,8 +877,16 @@ namespace Emby.Server.Implementations.Session
         {
             var data = _userDataManager.GetUserData(user, item);
 
-            // The play count and played date are projections of the recorded history, so they are left
-            // to the projection that runs when the session stops. Nothing about this play is known yet.
+            // The play count is a projection of the recorded history, so it is left to the projection that
+            // runs when the session stops. The played date of an unplayed item is set now so the item shows
+            // up as in progress straight away; the projection settles it once the play is recorded. A
+            // re-watch only counts once a progress or stop report gets past the resume threshold, otherwise
+            // rewatch Next Up moves on from an episode that was barely started.
+            if (!data.Played || !item.SupportsPositionTicksResume)
+            {
+                data.LastPlayedDate = DateTime.UtcNow;
+            }
+
             if (item.SupportsPlayedStatus && !item.SupportsPositionTicksResume)
             {
                 // An item that cannot be resumed counts as played the moment it starts. No record of
