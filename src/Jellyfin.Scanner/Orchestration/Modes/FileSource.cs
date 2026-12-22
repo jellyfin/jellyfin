@@ -18,6 +18,7 @@ using Jellyfin.Scanner.Orchestration.Queue;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Scanner.Orchestration.Modes;
@@ -49,6 +50,7 @@ internal sealed class FileSource : ISubtreeSource
     private readonly InterceptorChain<IIdentificationInterceptor> _identificationInterceptors;
     private readonly InterceptorChain<IAggregationInterceptor> _aggregationInterceptors;
     private readonly IServerConfigurationManager _configurationManager;
+    private readonly IFileSystem _fileSystem;
     private readonly ILogger<FileSource> _logger;
 
     /// <summary>
@@ -69,6 +71,7 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="identificationInterceptors">The interceptors of Stage 2.</param>
     /// <param name="aggregationInterceptors">The interceptors of Stage 2.5.</param>
     /// <param name="configurationManager">The configuration manager.</param>
+    /// <param name="fileSystem">The file system.</param>
     /// <param name="logger">The logger.</param>
     public FileSource(
         ScanLibraries libraries,
@@ -86,6 +89,7 @@ internal sealed class FileSource : ISubtreeSource
         InterceptorChain<IIdentificationInterceptor> identificationInterceptors,
         InterceptorChain<IAggregationInterceptor> aggregationInterceptors,
         IServerConfigurationManager configurationManager,
+        IFileSystem fileSystem,
         ILogger<FileSource> logger)
     {
         _libraries = libraries;
@@ -103,6 +107,7 @@ internal sealed class FileSource : ISubtreeSource
         _identificationInterceptors = identificationInterceptors;
         _aggregationInterceptors = aggregationInterceptors;
         _configurationManager = configurationManager;
+        _fileSystem = fileSystem;
         _logger = logger;
     }
 
@@ -282,9 +287,6 @@ internal sealed class FileSource : ISubtreeSource
         }
     }
 
-    private static ScanContext GetContext(string? path, List<ScanContext> contexts)
-        => contexts.Find(c => path?.StartsWith(c.Root.Path, StringComparison.OrdinalIgnoreCase) == true) ?? contexts[0];
-
     private static List<ScanItem> GetContainers(IEnumerable<ScanItem> items, FileScanScope scope)
     {
         var containers = new Dictionary<ContainerKey, ScanItem>();
@@ -304,6 +306,10 @@ internal sealed class FileSource : ISubtreeSource
         ContainerInfo? GetParent(ContainerInfo container)
             => container.ParentKey is { } key && scope.TryGetContainer(key, out var parent) ? parent : null;
     }
+
+    private ScanContext GetContext(string? path, List<ScanContext> contexts)
+        => contexts.Find(c => !string.IsNullOrEmpty(path) && (_fileSystem.AreEqual(c.Root.Path, path) || _fileSystem.ContainsSubPath(c.Root.Path, path)))
+            ?? contexts[0];
 
     private async ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, RemovedFiles removedFiles, CancellationToken cancellationToken)
     {

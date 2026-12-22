@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -191,6 +192,49 @@ public class DeletionTests
         Assert.Equal(3, host.GetItems().Count);
         Assert.DoesNotContain(host.GetItems(), i => i.IsVirtualItem);
         Assert.Contains("Removed Episode Missing", host.Events);
+    }
+
+    /// <summary>
+    /// The folders of a library can have similar names. What is next to a deleted file is looked at again, for which the scan has to
+    /// know the folder of the library that it lies in.
+    /// </summary>
+    /// <param name="type">The type of the library.</param>
+    /// <param name="folder">The other folder of the library, next to "Library".</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(null, "Library2")]
+    [InlineData(null, "Library2/")]
+    [InlineData(null, "library")]
+    [InlineData(null, "Library 2")]
+    [InlineData(CollectionType.movies, "Library2")]
+    [InlineData(CollectionType.homevideos, "Library2")]
+    [InlineData(CollectionType.tvshows, "Library2")]
+    public async Task RemovedFile_InASecondFolderOfTheLibrary_LeavesTheOthers(CollectionType? type, string folder)
+    {
+        await using var host = await CreateAsync(type, "Show/Season 1/Show S01E01.mkv");
+        var path = Path.GetFullPath(Path.Combine(host.Library.RootPath, "..", folder));
+        host.FileSystem.AddShortcut(Path.Combine(FixtureLibrary.MemoryRoot, "config", "root", "default", "Library", "Second.mblink"), path);
+        string[] files = ["Films/Heat (1995).mkv", "Films/Seven (1995).mkv", "Films/Up (2009).mkv", "Alien (1979)/Alien (1979).mkv", "Alien (1979)/Alien (1979) - 4k.mkv"];
+        for (var i = 0; i < files.Length; i++)
+        {
+            host.FileSystem.AddFile(Path.Combine(path, files[i]), 2000 + i);
+        }
+
+        await host.LibraryManager.ValidateTopLibraryFolders(CancellationToken.None);
+        await host.ScanAsync();
+        var before = host.GetItems();
+
+        foreach (var file in new[] { files[1], files[4] })
+        {
+            host.FileSystem.Remove(Path.Combine(path, file));
+        }
+
+        await host.ScanAsync();
+
+        Assert.Equal(
+            before.Where(i => i.Path is null || (!i.Path.EndsWith("Seven (1995).mkv", StringComparison.Ordinal) && !i.Path.EndsWith("4k.mkv", StringComparison.Ordinal))).Select(i => i.Path).Order(StringComparer.Ordinal),
+            host.GetItems().Select(i => i.Path).Order(StringComparer.Ordinal));
+        Assert.Empty(host.GetItems().Select(i => i.Id).Except(before.Select(i => i.Id)));
     }
 
     [Fact]
