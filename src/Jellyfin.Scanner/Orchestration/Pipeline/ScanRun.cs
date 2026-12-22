@@ -35,6 +35,11 @@ internal sealed class ScanRun
     public required ScanProgressTracker Progress { get; init; }
 
     /// <summary>
+    /// Gets the limit for the items that Stage 3 works on at once.
+    /// </summary>
+    public required EnrichmentLimit EnrichmentLimit { get; init; }
+
+    /// <summary>
     /// Gets or sets the totals so far.
     /// </summary>
     public required ScanResult Totals { get; set; }

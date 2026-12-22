@@ -36,10 +36,9 @@ internal sealed class SubtreeEnricher
     /// </summary>
     /// <param name="subtree">The subtree.</param>
     /// <param name="run">The scan.</param>
-    /// <param name="limit">Limits how many items the scan works on at once, in all its subtrees.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The enriched subtree. A stored item that could not be enriched is left out, so that it stays as it is.</returns>
-    public async Task<EnrichedSubtree> EnrichAsync(Subtree subtree, ScanRun run, SemaphoreSlim limit, CancellationToken cancellationToken)
+    public async Task<EnrichedSubtree> EnrichAsync(Subtree subtree, ScanRun run, CancellationToken cancellationToken)
     {
         var startedUtc = DateTime.UtcNow;
         var results = new Dictionary<Guid, EnrichedItem>();
@@ -49,8 +48,8 @@ internal sealed class SubtreeEnricher
         var levels = subtree.Containers.Concat(subtree.Items).GroupBy(GetLevel).OrderBy(g => g.Key);
         foreach (var level in levels)
         {
-            await PreloadAsync(level, limit, cancellationToken).ConfigureAwait(false);
-            var enriched = await Task.WhenAll(level.Select(i => EnrichItemAsync(i, run, limit, cancellationToken))).ConfigureAwait(false);
+            await PreloadAsync(level, run, cancellationToken).ConfigureAwait(false);
+            var enriched = await Task.WhenAll(level.Select(i => EnrichItemAsync(i, run, cancellationToken))).ConfigureAwait(false);
             foreach (var item in enriched.OfType<EnrichedItem>())
             {
                 results[item.Source.Item.Id] = item;
@@ -73,39 +72,26 @@ internal sealed class SubtreeEnricher
             _ => (2, 0)
         };
 
-    private async Task PreloadAsync(IEnumerable<ScanItem> items, SemaphoreSlim limit, CancellationToken cancellationToken)
-    {
-        await limit.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await Task.Run(() => _preloader.Load(items), cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            limit.Release();
-        }
-    }
+    private Task PreloadAsync(IEnumerable<ScanItem> items, ScanRun run, CancellationToken cancellationToken)
+        => run.EnrichmentLimit.RunAsync(
+            () =>
+            {
+                _preloader.Load(items);
+                return Task.FromResult(true);
+            },
+            cancellationToken);
 
-    private async Task<EnrichedItem?> EnrichItemAsync(ScanItem item, ScanRun run, SemaphoreSlim limit, CancellationToken cancellationToken)
+    private async Task<EnrichedItem?> EnrichItemAsync(ScanItem item, ScanRun run, CancellationToken cancellationToken)
     {
         if (_unreadLists.HoldBack(item, run) is { } list)
         {
             return list;
         }
 
-        await limit.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            // A provider can do all its work before it returns.
-            var result = await Task.Run(
-                async () => await _runner.EnrichAsync(item.Source, item.Context, EnrichmentSettings.Create(item.Context), cancellationToken).ConfigureAwait(false),
-                cancellationToken).ConfigureAwait(false);
-            run.Progress.AddEnriched();
-            return result;
-        }
-        finally
-        {
-            limit.Release();
-        }
+        var result = await run.EnrichmentLimit.RunAsync(
+            async () => await _runner.EnrichAsync(item.Source, item.Context, EnrichmentSettings.Create(item.Context), cancellationToken).ConfigureAwait(false),
+            cancellationToken).ConfigureAwait(false);
+        run.Progress.AddEnriched();
+        return result;
     }
 }

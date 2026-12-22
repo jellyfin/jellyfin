@@ -324,6 +324,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<IScanRunner, ScanPipeline>();
         services.AddSingleton<ScanLibraries>();
         services.AddSingleton<RefreshReporter>();
+        services.AddSingleton<EnrichmentLimiter>();
         services.AddSingleton<SubtreeEnricher>();
         services.AddSingleton<SubtreePreloader>();
         services.AddSingleton<SubtreeWriter>();

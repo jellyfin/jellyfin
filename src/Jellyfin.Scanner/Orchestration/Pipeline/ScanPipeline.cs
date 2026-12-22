@@ -5,12 +5,10 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation;
-using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Orchestration.Modes;
 using Jellyfin.Scanner.Orchestration.Progress;
 using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Persistence.Savers;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
@@ -36,7 +34,7 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
     private readonly IFileSystem _fileSystem;
-    private readonly IServerConfigurationManager _configurationManager;
+    private readonly EnrichmentLimiter _enrichmentLimiter;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<ScanPipeline> _logger;
 
@@ -53,7 +51,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
     /// <param name="fileSystem">The file system.</param>
-    /// <param name="configurationManager">The configuration manager.</param>
+    /// <param name="enrichmentLimiter">Limits Stage 3.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
     public ScanPipeline(
@@ -67,7 +65,7 @@ internal sealed class ScanPipeline : IScanRunner
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
         IFileSystem fileSystem,
-        IServerConfigurationManager configurationManager,
+        EnrichmentLimiter enrichmentLimiter,
         TimeProvider timeProvider,
         ILogger<ScanPipeline> logger)
     {
@@ -81,7 +79,7 @@ internal sealed class ScanPipeline : IScanRunner
         _refreshReporter = refreshReporter;
         _scopes = scopes;
         _fileSystem = fileSystem;
-        _configurationManager = configurationManager;
+        _enrichmentLimiter = enrichmentLimiter;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -111,12 +109,14 @@ internal sealed class ScanPipeline : IScanRunner
                     _refreshReporter.Report(reportedItems, p.Percent);
                 },
                 _timeProvider);
+            using var enrichmentLimit = _enrichmentLimiter.Create();
             var run = new ScanRun
             {
                 Request = request,
                 Scope = scope,
                 DirectoryService = new DirectoryService(_fileSystem),
                 Progress = progress,
+                EnrichmentLimit = enrichmentLimit,
                 Totals = new ScanResult { Request = request, StartedUtc = _timeProvider.GetUtcNow().UtcDateTime },
                 IsEverythingStored = IsRefresh(request)
             };
@@ -173,8 +173,7 @@ internal sealed class ScanPipeline : IScanRunner
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        // Stage 3 (enrichment): how many items at once, and the subtrees on their way to Stage 4.
-        using var limit = new SemaphoreSlim(_configurationManager.GetScannerOptions().GetMaxDegreeOfParallelism(ScanStage.Enrichment));
+        // Stage 3 (enrichment): the subtrees on their way to Stage 4.
         var subtrees = Channel.CreateBounded<Task<EnrichedSubtree>>(new BoundedChannelOptions(MaxWaitingSubtrees) { SingleReader = true, SingleWriter = true });
 
         // Stage 4 (persistence): tells the metadata savers that something was committed.
@@ -202,7 +201,7 @@ internal sealed class ScanPipeline : IScanRunner
                 {
                     // Nothing starts before there is room for it, so nothing gets lost that is still running.
                     await subtrees.Writer.WaitToWriteAsync(cancellation.Token).ConfigureAwait(false);
-                    subtrees.Writer.TryWrite(_enricher.EnrichAsync(subtree, run, limit, cancellation.Token));
+                    subtrees.Writer.TryWrite(_enricher.EnrichAsync(subtree, run, cancellation.Token));
                 }
             }
             catch
