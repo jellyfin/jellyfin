@@ -94,7 +94,7 @@ public abstract class FileScanScope : IAsyncDisposable
 
     /// <summary>
     /// Records an enriched item for the container that is its parent. An item whose parent is not a container of this scan,
-    /// or has been enriched already, is not recorded.
+    /// or has been enriched already, is not recorded. If the item changed, that is recorded for every container it lies in.
     /// </summary>
     /// <param name="item">The enriched item.</param>
     public abstract void AddEnrichedItem(EnrichedItem item);
@@ -105,6 +105,13 @@ public abstract class FileScanScope : IAsyncDisposable
     /// <param name="containerId">The ID of the item of the container.</param>
     /// <returns>The items.</returns>
     public abstract IReadOnlyList<BaseItem> TakeEnrichedChildren(Guid containerId);
+
+    /// <summary>
+    /// Checks whether something in a container, at any depth, was enriched in this scan and got other metadata.
+    /// </summary>
+    /// <param name="containerId">The ID of the item of the container.</param>
+    /// <returns><c>true</c> if something in it is new or changed.</returns>
+    public abstract bool HasChangedContent(Guid containerId);
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()

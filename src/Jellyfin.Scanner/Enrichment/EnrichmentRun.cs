@@ -26,6 +26,7 @@ internal sealed class EnrichmentRun
         Context = context;
         Options = options;
         Children = source.IsContainer ? context.Scope.TakeEnrichedChildren(source.Item.Id) : [];
+        HasChangedContent = source.IsContainer && context.Scope.HasChangedContent(source.Item.Id);
 
         var refresh = options.RefreshOptions;
         RefreshOptions = new MetadataRefreshOptions(context.DirectoryService)
@@ -57,6 +58,11 @@ internal sealed class EnrichmentRun
     /// Gets what is in the container and was enriched before it in this scan.
     /// </summary>
     public IReadOnlyList<BaseItem> Children { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether something in the container, at any depth, is new or changed.
+    /// </summary>
+    public bool HasChangedContent { get; }
 
     /// <summary>
     /// Gets the options of the scan.

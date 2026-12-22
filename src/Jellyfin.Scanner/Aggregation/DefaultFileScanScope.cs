@@ -23,6 +23,7 @@ internal sealed class DefaultFileScanScope : FileScanScope
 
     // By the ID of the parent. Null once the parent has taken them, so that the rest does not stay in memory for nothing.
     private readonly ConcurrentDictionary<Guid, ConcurrentQueue<BaseItem>?> _enrichedChildren = new();
+    private readonly ConcurrentDictionary<Guid, bool> _withChangedContent = new();
     private readonly IReadOnlyDictionary<ContainerKind, IContainerResolver> _resolvers;
     private volatile bool _isDisposed;
 
@@ -135,6 +136,14 @@ internal sealed class DefaultFileScanScope : FileScanScope
         {
             _enrichedChildren.GetOrAdd(parentId, _ => new ConcurrentQueue<BaseItem>())?.Enqueue(item.Item);
         }
+
+        if (item.MetadataChanged)
+        {
+            foreach (var container in item.Source.Containers)
+            {
+                _withChangedContent[container.Item.Id] = true;
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -146,6 +155,9 @@ internal sealed class DefaultFileScanScope : FileScanScope
     }
 
     /// <inheritdoc />
+    public override bool HasChangedContent(Guid containerId) => _withChangedContent.ContainsKey(containerId);
+
+    /// <inheritdoc />
     protected override ValueTask DisposeAsyncCore()
     {
         _isDisposed = true;
@@ -154,6 +166,7 @@ internal sealed class DefaultFileScanScope : FileScanScope
         _itemsByContainer.Clear();
         _items.Clear();
         _enrichedChildren.Clear();
+        _withChangedContent.Clear();
         return base.DisposeAsyncCore();
     }
 

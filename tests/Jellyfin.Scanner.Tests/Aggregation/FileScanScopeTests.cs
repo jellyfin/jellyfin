@@ -47,6 +47,26 @@ public class FileScanScopeTests
     }
 
     [Fact]
+    public async Task ChangedItem_IsRecordedForEveryContainerItLiesIn()
+    {
+        await using var scope = CreateScope();
+        var (album, disc, otherDisc) = (CreateContainer(_key), CreateContainer(ContainerKey.FromPath(ContainerKind.Folder, "/media/A/CD1")), CreateContainer(ContainerKey.FromPath(ContainerKind.Folder, "/media/A/CD2")));
+        (album.Item.Id, disc.Item.Id, otherDisc.Item.Id) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+        Add(false, album, otherDisc);
+        Assert.False(scope.HasChangedContent(album.Item.Id));
+
+        Add(true, album, disc);
+        Assert.Equal((true, true, false), (scope.HasChangedContent(album.Item.Id), scope.HasChangedContent(disc.Item.Id), scope.HasChangedContent(otherDisc.Item.Id)));
+
+        void Add(bool hasChanged, params ContainerInfo[] containers)
+        {
+            var item = new Video { Id = Guid.NewGuid(), ParentId = containers[^1].Item.Id };
+            scope.AddEnrichedItem(new EnrichedItem { Item = item, Source = new IdentifiedItem { Item = item, Containers = containers }, MetadataChanged = hasChanged });
+        }
+    }
+
+    [Fact]
     public async Task ParallelCallers_ResolveEachKeyOnce()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

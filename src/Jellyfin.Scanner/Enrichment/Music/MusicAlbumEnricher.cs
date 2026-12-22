@@ -29,6 +29,9 @@ internal sealed class MusicAlbumEnricher : MetadataEnricher<MusicAlbum, AlbumInf
     }
 
     /// <inheritdoc />
+    protected override bool IsRefreshedWithContent => true;
+
+    /// <inheritdoc />
     protected override IReadOnlyList<BaseItem> GetChildren(MusicAlbum item, EnrichmentRun run)
         => item.GetRecursiveChildren(i => i is Audio);
 

@@ -54,6 +54,12 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
     /// </summary>
     protected StoredItemLoader StoredItems => _services.StoredItems;
 
+    /// <summary>
+    /// Gets a value indicating whether a container is refreshed as a whole if something in it changed, because it takes most of its
+    /// metadata from there.
+    /// </summary>
+    protected virtual bool IsRefreshedWithContent => false;
+
     /// <inheritdoc />
     public virtual bool CanEnrich(IdentifiedItem item)
     {
@@ -92,14 +98,17 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
             changes |= ItemUpdateType.MetadataImport;
         }
 
-        if ((run.IsFullRefresh || changes > ItemUpdateType.None) && GetChildren(target, run) is { } children)
+        // The runtime is only the sum of what is in the item. Everything else can also be from somewhere else, such as an NFO file,
+        // which is only read again if the item itself is refreshed.
+        var isUpdated = run.IsFullRefresh || changes > ItemUpdateType.None;
+        if ((isUpdated || run.HasChangedContent) && GetChildren(target, run) is { } children)
         {
             if (target is Folder folder)
             {
                 changes |= ChildMetadata.UpdateCumulativeRunTimeTicks(folder, children);
             }
 
-            if (!target.IsLocked)
+            if (isUpdated && !target.IsLocked)
             {
                 changes |= UpdateFromChildren(target, children);
             }
@@ -245,11 +254,12 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         return stored.Where(i => !enriched.ContainsKey(i.Id)).Concat(enriched.Values).ToList();
     }
 
-    private static bool RequiresRefresh(TItem item, EnrichmentRun run)
+    private bool RequiresRefresh(TItem item, EnrichmentRun run)
     {
         var interval = run.Options.LibraryOptions.AutomaticRefreshIntervalDays;
         return (interval > 0 && (DateTime.UtcNow - item.DateLastRefreshed).TotalDays >= interval)
-            || (run.RefreshOptions.MetadataRefreshMode != MetadataRefreshMode.None && item.RequiresRefresh());
+            || (run.RefreshOptions.MetadataRefreshMode != MetadataRefreshMode.None
+                && (item.RequiresRefresh() || (IsRefreshedWithContent && run.HasChangedContent)));
     }
 
     private void SetChildren(TItem item, EnrichmentRun run)
