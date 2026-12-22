@@ -156,6 +156,47 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(["Movie " + file], Describe(host));
     }
 
+    // Both a movie and an episode can have several versions, but they are grouped by different rules.
+    [Theory]
+    [InlineData("Firefly/Firefly - S01E01 - Serenity.mkv | Firefly/Firefly - S01E02 - The Train Job.mkv | Firefly/Firefly - Unaired Pilot.mkv", "Firefly [Firefly] > 1 [-] > 1 | Firefly [Firefly] > 1 [-] > 2 | Movie Firefly/Firefly - Unaired Pilot.mkv")]
+    [InlineData("Firefly S01E01/Firefly S01E01 - 720p.mkv | Firefly S01E01/Firefly S01E01.mkv", "Firefly [-] > 1 [-] > 1")]
+    [InlineData("Firefly S01E01/Firefly S01E01-E02.mkv | Firefly S01E01/Firefly S01E01.mkv", "Firefly [-] > 1 [-] > 1 | Firefly [-] > 1 [-] > 1-2")]
+    [InlineData("Downloads/Firefly 1x01 - 720p.mkv | Downloads/Firefly S01E01.mkv", "Firefly [-] > 1 [-] > 1")]
+    [InlineData("Films/Book One/Firefly S01E01 - 720p.mkv | Films/Book One/Firefly S01E01.mkv | Films/Book One/season.nfo | Films/Seven (1995)/Seven (1995).mkv", "Firefly [-] > 1 [-] > 1 | Movie Films/Seven (1995)/Seven (1995).mkv")]
+    [InlineData("Seven (1995)/Seven (1995) - 16x9.mkv | Seven (1995)/Seven (1995).mkv", "Movie Seven (1995)/Seven (1995).mkv")]
+    public async Task EveryVideoInAFolder_IsStored(string files, string expected)
+    {
+        var paths = files.Split(" | ");
+        await using var host = await CreateAsync(paths);
+
+        await host.ScanAsync();
+
+        Assert.Equal(
+            paths.Where(p => p.EndsWith(".mkv", StringComparison.Ordinal)).Append(Movie).Select(host.GetPath).Order(StringComparer.Ordinal),
+            host.GetItems().OfType<Video>().Select(v => v.Path).Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Split(" | "), Describe(host));
+
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        await host.ScanAsync(ScanMode.Full);
+        Assert.Equal(expected.Split(" | "), Describe(host));
+    }
+
+    // Whether these are movies or episodes is not clear from the names, but they are versions of the same one in either case.
+    [Theory]
+    [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009).mkv")]
+    [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009).mkv", "8x10 (2009)/Stills/1.txt")]
+    [InlineData("8x10 (2009)/8x10 (2009) - 1080p.mkv", "8x10 (2009)/8x10 (2009) - 720p.mkv")]
+    [InlineData("8x10 (2009)/8x10 (2009)-cd1.mkv", "8x10 (2009)/8x10 (2009)-cd2.mkv")]
+    public async Task VersionsOfAnUndecidedVideo_AreOneItem(params string[] files)
+    {
+        await using var host = await CreateAsync(files);
+
+        await host.ScanAsync();
+
+        Assert.Equal(files.Take(2).Append(Movie).Select(host.GetPath).Order(StringComparer.Ordinal), host.GetItems().OfType<Video>().Select(v => v.Path).Order(StringComparer.Ordinal));
+        Assert.Single(Describe(host));
+    }
+
     [Theory]
     [InlineData("Firefly", "Firefly")]
     [InlineData("Downloads", "-")]

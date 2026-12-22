@@ -104,6 +104,7 @@ internal sealed partial class VideoFolderReader
     private VideoFolder Create(FolderListing folder, MediaKind kind, bool isInSeries, ScanContext context)
     {
         var isMixedLibrary = context.CollectionType is null;
+        var canBeEpisodes = kind == MediaKind.Episode || (kind == MediaKind.Movie && isMixedLibrary);
         if (kind == MediaKind.Movie && isMixedLibrary && folder.HasFile("season.nfo"))
         {
             // Not a movie, but there is no series for it to belong to either.
@@ -117,10 +118,17 @@ internal sealed partial class VideoFolderReader
             .OfType<VideoFileInfo>()
             .ToList();
 
-        if (!FolderReader.IsRoot(folder.Path, context) && kind != MediaKind.Episode)
+        var isRoot = FolderReader.IsRoot(folder.Path, context);
+        var subfolders = folder.Subfolders.Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)).Select(f => f.FullName).ToList();
+
+        // Without a content type, the folder is read once for movies and once for episodes, and what a file is, is decided later. Both
+        // have to find the same videos in it: a file that only one of them takes for a version of another would get lost.
+        var areEpisodes = canBeEpisodes
+            && !isInSeries
+            && (!isMixedLibrary || HasEpisodes(videos, !isRoot && subfolders.Count == 0, context));
+        if (!isRoot && kind != MediaKind.Episode)
         {
-            var subfolders = folder.Subfolders.Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)).Select(f => f.FullName).ToList();
-            var items = Group(videos, kind, true, context);
+            var items = areEpisodes ? GroupByEpisode(videos, context) : Group(videos, kind, true, context);
             if (items.Count == 0)
             {
                 return new VideoFolder(kind, FindMultiDiscVideo(subfolders, context) is { } multiDisc ? [multiDisc] : []);
@@ -134,20 +142,38 @@ internal sealed partial class VideoFolderReader
             }
         }
 
+        if (areEpisodes)
+        {
+            return new VideoFolder(kind, GroupByEpisode(videos, context));
+        }
+
         if (kind == MediaKind.Episode && !isInSeries)
         {
-            // Versions of an episode are found by its number alone, but here every file can be from another series.
-            return new VideoFolder(
-                kind,
-                videos
-                    .GroupBy(v => _episodeNames.GetSeriesName(_episodeNames.Parse(v.Path, false)?.SeriesName), StringComparer.OrdinalIgnoreCase)
-                    .SelectMany(g => Group(g.ToList(), kind, true, context))
-                    .ToList());
+            // One movie with a name like that of an episode.
+            return new VideoFolder(kind, Group(videos, MediaKind.Movie, true, context));
         }
 
         var supportMultiVersion = kind is MediaKind.Episode or MediaKind.MusicVideo || (kind == MediaKind.Movie && !isMixedLibrary);
         return new VideoFolder(kind, Group(videos, kind, supportMultiVersion, context));
     }
+
+    // "8x10 (2009).mkv" and "8x10 (2009) - 1080p.mkv" only look like episodes. Going by their names and that of the folder, they are
+    // versions of one movie.
+    private bool HasEpisodes(List<VideoFileInfo> videos, bool canBeOneMovie, ScanContext context)
+    {
+        var episodes = videos.Where(v => v.ExtraType is null && _episodeNames.ParseStrictly(v.Path, false) is not null).ToList();
+        return episodes.Count > 0
+            && (!canBeOneMovie
+                || episodes.Exists(v => _episodeNames.IsUnmistakable(v.Path, false))
+                || Group(videos, MediaKind.Movie, true, context).Count > 1);
+    }
+
+    // Versions of an episode are found by its number alone, but outside of a series every file can be from another one.
+    private List<VideoItem> GroupByEpisode(List<VideoFileInfo> videos, ScanContext context)
+        => videos
+            .GroupBy(v => _episodeNames.GetSeriesName(_episodeNames.Parse(v.Path, false)?.SeriesName), StringComparer.OrdinalIgnoreCase)
+            .SelectMany(g => Group(g.ToList(), MediaKind.Episode, true, context))
+            .ToList();
 
     private List<VideoItem> Group(List<VideoFileInfo> videos, MediaKind kind, bool supportMultiVersion, ScanContext context)
     {
