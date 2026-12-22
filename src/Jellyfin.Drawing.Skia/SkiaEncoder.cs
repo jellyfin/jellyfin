@@ -29,8 +29,9 @@ public class SkiaEncoder : IImageEncoder
     /// The maximum number of pixels (width * height) an image may declare before it is rejected.
     /// Guards against tiny "dimension bomb" images whose header advertises enormous dimensions,
     /// which would otherwise cause a huge bitmap allocation and OOM/crash before any pixels are read.
+    /// Leaves room for the 200 megapixel photos current phone cameras take.
     /// </summary>
-    private const long MaxImagePixels = 100_000_000L;
+    private const long MaxImagePixels = 250_000_000L;
 
     // The light sharpening kernel applied after resizing, see ResizeImage.
     private const float SharpenCenterWeight = 1.4f;
@@ -353,7 +354,7 @@ public class SkiaEncoder : IImageEncoder
         return (SKEncodedOrigin)orientation.Value;
     }
 
-    private void ValidateImageDimensions(string path, int width, int height)
+    internal static void ValidateImageDimensions(string path, int width, int height)
     {
         if (width <= 0 || height <= 0 || (long)width * height > MaxImagePixels)
         {
