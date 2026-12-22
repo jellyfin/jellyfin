@@ -261,6 +261,23 @@ namespace MediaBrowser.Providers.Manager
         }
 
         /// <summary>
+        /// Gets the images that an online provider offers for an item, the preferred language first.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="provider">The provider.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The images.</returns>
+        protected virtual Task<IEnumerable<RemoteImageInfo>> GetAvailableImagesAsync(BaseItem item, IRemoteImageProvider provider, CancellationToken cancellationToken)
+            => _providerManager.GetAvailableRemoteImages(
+                item,
+                new RemoteImageQuery(provider.Name)
+                {
+                    IncludeAllLanguages = true,
+                    IncludeDisabledProviders = false,
+                },
+                cancellationToken);
+
+        /// <summary>
         /// Refreshes from a remote provider.
         /// </summary>
         /// <param name="item">The item.</param>
@@ -298,14 +315,7 @@ namespace MediaBrowser.Providers.Manager
 
                 _logger.LogDebug("Running {Provider} for {Item}", provider.GetType().Name, item.Path ?? item.Name);
 
-                var images = await _providerManager.GetAvailableRemoteImages(
-                    item,
-                    new RemoteImageQuery(provider.Name)
-                    {
-                        IncludeAllLanguages = true,
-                        IncludeDisabledProviders = false,
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                var images = await GetAvailableImagesAsync(item, provider, cancellationToken).ConfigureAwait(false);
 
                 var list = images.ToList();
                 int minWidth;

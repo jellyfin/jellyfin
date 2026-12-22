@@ -38,7 +38,7 @@ internal sealed class ImageEnricher
         _providerManager = providerManager;
         _throttle = throttle;
         _logger = logger;
-        ItemImages = new ItemImageProvider(logger, providerManager, fileSystem);
+        ItemImages = new LimitedItemImageProvider(logger, providerManager, fileSystem, throttle);
     }
 
     /// <summary>
