@@ -4123,6 +4123,7 @@ namespace Emby.Server.Implementations.Library
             if (people is not null)
             {
                 people = WithArtistCredits(item, people.Where(e => e is not null).ToList());
+                UseArtistProviderKeys(people);
 
                 var personEntities = ResolvePeople(item, people);
                 _peopleRepository.UpdatePeople(item.Id, people);
@@ -4131,7 +4132,8 @@ namespace Emby.Server.Implementations.Library
         }
 
         // The artist lists are what the editor, the NFO readers, ffprobe and channels write, and the
-        // credits are all a query reads, so every name on them needs a credit of its own.
+        // credits are all a query reads, so every name on them needs a credit of its own, and a credit
+        // whose name has left them goes with it.
         private static List<PersonInfo> WithArtistCredits(BaseItem item, List<PersonInfo> people)
         {
             AddArtistCredits(people, (item as IHasAlbumArtist)?.AlbumArtists, PersonKind.AlbumArtist);
@@ -4145,6 +4147,9 @@ namespace Emby.Server.Implementations.Library
             {
                 return;
             }
+
+            var listed = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.GetCleanValue()).ToHashSet(StringComparer.Ordinal);
+            people.RemoveAll(p => p.Type == kind && !listed.Contains(p.Name.GetCleanValue()));
 
             foreach (var name in names)
             {
@@ -4162,6 +4167,20 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
+        // An album artist's id names the same MusicBrainz artist as a track artist's, and a MusicArtist
+        // only carries the latter key, so under its own key it could never tell two artists apart.
+        private static void UseArtistProviderKeys(IReadOnlyList<PersonInfo> people)
+        {
+            foreach (var person in people)
+            {
+                if (IsMusicArtistCredit(person.Type)
+                    && person.ProviderIds.Remove(nameof(MetadataProvider.MusicBrainzAlbumArtist), out var artistId))
+                {
+                    person.ProviderIds.TryAdd(nameof(MetadataProvider.MusicBrainzArtist), artistId);
+                }
+            }
+        }
+
         private Dictionary<Guid, BaseItem> ResolvePeople(BaseItem item, IReadOnlyList<PersonInfo> people)
         {
             // Keyed by kind as well as name: an Artist and a Composer credit resolve to different items.
@@ -4169,6 +4188,9 @@ namespace Emby.Server.Implementations.Library
             var byCredit = new Dictionary<(string CleanName, bool IsArtist, string Ids, Guid LinkedId), BaseItem>();
             var attempted = new HashSet<(string CleanName, bool IsArtist, string Ids, Guid LinkedId)>();
             var resolved = new Dictionary<Guid, BaseItem>();
+
+            // What this pass knows about an item before SavePeopleMetadataAsync has written it down.
+            var claimedIds = new Dictionary<Guid, Dictionary<string, string>>();
             IReadOnlyList<PersonInfo>? existingCredits = null;
             IReadOnlyList<PersonInfo> GetExistingCredits()
                 => existingCredits ??= _peopleRepository.GetPeopleByItems([item.Id]).GetValueOrDefault(item.Id) ?? [];
@@ -4182,18 +4204,20 @@ namespace Emby.Server.Implementations.Library
 
                 var isArtist = IsMusicArtistCredit(person.Type);
                 var cleanName = person.Name.GetCleanValue();
-                var linkedId = GetLinkedPersonItemId(person, cleanName, GetExistingCredits);
+                var linkedId = GetLinkedPersonItemId(person, cleanName, GetExistingCredits, resolved.ContainsKey);
                 var key = (cleanName, isArtist, GetProviderIdSignature(person.ProviderIds), linkedId);
                 if (attempted.Add(key))
                 {
                     // The id identifies the human, the spelling only how this release wrote it down.
-                    var entity = GetLinkedCreditItem(linkedId, person, isArtist)
+                    var entity = (isArtist ? GetFolderArtist(item, person, cleanName, claimedIds) : null)
+                        ?? GetLinkedCreditItem(linkedId, person, isArtist)
                         ?? FindByProviderIds(person, isArtist ? BaseItemKind.MusicArtist : BaseItemKind.Person)
-                        ?? GetOrCreateCreditItem(person.Name, person.Type, person.ProviderIds);
+                        ?? GetOrCreateCreditItem(person.Name, person.Type, person.ProviderIds, claimedIds);
                     if (entity is not null)
                     {
                         byCredit[key] = entity;
                         resolved[entity.Id] = entity;
+                        ClaimProviderIds(claimedIds, entity.Id, person.ProviderIds);
                     }
                 }
 
@@ -4208,7 +4232,7 @@ namespace Emby.Server.Implementations.Library
 
         // The person this credit is already linked to, so a save that carries no provider ids (the
         // metadata editor, an NFO) cannot move it off a person those ids resolved it to earlier.
-        private static Guid GetLinkedPersonItemId(PersonInfo person, string cleanName, Func<IReadOnlyList<PersonInfo>> getExistingCredits)
+        private static Guid GetLinkedPersonItemId(PersonInfo person, string cleanName, Func<IReadOnlyList<PersonInfo>> getExistingCredits, Func<Guid, bool> isTaken)
         {
             var hasProviderIds = person.ProviderIds.Values.Any(v => !string.IsNullOrWhiteSpace(v));
             if (person.PersonItemId.IsEmpty() && hasProviderIds)
@@ -4228,14 +4252,71 @@ namespace Emby.Server.Implementations.Library
                 return sameName.Any(e => e.PersonItemId.Equals(person.PersonItemId)) ? person.PersonItemId : Guid.Empty;
             }
 
-            var candidates = sameName.Where(e => e.Type == person.Type).Select(e => e.PersonItemId).Distinct().ToList();
+            var candidates = sameName.Where(e => e.Type == person.Type).ToList();
             if (candidates.Count == 0)
             {
-                candidates = sameName.Select(e => e.PersonItemId).Distinct().ToList();
+                candidates = sameName;
             }
 
-            // Two humans of one name with nothing to tell them apart is not ours to guess.
-            return candidates.Count == 1 ? candidates[0] : Guid.Empty;
+            // Two humans of one name are told apart by the role each of them plays.
+            var role = person.Role?.Trim() ?? string.Empty;
+            var sameRole = candidates.Where(e => string.Equals(e.Role ?? string.Empty, role, StringComparison.OrdinalIgnoreCase)).ToList();
+            var linkedIds = (sameRole.Count > 0 ? sameRole : candidates).Select(e => e.PersonItemId).Distinct().ToList();
+
+            // Without even that they keep the order they were credited in, one credit each.
+            return linkedIds.Count == 1 ? linkedIds[0] : linkedIds.FirstOrDefault(e => !isTaken(e));
+        }
+
+        private static void ClaimProviderIds(Dictionary<Guid, Dictionary<string, string>> claimedIds, Guid itemId, IReadOnlyDictionary<string, string> providerIds)
+        {
+            if (!claimedIds.TryGetValue(itemId, out var claimed))
+            {
+                claimedIds[itemId] = claimed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            foreach (var (provider, value) in providerIds)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    claimed.TryAdd(provider, value);
+                }
+            }
+        }
+
+        // The provider that says the item is somebody else, from its own ids or those it was given in this pass.
+        private static string? FindIdentityConflict(
+            BaseItem item,
+            IReadOnlyDictionary<string, string> providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
+        {
+            var conflict = item.FindConflictingProvider(providerIds);
+            if (conflict is not null || claimedIds is null || !claimedIds.TryGetValue(item.Id, out var claimed))
+            {
+                return conflict;
+            }
+
+            return new PersonInfo { ProviderIds = claimed }.FindConflictingProvider(providerIds);
+        }
+
+        // The artist whose folder holds the item, when the credit names it. The files in the folder are the
+        // artist's own, so their tags outrank an id its provider only found by searching for the name.
+        private static MusicArtist? GetFolderArtist(
+            BaseItem item,
+            PersonInfo person,
+            string cleanName,
+            Dictionary<Guid, Dictionary<string, string>> claimedIds)
+        {
+            var artist = item.FindParent<MusicArtist>();
+            if (artist?.Name is null || !string.Equals(artist.Name.GetCleanValue(), cleanName, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            // A second artist of the name on the same release is not the one the folder belongs to.
+            return claimedIds.TryGetValue(artist.Id, out var claimed)
+                && new PersonInfo { ProviderIds = claimed }.FindConflictingProvider(person.ProviderIds) is not null
+                    ? null
+                    : artist;
         }
 
         // Null when the linked item is gone, of the wrong kind, or known under a different provider id.
@@ -4277,36 +4358,48 @@ namespace Emby.Server.Implementations.Library
             });
         }
 
-        // Null unless every entity of this name belongs to somebody else.
-        private string? GetCreditIdentitySuffix(BaseItemKind kind, string name, IReadOnlyDictionary<string, string>? providerIds)
+        // The entity of this name the ids do not rule out, or the suffix to file a new one under when
+        // every entity of this name belongs to somebody else. Neither when the ids decide nothing.
+        private (BaseItem? Match, string? IdentitySuffix) FindCreditIdentity(
+            BaseItemKind kind,
+            string name,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds,
+            Func<BaseItem, bool> isPreferred)
         {
             if (providerIds is null || providerIds.Count == 0)
             {
-                return null;
+                return (null, null);
             }
 
-            var named = FindByCleanName(kind, name);
-            if (named.Count == 0 || named.Any(e => e.FindConflictingProvider(providerIds) is null))
+            string? conflict = null;
+            foreach (var entity in FindByCleanName(kind, name).OrderBy(e => isPreferred(e) ? 0 : 1))
             {
-                return null;
+                var entityConflict = FindIdentityConflict(entity, providerIds, claimedIds);
+                if (entityConflict is null)
+                {
+                    return (entity, null);
+                }
+
+                conflict ??= entityConflict;
             }
 
-            var conflict = named[0].FindConflictingProvider(providerIds);
-            return conflict is null ? null : GetIdentitySuffix(conflict, providerIds[conflict]);
+            return (null, conflict is null ? null : GetIdentitySuffix(conflict, providerIds[conflict]));
         }
 
         private static bool IsMusicArtistCredit(PersonKind kind)
             => kind is PersonKind.Artist or PersonKind.AlbumArtist;
 
-        private MusicArtist? GetOrCreateArtist(string name, IReadOnlyDictionary<string, string>? providerIds)
+        private MusicArtist? GetOrCreateArtist(
+            string name,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
         {
             try
             {
-                return CreateItemByName<MusicArtist>(
-                    MusicArtist.GetPath,
-                    name,
-                    new DtoOptions(true),
-                    GetCreditIdentitySuffix(BaseItemKind.MusicArtist, name, providerIds));
+                var (match, suffix) = FindCreditIdentity(BaseItemKind.MusicArtist, name, providerIds, claimedIds, e => e is MusicArtist { IsAccessedByName: false });
+                return match as MusicArtist
+                    ?? CreateItemByName<MusicArtist>(MusicArtist.GetPath, name, new DtoOptions(true), suffix);
             }
             catch (Exception ex)
             {
@@ -4493,13 +4586,17 @@ namespace Emby.Server.Implementations.Library
         /// <inheritdoc />
         public Person? GetOrCreatePerson(string name)
         {
-            return GetOrCreatePerson(name, null);
+            return GetOrCreatePerson(name, null, null);
         }
 
-        private Person? GetOrCreatePerson(string name, IReadOnlyDictionary<string, string>? providerIds)
+        private Person? GetOrCreatePerson(
+            string name,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
         {
-            var suffix = GetCreditIdentitySuffix(BaseItemKind.Person, name, providerIds);
-            var personEntity = suffix is null ? GetPerson(name) : null;
+            var spelledId = GetItemByNameId<Person>(Person.GetPath(name));
+            var (match, suffix) = FindCreditIdentity(BaseItemKind.Person, name, providerIds, claimedIds, e => e.Id.Equals(spelledId));
+            var personEntity = match as Person ?? (suffix is null ? GetPerson(name) : null);
             if (personEntity is not null)
             {
                 return personEntity;
@@ -4529,14 +4626,18 @@ namespace Emby.Server.Implementations.Library
         /// <inheritdoc />
         public BaseItem? GetOrCreateCreditItem(string name, PersonKind kind)
         {
-            return GetOrCreateCreditItem(name, kind, null);
+            return GetOrCreateCreditItem(name, kind, null, null);
         }
 
-        private BaseItem? GetOrCreateCreditItem(string name, PersonKind kind, IReadOnlyDictionary<string, string>? providerIds)
+        private BaseItem? GetOrCreateCreditItem(
+            string name,
+            PersonKind kind,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
         {
             return IsMusicArtistCredit(kind)
-                ? GetOrCreateArtist(name, providerIds)
-                : GetOrCreatePerson(name, providerIds);
+                ? GetOrCreateArtist(name, providerIds, claimedIds)
+                : GetOrCreatePerson(name, providerIds, claimedIds);
         }
 
         // Null when the person's folder cannot be created.
@@ -4588,7 +4689,10 @@ namespace Emby.Server.Implementations.Library
                 {
                     foreach (var id in person.ProviderIds)
                     {
-                        if (!string.Equals(personEntity.GetProviderId(id.Key), id.Value, StringComparison.OrdinalIgnoreCase))
+                        // An id on a locked item was put there by somebody, so it is only ever completed.
+                        var known = personEntity.GetProviderId(id.Key);
+                        if (!string.Equals(known, id.Value, StringComparison.OrdinalIgnoreCase)
+                            && (!personEntity.IsLocked || string.IsNullOrEmpty(known)))
                         {
                             personEntity.SetProviderId(id.Key, id.Value);
                             saveEntity = true;

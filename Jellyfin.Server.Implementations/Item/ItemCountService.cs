@@ -188,7 +188,7 @@ public class ItemCountService : IItemCountService
         }
         else if (kind is BaseItemKind.Person or BaseItemKind.MusicArtist)
         {
-            CountByCreditedItem(context, related, nameItems, result);
+            CountByCreditedItem(context, related, kind, nameItems, result);
         }
         else if (kind == BaseItemKind.Year)
         {
@@ -242,6 +242,7 @@ public class ItemCountService : IItemCountService
     private void CountByCreditedItem(
         JellyfinDbContext context,
         IQueryable<BaseItemEntity> related,
+        BaseItemKind kind,
         NameItem[] nameItems,
         Dictionary<Guid, ItemCounts> result)
     {
@@ -258,6 +259,24 @@ public class ItemCountService : IItemCountService
         foreach (var group in grouped.GroupBy(g => g.ItemId))
         {
             result[group.Key] = ItemCountBuilder.Build(_itemTypeLookup, group.Select(x => (x.Type, x.Count)));
+        }
+
+        if (kind != BaseItemKind.MusicArtist)
+        {
+            return;
+        }
+
+        // An artist with a folder in several libraries counts what any of its items is credited on, once.
+        var sameArtists = SameArtistQuery.GetSameArtistIds(context, ids, _itemTypeLookup.BaseItemKindNames[BaseItemKind.MusicArtist]);
+        foreach (var (id, sameIds) in sameArtists.Where(e => e.Value.Length > 1))
+        {
+            var counts = context.PeopleBaseItemMap.AsNoTracking()
+                .WhereOneOrMany(sameIds, m => m.People.ItemId)
+                .Join(related, m => m.ItemId, e => e.Id, (m, e) => new { e.Type, e.Id })
+                .GroupBy(x => x.Type)
+                .Select(g => new { Type = g.Key, Count = g.Select(x => x.Id).Distinct().Count() })
+                .ToArray();
+            result[id] = ItemCountBuilder.Build(_itemTypeLookup, counts.Select(x => (x.Type, x.Count)));
         }
     }
 

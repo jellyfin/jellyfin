@@ -10,13 +10,16 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
 using Jellyfin.Server.Implementations.Item;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
@@ -37,6 +40,8 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
 
     private readonly IServerConfigurationManager? _previousConfigurationManager;
     private readonly IFileSystem? _previousFileSystem;
+    private readonly ILibraryManager? _previousLibraryManager;
+    private readonly IMediaSourceManager? _previousMediaSourceManager;
     private readonly string _peoplePath;
     private readonly ServerLibraryManager _libraryManager;
 
@@ -45,6 +50,9 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
         // Person.GetPath resolves through these process-wide statics; restored in Dispose.
         _previousConfigurationManager = BaseItem.ConfigurationManager;
         _previousFileSystem = BaseItem.FileSystem;
+        _previousLibraryManager = BaseItem.LibraryManager;
+        _previousMediaSourceManager = BaseItem.MediaSourceManager;
+        BaseItem.MediaSourceManager = Mock.Of<IMediaSourceManager>();
         var fileSystem = new Mock<IFileSystem>();
         fileSystem.Setup(f => f.GetValidFilename(It.IsAny<string>())).Returns<string>(name => name);
         BaseItem.FileSystem = fileSystem.Object;
@@ -100,12 +108,19 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
         }
 
         _libraryManager = CreateLibraryManager(lookup);
+
+        // Saving a person asks for the libraries it belongs to, which is none.
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns(new List<Folder>());
+        BaseItem.LibraryManager = libraryManager.Object;
     }
 
     protected override void Dispose(bool disposing)
     {
         BaseItem.ConfigurationManager = _previousConfigurationManager!;
         BaseItem.FileSystem = _previousFileSystem!;
+        BaseItem.LibraryManager = _previousLibraryManager!;
+        BaseItem.MediaSourceManager = _previousMediaSourceManager!;
         if (Directory.Exists(_peoplePath))
         {
             Directory.Delete(_peoplePath, true);
@@ -189,12 +204,98 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
         Assert.Equal(_otherPersonId, GetLinkedPersonId());
     }
 
-    private static PersonInfo Credit(string name) => new()
+    [Fact]
+    public void UpdatePeople_TwoPeopleOfOneNameWithoutIds_KeepsEachCreditOnItsPerson()
     {
-        Name = name,
-        Role = "Hero",
-        Type = PersonKind.Actor
-    };
+        // What an NFO the saver wrote hands back for two humans of one name: only the roles differ.
+        AddStoredCredit("Jonathan Smith", _otherPersonId, "Villain");
+
+        _libraryManager.UpdatePeople(new Movie { Id = _movieId }, [Credit("Jonathan Smith", "Villain"), Credit("Jonathan Smith")]);
+
+        Assert.Equal(_linkedPersonId, GetLinkedPersonId("Hero"));
+        Assert.Equal(_otherPersonId, GetLinkedPersonId("Villain"));
+    }
+
+    [Fact]
+    public void UpdatePeople_TwoPeopleOfOneNameWithNewRoles_StayTwoPeople()
+    {
+        AddStoredCredit("Jonathan Smith", _otherPersonId, "Villain");
+
+        _libraryManager.UpdatePeople(new Movie { Id = _movieId }, [Credit("Jonathan Smith", "Held"), Credit("Jonathan Smith", "Schurke")]);
+
+        Assert.Equal(_linkedPersonId, GetLinkedPersonId("Held"));
+        Assert.Equal(_otherPersonId, GetLinkedPersonId("Schurke"));
+    }
+
+    [Fact]
+    public void UpdatePeople_FirstRefreshWithTwoPeopleOfOneName_CreatesTwoPeople()
+    {
+        _libraryManager.UpdatePeople(
+            new Movie { Id = _movieId },
+            [Credit("Twin Name", "Hero", "10"), Credit("Twin Name", "Villain", "20")]);
+
+        var hero = GetLinkedPersonId("Hero");
+        var villain = GetLinkedPersonId("Villain");
+        Assert.NotEqual(hero, villain);
+        Assert.Equal("10", GetTmdbId(hero));
+        Assert.Equal("20", GetTmdbId(villain));
+    }
+
+    [Fact]
+    public void UpdatePeople_EveryPersonOfThatNameIsSomebodyElse_CreatesASuffixedPerson()
+    {
+        _libraryManager.UpdatePeople(new Movie { Id = _movieId }, [Credit("John Smith", "Hero", "2")]);
+
+        var personId = GetLinkedPersonId();
+        Assert.NotEqual(_linkedPersonId, personId);
+        Assert.Equal("1", GetTmdbId(_linkedPersonId));
+        Assert.Equal("2", GetTmdbId(personId));
+        using var ctx = CreateDbContext();
+        Assert.EndsWith("John Smith [Tmdb-2]", ctx.BaseItems.Single(e => e.Id.Equals(personId)).Path, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UpdatePeople_PersonOfThatNameWithoutConflictingIds_IsReused()
+    {
+        _libraryManager.UpdatePeople(new Movie { Id = _movieId }, [Credit("Someone Else", "Hero", "3")]);
+
+        Assert.Equal(_otherPersonId, GetLinkedPersonId());
+        Assert.Equal("3", GetTmdbId(_otherPersonId));
+    }
+
+    [Fact]
+    public void UpdatePeople_NamesakeWithoutIdsBesideAConflictingPerson_LeavesTheConflictingPersonAlone()
+    {
+        // The older John Smith is somebody else, the newer one could be anybody.
+        var namesakeId = Guid.NewGuid();
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItems.Add(CreatePersonEntity(new ItemTypeLookup(), namesakeId, "John Smith"));
+            ctx.SaveChanges();
+        }
+
+        _libraryManager.UpdatePeople(new Movie { Id = _movieId }, [Credit("John Smith", "Hero", "2")]);
+
+        Assert.Equal(namesakeId, GetLinkedPersonId());
+        Assert.Equal("1", GetTmdbId(_linkedPersonId));
+        Assert.Equal("2", GetTmdbId(namesakeId));
+    }
+
+    private static PersonInfo Credit(string name, string role = "Hero", string? tmdbId = null)
+    {
+        var credit = new PersonInfo
+        {
+            Name = name,
+            Role = role,
+            Type = PersonKind.Actor
+        };
+        if (tmdbId is not null)
+        {
+            credit.ProviderIds["Tmdb"] = tmdbId;
+        }
+
+        return credit;
+    }
 
     private static BaseItemEntity CreatePersonEntity(ItemTypeLookup lookup, Guid id, string name) => new()
     {
@@ -204,6 +305,48 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
         CleanName = name.GetCleanValue(),
         DateCreated = DateTime.UtcNow
     };
+
+    private void AddStoredCredit(string name, Guid personId, string role)
+    {
+        using var ctx = CreateDbContext();
+        var creditId = Guid.NewGuid();
+        ctx.Peoples.Add(new People
+        {
+            Id = creditId,
+            Name = name,
+            CleanName = name.GetCleanValue(),
+            ItemId = personId,
+            PersonType = nameof(PersonKind.Actor)
+        });
+        ctx.PeopleBaseItemMap.Add(new PeopleBaseItemMap
+        {
+            Item = null!,
+            ItemId = _movieId,
+            People = null!,
+            PeopleId = creditId,
+            ListOrder = 1,
+            Role = role
+        });
+        ctx.SaveChanges();
+    }
+
+    private string? GetTmdbId(Guid personId)
+    {
+        using var ctx = CreateDbContext();
+        return ctx.BaseItemProviders
+            .Where(e => e.ItemId.Equals(personId) && e.ProviderId == "Tmdb")
+            .Select(e => e.ProviderValue)
+            .SingleOrDefault();
+    }
+
+    private Guid GetLinkedPersonId(string role)
+    {
+        using var ctx = CreateDbContext();
+        return ctx.PeopleBaseItemMap
+            .Where(e => e.ItemId.Equals(_movieId) && e.Role == role)
+            .Select(e => e.People.ItemId)
+            .Single();
+    }
 
     private Guid GetLinkedPersonId()
     {
@@ -224,6 +367,12 @@ public sealed class PersonCreditResolutionTests : SqliteDbTestFixture
         configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
         configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
         fixture.Inject<IItemRepository>(repository);
+        var appHost = new Mock<IServerApplicationHost>();
+        appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns<string>(path => path);
+        fixture.Inject<IItemPersistenceService>(new ItemPersistenceService(
+            CreateDbContextFactory(),
+            appHost.Object,
+            NullLogger<ItemPersistenceService>.Instance));
         fixture.Inject<IPeopleRepository>(new PeopleRepository(CreateDbContextFactory(), lookup, new Mock<IItemQueryHelpers>().Object));
         fixture.Inject<ILinkedChildrenService>(new LinkedChildrenService(CreateDbContextFactory(), lookup, repository));
         return fixture.Create<ServerLibraryManager>();

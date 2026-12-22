@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
+using Emby.Server.Implementations.Library.Validators;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
@@ -13,6 +15,8 @@ using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
@@ -345,6 +349,88 @@ public sealed class MusicArtistCreditTests : IDisposable
 
         Assert.Empty(result);
     }
+
+    [Fact]
+    public void GetItemList_SecondFolderArtistOfTheSameName_ListsTheSameReleases()
+    {
+        var otherId = AddNamesake();
+
+        Assert.Equal(_albumId, Assert.Single(_repository.GetItemList(MusicQuery(q => q.AlbumArtistIds = [otherId]))).Id);
+        Assert.Equal(_guestAlbumId, Assert.Single(_repository.GetItemList(MusicQuery(q => q.ContributingArtistIds = [otherId]))).Id);
+        Assert.Equal(2, _repository.GetItemList(MusicQuery(q => q.ArtistIds = [otherId])).Count);
+        Assert.Equal(_unrelatedAlbumId, Assert.Single(_repository.GetItemList(MusicQuery(q => q.ExcludeArtistIds = [otherId]))).Id);
+        Assert.Equal(2, CountAlbums(otherId));
+        Assert.Equal(2, CountAlbums(_artistItemId));
+    }
+
+    [Theory]
+    [InlineData("1", "1", 2)]
+    [InlineData("1", "2", 0)]
+    public void GetItemList_ArtistsOfOneNameWithIds_ShareReleasesOnlyWhenTheIdsAgree(string firstId, string secondId, int expected)
+    {
+        var otherId = AddNamesake();
+        using (var ctx = CreateDbContext())
+        {
+            ctx.BaseItemProviders.Add(new BaseItemProvider { Item = null!, ItemId = _artistItemId, ProviderId = "MusicBrainzArtist", ProviderValue = firstId });
+            ctx.BaseItemProviders.Add(new BaseItemProvider { Item = null!, ItemId = otherId, ProviderId = "MusicBrainzArtist", ProviderValue = secondId });
+            ctx.SaveChanges();
+        }
+
+        Assert.Equal(expected, _repository.GetItemList(MusicQuery(q => q.ArtistIds = [otherId])).Count);
+        Assert.Equal(expected, CountAlbums(otherId));
+        Assert.Equal(2, CountAlbums(_artistItemId));
+    }
+
+    [Fact]
+    public async Task ArtistsValidator_CreditsOfARemovedFolderArtist_AreLinkedToTheRemainingOne()
+    {
+        var otherId = AddNamesake();
+        var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();
+        factory.Setup(f => f.CreateDbContext()).Returns(CreateDbContext);
+        var people = new PeopleRepository(factory.Object, new ItemTypeLookup(), Mock.Of<IItemQueryHelpers>());
+        using (var ctx = CreateDbContext())
+        {
+            await ctx.BaseItems.Where(e => e.Id.Equals(_artistItemId)).ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        }
+
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(l => l.GetUnlinkedCredits()).Returns(people.GetUnlinkedCredits);
+        libraryManager
+            .Setup(l => l.GetOrCreateCreditItem("Miles Davis", It.IsAny<PersonKind>()))
+            .Returns(new MusicArtist { Id = otherId, Name = "Miles Davis" });
+        libraryManager
+            .Setup(l => l.LinkCreditsToItem(It.IsAny<string>(), It.IsAny<PersonKind>(), It.IsAny<Guid>()))
+            .Returns<string, PersonKind, Guid>(people.LinkCreditsToItem);
+        libraryManager.Setup(l => l.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([]);
+        libraryManager.Setup(l => l.GetItemList(It.IsAny<InternalItemsQuery>())).Returns([]);
+        libraryManager.Setup(l => l.GetArtists(It.IsAny<IReadOnlyList<string>>())).Returns(new Dictionary<string, MusicArtist[]>());
+        var itemRepository = new Mock<IItemRepository>();
+        itemRepository.Setup(r => r.GetAllArtistNames()).Returns([]);
+
+        await new ArtistsValidator(libraryManager.Object, NullLogger<ArtistsValidator>.Instance, itemRepository.Object)
+            .Run(new Progress<double>(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, _repository.GetItemList(MusicQuery(q => q.ArtistIds = [otherId])).Count);
+    }
+
+    private Guid AddNamesake()
+    {
+        var id = Guid.NewGuid();
+        using var ctx = CreateDbContext();
+        ctx.BaseItems.Add(new BaseItemEntity
+        {
+            Id = id,
+            Type = _artistTypeName,
+            Name = "Miles Davis",
+            CleanName = "miles davis",
+            IsFolder = true
+        });
+        ctx.SaveChanges();
+        return id;
+    }
+
+    private int CountAlbums(Guid artistId)
+        => _countService.GetItemCountsForNameItem(BaseItemKind.MusicArtist, artistId, [BaseItemKind.MusicAlbum], new InternalItemsQuery()).AlbumCount;
 
     private static void AddCredit(JellyfinDbContext ctx, Guid creditId, PersonKind kind, Guid onItemId)
     {

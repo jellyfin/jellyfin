@@ -50,6 +50,10 @@ public class ArtistsValidator
     /// <returns>Task.</returns>
     public async Task Run(IProgress<double> progress, CancellationToken cancellationToken)
     {
+        // First, so an artist whose folder went with its library is replaced by another of its name
+        // before anything asks who is still credited.
+        LinkUnlinkedCredits(cancellationToken);
+
         var names = _itemRepo.GetAllArtistNames();
         var existingArtistIds = _libraryManager.GetItemIds(new InternalItemsQuery
         {
@@ -125,5 +129,30 @@ public class ArtistsValidator
         _libraryManager.DeleteItemsUnsafeFast(deadEntities, deleteSourceFiles: true);
 
         progress.Report(100);
+    }
+
+    private void LinkUnlinkedCredits(CancellationToken cancellationToken)
+    {
+        foreach (var credit in _libraryManager.GetUnlinkedCredits())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (credit.Type is not (PersonKind.Artist or PersonKind.AlbumArtist))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (_libraryManager.GetOrCreateCreditItem(credit.Name, credit.Type) is { } artist)
+                {
+                    _libraryManager.LinkCreditsToItem(credit.Name, credit.Type, artist.Id);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error linking {Kind} credit {Name}", credit.Type, credit.Name);
+            }
+        }
     }
 }
