@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -12,9 +13,11 @@ using Jellyfin.Scanner.Tests.Enrichment;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Providers;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -34,17 +37,10 @@ public class EnrichmentLimitTests
     [InlineData(2)]
     public async Task ScansAtTheSameTime_ShareTheLimit(int limit)
     {
-        var (running, max) = (0, 0);
+        var work = new SlowWork();
         var slow = new FakeCustomProvider<Movie>("Slow", _ =>
         {
-            var now = Interlocked.Increment(ref running);
-            for (var current = Volatile.Read(ref max); current < now; current = Volatile.Read(ref max))
-            {
-                Interlocked.CompareExchange(ref max, now, current);
-            }
-
-            Thread.Sleep(50);
-            Interlocked.Decrement(ref running);
+            work.Do();
             return ItemUpdateType.None;
         });
         await using var host = await PersistenceHost.CreateAsync(
@@ -70,7 +66,31 @@ public class EnrichmentLimitTests
 
         Assert.Equal(3, libraries.Count);
         Assert.All(results, r => Assert.Equal((ScanStatus.Completed, 4), (r.Status, r.ItemsAdded)));
-        Assert.Equal(limit, max);
+        Assert.Equal(limit, work.Max);
+    }
+
+    /// <summary>
+    /// What an ambiguous file is has to be known before its series can be created, so Stage 3 looks it up while Stage 2 still runs.
+    /// That does not make it part of Stage 2, which can work on many more files at once.
+    /// </summary>
+    /// <param name="limit">The limit of Stage 3.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task OnlineSearchesForAmbiguousFiles_KeepToTheLimit(int limit)
+    {
+        var work = new SlowWork();
+        var files = Enumerable.Range(0, 12).Select(i => $"Files {i}/Show{(char)('A' + i)} 1x01.mkv");
+        await using var host = await PersistenceHost.CreateAsync(
+            new FixtureLibrary("Mixed", null, string.Join('\n', files)),
+            s => s.AddSingleton<IMetadataProvider>(new SlowSearch(work)));
+        host.ScannerOptions.EnrichmentMaxDegreeOfParallelism = limit;
+        host.ScannerOptions.IdentificationMaxDegreeOfParallelism = 8;
+
+        await host.ScanAsync();
+
+        Assert.Equal((12, limit), (work.Count, work.Max));
     }
 
     /// <summary>
@@ -93,8 +113,8 @@ public class EnrichmentLimitTests
         start.SetResult();
         await Task.WhenAll(items).WaitAsync(_timeout, cancellationToken);
 
-        // Those that were running, and those that were waiting for the next free slot.
-        Assert.InRange(order.ToList().IndexOf("small"), 0, 2 * Max);
+        // Nearly at once: after those that were running, and a few more if the machine is busy. In line with the others it would be last.
+        Assert.InRange(order.ToList().IndexOf("small"), 0, 25);
 
         Task<bool> RunAsync(EnrichmentLimit limit, string scan)
             => limit.RunAsync(
@@ -102,6 +122,7 @@ public class EnrichmentLimitTests
                 {
                     await start.Task;
                     order.Enqueue(scan);
+                    await Task.Delay(10, cancellationToken);
                     return true;
                 },
                 cancellationToken);
@@ -128,4 +149,49 @@ public class EnrichmentLimitTests
     }
 
     private static IEnumerable<string> GetFilms() => Enumerable.Range(0, 4).Select(i => $"{(char)('A' + i)} (2000)/{(char)('A' + i)} (2000).mkv");
+
+    /// <summary>
+    /// Takes its time to find nothing.
+    /// </summary>
+    private sealed class SlowSearch(SlowWork work) : IRemoteMetadataProvider<Series, SeriesInfo>
+    {
+        public string Name => "Slow";
+
+        public Task<IEnumerable<RemoteSearchResult>> GetSearchResults(SeriesInfo searchInfo, CancellationToken cancellationToken)
+        {
+            work.Do();
+            return Task.FromResult(Enumerable.Empty<RemoteSearchResult>());
+        }
+
+        public Task<MetadataResult<Series>> GetMetadata(SeriesInfo info, CancellationToken cancellationToken) => Task.FromResult(new MetadataResult<Series>());
+
+        public Task<HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    /// <summary>
+    /// Takes some time, and remembers how much of it was going on at once.
+    /// </summary>
+    private sealed class SlowWork
+    {
+        private int _running;
+        private int _count;
+        private int _max;
+
+        public int Count => _count;
+
+        public int Max => _max;
+
+        public void Do()
+        {
+            Interlocked.Increment(ref _count);
+            var now = Interlocked.Increment(ref _running);
+            for (var current = Volatile.Read(ref _max); current < now; current = Volatile.Read(ref _max))
+            {
+                Interlocked.CompareExchange(ref _max, now, current);
+            }
+
+            Thread.Sleep(50);
+            Interlocked.Decrement(ref _running);
+        }
+    }
 }

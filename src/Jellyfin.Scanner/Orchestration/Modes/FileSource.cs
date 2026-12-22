@@ -263,7 +263,7 @@ internal sealed class FileSource : ISubtreeSource
 
         async ValueTask AddAsync(IdentificationResult result, ScanContext context, CancellationToken token)
         {
-            if (await BuildAsync(result, context, token).ConfigureAwait(false) is { } item)
+            if (await BuildAsync(result, context, run, token).ConfigureAwait(false) is { } item)
             {
                 run.Progress.AddIdentified();
                 items.Enqueue(new ScanItem(item, context));
@@ -336,11 +336,19 @@ internal sealed class FileSource : ISubtreeSource
         }
     }
 
-    private async ValueTask<IdentifiedItem?> BuildAsync(IdentificationResult result, ScanContext context, CancellationToken cancellationToken)
+    private async ValueTask<IdentifiedItem?> BuildAsync(IdentificationResult result, ScanContext context, ScanRun run, CancellationToken cancellationToken)
     {
         try
         {
-            result = await _ambiguityResolver.ResolveAsync(result, context, EnrichmentSettings.Create(context), cancellationToken).ConfigureAwait(false);
+            if (result.IsAmbiguous)
+            {
+                // This belongs to Stage 3, because it can search online, so it has to keep to its limit. It cannot wait for the rest of
+                // that stage: what the file is decides which containers it is in.
+                result = await run.EnrichmentLimit.RunAsync(
+                    async () => await _ambiguityResolver.ResolveAsync(result, context, EnrichmentSettings.Create(context), cancellationToken).ConfigureAwait(false),
+                    cancellationToken).ConfigureAwait(false);
+            }
+
             return await _builder.BuildAsync(result, context, cancellationToken).ConfigureAwait(false) is { } item
                 ? await InterceptAsync(item, context, cancellationToken).ConfigureAwait(false)
                 : null;
