@@ -48,7 +48,7 @@ public sealed record PersistenceOperation
 
     /// <summary>
     /// Gets the keys that the data of users about the item is stored under, see <see cref="BaseItem.GetUserDataKeys"/>.
-    /// Data that was left by a deleted item with one of these keys is handed to this item.
+    /// A new item gets the data that was left by a deleted one with one of these keys.
     /// </summary>
     public IReadOnlyList<string> UserDataKeys { get; init; } = [];
 

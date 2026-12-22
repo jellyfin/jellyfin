@@ -45,8 +45,8 @@ internal sealed class LibraryEventPublisher
             _libraryManager.UnregisterItem(operation.ItemId);
         }
 
-        // Saving one with its old links would lose the replacements, so it is read again when it is needed.
-        foreach (var id in reroutedIds)
+        // Only the database has their new links and user data. Saving one with its old links would lose the replacements.
+        foreach (var id in reroutedIds.Concat(plan.UserDataHeirs.Select(h => h.ItemId)))
         {
             _libraryManager.UnregisterItem(id);
         }

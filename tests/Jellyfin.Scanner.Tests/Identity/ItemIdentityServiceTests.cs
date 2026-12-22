@@ -25,7 +25,11 @@ public sealed class ItemIdentityServiceTests : IDisposable
         _loggers = new LoggerFactory([_errors]);
     }
 
-    public void Dispose() => _loggers.Dispose();
+    public void Dispose()
+    {
+        _loggers.Dispose();
+        _errors.Dispose();
+    }
 
     [Fact]
     public void Match_SameFileIsBetterThanSameMovie()

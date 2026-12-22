@@ -300,6 +300,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<DeletionPlanner>();
         services.AddSingleton<ItemFileCleaner>();
         services.AddSingleton<UserDataKeyReader>();
+        services.AddSingleton<UserDataHeirFinder>();
         services.AddSingleton<LibraryEventPublisher>();
         services.AddSingleton<MetadataSaveQueue>();
     }

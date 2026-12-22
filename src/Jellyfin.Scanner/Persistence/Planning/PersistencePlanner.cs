@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Deletion;
+using Jellyfin.Scanner.Persistence.UserData;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
@@ -28,6 +29,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private readonly ReferenceUpdater _references;
     private readonly VersionPlanner _versions;
     private readonly DeletionPlanner _deletions;
+    private readonly UserDataHeirFinder _heirs;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PersistencePlanner"/> class.
@@ -41,6 +43,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     /// <param name="references">Updates references between items.</param>
     /// <param name="versions">Plans versions and parts.</param>
     /// <param name="deletions">Plans deletions.</param>
+    /// <param name="heirs">Finds what gets the user data of deleted items.</param>
     public PersistencePlanner(
         ILibraryManager libraryManager,
         IFileSystem fileSystem,
@@ -50,7 +53,8 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         ContainerMatcher containers,
         ReferenceUpdater references,
         VersionPlanner versions,
-        DeletionPlanner deletions)
+        DeletionPlanner deletions,
+        UserDataHeirFinder heirs)
     {
         _libraryManager = libraryManager;
         _fileSystem = fileSystem;
@@ -61,6 +65,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _references = references;
         _versions = versions;
         _deletions = deletions;
+        _heirs = heirs;
     }
 
     /// <inheritdoc />
@@ -92,6 +97,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             CorrelationId = request.CorrelationId,
             SubtreeRoot = input.SubtreeRoot,
             Operations = operations,
+            UserDataHeirs = _heirs.Find(state),
             FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request.CorrelationId)
         });
     }

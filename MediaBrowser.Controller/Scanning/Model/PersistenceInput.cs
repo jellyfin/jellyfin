@@ -40,6 +40,12 @@ public sealed record PersistenceInput
     public IReadOnlyList<ScannedFile> MovableFiles { get; init; } = [];
 
     /// <summary>
+    /// Gets the IDs of the items that the scan has added so far, in all libraries. One of them can have the place of an item whose
+    /// file is gone.
+    /// </summary>
+    public IReadOnlyList<Guid> AddedItems { get; init; } = [];
+
+    /// <summary>
     /// Gets a value indicating whether the library root was reachable. When <c>false</c> the planner must not delete anything.
     /// </summary>
     public bool IsLibraryRootReachable { get; init; } = true;

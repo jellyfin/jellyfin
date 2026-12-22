@@ -70,6 +70,12 @@ public sealed record EnrichedItem
     public bool WasFileModified { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the item was never refreshed without a failure before, for example because a provider did
+    /// not respond. It can have got the IDs that tell what it is just now.
+    /// </summary>
+    public bool IsFirstRefresh { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether any metadata field changed compared to the stored item.
     /// </summary>
     public bool MetadataChanged { get; init; }

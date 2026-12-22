@@ -250,13 +250,19 @@ public sealed partial class BaseItemRepository
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                // Last, because it can come from what was deleted.
-                var userData = saves.Count == 0 ? null : UserDataWriter.Save(context, saves.Select(o => (o.ItemId, o.UserDataKeys)).ToList());
+                // Last, because it can come from what was deleted. What is neither new nor an heir keeps what it has.
+                var userData = UserDataWriter.Save(
+                    context,
+                    saves.Where(o => o.Kind == PersistenceOperationKind.Insert || o.Source is { IsFirstRefresh: true }).Select(o => (o.ItemId, Keys: o.UserDataKeys))
+                        .Concat(plan.UserDataHeirs)
+                        .Concat(saves.Select(o => (o.ItemId, Keys: (IReadOnlyList<string>)[])))
+                        .DistinctBy(i => i.ItemId)
+                        .ToList());
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
                 foreach (var operation in saves)
                 {
-                    operation.Item!.UserData = userData![operation.ItemId].ToArray();
+                    operation.Item!.UserData = userData[operation.ItemId].ToArray();
                 }
             }
         }

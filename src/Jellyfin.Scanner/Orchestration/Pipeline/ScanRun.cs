@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using Jellyfin.Scanner.Orchestration.Progress;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
@@ -37,6 +38,11 @@ internal sealed class ScanRun
     /// Gets or sets the totals so far.
     /// </summary>
     public required ScanResult Totals { get; set; }
+
+    /// <summary>
+    /// Gets the IDs of the files and folders that were added so far. Only Stage 4 uses it, one subtree after the other.
+    /// </summary>
+    public List<Guid> AddedItems { get; } = [];
 
     /// <summary>
     /// Gets the playlists and box sets that are read once everything else is stored.

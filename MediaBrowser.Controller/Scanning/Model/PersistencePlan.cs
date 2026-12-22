@@ -35,6 +35,12 @@ public sealed record PersistencePlan
     public IReadOnlyList<PersistenceOperation> Operations { get; init; } = [];
 
     /// <summary>
+    /// Gets the stored items that get what users did with the deleted ones, with the keys of their user data. New items, and those that
+    /// are refreshed for the first time, get what was left under their keys anyway. All others keep what they have.
+    /// </summary>
+    public IReadOnlyList<(Guid ItemId, IReadOnlyList<string> Keys)> UserDataHeirs { get; init; } = [];
+
+    /// <summary>
     /// Gets the post-processing jobs to enqueue once the plan has been committed.
     /// </summary>
     public IReadOnlyList<PostProcessingJob> FollowUpJobs { get; init; } = [];

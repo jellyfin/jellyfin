@@ -18,8 +18,11 @@ namespace Jellyfin.Server.Implementations.Item;
 internal static class UserDataWriter
 {
     /// <summary>
-    /// Copies the data of items to the items that take their place. Users who already have data there keep that.
+    /// Copies the data of items to the items that take their place, for users who have none there.
     /// </summary>
+    /// <remarks>
+    /// This is for items without a key in common. If they have one, <see cref="Save"/> lets the newer data win afterwards.
+    /// </remarks>
     /// <param name="context">The database context. The caller owns the transaction.</param>
     /// <param name="replacements">The IDs of the new items, by the IDs of the old ones.</param>
     /// <param name="keys">The keys of the new items by their IDs. Nothing is copied to items that are not listed.</param>

@@ -113,7 +113,8 @@ internal sealed class SubtreeWriter : IDisposable
     }
 
     private static void AddTotals(PersistenceResult result, ScanRun run)
-        => run.Totals = run.Totals with
+    {
+        run.Totals = run.Totals with
         {
             ItemsAdded = run.Totals.ItemsAdded + result.Inserted.Count,
             ItemsUpdated = run.Totals.ItemsUpdated + result.Updated.Count,
@@ -121,6 +122,12 @@ internal sealed class SubtreeWriter : IDisposable
             ItemsRemoved = run.Totals.ItemsRemoved + result.Deleted.Count,
             ImagesChanged = run.Totals.ImagesChanged || (result.Committed && result.Plan.Operations.Any(o => o.Source?.ImagesChanged == true))
         };
+        if (result.Committed)
+        {
+            // Without people, genres and the like, which have no source.
+            run.AddedItems.AddRange(result.Plan.Operations.Where(o => o is { Kind: PersistenceOperationKind.Insert, Source: not null }).Select(o => o.ItemId));
+        }
+    }
 
     // It could not even be planned, so which of its new files are moved ones is not known. The removed files whose items one of
     // them can be found to be stay, and are deleted in a later scan if they are still gone.
@@ -163,7 +170,7 @@ internal sealed class SubtreeWriter : IDisposable
 
     private async Task<(int SavedItems, int QueuedJobs)> WriteInTurnAsync(EnrichedSubtree subtree, ScanRun run, CancellationToken cancellationToken)
     {
-        var input = CreateInput(subtree);
+        var input = CreateInput(subtree) with { AddedItems = run.AddedItems };
         if (input.Containers.Count + input.Items.Count + input.RemovedFiles.Count == 0)
         {
             return (0, 0);

@@ -45,5 +45,5 @@ public static class ItemKeyedPlanner
 /// </summary>
 public static class ItemListSearchingPlanner
 {
-    public static bool Plan(BaseItem item, List<BaseItem> stored) => stored.Contains(item);
+    public static bool Plan(BaseItem item, IEnumerable<BaseItem> stored) => stored.ToList().Contains(item);
 }

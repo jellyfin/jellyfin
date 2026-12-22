@@ -259,6 +259,28 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.Empty(unrelated.UserData!);
     }
 
+    // An item that was there all the time keeps what the user did with it, unless it takes the place of the deleted one.
+    [Theory]
+    [InlineData(false, false, 2)]
+    [InlineData(true, false, 5)]
+    [InlineData(false, true, 5)]
+    public async Task UserDataOfDeletedItem_DoesNotReplaceThatOfOthers(bool isHeir, bool isFirstRefresh, int expected)
+    {
+        var old = CreateMovie("a");
+        var other = CreateMovie("b");
+        await ApplyAsync(Save(old), Save(other));
+        AddUserData(old.Id, "tmdb", 5);
+        AddUserData(other.Id, "tmdb", 2);
+
+        var update = Save(other, CreateSource(other, "Actor") with { IsFirstRefresh = isFirstRefresh }, "tmdb") with { Kind = PersistenceOperationKind.Update };
+        var plan = CreatePlan([update, Delete(old)]) with { UserDataHeirs = isHeir ? [(other.Id, ["tmdb"])] : [] };
+        await _repository.ApplyPersistencePlanAsync(plan, CancellationToken.None);
+
+        using var context = CreateDbContext();
+        Assert.Equal(expected, context.UserData.Single(u => u.ItemId.Equals(other.Id)).PlayCount);
+        Assert.Equal(expected, Assert.Single(other.UserData!).PlayCount);
+    }
+
     [Fact]
     public async Task InvalidPlan_IsRejected()
     {
