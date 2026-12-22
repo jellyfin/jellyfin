@@ -1,12 +1,8 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence;
-using Jellyfin.Scanner.Persistence.Planning;
-using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
@@ -19,27 +15,21 @@ internal sealed class SubtreeWriter : IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly PersistenceRunner _runner;
-    private readonly StoredItems _storedItems;
-    private readonly VersionPlanner _versions;
-    private readonly IItemIdentityService _identities;
+    private readonly SubtreePersister _persister;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeWriter"/> class.
     /// </summary>
-    /// <param name="runner">Stage 4.</param>
-    /// <param name="storedItems">Reads stored items.</param>
-    /// <param name="versions">Knows the versions of the videos.</param>
-    /// <param name="identities">Tells which items are the same.</param>
-    public SubtreeWriter(PersistenceRunner runner, StoredItems storedItems, VersionPlanner versions, IItemIdentityService identities)
+    /// <param name="runner">Stage 4 at the end of a scan.</param>
+    /// <param name="persister">Stage 4 for a subtree.</param>
+    public SubtreeWriter(PersistenceRunner runner, SubtreePersister persister)
     {
         _runner = runner;
-        _storedItems = storedItems;
-        _versions = versions;
-        _identities = identities;
+        _persister = persister;
     }
 
     /// <summary>
-    /// Writes a subtree, completely or not at all.
+    /// Writes a subtree.
     /// </summary>
     /// <param name="subtree">The subtree.</param>
     /// <param name="run">The scan, whose totals are updated.</param>
@@ -53,8 +43,25 @@ internal sealed class SubtreeWriter : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var (savedItems, queuedJobs) = await WriteInTurnAsync(subtree, run, cancellationToken).ConfigureAwait(false);
-            run.Progress.AddPersisted(subtree.Source.ItemCount, savedItems, queuedJobs);
+            var source = subtree.Source;
+            var input = new SubtreeInput
+            {
+                LibraryId = source.LibraryId,
+                Parts = subtree.Parts,
+                StartedUtc = subtree.StartedUtc,
+                RemovedFiles = source.RemovedFiles,
+                IsLastOfLibrary = source.IsLastOfLibrary,
+                AddedItems = run.AddedItems
+            };
+            var (savedItems, queuedJobs) = (0, 0);
+            await foreach (var result in _persister.WriteAsync(input, run.Request, cancellationToken).ConfigureAwait(false))
+            {
+                AddTotals(result, run);
+                savedItems += result.Inserted.Count + result.Updated.Count + result.Moved.Count;
+                queuedJobs += result.QueuedJobs;
+            }
+
+            run.Progress.AddPersisted(source.ItemCount, savedItems, queuedJobs);
         }
         finally
         {
@@ -89,27 +96,6 @@ internal sealed class SubtreeWriter : IDisposable
     /// <inheritdoc />
     public void Dispose() => _gate.Dispose();
 
-    // Only a file that the database does not know can be a moved one. A version of a video is not an item of its own yet, so
-    // whether it is new only turns out in the plan.
-    private static bool CanHaveNewFiles(EnrichedSubtree subtree)
-        => subtree.Items.Any(i => i.Source.ExistingItemId is null || i.Item is Video { LocalAlternateVersions.Length: > 0 });
-
-    private static PersistenceInput CreateInput(EnrichedSubtree subtree)
-    {
-        var source = subtree.Source;
-        var outermost = source.Containers.Where(c => c.Source.Containers.Count == 0).ToList();
-        return new PersistenceInput
-        {
-            LibraryId = source.LibraryId,
-            SubtreeRoot = outermost.Count == 1 ? outermost[0].Source.Container?.Key : null,
-            Containers = subtree.Containers,
-            Items = subtree.Items,
-            StartedUtc = subtree.StartedUtc,
-            RemovedFiles = source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : [],
-            MovableFiles = CanHaveNewFiles(subtree) && !source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : []
-        };
-    }
-
     private static void AddTotals(PersistenceResult result, ScanRun run)
     {
         run.Totals = run.Totals with
@@ -120,83 +106,5 @@ internal sealed class SubtreeWriter : IDisposable
             ItemsRemoved = run.Totals.ItemsRemoved + result.Deleted.Count,
             ImagesChanged = run.Totals.ImagesChanged || (result.Committed && result.Plan.Operations.Any(o => o.Source?.ImagesChanged == true))
         };
-        if (result.Committed)
-        {
-            // Without people, genres and the like, which have no source.
-            run.AddedItems.AddRange(result.Plan.Operations.Where(o => o is { Kind: PersistenceOperationKind.Insert, Source: not null }).Select(o => o.ItemId));
-        }
-    }
-
-    // It could not even be planned, so which of its new files are moved ones is not known. The removed files whose items one of
-    // them can be found to be stay, and are deleted in a later scan if they are still gone.
-    private void KeepMoveCandidates(EnrichedSubtree subtree)
-    {
-        var removedFiles = subtree.Source.RemovedFiles;
-        var removedIds = removedFiles.GetAll().Select(f => f.KnownItemId!.Value).ToList();
-        if (!CanHaveNewFiles(subtree) || removedIds.Count == 0)
-        {
-            return;
-        }
-
-        IEnumerable<Guid> candidates;
-        try
-        {
-            // Any version can be a new one.
-            var state = new PlanState(CreateInput(subtree));
-            _versions.AddItems(state);
-            var newItems = state.Items.Where(i => i.Container is null && !i.IsPart && i.Source?.Source.ExistingItemId is null).Select(i => i.Item);
-            var index = _identities.CreateIndex(newItems, ItemIdentity.FromItem);
-            candidates = _storedItems.GetByIds(removedIds).Values.Where(s => index.Find(ItemIdentity.FromItem(s)).Any()).Select(s => s.Id).ToList();
-        }
-#pragma warning disable CA1031 // If that cannot be found out either, each of them can be one.
-        catch (Exception)
-#pragma warning restore CA1031
-        {
-            candidates = removedIds;
-        }
-
-        removedFiles.Remove(candidates);
-    }
-
-    private static EnrichedSubtree GetPart(EnrichedSubtree subtree, Subtree part)
-    {
-        var ids = part.Containers.Concat(part.Items).Select(i => i.Source.Item.Id).ToHashSet();
-        return new EnrichedSubtree(part, subtree.Containers.Where(IsPart).ToList(), subtree.Items.Where(IsPart).ToList(), subtree.StartedUtc);
-
-        bool IsPart(EnrichedItem item) => ids.Contains(item.Source.Item.Id);
-    }
-
-    private async Task<(int SavedItems, int QueuedJobs)> WriteInTurnAsync(EnrichedSubtree subtree, ScanRun run, CancellationToken cancellationToken)
-    {
-        var input = CreateInput(subtree) with { AddedItems = run.AddedItems };
-        if (input.Containers.Count + input.Items.Count + input.RemovedFiles.Count == 0)
-        {
-            return (0, 0);
-        }
-
-        var result = await _runner.RunAsync(input, run.Request, cancellationToken).ConfigureAwait(false);
-        if (!result.Committed && subtree.Source.Parts.Count > 0)
-        {
-            // One of them is broken, and would keep the others out in every scan.
-            var (savedItems, queuedJobs) = (0, 0);
-            foreach (var part in subtree.Source.Parts)
-            {
-                var written = await WriteInTurnAsync(GetPart(subtree, part), run, cancellationToken).ConfigureAwait(false);
-                savedItems += written.SavedItems;
-                queuedJobs += written.QueuedJobs;
-            }
-
-            return (savedItems, queuedJobs);
-        }
-
-        // Also if it could not be saved. Otherwise the stored item would be deleted at the end, and its user data with it.
-        subtree.Source.RemovedFiles.Remove(result.Plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Move).Select(o => o.ItemId));
-        if (result.Error is not null && result.Plan.IsEmpty)
-        {
-            KeepMoveCandidates(subtree);
-        }
-
-        AddTotals(result, run);
-        return (result.Inserted.Count + result.Updated.Count + result.Moved.Count, result.QueuedJobs);
     }
 }

@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using MediaBrowser.Controller.Scanning.Model;
 
-namespace Jellyfin.Scanner.Orchestration.Pipeline;
+namespace Jellyfin.Scanner.Persistence.Planning;
 
 /// <summary>
-/// Divides the items of a library into parts that do not depend on each other.
+/// Divides the items of a library into transactions. Stage 3 goes through them in the same order, so it is known before it starts.
 /// </summary>
-internal static class SubtreeBuilder
+internal static class SubtreeDivider
 {
     // Small parts are combined up to this many items. Each commit writes every database page it touched, and items of one
     // library share many index pages, so a few larger transactions write far less than many small ones. A transaction is
@@ -16,36 +16,41 @@ internal static class SubtreeBuilder
     private const int MinimumSize = 100;
 
     /// <summary>
-    /// Creates the subtrees.
+    /// Divides items.
     /// </summary>
-    /// <param name="libraryId">The ID of the library.</param>
+    /// <typeparam name="T">The type of the items.</typeparam>
     /// <param name="containers">The containers.</param>
     /// <param name="items">The other items.</param>
+    /// <param name="getSource">Gets what an item is.</param>
     /// <param name="removedFiles">The files of the library that are gone.</param>
-    /// <returns>The subtrees, in the order of their paths.</returns>
-    public static IEnumerable<Subtree> Create(Guid libraryId, IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
+    /// <returns>The transactions, in the order of their paths. Each has one or more parts that do not depend on each other.</returns>
+    public static IEnumerable<IReadOnlyList<SubtreePart<T>>> Divide<T>(
+        IReadOnlyCollection<T> containers,
+        IReadOnlyCollection<T> items,
+        Func<T, IdentifiedItem> getSource,
+        IReadOnlyList<ScannedFile> removedFiles)
     {
-        var detached = GetDetachedFolders(containers, items, removedFiles);
+        var detached = GetDetachedFolders(containers.Select(getSource).ToList(), items.Select(getSource), removedFiles);
         var groups = new Groups();
-        foreach (var item in containers.Concat(items))
+        foreach (var item in containers.Concat(items).Select(getSource))
         {
             // An item is stored with the outermost container it lies in that is not stored on its own, such as a series, an
             // artist or a box set, and with that come all containers in between. The containers are listed outermost first,
             // and the detached folders come before all others.
-            if (item.Source.Containers.FirstOrDefault(c => !detached.Contains(c.Item.Id)) is { } outermost)
+            if (item.Containers.FirstOrDefault(c => !detached.Contains(c.Item.Id)) is { } outermost)
             {
-                groups.Join(GetId(item), outermost.Item.Id);
+                groups.Join(item.Item.Id, outermost.Item.Id);
             }
 
             // An extra is stored with its owner. If that one is not part of the scan, the extra is on its own.
-            if (!item.Source.Item.OwnerId.Equals(Guid.Empty))
+            if (!item.Item.OwnerId.Equals(Guid.Empty))
             {
-                groups.Join(GetId(item), item.Source.Item.OwnerId);
+                groups.Join(item.Item.Id, item.Item.OwnerId);
             }
         }
 
-        var containersByGroup = containers.ToLookup(c => groups.Find(GetId(c)));
-        var itemsByGroup = items.ToLookup(i => groups.Find(GetId(i)));
+        var containersByGroup = containers.ToLookup(c => groups.Find(getSource(c).Item.Id));
+        var itemsByGroup = items.ToLookup(i => groups.Find(getSource(i).Item.Id));
 
         // A detached folder is stored before anything that lies in it, the outer ones first.
         var ids = containersByGroup.Select(g => g.Key)
@@ -53,27 +58,29 @@ internal static class SubtreeBuilder
             .OrderBy(id => !detached.Contains(id))
             .ThenBy(id => containersByGroup[id].Concat(itemsByGroup[id]).Select(GetPath).Where(p => p.Length > 0).Min(IdentityKey.PathComparer), IdentityKey.PathComparer);
 
-        var parts = new List<Subtree>();
+        var parts = new List<SubtreePart<T>>();
+        var count = 0;
         foreach (var id in ids)
         {
-            parts.Add(new Subtree
+            var part = new SubtreePart<T>(
+                containersByGroup[id].OrderBy(c => getSource(c).Containers.Count).ThenBy(GetPath, IdentityKey.PathComparer).ToList(),
+                itemsByGroup[id].OrderBy(GetPath, IdentityKey.PathComparer).ToList());
+            parts.Add(part);
+            count += part.Containers.Count + part.Items.Count;
+            if (count >= MinimumSize)
             {
-                LibraryId = libraryId,
-                Containers = containersByGroup[id].OrderBy(c => c.Source.Containers.Count).ThenBy(GetPath, IdentityKey.PathComparer).ToList(),
-                Items = itemsByGroup[id].OrderBy(GetPath, IdentityKey.PathComparer).ToList(),
-                RemovedFiles = removedFiles
-            });
-            if (parts.Sum(p => p.ItemCount) >= MinimumSize)
-            {
-                yield return Combine(parts);
+                yield return parts;
                 parts = [];
+                count = 0;
             }
         }
 
         if (parts.Count > 0)
         {
-            yield return Combine(parts);
+            yield return parts;
         }
+
+        string GetPath(T item) => getSource(item).Item.Path ?? string.Empty;
     }
 
     // A plain folder that lies directly in the library, or only in other plain folders, holds nothing but files that do not
@@ -82,14 +89,14 @@ internal static class SubtreeBuilder
     // a movie alone, a series with its seasons, an artist with the albums.
     // A new folder stays with its files if one of them may have been moved: it can then be matched to the stored folder they
     // came from, which needs them in the same plan. Only the folders such a file lies in are kept, not every new one.
-    private static HashSet<Guid> GetDetachedFolders(IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
+    private static HashSet<Guid> GetDetachedFolders(IReadOnlyList<IdentifiedItem> containers, IEnumerable<IdentifiedItem> items, IReadOnlyList<ScannedFile> removedFiles)
     {
         var foldersOfMovedFiles = GetFoldersOfMovedFiles(items, removedFiles);
         return containers
-            .Where(c => c.Source.Container is { } container
+            .Where(c => c.Container is { } container
                 && IsDetachable(container)
-                && c.Source.Containers.All(IsDetachable))
-            .Select(GetId)
+                && c.Containers.All(IsDetachable))
+            .Select(c => c.Item.Id)
             .ToHashSet();
 
         bool IsDetachable(ContainerInfo container)
@@ -98,37 +105,21 @@ internal static class SubtreeBuilder
 
     // A moved file is only found by its size, so a new file can only be one if a removed file has the same size. A file whose
     // size is not known yet, such as a disc folder, can be one in any case.
-    private static HashSet<Guid> GetFoldersOfMovedFiles(IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
+    private static HashSet<Guid> GetFoldersOfMovedFiles(IEnumerable<IdentifiedItem> items, IReadOnlyList<ScannedFile> removedFiles)
     {
-        var removedSizes = removedFiles.GetAll().Select(f => f.Size).Where(s => s > 0).ToHashSet();
+        var removedSizes = removedFiles.Select(f => f.Size).Where(s => s > 0).ToHashSet();
         if (removedSizes.Count == 0)
         {
             return [];
         }
 
         return items
-            .Where(i => i.Source.ExistingItemId is null && (i.Source.Item.Size is not > 0 || removedSizes.Contains(i.Source.Item.Size.Value)))
-            .SelectMany(i => i.Source.Containers)
+            .Where(i => i.ExistingItemId is null && (i.Item.Size is not > 0 || removedSizes.Contains(i.Item.Size.Value)))
+            .SelectMany(i => i.Containers)
             .Where(c => c.Key.Kind == ContainerKind.Folder && c.IsNew)
             .Select(c => c.Item.Id)
             .ToHashSet();
     }
-
-    private static Subtree Combine(List<Subtree> parts)
-        => parts.Count == 1
-            ? parts[0]
-            : new Subtree
-            {
-                LibraryId = parts[0].LibraryId,
-                Containers = parts.SelectMany(p => p.Containers).ToList(),
-                Items = parts.SelectMany(p => p.Items).ToList(),
-                Parts = parts,
-                RemovedFiles = parts[0].RemovedFiles
-            };
-
-    private static Guid GetId(ScanItem item) => item.Source.Item.Id;
-
-    private static string GetPath(ScanItem item) => item.Source.Item.Path ?? string.Empty;
 
     /// <summary>
     /// Knows which IDs belong together.

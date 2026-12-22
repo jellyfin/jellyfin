@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
@@ -8,7 +9,6 @@ namespace Jellyfin.Scanner.Orchestration.Pipeline;
 /// A subtree after Stage 3.
 /// </summary>
 /// <param name="Source">The subtree.</param>
-/// <param name="Containers">The containers, the outermost first.</param>
-/// <param name="Items">The other items.</param>
+/// <param name="Parts">Its parts, without the stored items that could not be enriched.</param>
 /// <param name="StartedUtc">When Stage 3 started with it, in UTC.</param>
-internal sealed record EnrichedSubtree(Subtree Source, IReadOnlyList<EnrichedItem> Containers, IReadOnlyList<EnrichedItem> Items, DateTime StartedUtc);
+internal sealed record EnrichedSubtree(Subtree Source, IReadOnlyList<SubtreePart<EnrichedItem>> Parts, DateTime StartedUtc);

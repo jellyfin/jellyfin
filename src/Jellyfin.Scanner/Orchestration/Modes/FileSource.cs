@@ -15,6 +15,7 @@ using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Queue;
+using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -144,7 +145,7 @@ internal sealed class FileSource : ISubtreeSource
                 removedFiles.GetAll().Count,
                 library.Name);
 
-            foreach (var subtree in SubtreeBuilder.Create(library.Id, containers, items, removedFiles))
+            foreach (var subtree in Subtree.Create(library.Id, containers, items, removedFiles))
             {
                 yield return subtree;
             }

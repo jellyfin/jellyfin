@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -15,6 +16,8 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Scanner.Tests.Architecture;
@@ -225,6 +228,16 @@ internal static class ScannerArchitectureRules
             ? _itemWritingTypes.Contains(type)
             : target is MethodBase { DeclaringType: { } declaringType } method
                 && ((typeof(IItemRepository).IsAssignableFrom(declaringType) && _itemRepositoryWriteMembers.Contains(method.Name)) || IsWriteThroughManager(method, declaringType));
+
+    /// <summary>
+    /// Checks whether a referenced member creates a plan or something in it, or belongs to the planner.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if only Stage 4 may use it.</returns>
+    public static bool IsPlanning(MemberInfo target)
+        => target is ConstructorInfo { DeclaringType: { } created }
+            ? created == typeof(PersistencePlan) || created == typeof(PersistenceOperation) || created == typeof(PersistenceInput) || created == typeof(PlanState)
+            : target is Type type && (type == typeof(VersionPlanner) || type == typeof(MoveMatcher) || type == typeof(IPersistencePlanner));
 
     /// <summary>
     /// Checks whether a referenced member tells the type of a library.

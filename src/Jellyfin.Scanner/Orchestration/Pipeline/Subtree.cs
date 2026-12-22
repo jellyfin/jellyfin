@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using MediaBrowser.Controller.Scanning.Model;
+using System.Linq;
+using Jellyfin.Scanner.Persistence;
+using Jellyfin.Scanner.Persistence.Planning;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
 
@@ -16,20 +18,9 @@ internal sealed class Subtree
     public required Guid LibraryId { get; init; }
 
     /// <summary>
-    /// Gets the containers, the outermost first.
+    /// Gets the parts that do not depend on each other.
     /// </summary>
-    public IReadOnlyList<ScanItem> Containers { get; init; } = [];
-
-    /// <summary>
-    /// Gets the other items.
-    /// </summary>
-    public IReadOnlyList<ScanItem> Items { get; init; } = [];
-
-    /// <summary>
-    /// Gets the parts that do not depend on each other, if there is more than one. If the whole cannot be stored, they are tried
-    /// one by one.
-    /// </summary>
-    public IReadOnlyList<Subtree> Parts { get; init; } = [];
+    public IReadOnlyList<SubtreePart<ScanItem>> Parts { get; init; } = [];
 
     /// <summary>
     /// Gets the files of the library that are gone. They are shared by all subtrees of the library: a file that was moved is
@@ -46,5 +37,17 @@ internal sealed class Subtree
     /// <summary>
     /// Gets the number of items.
     /// </summary>
-    public int ItemCount => Containers.Count + Items.Count;
+    public int ItemCount => Parts.Sum(p => p.Containers.Count + p.Items.Count);
+
+    /// <summary>
+    /// Creates the subtrees of a library, divided in the way that Stage 4 wants to store them.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="containers">The containers.</param>
+    /// <param name="items">The other items.</param>
+    /// <param name="removedFiles">The files of the library that are gone.</param>
+    /// <returns>The subtrees.</returns>
+    public static IEnumerable<Subtree> Create(Guid libraryId, IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
+        => SubtreeDivider.Divide(containers, items, i => i.Source, removedFiles.GetAll())
+            .Select(parts => new Subtree { LibraryId = libraryId, Parts = parts, RemovedFiles = removedFiles });
 }

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Queue;
+using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
@@ -64,7 +65,7 @@ internal sealed class StoredItemSource : ISubtreeSource
         run.Progress.AddSearchedLibrary(containers.Count + items.Count);
         foreach (var libraryId in containers.Concat(items).Select(i => i.Context.Root.LibraryId).Distinct().ToList())
         {
-            foreach (var subtree in SubtreeBuilder.Create(
+            foreach (var subtree in Subtree.Create(
                 libraryId,
                 containers.Where(i => i.Context.Root.LibraryId.Equals(libraryId)).ToList(),
                 items.Where(i => i.Context.Root.LibraryId.Equals(libraryId)).ToList(),

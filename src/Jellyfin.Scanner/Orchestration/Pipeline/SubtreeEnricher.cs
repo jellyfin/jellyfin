@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Enrichment;
+using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -45,7 +46,7 @@ internal sealed class SubtreeEnricher
 
         // Episodes are looked up with the IDs of their series. Albums, artists and folders are summed up from what is in them.
         // Extras copy from their owner.
-        var levels = subtree.Containers.Concat(subtree.Items).GroupBy(GetLevel).OrderBy(g => g.Key);
+        var levels = subtree.Parts.SelectMany(p => p.Containers.Concat(p.Items)).GroupBy(GetLevel).OrderBy(g => g.Key);
         foreach (var level in levels)
         {
             await PreloadAsync(level, run, cancellationToken).ConfigureAwait(false);
@@ -56,7 +57,7 @@ internal sealed class SubtreeEnricher
             }
         }
 
-        return new EnrichedSubtree(subtree, GetResults(subtree.Containers), GetResults(subtree.Items), startedUtc);
+        return new EnrichedSubtree(subtree, subtree.Parts.Select(p => new SubtreePart<EnrichedItem>(GetResults(p.Containers), GetResults(p.Items))).ToList(), startedUtc);
 
         List<EnrichedItem> GetResults(IEnumerable<ScanItem> items)
             => items.Select(i => results.GetValueOrDefault(i.Source.Item.Id)).OfType<EnrichedItem>().ToList();

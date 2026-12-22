@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using MediaBrowser.Controller.Scanning.Model;
 
-namespace Jellyfin.Scanner.Orchestration.Pipeline;
+namespace Jellyfin.Scanner.Persistence;
 
 /// <summary>
 /// The files of a library that are gone and have not turned up anywhere else yet.

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;

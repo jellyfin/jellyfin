@@ -38,6 +38,15 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    // It passes on what Stage 3 returns. What that means for the database is up to Stage 4.
+    [Fact]
+    public void Orchestration_LeavesPlanningToStage4()
+    {
+        var rule = new ArchitectureRule("Only Stage 4 makes plans", ["Jellyfin.Scanner.Orchestration"], ScannerArchitectureRules.IsPlanning);
+
+        Assert.Empty(rule.Check(_scannerTypes));
+    }
+
     // Files are found in the same way in every library. What they are is up to Stage 2.
     [Fact]
     public void FileScan_DoesNotAskForTheTypeOfTheLibrary()

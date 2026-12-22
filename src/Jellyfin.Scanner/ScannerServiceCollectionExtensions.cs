@@ -293,9 +293,11 @@ public static class ScannerServiceCollectionExtensions
     private static void AddPersistence(IServiceCollection services)
     {
         services.AddSingleton<PersistenceRunner>();
+        services.AddSingleton<SubtreePersister>();
         services.AddSingleton<PlanWriter>();
         services.AddSingleton<StoredItems>();
         services.AddSingleton<MoveMatcher>();
+        services.AddSingleton<MoveCandidateFinder>();
         services.AddSingleton<MovedItemUpdater>();
         services.AddSingleton<ContainerMatcher>();
         services.AddSingleton<ReferenceUpdater>();

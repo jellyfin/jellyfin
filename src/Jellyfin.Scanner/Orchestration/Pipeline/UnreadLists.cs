@@ -3,6 +3,7 @@ using System.Linq;
 using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Enrichment.Other;
 using Jellyfin.Scanner.Orchestration.Modes;
+using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -88,7 +89,7 @@ internal sealed class UnreadLists
         // Stage 4 has given them their final IDs. A list is there twice if the folder of one library is inside that of another one.
         var contexts = run.UnreadLists.DistinctBy(l => l.List.Id).ToDictionary(l => l.List.Id, l => l.Context);
         var (containers, items) = _reader.Read(contexts.Keys, l => contexts[l.Id]);
-        return contexts.Values.Select(c => c.Root.LibraryId).Distinct().SelectMany(id => SubtreeBuilder.Create(
+        return contexts.Values.Select(c => c.Root.LibraryId).Distinct().SelectMany(id => Subtree.Create(
             id,
             containers.Where(c => c.Context.Root.LibraryId.Equals(id)).ToList(),
             items.Where(i => i.Context.Root.LibraryId.Equals(id)).ToList(),

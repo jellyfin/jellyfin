@@ -71,41 +71,14 @@ internal sealed class ItemRefresher : IItemRefresher
             return ItemUpdateType.None;
         }
 
-        var updateType = enriched?.UpdateType ?? ItemUpdateType.None;
-        var reason = updateType & ~ItemUpdateType.None;
-        item.DateLastSaved = DateTime.UtcNow;
-        PersistenceOperation[] operations =
-        [
-            new PersistenceOperation
-            {
-                Kind = PersistenceOperationKind.Update,
-                ItemId = item.Id,
-                Item = item,
-
-                // Without it, only the item itself is stored, so that a failure does not delete its people.
-                Source = enriched,
-                ParentId = item.ParentId.Equals(Guid.Empty) ? null : item.ParentId,
-                UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
-            }
-        ];
-
-        var result = await _writer.WriteAsync(
-            new PersistencePlan
-            {
-                LibraryId = libraryId,
-                LibraryIds = libraryIds,
-                CorrelationId = request.CorrelationId,
-                Operations = operations,
-                FollowUpJobs = FollowUpJobs.Create(operations, libraryOptions, request)
-            },
-            cancellationToken).ConfigureAwait(false);
+        var result = await _writer.WriteAsync(SingleItemPlan.Create(item, enriched, libraryId, libraryIds, libraryOptions, request), cancellationToken).ConfigureAwait(false);
         if (result.Error is { } error)
         {
             ExceptionDispatchInfo.Throw(error);
         }
 
         await _savers.SaveAsync(item.Id, CancellationToken.None).ConfigureAwait(false);
-        return updateType;
+        return enriched?.UpdateType ?? ItemUpdateType.None;
 
         async Task<EnrichedItem?> EnrichAsync()
         {
