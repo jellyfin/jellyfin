@@ -47,6 +47,66 @@ public class DeletionTests
         MoveTests.AssertConsistent(host);
     }
 
+    /// <summary>
+    /// Such a series and its seasons have no folder, so the episodes are not in the folder of either.
+    /// </summary>
+    /// <param name="type">The type of the library.</param>
+    /// <param name="folder">The folder that the episodes lie in, which is not that of the series.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(CollectionType.tvshows, "")]
+    [InlineData(null, "")]
+    [InlineData(null, "Downloads/")]
+    public async Task RemovedEpisodeOfASeriesWithoutFolder_LeavesTheOthers(CollectionType? type, string folder)
+    {
+        await using var host = await CreateAsync(type, folder + "Show S01E01.mkv", folder + "Show S01E02.mkv", folder + "Show S01E03.mkv", "Other/Season 1/Other S01E01.mkv");
+        var before = host.GetItems();
+        var removed = Assert.Single(before, i => i.Path == host.GetPath(folder + "Show S01E02.mkv"));
+
+        host.Remove(folder + "Show S01E02.mkv");
+        await host.ScanAsync();
+
+        Assert.Equal(before.Select(i => i.Id).Where(id => !id.Equals(removed.Id)).Order(), host.GetItems().Select(i => i.Id).Order());
+        MoveTests.AssertConsistent(host);
+
+        // The series goes with its last episode.
+        host.Remove(folder + "Show S01E01.mkv");
+        host.Remove(folder + "Show S01E03.mkv");
+        await host.ScanAsync();
+
+        Assert.Equal(host.GetPath("Other"), Assert.Single(host.GetItems().OfType<Series>()).Path);
+        MoveTests.AssertConsistent(host);
+    }
+
+    [Theory]
+    [InlineData(CollectionType.tvshows, "")]
+    [InlineData(null, "Downloads/")]
+    public async Task ReplacedEpisodeOfASeriesWithoutFolder_LeavesTheNewOne(CollectionType? type, string folder)
+    {
+        await using var host = await CreateAsync(type, folder + "Show S01E01.mkv", "Other/Season 1/Other S01E01.mkv");
+
+        host.Remove(folder + "Show S01E01.mkv");
+        host.AddFile(folder + "Show S01E02.mkv", 5555);
+        await host.ScanAsync();
+
+        host.GetItem<Episode>(folder + "Show S01E02.mkv");
+        MoveTests.AssertConsistent(host);
+    }
+
+    [Fact]
+    public async Task RemovedSeasonFolder_LeavesTheEpisodesNextToIt()
+    {
+        await using var host = await CreateAsync(CollectionType.tvshows, "Show/Season 1/Show S01E01.mkv", "Show/Show S01E02.mkv");
+        var episode = host.GetItem<Episode>("Show/Show S01E02.mkv");
+        Assert.Equal(host.GetItem<Season>("Show/Season 1").Id, episode.SeasonId);
+
+        host.Remove("Show/Season 1");
+        await host.ScanAsync();
+
+        Assert.Equal(episode.Id, host.GetItem<Episode>("Show/Show S01E02.mkv").Id);
+        MoveTests.AssertConsistent(host);
+    }
+
     [Theory]
     [InlineData("Show/Season 1/Show S01E01.mkv")]
     [InlineData("Show/Show S01E01.mkv")]
@@ -158,7 +218,7 @@ public class DeletionTests
         externalData.Verify(m => m.DeleteExternalItemFiles(It.IsAny<BaseItem>()), Times.Once);
     }
 
-    private static async Task<PersistenceHost> CreateAsync(CollectionType type, params string[] files)
+    private static async Task<PersistenceHost> CreateAsync(CollectionType? type, params string[] files)
     {
         var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, string.Join('\n', files)));
         for (var i = 0; i < files.Length; i++)

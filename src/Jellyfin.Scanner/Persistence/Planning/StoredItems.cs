@@ -102,11 +102,11 @@ internal sealed class StoredItems
             .Concat(children.Where(IsLooseEpisode).Select(c => (Id: c.SeasonId, Child: c)))
             .ToLookup(c => c.Id, c => c.Child);
 
-        // The episodes of a season that has no folder are in the folder of the series.
+        // An episode does not have to be in the folder of its season. It can be in that of the series, or in any other if the series
+        // has none either.
         bool IsLooseEpisode(KnownItem item)
             => byId.GetValueOrDefault(item.SeasonId) is Season season
-                && string.IsNullOrEmpty(season.Path)
-                && item.ParentId.Equals(season.ParentId)
+                && !item.ParentId.Equals(season.Id)
                 && item.Type == typeof(Episode).FullName;
     }
 
