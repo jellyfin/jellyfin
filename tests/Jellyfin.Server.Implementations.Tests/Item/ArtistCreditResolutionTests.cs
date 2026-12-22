@@ -36,6 +36,7 @@ public sealed class ArtistCreditResolutionTests : SqliteDbTestFixture
     private const string SecondBand = "f2fb0ff0-5679-42ec-a55c-15109ce6e320";
 
     private static readonly Guid _trackId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+    private static readonly Guid _libraryId = Guid.Parse("cccccccc-cccc-cccc-cccc-cccccccccccc");
     private static readonly Guid _folderArtistId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 
     private readonly ItemTypeLookup _lookup = new();
@@ -62,10 +63,11 @@ public sealed class ArtistCreditResolutionTests : SqliteDbTestFixture
         using (var ctx = CreateDbContext())
         {
             ctx.BaseItems.Add(new BaseItemEntity { Id = _trackId, Type = _lookup.BaseItemKindNames[BaseItemKind.Audio], Name = "Track" });
+            ctx.BaseItems.Add(new BaseItemEntity { Id = _libraryId, Type = _lookup.BaseItemKindNames[BaseItemKind.Folder], Name = "Music", IsFolder = true });
             ctx.SaveChanges();
         }
 
-        AddArtist(_folderArtistId, "Nirvana", FirstBand);
+        AddArtist(_folderArtistId, "Nirvana", FirstBand, _libraryId);
 
         _libraryManager = CreateLibraryManager();
         var libraryManager = new Mock<ILibraryManager>();
@@ -220,7 +222,7 @@ public sealed class ArtistCreditResolutionTests : SqliteDbTestFixture
         return credit;
     }
 
-    private void AddArtist(Guid id, string name, string? musicBrainzId)
+    private void AddArtist(Guid id, string name, string? musicBrainzId, Guid? parentId = null)
     {
         using var ctx = CreateDbContext();
         ctx.BaseItems.Add(new BaseItemEntity
@@ -230,7 +232,8 @@ public sealed class ArtistCreditResolutionTests : SqliteDbTestFixture
             Name = name,
             CleanName = name.GetCleanValue(),
             DateCreated = DateTime.UtcNow,
-            IsFolder = true
+            ParentId = parentId,
+            IsFolder = parentId is not null
         });
         if (musicBrainzId is not null)
         {
