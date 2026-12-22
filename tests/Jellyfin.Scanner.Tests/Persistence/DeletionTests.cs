@@ -126,6 +126,50 @@ public class DeletionTests
         Assert.Single(host.Events, "Removed Show/extras/Interview.mkv");
     }
 
+    /// <summary>
+    /// A folder without episodes is no series yet, so there is nothing that the trailer belongs to.
+    /// </summary>
+    /// <param name="mode">The mode of the scans.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.Full)]
+    public async Task ExtraMovedAwayFromEverything_IsDeletedUntilItBelongsToSomething(ScanMode mode)
+    {
+        const string Trailer = "New/New S01E01-trailer.mkv";
+        await using var host = await CreateAsync(CollectionType.tvshows, "Show/Show S01E01.mkv", "Show/New S01E01-trailer.mkv");
+        Assert.Contains(host.GetItems(), i => i.ExtraType is not null);
+
+        host.Move("Show/New S01E01-trailer.mkv", Trailer);
+        await host.ScanAsync(mode);
+
+        Assert.DoesNotContain(host.GetItems(), i => i.ExtraType is not null);
+        await host.ScanAsync(mode);
+        Assert.Empty(host.Events);
+
+        host.AddFile("New/New S01E01.mkv", 5555);
+        await host.ScanAsync(mode);
+
+        Assert.Equal(host.GetItem<Series>("New").Id, host.GetItem<Trailer>(Trailer).OwnerId);
+        await host.ScanAsync(mode);
+        Assert.Empty(host.Events);
+    }
+
+    [Fact]
+    public async Task StoredExtraWithoutOwner_IsDeleted()
+    {
+        await using var host = await CreateAsync(CollectionType.tvshows, "Show/Show S01E01.mkv");
+        const string Path = "New/New S01E01-trailer.mkv";
+        host.AddFile(Path, 5555);
+        host.Save(new Trailer { Id = Guid.NewGuid(), Name = "New", Path = host.GetPath(Path), ExtraType = MediaBrowser.Model.Entities.ExtraType.Trailer });
+
+        await host.ScanAsync();
+
+        Assert.DoesNotContain(host.GetItems(), i => i.ExtraType is not null);
+        await host.ScanAsync();
+        Assert.Empty(host.Events);
+    }
+
     [Fact]
     public async Task RemovedMovie_TakesExtrasWithIt()
     {

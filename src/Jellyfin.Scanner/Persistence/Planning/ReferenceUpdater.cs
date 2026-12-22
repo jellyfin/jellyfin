@@ -130,9 +130,15 @@ internal sealed class ReferenceUpdater
                 extra.Item.ParentId = Guid.Empty;
                 OwnerMetadata.Copy(extra, found);
             }
-            else if (extra.Stored is null)
+            else if (!HasStoredOwner(state, extra))
             {
+                // It comes back once there is something that it belongs to. Without an owner it is in no library, and would be taken
+                // for a new file in every scan.
                 extra.IsDropped = true;
+                if (extra.Stored is not null)
+                {
+                    state.Delete(extra.Stored);
+                }
             }
         }
     }
@@ -188,6 +194,14 @@ internal sealed class ReferenceUpdater
 
         bool HasNoPath(BaseItem item) => string.IsNullOrEmpty(item.Path) && !state.IsGone(item.Id);
     }
+
+    // Whether an extra still belongs to what it did, although the scan has not found that. Not if it was moved away from there.
+    private bool HasStoredOwner(PlanState state, PlanItem extra)
+        => extra.Stored is { } stored
+            && string.Equals(extra.StoredPath, extra.Item.Path, StringComparison.Ordinal)
+            && !stored.OwnerId.Equals(Guid.Empty)
+            && !state.IsGone(stored.OwnerId)
+            && _storedItems.GetExistingIds([stored.OwnerId]).Count > 0;
 
     private void UpdateExtrasOfChangedOwners(PlanState state)
     {
