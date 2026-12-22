@@ -26,6 +26,12 @@ public sealed record IdentificationResult
     public bool IsConclusive { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the file is nothing that belongs in the library, such as a sample next to its movie. If it
+    /// was an item so far, that one is deleted.
+    /// </summary>
+    public bool IsExcluded { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether more than one candidate remains.
     /// </summary>
     public bool IsAmbiguous => Candidates.Count > 1;
@@ -44,4 +50,12 @@ public sealed record IdentificationResult
     /// <returns>A conclusive result without candidates.</returns>
     public static IdentificationResult NotAnItem(ScannedFile file)
         => new() { File = file, Candidates = [], IsConclusive = true };
+
+    /// <summary>
+    /// Creates the result for a file that does not belong in the library at all.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <returns>A conclusive result without candidates.</returns>
+    public static IdentificationResult Excluded(ScannedFile file)
+        => NotAnItem(file) with { IsExcluded = true };
 }

@@ -88,6 +88,17 @@ internal sealed partial class VideoFolderReader
     }
 
     /// <summary>
+    /// Checks whether a file that is no video of its own is a sample of one.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <param name="kind">The kind of the videos in the folder.</param>
+    /// <param name="folders">The folders the file lies in.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public bool IsSample(ScannedFile file, MediaKind kind, IReadOnlyList<LibraryFolder> folders, ScanContext context)
+        => Read(Path.GetDirectoryName(file.Path)!, kind, folders, context).IsSample(file.Path);
+
+    /// <summary>
     /// Groups the videos of a folder.
     /// </summary>
     /// <param name="path">The path of the folder.</param>
@@ -97,11 +108,16 @@ internal sealed partial class VideoFolderReader
     /// <returns>The videos.</returns>
     public VideoFolder Read(string path, MediaKind kind, IReadOnlyList<LibraryFolder> folders, ScanContext context)
     {
-        var isInSeries = folders.Any(f => f.Kind == ContainerKind.Series);
-        return _cache.GetOrCreate(context, $"{kind}:{isInSeries}:{path}", () => Create(_folders.Read(path, context), kind, isInSeries, context));
+        var series = folders.FirstOrDefault(f => f.Kind == ContainerKind.Series);
+        var isInSeries = series is not null;
+        var isInKnownSeries = series is { IsGuess: false };
+        return _cache.GetOrCreate(
+            context,
+            $"{kind}:{isInSeries}:{isInKnownSeries}:{path}",
+            () => Create(_folders.Read(path, context), kind, isInSeries, isInKnownSeries, context));
     }
 
-    private VideoFolder Create(FolderListing folder, MediaKind kind, bool isInSeries, ScanContext context)
+    private VideoFolder Create(FolderListing folder, MediaKind kind, bool isInSeries, bool isInKnownSeries, ScanContext context)
     {
         var isMixedLibrary = context.CollectionType is null;
         var canBeEpisodes = kind == MediaKind.Episode || (kind == MediaKind.Movie && isMixedLibrary);
@@ -113,10 +129,19 @@ internal sealed partial class VideoFolderReader
 
         var parseName = kind is MediaKind.Movie or MediaKind.Episode;
         var videos = folder.Files
-            .Where(f => !SampleRegex().IsMatch(f.Name))
             .Select(f => VideoResolver.Resolve(f.FullName, false, _namingOptions, parseName, folder.Path))
             .OfType<VideoFileInfo>()
             .ToList();
+
+        // Next to another video it is a sample of that one. Alone, it has the word in its title, such as "Free Sample (2012)". In a
+        // library without content type, the episodes of a series are not checked, so that one with such a title is found as well.
+        var samples = videos.Where(v => SampleRegex().IsMatch(Path.GetFileName(v.Path))).Select(v => v.Path).ToHashSet(StringComparer.Ordinal);
+        if ((isMixedLibrary && isInKnownSeries) || !videos.Exists(v => v.ExtraType is null && !samples.Contains(v.Path)))
+        {
+            samples.Clear();
+        }
+
+        videos.RemoveAll(v => samples.Contains(v.Path));
 
         var isRoot = FolderReader.IsRoot(folder.Path, context);
         var subfolders = folder.Subfolders.Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)).Select(f => f.FullName).ToList();
@@ -131,30 +156,31 @@ internal sealed partial class VideoFolderReader
             var items = areEpisodes ? GroupByEpisode(videos, context) : Group(videos, kind, true, context);
             if (items.Count == 0)
             {
-                return new VideoFolder(kind, FindMultiDiscVideo(subfolders, context) is { } multiDisc ? [multiDisc] : []);
+                return new VideoFolder(kind, FindMultiDiscVideo(subfolders, context) is { } multiDisc ? [multiDisc] : [], samples);
             }
 
             if (items.Count == 1 && subfolders.Count == 0 && kind is MediaKind.Movie or MediaKind.MusicVideo)
             {
                 return new VideoFolder(
                     kind,
-                    [items[0] with { HasOwnFolder = true, Name = kind == MediaKind.Movie ? folder.Name : items[0].Name }]);
+                    [items[0] with { HasOwnFolder = true, Name = kind == MediaKind.Movie ? folder.Name : items[0].Name }],
+                    samples);
             }
         }
 
         if (areEpisodes)
         {
-            return new VideoFolder(kind, GroupByEpisode(videos, context));
+            return new VideoFolder(kind, GroupByEpisode(videos, context), samples);
         }
 
         if (kind == MediaKind.Episode && !isInSeries)
         {
             // One movie with a name like that of an episode.
-            return new VideoFolder(kind, Group(videos, MediaKind.Movie, true, context));
+            return new VideoFolder(kind, Group(videos, MediaKind.Movie, true, context), samples);
         }
 
         var supportMultiVersion = kind is MediaKind.Episode or MediaKind.MusicVideo || (kind == MediaKind.Movie && !isMixedLibrary);
-        return new VideoFolder(kind, Group(videos, kind, supportMultiVersion, context));
+        return new VideoFolder(kind, Group(videos, kind, supportMultiVersion, context), samples);
     }
 
     // "8x10 (2009).mkv" and "8x10 (2009) - 1080p.mkv" only look like episodes. Going by their names and that of the folder, they are

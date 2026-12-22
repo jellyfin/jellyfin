@@ -88,7 +88,7 @@ internal sealed class EpisodeClassifier : IFileClassificationProvider
 
         if (_videos.Find(file, MediaKind.Episode, folders, context) is not { } video)
         {
-            return IdentificationResult.NotAnItem(file);
+            return _videos.IsSample(file, MediaKind.Episode, folders, context) ? IdentificationResult.Excluded(file) : IdentificationResult.NotAnItem(file);
         }
 
         var info = Parse(video.Item, folders);

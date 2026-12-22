@@ -11,14 +11,17 @@ namespace Jellyfin.Scanner.Identification.Video;
 internal sealed class VideoFolder
 {
     private readonly Dictionary<string, VideoItem> _itemsByPath;
+    private readonly IReadOnlySet<string> _samples;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoFolder"/> class.
     /// </summary>
     /// <param name="kind">The kind of the videos.</param>
     /// <param name="items">The videos.</param>
-    public VideoFolder(MediaKind kind, IReadOnlyList<VideoItem> items)
+    /// <param name="samples">The paths of the samples.</param>
+    public VideoFolder(MediaKind kind, IReadOnlyList<VideoItem> items, IReadOnlySet<string> samples)
     {
+        _samples = samples;
         Kind = kind;
         Items = items;
         _itemsByPath = items.ToDictionary(i => i.Path, StringComparer.Ordinal);
@@ -45,6 +48,13 @@ internal sealed class VideoFolder
     /// <param name="path">The path of the file.</param>
     /// <returns>The video, or <c>null</c> if the file is part of another one, or none at all.</returns>
     public VideoItem? Find(string path) => _itemsByPath.GetValueOrDefault(path);
+
+    /// <summary>
+    /// Checks whether a file is a sample of one of the videos.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public bool IsSample(string path) => _samples.Contains(path);
 
     /// <summary>
     /// Checks whether a path is a further part of one of the videos.

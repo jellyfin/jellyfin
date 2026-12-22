@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -138,6 +139,33 @@ public class DeletionTests
 
         // The trailer has nothing that it belongs to.
         Assert.True((await host.ScanAsync())[0].Plan.IsEmpty);
+    }
+
+    // While a folder is copied, the sample is often there first.
+    [Theory]
+    [InlineData(CollectionType.movies, ScanMode.Incremental)]
+    [InlineData(CollectionType.movies, ScanMode.Full)]
+    [InlineData(null, ScanMode.Incremental)]
+    public async Task Sample_IsReplacedByTheVideoItIsOf(CollectionType? type, ScanMode mode)
+    {
+        const string Sample = "Up (2009)/Up (2009) sample.mkv";
+        const string Movie = "Up (2009)/Up (2009).mkv";
+        await using var host = await CreateAsync(type, Sample, "Alien (1979)/Alien (1979).mkv");
+        host.GetItem<Movie>(Sample);
+
+        host.AddFile(Movie, 5555);
+        await host.ScanAsync(mode);
+
+        Assert.Equal(["Alien (1979)/Alien (1979).mkv", Movie], GetVideos());
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+
+        host.Remove(Movie);
+        await host.ScanAsync(mode);
+
+        Assert.Equal(["Alien (1979)/Alien (1979).mkv", Sample], GetVideos());
+
+        List<string> GetVideos()
+            => host.GetItems().OfType<Video>().Select(v => v.Path[(host.Library.RootPath.Length + 1)..].Replace('\\', '/')).Order(StringComparer.Ordinal).ToList();
     }
 
     [Fact]

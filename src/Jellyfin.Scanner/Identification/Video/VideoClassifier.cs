@@ -68,7 +68,7 @@ internal sealed class VideoClassifier : IFileClassificationProvider
         var kind = isInGuessedSeries ? MediaKind.Episode : VideoFolderReader.GetKind(context, folders)!.Value;
         if (_videos.Find(file, kind, folders, context) is not { } video)
         {
-            return IdentificationResult.NotAnItem(file);
+            return _videos.IsSample(file, kind, folders, context) ? IdentificationResult.Excluded(file) : IdentificationResult.NotAnItem(file);
         }
 
         return new IdentificationResult

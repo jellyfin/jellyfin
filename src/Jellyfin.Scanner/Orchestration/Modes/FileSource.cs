@@ -194,7 +194,7 @@ internal sealed class FileSource : ISubtreeSource
             CreateOptions(ScanStage.Identification),
             async (file, token) =>
             {
-                if (await ClassifyAsync(file.File, file.Context, token).ConfigureAwait(false) is { } result)
+                if (await ClassifyAsync(file.File, file.Context, removedFiles, token).ConfigureAwait(false) is { } result)
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }
@@ -214,7 +214,7 @@ internal sealed class FileSource : ISubtreeSource
             async (file, token) =>
             {
                 if (!foundPaths.Contains(file.File.Path)
-                    && await ClassifyAsync(file.File, file.Context, token).ConfigureAwait(false) is { Candidates: [{ } best, ..] } result
+                    && await ClassifyAsync(file.File, file.Context, removedFiles, token).ConfigureAwait(false) is { Candidates: [{ } best, ..] } result
                     && best.Info.AlternateVersions.Concat(best.Info.AdditionalParts).Any(paths.Contains))
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
@@ -235,7 +235,7 @@ internal sealed class FileSource : ISubtreeSource
             CreateOptions(ScanStage.Identification),
             async (file, token) =>
             {
-                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, file.Context))
+                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedFiles.IsMisplaced(result, file.Context))
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }
@@ -305,11 +305,18 @@ internal sealed class FileSource : ISubtreeSource
             => container.ParentKey is { } key && scope.TryGetContainer(key, out var parent) ? parent : null;
     }
 
-    private async ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
+    private async ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, RemovedFiles removedFiles, CancellationToken cancellationToken)
     {
         try
         {
-            return await _classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } result
+            var found = await _classifier.ClassifyAsync(file, context, cancellationToken).ConfigureAwait(false);
+            if (found is { IsExcluded: true } && file.KnownItemId is not null)
+            {
+                // Not what it was taken for when it was alone in its folder.
+                removedFiles.Add(file with { ChangeKind = FileChangeKind.Removed });
+            }
+
+            return found is { Candidates.Count: > 0 } result
                 && await _identificationInterceptors.ChangeAsync(result, (i, r) => i.InterceptAsync(r, context, cancellationToken), cancellationToken).ConfigureAwait(false) is { Candidates.Count: > 0 } changed
                     ? changed
                     : null;
