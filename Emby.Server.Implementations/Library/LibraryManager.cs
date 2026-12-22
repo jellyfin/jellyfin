@@ -1485,24 +1485,16 @@ namespace Emby.Server.Implementations.Library
                 allowRemoveRoot: removeRoot,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            // Quickly scan CollectionFolders for changes
-            var toDelete = new List<Guid>();
             foreach (var child in rootFolder.Children!.OfType<Folder>())
             {
-                // If the user has somehow deleted the collection directory, remove the metadata from the database.
-                if (child is CollectionFolder collectionFolder && !Directory.Exists(collectionFolder.Path))
+                // A missing definition says nothing about the availability of its media.
+                if (child is CollectionFolder && !IsLibraryRootAvailable(child.Path))
                 {
-                    toDelete.Add(collectionFolder.Id);
+                    _logger.LogWarning("Keeping library {LibraryId}: definition unavailable at {Path}", child.Id, child.Path);
+                    continue;
                 }
-                else
-                {
-                    await child.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-                }
-            }
 
-            if (toDelete.Count > 0)
-            {
-                _persistenceService.DeleteItem(toDelete.ToArray());
+                await child.RefreshMetadata(cancellationToken).ConfigureAwait(false);
             }
 
             ClearIgnoreRuleCache();
@@ -4052,6 +4044,14 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
+        /// <inheritdoc />
+        public void RetireRenamedVirtualFolder(CollectionFolder folder)
+        {
+            _persistenceService.DeleteRenamedCollectionFolder(folder.Id);
+            _cache.TryRemove(folder.Id, out _);
+            GetUserRootFolder().Children = null;
+        }
+
         public async Task RemoveVirtualFolder(string name, bool refreshLibrary)
         {
             if (string.IsNullOrWhiteSpace(name))
@@ -4068,12 +4068,20 @@ namespace Emby.Server.Implementations.Library
                 throw new FileNotFoundException("The media folder does not exist");
             }
 
+            var folder = GetUserRootFolder().Children.OfType<CollectionFolder>()
+                .SingleOrDefault(f => _fileSystem.AreEqual(f.Path, path));
             LibraryMonitor.Stop();
 
             try
             {
                 Directory.Delete(path, true);
                 _directoryService.Invalidate(path);
+                if (folder is not null)
+                {
+                    _persistenceService.DeleteItem([folder.Id]);
+                    _cache.TryRemove(folder.Id, out _);
+                    GetUserRootFolder().Children = null;
+                }
             }
             finally
             {

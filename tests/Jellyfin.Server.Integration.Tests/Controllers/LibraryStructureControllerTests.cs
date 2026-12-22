@@ -14,6 +14,7 @@ using Jellyfin.Extensions.Json;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -224,6 +225,114 @@ public sealed class LibraryStructureControllerTests : IClassFixture<JellyfinAppl
 
         using var response = await client.DeleteAsync("Library/VirtualFolders?name=test&refreshLibrary=true", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MissingDefinition_SurvivesValidationAndChangesToAnotherLibrary(bool rename, bool refreshLibrary)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var manager = _factory.Services.GetRequiredService<ILibraryManager>();
+        var repository = _factory.Services.GetRequiredService<IItemRepository>();
+        var directory = _factory.Services.GetRequiredService<IDirectoryService>();
+        var token = TestContext.Current.CancellationToken;
+        var kept = $"kept-{Guid.NewGuid():N}";
+        var removed = $"removed-{Guid.NewGuid():N}";
+        var body = new AddVirtualFolderDto { LibraryOptions = new LibraryOptions() };
+        foreach (var name in new[] { kept, removed })
+        {
+            using var create = await client.PostAsJsonAsync($"Library/VirtualFolders?name={name}&collectionType=movies&refreshLibrary=false", body, _jsonOptions, token);
+            Assert.Equal(HttpStatusCode.NoContent, create.StatusCode);
+        }
+
+        var libraries = manager.GetUserRootFolder().Children.OfType<CollectionFolder>().ToArray();
+        var unavailable = libraries.Single(f => f.Name == kept);
+        var target = libraries.Single(f => f.Name == removed);
+        var query = new InternalItemsQuery { ItemIds = [unavailable.Id, target.Id] };
+        Assert.Equal(2, repository.GetItemIdsList(query).Count);
+
+        var holdingPath = Path.Combine(_factory.Services.GetRequiredService<IServerApplicationPaths>().ProgramDataPath, kept);
+        directory.Move(unavailable.Path, holdingPath);
+        try
+        {
+            await manager.ValidateTopLibraryFolders(token);
+            Assert.Equal(2, repository.GetItemIdsList(query).Count);
+
+            using var response = rename
+                ? await client.PostAsync($"Library/VirtualFolders/Name?name={removed}&newName={removed}-new&refreshLibrary={refreshLibrary}", null, token)
+                : await client.DeleteAsync($"Library/VirtualFolders?name={removed}&refreshLibrary={refreshLibrary}", token);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+            Assert.Equal(unavailable.Id, Assert.Single(repository.GetItemIdsList(query)));
+        }
+        finally
+        {
+            directory.Move(holdingPath, unavailable.Path);
+        }
+
+        await manager.ValidateTopLibraryFolders(token);
+        Assert.Equal(unavailable.Id, Assert.Single(repository.GetItemIdsList(query)));
+        if (rename)
+        {
+            using var renamed = await client.DeleteAsync($"Library/VirtualFolders?name={removed}-new&refreshLibrary=false", token);
+            Assert.Equal(HttpStatusCode.NoContent, renamed.StatusCode);
+        }
+
+        using var cleanup = await client.DeleteAsync($"Library/VirtualFolders?name={kept}&refreshLibrary=false", token);
+        Assert.Equal(HttpStatusCode.NoContent, cleanup.StatusCode);
+    }
+
+    [Fact]
+    public async Task MissingDefinitionsRoot_FullScanPreservesCatalogueUntilExplicitRemoval()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var manager = Assert.IsType<Emby.Server.Implementations.Library.LibraryManager>(_factory.Services.GetRequiredService<ILibraryManager>());
+        var repository = _factory.Services.GetRequiredService<IItemRepository>();
+        var directory = _factory.Services.GetRequiredService<IDirectoryService>();
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var token = TestContext.Current.CancellationToken;
+        var name = $"root-loss-{Guid.NewGuid():N}";
+        var body = new AddVirtualFolderDto { LibraryOptions = new LibraryOptions() };
+        using var create = await client.PostAsJsonAsync($"Library/VirtualFolders?name={name}&collectionType=movies&refreshLibrary=false", body, _jsonOptions, token);
+        Assert.Equal(HttpStatusCode.NoContent, create.StatusCode);
+
+        var library = manager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single(f => f.Name == name);
+        var query = new InternalItemsQuery { ItemIds = [library.Id] };
+        Assert.Equal(library.Id, Assert.Single(repository.GetItemIdsList(query)));
+        var root = paths.DefaultUserViewsPath;
+        var holdingPath = Path.Combine(paths.ProgramDataPath, name);
+        directory.Move(root, holdingPath);
+        try
+        {
+            // ValidateMediaLibrary only queues the task. Wait for both scans to finish.
+            await manager.ValidateMediaLibraryInternal(new Progress<double>(), token);
+            Assert.Equal(library.Id, Assert.Single(repository.GetItemIdsList(query)));
+
+            Directory.CreateDirectory(root);
+            directory.Invalidate(root);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+            await manager.ValidateMediaLibraryInternal(new Progress<double>(), token);
+            Assert.Equal(library.Id, Assert.Single(repository.GetItemIdsList(query)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                directory.Move(root, holdingPath + "-replacement");
+            }
+
+            directory.Move(holdingPath, root);
+        }
+
+        await manager.ValidateTopLibraryFolders(token);
+        Assert.Equal(library.Id, manager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single(f => f.Name == name).Id);
+        using var remove = await client.DeleteAsync($"Library/VirtualFolders?name={name}&refreshLibrary=false", token);
+        Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+        Assert.Empty(repository.GetItemIdsList(query));
     }
 
     [Fact]

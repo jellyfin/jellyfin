@@ -758,6 +758,12 @@ namespace MediaBrowser.Controller.Library
 
         Task RemoveVirtualFolder(string name, bool refreshLibrary);
 
+        /// <summary>
+        /// Retires the old definition after a library rename changes its identifier.
+        /// </summary>
+        /// <param name="folder">The library whose definition was removed.</param>
+        void RetireRenamedVirtualFolder(CollectionFolder folder);
+
         void AddMediaPath(string virtualFolderName, MediaPathInfo mediaPath);
 
         void UpdateMediaPath(string virtualFolderName, MediaPathInfo mediaPath);

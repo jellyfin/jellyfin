@@ -203,6 +203,11 @@ public class LibraryStructureController : BaseJellyfinApiController
 
             _directoryService.Move(currentPath, newPath);
 
+            if (oldLibrary is not null && oldLibraryId != newLibraryId)
+            {
+                _libraryManager.RetireRenamedVirtualFolder(oldLibrary);
+            }
+
             await ReplaceLibraryIdInUserPreferencesAsync(
                 oldLibraryId,
                 newLibraryId,
@@ -257,7 +262,7 @@ public class LibraryStructureController : BaseJellyfinApiController
     private CollectionFolder? FindLibrary(string path)
         => _libraryManager.GetUserRootFolder().Children
             .OfType<CollectionFolder>()
-            .FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase));
+            .SingleOrDefault(f => BaseItem.FileSystem.AreEqual(f.Path, path));
 
     private async Task ReplaceLibraryIdInUserPreferencesAsync(
         Guid oldId,
