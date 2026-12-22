@@ -23,7 +23,6 @@ using MediaBrowser.Controller;
 using MediaBrowser.Controller.BaseItemManager;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
-using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.TV;
@@ -383,7 +382,6 @@ internal sealed class EnrichmentHost : IDisposable
         mock.Setup(m => m.GetLinkedAlternateVersions(It.IsAny<Video>())).Returns([]);
 
         mock.Setup(m => m.GetUserRootFolder()).Returns(new Folder { Children = [] });
-        mock.Setup(m => m.GetArtist(It.IsAny<string>(), It.IsAny<DtoOptions>())).Returns((string name, DtoOptions _) => Library.Items.OfType<MusicArtist>().FirstOrDefault(a => a.Name == name)!);
         mock.Setup(m => m.ParseName(It.IsAny<string>())).Returns((string name) => ParseName(name));
         mock.Setup(m => m.GetSeasonNumberFromPath(It.IsAny<string>(), It.IsAny<Guid?>()))
             .Returns((string path, Guid? _) => SeasonPathParser.Parse(path, Path.GetDirectoryName(path), true, true).SeasonNumber);

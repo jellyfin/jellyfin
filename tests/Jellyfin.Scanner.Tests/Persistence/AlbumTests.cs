@@ -7,6 +7,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
@@ -75,6 +76,21 @@ public class AlbumTests
         await host.ScanAsync();
 
         Assert.Equal("From NFO | 5 | Band | Classical", Describe(host));
+    }
+
+    [Fact]
+    public async Task Lookup_HasIdsOfArtistFolder()
+    {
+        const string Id = "0383dadf-2a4e-4d10-a46a-e9e041da8eb3";
+        await using var host = await CreateAsync("Band/Album/1.mp3");
+        var artist = Assert.Single(host.GetItems().OfType<MusicArtist>());
+        artist.SetProviderId(MetadataProvider.MusicBrainzArtist, Id);
+        await host.LibraryManager.UpdateItemAsync(artist, artist.GetParent(), ItemUpdateType.MetadataEdit, TestContext.Current.CancellationToken);
+        Assert.Equal(Id, Assert.Single(host.GetItems().OfType<MusicArtist>()).GetProviderId(MetadataProvider.MusicBrainzArtist));
+
+        var lookup = host.GetItem<MusicAlbum>("Band/Album").GetLookupInfo();
+
+        Assert.Equal(Id, lookup.ArtistProviderIds[nameof(MetadataProvider.MusicBrainzArtist)]);
     }
 
     [Fact]

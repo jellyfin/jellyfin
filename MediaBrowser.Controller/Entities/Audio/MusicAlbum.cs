@@ -136,7 +136,8 @@ namespace MediaBrowser.Controller.Entities.Audio
 
             id.AlbumArtists = AlbumArtists;
 
-            var artist = GetMusicArtist(new DtoOptions(false));
+            // Not GetMusicArtist, which creates an artist that has no folder and is not stored yet.
+            var artist = GetParents().OfType<MusicArtist>().FirstOrDefault();
 
             if (artist is not null)
             {
