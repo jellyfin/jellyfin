@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -57,12 +56,6 @@ namespace MediaBrowser.Providers.Manager
         /// Guards against decompression bombs / oversized responses exhausting memory.
         /// </summary>
         private const long MaxRemoteImageSizeBytes = 30 * 1024 * 1024;
-
-        /// <summary>
-        /// Copy buffer size for remote image downloads. Kept small so the rented array stays in a
-        /// pooled bucket well below the large object heap threshold.
-        /// </summary>
-        private const int RemoteImageCopyBufferSize = 8192;
 
         private readonly Lock _refreshQueueLock = new();
         private readonly ILogger<ProviderManager> _logger;
@@ -223,6 +216,9 @@ namespace MediaBrowser.Providers.Manager
                 }
 
                 var httpClient = _httpClientFactory.CreateClient(NamedClient.Default);
+
+                // Applies to the decompressed body and to error bodies as well, and stops the download at the limit.
+                httpClient.MaxResponseContentBufferSize = MaxRemoteImageSizeBytes;
                 using var response = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
 
                 if (!response.IsSuccessStatusCode)
@@ -271,7 +267,7 @@ namespace MediaBrowser.Providers.Manager
                         errorBody);
                 }
 
-                var responseBytes = await ReadImageContentAsync(response, url, cancellationToken).ConfigureAwait(false);
+                var responseBytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 var stream = new MemoryStream(responseBytes, 0, responseBytes.Length, false);
                 await using (stream.ConfigureAwait(false))
                 {
@@ -285,48 +281,6 @@ namespace MediaBrowser.Providers.Manager
                         imageIndex,
                         cancellationToken).ConfigureAwait(false);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Reads a remote image response into memory, enforcing <see cref="MaxRemoteImageSizeBytes"/>.
-        /// The default HTTP client has automatic decompression enabled, so an unbounded read could be
-        /// abused as a decompression bomb; this bounds the decompressed size as it is streamed.
-        /// </summary>
-        private static async Task<byte[]> ReadImageContentAsync(HttpResponseMessage response, string url, CancellationToken cancellationToken)
-        {
-            if (response.Content.Headers.ContentLength > MaxRemoteImageSizeBytes)
-            {
-                throw new HttpRequestException($"Remote image '{url}' exceeds the maximum allowed size of {MaxRemoteImageSizeBytes} bytes.");
-            }
-
-            var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await using (contentStream.ConfigureAwait(false))
-            {
-                // Pre-size from the advertised length when it is present and sane, so the common case
-                // does not repeatedly double the backing array.
-                var initialCapacity = (int)Math.Clamp(response.Content.Headers.ContentLength ?? 0, 0, MaxRemoteImageSizeBytes);
-                using var memoryStream = new MemoryStream(initialCapacity);
-                var buffer = ArrayPool<byte>.Shared.Rent(RemoteImageCopyBufferSize);
-                try
-                {
-                    int bytesRead;
-                    while ((bytesRead = await contentStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                    {
-                        if (memoryStream.Length + bytesRead > MaxRemoteImageSizeBytes)
-                        {
-                            throw new HttpRequestException($"Remote image '{url}' exceeds the maximum allowed size of {MaxRemoteImageSizeBytes} bytes.");
-                        }
-
-                        await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                }
-
-                return memoryStream.ToArray();
             }
         }
 

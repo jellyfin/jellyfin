@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -493,6 +495,29 @@ namespace Jellyfin.Providers.Tests.Manager
             Assert.Equal(ItemCount - 1, processed.Count);
         }
 
+        [Fact]
+        public async Task SaveImage_OversizedBody_StopsReadingAtTheLimit()
+        {
+            const long BodySize = 200L * 1024 * 1024;
+            using var body = new EndlessImageStream(BodySize);
+            using var content = new StreamContent(body);
+            content.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+            using var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            var handler = new Mock<HttpMessageHandler>();
+            handler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(response);
+            var httpClientFactory = new Mock<IHttpClientFactory>();
+            using var httpClient = new HttpClient(handler.Object);
+            httpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(httpClient);
+            using var providerManager = GetProviderManager(httpClientFactory: httpClientFactory.Object);
+
+            await Assert.ThrowsAsync<HttpRequestException>(
+                () => providerManager.SaveImage(new Movie(), "https://example.com/a.jpg", ImageType.Primary, null, CancellationToken.None));
+
+            Assert.InRange(body.TotalRead, 1, 40L * 1024 * 1024);
+        }
+
         [Theory]
         [InlineData(HttpStatusCode.OK, "application/json", HttpStatusCode.NotFound)]
         [InlineData(HttpStatusCode.Forbidden, "application/json", HttpStatusCode.Forbidden)]
@@ -772,6 +797,43 @@ namespace Jellyfin.Providers.Tests.Manager
 
         internal class MetadataTestItemInfo : ItemLookupInfo
         {
+        }
+
+        // A chunked response: it does not announce a length, so only reading it shows its size.
+        private sealed class EndlessImageStream(long size) : Stream
+        {
+            public long TotalRead { get; private set; }
+
+            public override bool CanRead => true;
+
+            public override bool CanSeek => false;
+
+            public override bool CanWrite => false;
+
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                var read = (int)Math.Min(count, size - TotalRead);
+                TotalRead += read;
+                return read;
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+            public override void SetLength(long value) => throw new NotSupportedException();
+
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
     }
 }
