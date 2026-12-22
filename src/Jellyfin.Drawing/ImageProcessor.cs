@@ -432,8 +432,8 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
     }
 
     /// <inheritdoc />
-    public string GetImageCacheTag(string baseItemPath, DateTime imageDateModified)
-        => (baseItemPath + imageDateModified.Ticks).GetMD5().ToString("N", CultureInfo.InvariantCulture);
+    public string GetImageCacheTag(string path, DateTime imageDateModified)
+        => (path + imageDateModified.Ticks).GetMD5().ToString("N", CultureInfo.InvariantCulture);
 
     /// <inheritdoc />
     public string GetImageCacheTag(BaseItem item, ItemImageInfo image)
