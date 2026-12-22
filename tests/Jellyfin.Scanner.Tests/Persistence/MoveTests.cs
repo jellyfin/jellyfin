@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -351,6 +352,80 @@ public class MoveTests
         Assert.Equal(series.Id, host.GetItem<Series>("The Show").Id);
         Assert.Equal(season.Id, host.GetItem<Season>("The Show/Season 1").Id);
         Assert.Equal(3, host.GetItems().Count);
+        AssertConsistent(host);
+    }
+
+    /// <summary>
+    /// A season without a folder and a missing episode have no path that changes, but what they lie in does. If they kept a folder
+    /// that is gone as one of their ancestors, they would be deleted with it, and the season would take its episodes along.
+    /// </summary>
+    /// <param name="source">The folder that is moved.</param>
+    /// <param name="target">The folder it becomes.</param>
+    /// <param name="episodes">The folder of the episodes in it.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("Shows/Show", "Show", "")]
+    [InlineData("Shows/Show", "Series/Show", "")]
+    [InlineData("Shows/Show", "Show", "Season 1/")]
+    [InlineData("Shows/Show [tvdbid-1]", "Show [tvdbid-1]", "")]
+    [InlineData("Media/Shows", "Video/Shows", "Show/")]
+    [InlineData("Media/Shows", "Shows", "Show/")]
+    [InlineData("Media/Downloads", "Video/Downloads", "")]
+    [InlineData("Media/Downloads", "Downloads", "")]
+    public async Task MovedSeries_KeepsWhatHasNoPath(string source, string target, string episodes)
+    {
+        string[] others = ["Series/Fargo/Fargo S01E01.mkv", "Series/Fargo/Fargo S01E02.mkv"];
+        string[] files = [episodes + "Show S01E01.mkv", episodes + "Show S01E02.mkv", episodes + "Show S01E03.mkv"];
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", null, string.Join('\n', others)));
+        for (var i = 0; i < files.Length; i++)
+        {
+            host.AddFile($"{source}/{files[i]}", 1000 + i);
+        }
+
+        await host.ScanAsync();
+        var season = Assert.Single(host.GetItems().OfType<Season>(), s => s.SeriesName != "Fargo");
+        host.Save(new Episode
+        {
+            Id = Guid.NewGuid(),
+            Name = "Missing",
+            IsVirtualItem = true,
+            ParentId = season.Id,
+            SeasonId = season.Id,
+            SeasonName = season.Name,
+            SeriesId = season.SeriesId,
+            SeriesName = season.SeriesName,
+            SeriesPresentationUniqueKey = season.SeriesPresentationUniqueKey,
+            IndexNumber = 4,
+            ParentIndexNumber = 1
+        });
+        var ids = GetIds();
+        Assert.Equal(10, ids.Count);
+
+        host.Move(source, target);
+        host.Remove(source.Split('/')[0]);
+        await host.ScanAsync();
+
+        Assert.Equal(ids, GetIds());
+        Assert.All(files, f => host.GetItem<Episode>($"{target}/{f}"));
+        AssertConsistent(host);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+
+        // Plain folders can be other ones than before.
+        List<Guid> GetIds() => host.GetItems().Where(i => i is IHasSeries or Series).Select(i => i.Id).Order().ToList();
+    }
+
+    [Fact]
+    public async Task SeriesThatLosesItsFolder_KeepsItsEpisodes()
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", null, "Shows/Show/Show S01E01.mkv\nMovie (2000)/Movie (2000).mkv"));
+        await host.ScanAsync();
+        var episode = host.GetItem<Episode>("Shows/Show/Show S01E01.mkv");
+
+        host.Move("Shows/Show/Show S01E01.mkv", "Show S01E01.mkv");
+        host.Remove("Shows");
+        await host.ScanAsync();
+
+        Assert.Equal(episode.Id, host.GetItem<Episode>("Show S01E01.mkv").Id);
         AssertConsistent(host);
     }
 

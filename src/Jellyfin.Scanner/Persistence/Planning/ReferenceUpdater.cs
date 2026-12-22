@@ -137,7 +137,9 @@ internal sealed class ReferenceUpdater
         }
     }
 
-    // Seasons and episodes that did not change are not part of the scan, but have the name and the key of their series.
+    // Seasons and episodes that did not change are not part of the scan, but have the name and the key of their series, and everything
+    // around it as their ancestors. Those with a path are found where the series is now. For the others only the plan knows that they
+    // have moved. With the old ancestors, they would be deleted together with a folder that the series is no longer in.
     private void UpdateChildrenOfChangedSeries(PlanState state)
     {
         var changed = state.Items.Where(i => i is { IsWritten: true, Stored: not null, Source: not null } && (IsSeriesChanged(i) || IsSeasonChanged(i))).ToList();
@@ -146,8 +148,10 @@ internal sealed class ReferenceUpdater
         {
             if (planItem.Item is Series series)
             {
-                foreach (var child in stored[series.Id].Where(IsUnplanned).Select(state.GetOrAdd))
+                var hasMoved = HasMoved(planItem);
+                foreach (var child in stored[series.Id].Where(i => IsUnplanned(i) || (hasMoved && HasNoPath(i))).Select(state.GetOrAdd))
                 {
+                    child.IsChanged |= hasMoved;
                     var item = (IHasSeries)child.Item;
                     child.Set(item.SeriesName, series.Name, v => item.SeriesName = v);
                     child.Set(item.SeriesPresentationUniqueKey, series.PresentationUniqueKey, v => item.SeriesPresentationUniqueKey = v);
@@ -171,11 +175,18 @@ internal sealed class ReferenceUpdater
         }
 
         static bool IsSeriesChanged(PlanItem item)
-            => item is { Item: Series series, Stored: Series stored } && (series.Name != stored.Name || series.PresentationUniqueKey != stored.PresentationUniqueKey);
+            => item is { Item: Series series, Stored: Series stored }
+                && (series.Name != stored.Name || series.PresentationUniqueKey != stored.PresentationUniqueKey || HasMoved(item));
+
+        // The path also changes if a folder further out was moved, and the parent if the series has no folder.
+        static bool HasMoved(PlanItem item)
+            => !item.StoredParentId.Equals(item.Item.ParentId) || !string.Equals(item.StoredPath, item.Item.Path, StringComparison.Ordinal);
 
         static bool IsSeasonChanged(PlanItem item) => item is { Item: Season season, Stored: Season stored } && season.Name != stored.Name;
 
         bool IsUnplanned(BaseItem item) => state.FindStored(item.Id) is null && !state.IsGone(item.Id);
+
+        bool HasNoPath(BaseItem item) => string.IsNullOrEmpty(item.Path) && !state.IsGone(item.Id);
     }
 
     private void UpdateExtrasOfChangedOwners(PlanState state)
