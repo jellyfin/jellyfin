@@ -12,7 +12,7 @@ namespace Jellyfin.Server.Filters;
 /// - The enum schema definition is set to type "string" (not integer).
 /// - Properties using flags enums are transformed to arrays referencing the enum schema.
 /// </remarks>
-public class FlagsEnumSchemaFilter : ISchemaFilter
+public class EnumFlagSchemaFilter : ISchemaFilter
 {
     /// <inheritdoc />
     public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
@@ -52,6 +52,7 @@ public class FlagsEnumSchemaFilter : ISchemaFilter
             concreteSchema.Format = null;
             concreteSchema.Enum = null;
             concreteSchema.AllOf = null;
+            concreteSchema.OneOf = null;
             concreteSchema.Items = enumSchema;
         }
     }
