@@ -45,7 +45,12 @@ public sealed class FileChangeQueueTests : IDisposable
         });
         _libraryManager.Setup(m => m.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
         var rule = new Mock<IScanIgnoreRule>();
-        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) => f.Extension == ".ignored");
+        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) => f.Extension switch
+        {
+            ".ignored" => true,
+            ".broken" => throw new InvalidOperationException("Broken"),
+            _ => false
+        });
         _queue = new FileChangeQueue(
             new Lazy<ILibraryScanner>(_scanner.Object),
             new ScanLibraries(_libraryManager.Object, _fileSystem),
@@ -154,6 +159,31 @@ public sealed class FileChangeQueueTests : IDisposable
         _queue.Add(GetPath("/media/Show/1.mkv"));
         Advance(60);
         Assert.Single(_requests);
+    }
+
+    // A rule of a plugin can throw anything. Like for an unreadable file, the scan finds out what to do.
+    [Fact]
+    public void BrokenRule_LosesNoChanges()
+    {
+        _queue.Add(GetPath("/media/Movie/1.mkv"));
+        _queue.Add(GetPath("/media/Show/1.broken"));
+        _queue.Add(GetPath("/media/Show/2.ignored"));
+        Advance(60);
+        Assert.Equal([GetPath("/media/Movie/1.mkv"), GetPath("/media/Show/1.broken")], Assert.Single(_requests).RootPaths.Order());
+    }
+
+    [Fact]
+    public void BrokenRule_DoesNotHoldUpEarlierChanges()
+    {
+        _queue.Add(GetPath("/media/A/a.mkv"));
+        Advance(50);
+        _queue.Add(GetPath("/media/B/b.mkv"));
+        Advance(10);
+        Assert.Equal([GetPath("/media/A/a.mkv")], Assert.Single(_requests).RootPaths);
+
+        _queue.Add(GetPath("/media/C/c.broken"));
+        Advance(50);
+        Assert.Equal([GetPath("/media/B/b.mkv"), GetPath("/media/C/c.broken")], _requests[1].RootPaths.Order());
     }
 
     [Fact]

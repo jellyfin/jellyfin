@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using MediaBrowser.Controller.Scanning;
@@ -35,10 +36,18 @@ internal sealed class ScanIgnoreRuleSet
     {
         foreach (var rule in _rules)
         {
-            if (rule.ShouldIgnore(fileInfo, context))
+            try
             {
-                _logger.LogDebug("Excluded by {Rule}: {Path}", rule.Name, fileInfo.FullName);
-                return true;
+                if (rule.ShouldIgnore(fileInfo, context))
+                {
+                    _logger.LogDebug("Excluded by {Rule}: {Path}", rule.Name, fileInfo.FullName);
+                    return true;
+                }
+            }
+            catch (OperationCanceledException ex)
+            {
+                // Rules cannot be cancelled, so this is a timeout or the like. Nobody must think that the scan was cancelled.
+                throw new InvalidOperationException($"The ignore rule {rule.Name} failed for {fileInfo.FullName}", ex);
             }
         }
 

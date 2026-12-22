@@ -16,8 +16,10 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
@@ -53,6 +55,30 @@ public class ScanModeTests
         Assert.Equal([host.GetItem<Episode>(E2).Id], host.Plans.Results[0].Updated);
         Assert.DoesNotContain(host.GetItems(), i => i.Path?.Contains("Other", StringComparison.Ordinal) == true);
         Assert.Equal((0, 3), (host.LastScan!.ItemsAdded, host.LastScan.ItemsRemoved));
+    }
+
+    // A rule gets no cancellation token, so a timeout in it does not mean that the scan was cancelled.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BrokenIgnoreRule_LeavesOnlyItsFolderAsItIs(bool isTimeout)
+    {
+        var isBroken = false;
+        var rule = new Mock<IScanIgnoreRule>();
+        rule.Setup(r => r.Name).Returns("Plugin");
+        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) =>
+            isBroken && f.Name.StartsWith("Other S01", StringComparison.Ordinal) ? throw (isTimeout ? new TaskCanceledException("Broken") : new InvalidOperationException("Broken")) : false);
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(), services => services.AddSingleton(rule.Object));
+        await host.ScanAsync();
+
+        isBroken = true;
+        host.AddFile("Show/Season 1/Show S01E03.mkv");
+        var result = await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.Incremental }, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal((ScanStatus.Completed, null, 1, 0), (result.Status, result.Error, result.ItemsAdded, result.ItemsRemoved));
+        host.GetItem<Episode>("Show/Season 1/Show S01E03.mkv");
+        host.GetItem<Episode>(Other);
+        Assert.Contains("Broken", Assert.Single(host.Errors), StringComparison.Ordinal);
     }
 
     [Fact]

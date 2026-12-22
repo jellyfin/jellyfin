@@ -226,9 +226,11 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
             return contexts.Find(c => _fileSystem.ContainsSubPath(c.Root.Path, path)) is { } context
                 && _ignoreRules.ShouldIgnore(_fileSystem.GetFileSystemInfo(path), context);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+#pragma warning disable CA1031 // A broken rule must not lose the other changes.
+        catch (Exception ex)
+#pragma warning restore CA1031
         {
-            // The scan finds out.
+            // The scan finds out, and reports what is wrong.
             _logger.LogDebug(ex, "Unable to check the ignore rules for {Path}", path);
             return false;
         }

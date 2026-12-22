@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -73,6 +74,48 @@ public class LibraryMonitorTests
         var second = results.Last();
         Assert.Equal((ScanMode.Path, 1, 1), (second.Request.Mode, second.FilesScanned, second.ItemsAdded));
         Assert.Empty(host.Errors);
+    }
+
+    // The rule of a plugin can throw anything, for example because something it asks does not respond.
+    [Theory]
+    [InlineData("B (2000).mkv", false)]
+    [InlineData("B (2000).mkv", true)]
+    [InlineData("B (2000)", false)]
+    [InlineData("B (2000)", true)]
+    public async Task BrokenIgnoreRule_HoldsUpNoOtherFile(string brokenName, bool isTimeout)
+    {
+        var isBroken = true;
+        var rule = new Mock<IScanIgnoreRule>();
+        rule.Setup(r => r.Name).Returns("Plugin");
+        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) =>
+            isBroken && f.Name == brokenName ? throw (isTimeout ? new TaskCanceledException("Broken") : new InvalidOperationException("Broken")) : false);
+        await using var host = await CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "C (2000)/C (2000).mkv"), rule: rule.Object);
+        await ReportAsync(A, B);
+        host.GetItem<Movie>(A);
+        Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath(B));
+        Assert.Contains(host.Errors, e => e.Contains("Broken", StringComparison.Ordinal));
+
+        isBroken = false;
+        await ReportAsync(B);
+        host.GetItem<Movie>(B);
+
+        async Task ReportAsync(params string[] files)
+        {
+            var ended = new TaskCompletionSource<ScanResult>();
+            host.Scanner.ScanCompleted += OnScanCompleted;
+            foreach (var file in files)
+            {
+                host.AddFile(file);
+                host.GetService<LibraryMonitor>().ReportFileSystemChanged(host.GetPath(file));
+            }
+
+            _clock.Advance(TimeSpan.FromMinutes(2));
+            var result = await ended.Task.WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
+            host.Scanner.ScanCompleted -= OnScanCompleted;
+            Assert.Equal((ScanStatus.Completed, null), (result.Status, result.Error));
+
+            void OnScanCompleted(object? sender, ScanCompletedEventArgs e) => ended.TrySetResult(e.Result);
+        }
     }
 
     [Fact]
@@ -145,7 +188,7 @@ public class LibraryMonitorTests
         Assert.Empty(host.Errors);
     }
 
-    private Task<PersistenceHost> CreateAsync(FixtureLibrary library, IFileChangeQueue? queue = null, ILogger<LibraryMonitor>? logger = null)
+    private Task<PersistenceHost> CreateAsync(FixtureLibrary library, IFileChangeQueue? queue = null, ILogger<LibraryMonitor>? logger = null, IScanIgnoreRule? rule = null)
         => PersistenceHost.CreateAsync(library, services =>
         {
             services.AddSingleton<TimeProvider>(_clock);
@@ -158,6 +201,11 @@ public class LibraryMonitorTests
             if (logger is not null)
             {
                 services.AddSingleton(logger);
+            }
+
+            if (rule is not null)
+            {
+                services.AddSingleton(rule);
             }
         });
 
