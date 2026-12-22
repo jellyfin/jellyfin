@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Scanner.Persistence.Planning;
@@ -23,6 +25,8 @@ internal sealed class ContainerMatcher
     private readonly StoredItems _storedItems;
     private readonly MovedItemUpdater _updater;
     private readonly IFileSystem _fileSystem;
+    private readonly IItemIdentityService _identities;
+    private readonly IFileComparer _files;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ContainerMatcher"/> class.
@@ -31,12 +35,22 @@ internal sealed class ContainerMatcher
     /// <param name="storedItems">The stored items.</param>
     /// <param name="updater">Combines a new item with the stored one.</param>
     /// <param name="fileSystem">The file system.</param>
-    public ContainerMatcher(ILibraryManager libraryManager, StoredItems storedItems, MovedItemUpdater updater, IFileSystem fileSystem)
+    /// <param name="identities">Tells which items are the same.</param>
+    /// <param name="files">Tells which folders are gone.</param>
+    public ContainerMatcher(
+        ILibraryManager libraryManager,
+        StoredItems storedItems,
+        MovedItemUpdater updater,
+        IFileSystem fileSystem,
+        IItemIdentityService identities,
+        IFileComparer files)
     {
         _libraryManager = libraryManager;
         _storedItems = storedItems;
         _updater = updater;
         _fileSystem = fileSystem;
+        _identities = identities;
+        _files = files;
     }
 
     /// <summary>
@@ -56,20 +70,7 @@ internal sealed class ContainerMatcher
         MatchByParent(state, containers);
     }
 
-    private static bool IsSameChild(BaseItem a, BaseItem b)
-        => a.GetType() == b.GetType()
-            && (a is Season
-                ? a.IndexNumber is not null && a.IndexNumber == b.IndexNumber
-                : !string.IsNullOrEmpty(a.Path) && string.Equals(Path.GetFileName(a.Path), Path.GetFileName(b.Path), StringComparison.Ordinal));
-
-    // Two folders with the same series are one series, unless the server is told to keep them apart. The key says so: it
-    // contains the ID of the item if it stands for nothing but itself.
-    private static bool CanMerge(BaseItem item, BaseItem other)
-        => item is Series
-            && ProviderIdentity.IsSame(item, other)
-            && !string.IsNullOrEmpty(item.PresentationUniqueKey)
-            && !item.PresentationUniqueKey.Contains(item.Id.ToString("N", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
-            && string.Equals(item.PresentationUniqueKey, other.PresentationUniqueKey, StringComparison.Ordinal);
+    private static bool IsBefore(BaseItem a, BaseItem b) => IdentityKey.FromOptionalPath(a.Path) < IdentityKey.FromOptionalPath(b.Path);
 
     private static void Merge(PlanItem item, PlanItem target)
     {
@@ -82,23 +83,23 @@ internal sealed class ContainerMatcher
 
     private void MatchByProviderIds(PlanState state, IReadOnlyList<PlanItem> containers)
     {
-        foreach (var group in containers.Where(i => i.IsNew && ProviderIdentity.Get(i.Item).Count > 0).GroupBy(i => i.Item.GetType()))
+        foreach (var group in containers.Where(i => i.IsNew && ItemIdentity.FromItem(i.Item).ProviderIds.Count > 0).GroupBy(i => i.Item.GetType()))
         {
             var providerIds = group
-                .SelectMany(i => ProviderIdentity.Get(i.Item))
-                .GroupBy(id => id.Provider, id => id.Id, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(i => ItemIdentity.FromItem(i.Item).ProviderIds)
+                .GroupBy(id => id.Key, id => id.Value, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.Distinct().ToArray(), StringComparer.OrdinalIgnoreCase);
-            var candidates = _storedItems.GetByProviderIds(state.Input.LibraryId, group.Key, providerIds);
+            var candidates = _identities.CreateIndex(_storedItems.GetByProviderIds(state.Input.LibraryId, group.Key, providerIds), ItemIdentity.FromItem);
 
             // If two new ones are the same, the first by path stays.
             foreach (var item in group)
             {
-                var matches = candidates.Where(c => ProviderIdentity.IsSame(item.Item, c)).ToList();
+                var matches = candidates.Find(ItemIdentity.FromItem(item.Item)).Select(m => m.Item).ToList();
                 if (matches.Find(c => state.FindStored(c.Id) is null && IsFolderGone(c, state)) is { } moved)
                 {
                     Move(state, item, moved);
                 }
-                else if (containers.FirstOrDefault(i => i != item && i.IsWritten && (!i.IsNew || string.CompareOrdinal(i.Item.Path, item.Item.Path) < 0) && CanMerge(item.Item, i.Item)) is { } other)
+                else if (containers.FirstOrDefault(i => i != item && i.IsWritten && (!i.IsNew || IsBefore(i.Item, item.Item)) && CanMerge(item.Item, i.Item)) is { } other)
                 {
                     Merge(item, other);
                 }
@@ -209,7 +210,17 @@ internal sealed class ContainerMatcher
         _updater.Update(item);
     }
 
-    // A folder on a drive that is not connected is not gone.
+    private bool IsSameChild(BaseItem a, BaseItem b) => _identities.IsSameChild(ItemIdentity.FromItem(a), ItemIdentity.FromItem(b));
+
+    // Two folders with the same series are one series, unless the server is told to keep them apart. The key says so: it
+    // contains the ID of the item if it stands for nothing but itself.
+    private bool CanMerge(BaseItem item, BaseItem other)
+        => item is Series
+            && !string.IsNullOrEmpty(item.PresentationUniqueKey)
+            && !item.PresentationUniqueKey.Contains(item.Id.ToString("N", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.PresentationUniqueKey, other.PresentationUniqueKey, StringComparison.Ordinal)
+            && _identities.IsSame(ItemIdentity.FromItem(item), ItemIdentity.FromItem(other));
+
     private bool IsFolderGone(BaseItem item, PlanState state)
     {
         if (string.IsNullOrEmpty(item.Path))
@@ -217,13 +228,7 @@ internal sealed class ContainerMatcher
             return true;
         }
 
-        if (!state.Input.IsLibraryRootReachable || _fileSystem.DirectoryExists(item.Path))
-        {
-            return false;
-        }
-
         var locations = (_libraryManager.GetItemById(state.Input.LibraryId) as ICollectionFolder)?.PhysicalLocations ?? [];
-        var rootPath = locations.FirstOrDefault(p => _fileSystem.ContainsSubPath(p, item.Path));
-        return rootPath is null || (_fileSystem.DirectoryExists(rootPath) && _fileSystem.GetFileSystemEntryPaths(rootPath).Any());
+        return state.Input.IsLibraryRootReachable && _files.IsFolderGone(item.Path, locations, new DirectoryService(_fileSystem));
     }
 }

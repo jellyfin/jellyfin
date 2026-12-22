@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -21,9 +22,10 @@ internal sealed class StudioAggregator : ByNameAggregator<Studio>
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="storedItems">The stored items.</param>
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
     /// <param name="itemRepository">The item repository.</param>
-    public StudioAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemRepository itemRepository)
-        : base(libraryManager, storedItems)
+    public StudioAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids, IItemRepository itemRepository)
+        : base(libraryManager, storedItems, ids)
     {
         _itemRepository = itemRepository;
     }
@@ -33,9 +35,6 @@ internal sealed class StudioAggregator : ByNameAggregator<Studio>
 
     /// <inheritdoc />
     protected override IReadOnlyList<string> GetStoredNames() => _itemRepository.GetStudioNames();
-
-    /// <inheritdoc />
-    protected override Guid GetId(string name) => LibraryManager.GetStudioId(name);
 
     /// <inheritdoc />
     protected override string GetPath(string name) => Studio.GetPath(name);

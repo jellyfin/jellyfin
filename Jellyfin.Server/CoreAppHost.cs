@@ -119,6 +119,7 @@ namespace Jellyfin.Server
                     .Concat(GetExportTypes<IContainerResolver>())
                     .Concat(GetExportTypes<IMetadataEnricher>())
                     .Concat(GetExportTypes<IScanAggregator>())
+                    .Concat(GetExportTypes<IItemIdentityProvider>())
                     .Concat(GetExportTypes<IPostProcessingJobHandler>())
                     .Concat(GetExportTypes<IScanInterceptor>())
                     .Concat(GetExportTypes<IResolverIgnoreRule>()));

@@ -84,6 +84,6 @@ internal sealed class MisplacedFiles
         }
 
         var foundPath = candidate.Containers.LastOrDefault(c => !string.IsNullOrEmpty(c.Path))?.Path;
-        return !string.Equals(structure.GetParent(item)?.Path, foundPath, StringComparison.Ordinal);
+        return IdentityKey.FromOptionalPath(structure.GetParent(item)?.Path) != IdentityKey.FromOptionalPath(foundPath);
     }
 }

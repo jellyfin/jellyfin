@@ -3,9 +3,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 
 namespace Jellyfin.Scanner.Enrichment.People;
@@ -16,16 +18,19 @@ namespace Jellyfin.Scanner.Enrichment.People;
 internal sealed class KnownPeople
 {
     private readonly ILibraryManager _libraryManager;
-    private readonly ConcurrentDictionary<string, KnownPerson?> _byName = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, KnownPerson> _byProviderId = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IItemIdGenerator _ids;
+    private readonly ConcurrentDictionary<IdentityKey, KnownPerson?> _byName = new();
+    private readonly ConcurrentDictionary<IdentityKey, KnownPerson> _byProviderId = new();
 
     /// <summary>
     /// Initializes a new instance of the <see cref="KnownPeople"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
-    public KnownPeople(ILibraryManager libraryManager)
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
+    public KnownPeople(ILibraryManager libraryManager, IItemIdGenerator ids)
     {
         _libraryManager = libraryManager;
+        _ids = ids;
     }
 
     /// <summary>
@@ -37,7 +42,7 @@ internal sealed class KnownPeople
     {
         var named = people.Where(p => !string.IsNullOrWhiteSpace(p.Name)).ToList();
         FindByNames(named);
-        FindByProviderIds(named.Where(p => _byName[p.Name.Trim()] is null));
+        FindByProviderIds(named.Where(p => _byName[IdentityKey.FromName(p.Name)] is null));
 
         var result = new List<PersonInfo>(named.Count);
         foreach (var person in named)
@@ -70,17 +75,18 @@ internal sealed class KnownPeople
         };
     }
 
+    // The merger only drops unknown IDs for some providers.
     private static IEnumerable<KeyValuePair<string, string>> GetIds(IEnumerable<KeyValuePair<string, string>> providerIds)
-        => providerIds.Where(i => i.Value != "0"); // Some metadata files have 0 for everybody. The merger only drops that for some providers.
+        => providerIds.Where(i => ItemIdentity.IsKnownId(i.Value));
 
-    private static string GetKey(KeyValuePair<string, string> providerId) => providerId.Key + "/" + providerId.Value;
+    private static IdentityKey GetKey(KeyValuePair<string, string> providerId) => IdentityKey.FromProviderId(providerId.Key, providerId.Value);
 
     private KnownPerson Find(PersonInfo person)
     {
-        var name = person.Name.Trim();
+        var name = IdentityKey.FromName(person.Name);
         var known = _byName[name]
             ?? GetIds(person.ProviderIds).Select(i => _byProviderId.GetValueOrDefault(GetKey(i))).FirstOrDefault(p => p is not null)
-            ?? new KnownPerson(name, new Dictionary<string, string>());
+            ?? new KnownPerson(person.Name.Trim(), new Dictionary<string, string>());
 
         // Somebody else can have added the name in the meantime.
         known = _byName.AddOrUpdate(name, known, (_, current) => current ?? known)!;
@@ -88,14 +94,13 @@ internal sealed class KnownPeople
         return known;
     }
 
-    // The ID of a person follows from the name.
+    // The server finds a person by the ID that follows from the name.
     private void FindByNames(IEnumerable<PersonInfo> people)
     {
         var ids = people
-            .Select(p => p.Name.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(n => !_byName.ContainsKey(n))
-            .ToDictionary(n => n, _libraryManager.GetPersonId);
+            .DistinctBy(p => IdentityKey.FromName(p.Name))
+            .Where(p => !_byName.ContainsKey(IdentityKey.FromName(p.Name)))
+            .ToDictionary(p => IdentityKey.FromName(p.Name), p => _ids.GetNameId<Person>(p.Name.Trim()));
         if (ids.Count == 0)
         {
             return;

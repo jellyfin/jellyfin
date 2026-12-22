@@ -111,7 +111,7 @@ internal sealed class ReferenceUpdater
         var ownerPaths = extras.ToDictionary(i => i, i => i.Source!.Source.Candidate?.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path);
         var planned = state.Items
             .Where(i => !i.IsDropped && i.Item.ExtraType is null && !string.IsNullOrEmpty(i.Item.Path))
-            .ToLookup(i => i.Item.Path, StringComparer.Ordinal);
+            .ToLookup(i => i.Item.Path, IdentityKey.PathComparer);
         var stored = _storedItems.GetByPaths(ownerPaths.Values.Where(p => p is not null && !planned.Contains(p)));
 
         foreach (var extra in extras)

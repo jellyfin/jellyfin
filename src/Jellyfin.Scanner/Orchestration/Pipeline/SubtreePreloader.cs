@@ -61,7 +61,7 @@ internal sealed class SubtreePreloader
                     people.GetValueOrDefault(id) ?? [],
                     item.IsContainer && item.Item is Folder and not BoxSet ? Read(children, item.Item.Id) : null,
                     item.IsContainer && item.Item is Season season ? Read(episodes, season.ParentId) : null,
-                    GetOtherPaths(item).SelectMany(p => otherFiles[p]).OfType<Video>().DistinctBy(v => v.Path).ToDictionary(v => v.Path, StringComparer.Ordinal)));
+                    GetOtherPaths(item).SelectMany(p => otherFiles[p]).OfType<Video>().DistinctBy(v => v.Path, IdentityKey.PathComparer).ToDictionary(v => v.Path, IdentityKey.PathComparer)));
             }
         }
     }

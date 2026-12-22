@@ -79,7 +79,7 @@ internal sealed class StoredItemLoader
     public IReadOnlyDictionary<string, VideoItem> GetOtherFiles(IdentifiedItem source, IEnumerable<string> paths)
         => source.ExistingItemId is null ? _noFiles
             : _preloadedItems.TryGet(source, out var preloaded) && preloaded.OtherFiles is { } files ? files
-            : paths.Select(p => _libraryManager.FindByPath(p, false)).OfType<VideoItem>().ToDictionary(v => v.Path, StringComparer.Ordinal);
+            : paths.Select(p => _libraryManager.FindByPath(p, false)).OfType<VideoItem>().DistinctBy(v => v.Path, IdentityKey.PathComparer).ToDictionary(v => v.Path, IdentityKey.PathComparer);
 
     /// <summary>
     /// Gets the stored episodes of a season.

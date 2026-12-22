@@ -28,5 +28,5 @@ internal sealed class MusicAlbumContainerResolver : ContainerResolver<MusicAlbum
     protected override string MetadataFileName => "album.nfo";
 
     /// <inheritdoc />
-    protected override IReadOnlyCollection<string> IdentifyingProviders { get; } = [nameof(MetadataProvider.MusicBrainzAlbum), nameof(MetadataProvider.AudioDbAlbum)];
+    protected override bool HasProviderIds => true;
 }

@@ -8,6 +8,7 @@ using Emby.Naming.Common;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Subtitles;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -343,7 +344,7 @@ public class ChangeDetectorTests
     }
 
     private ChangeDetector CreateDetector()
-        => new(new KnownFileList(_knownFiles), _fileSystem, new NamingOptions(), new MultiFileSubtitles([new VobSub()]), NullLogger<ChangeDetector>.Instance);
+        => new(new KnownFileList(_knownFiles), _fileSystem, new FileComparer(_fileSystem), new NamingOptions(), new MultiFileSubtitles([new VobSub()]), NullLogger<ChangeDetector>.Instance);
 
     private Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(params ScannedFile[] files)
         => DetectAsync(ScanMode.Incremental, files);

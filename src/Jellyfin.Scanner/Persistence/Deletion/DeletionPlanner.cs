@@ -87,14 +87,14 @@ internal sealed class DeletionPlanner
     private HashSet<Guid> GetAbandonedIds(IEnumerable<BaseItem> containers)
     {
         var contents = containers.DistinctBy(c => c.Id).ToDictionary(
-            c => c,
+            c => c.Id,
             c => string.IsNullOrEmpty(c.Path) || !_fileSystem.DirectoryExists(c.Path) ? [] : _fileSystem.GetFileSystemEntryPaths(c.Path).ToList());
         var stored = _storedItems.GetByPaths(contents.Values.SelectMany(p => p));
 
         // Unless it is an item that is stored somewhere else, such as an audiobook of which only one file is left.
         return contents
-            .Where(c => c.Value.Count == 0 || c.Value.SelectMany(p => stored[p]).Any(i => i.OwnerId.Equals(Guid.Empty) && !PlanItem.GetContainerIds(i).Contains(c.Key.Id)))
-            .Select(c => c.Key.Id)
+            .Where(c => c.Value.Count == 0 || c.Value.SelectMany(p => stored[p]).Any(i => i.OwnerId.Equals(Guid.Empty) && !PlanItem.GetContainerIds(i).Contains(c.Key)))
+            .Select(c => c.Key)
             .ToHashSet();
     }
 
@@ -127,7 +127,7 @@ internal sealed class DeletionPlanner
     private void DeleteEmptyContainers(PlanState state)
     {
         var parents = state.Items.Where(i => i.IsWritten).SelectMany(i => PlanItem.GetContainerIds(i.Item)).ToHashSet();
-        var paths = state.Items.Where(i => i.IsWritten && !string.IsNullOrEmpty(i.Item.Path)).Select(i => i.Item.Path).ToHashSet(StringComparer.Ordinal);
+        var paths = state.Items.Where(i => i.IsWritten && !string.IsNullOrEmpty(i.Item.Path)).Select(i => i.Item.Path).ToHashSet(IdentityKey.PathComparer);
         var checkedIds = new HashSet<Guid> { Guid.Empty };
         var ids = state.Deleted.SelectMany(PlanItem.GetContainerIds)
             .Concat(state.Items.Where(i => i.Stored is not null).SelectMany(i => i.StoredContainerIds.Except(PlanItem.GetContainerIds(i.Item))))

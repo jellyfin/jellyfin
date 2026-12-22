@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -19,13 +20,17 @@ namespace Jellyfin.Scanner.Persistence.Aggregation;
 internal abstract class ByNameAggregator<T> : IScanAggregator
     where T : BaseItem, new()
 {
+    private readonly IItemIdGenerator _ids;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ByNameAggregator{T}"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
     /// <param name="storedItems">The stored items.</param>
-    protected ByNameAggregator(ILibraryManager libraryManager, StoredItems storedItems)
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
+    protected ByNameAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids)
     {
+        _ids = ids;
         LibraryManager = libraryManager;
         StoredItems = storedItems;
     }
@@ -89,13 +94,6 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
     protected abstract IReadOnlyList<string> GetStoredNames();
 
     /// <summary>
-    /// Gets the ID of the item with a name.
-    /// </summary>
-    /// <param name="name">The name.</param>
-    /// <returns>The ID.</returns>
-    protected abstract Guid GetId(string name);
-
-    /// <summary>
     /// Gets the folder with the images and metadata of the item with a name.
     /// </summary>
     /// <param name="name">The name.</param>
@@ -108,6 +106,14 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
     /// <param name="names">All names in use.</param>
     /// <returns>The items.</returns>
     protected abstract IReadOnlyList<BaseItem> GetDead(IReadOnlyList<string> names);
+
+    /// <summary>
+    /// Gets the ID of the item with a name. The server only finds the item by this one, so an item that has the same name but
+    /// another ID does not count.
+    /// </summary>
+    /// <param name="name">The name.</param>
+    /// <returns>The ID.</returns>
+    protected Guid GetId(string name) => _ids.GetNameId<T>(name);
 
     /// <summary>
     /// Gets the operations that follow from what is saved.

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -20,8 +21,9 @@ internal sealed class PersonAggregator : ByNameAggregator<Person>
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="storedItems">The stored items.</param>
-    public PersonAggregator(ILibraryManager libraryManager, StoredItems storedItems)
-        : base(libraryManager, storedItems)
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
+    public PersonAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids)
+        : base(libraryManager, storedItems, ids)
     {
     }
 
@@ -30,9 +32,6 @@ internal sealed class PersonAggregator : ByNameAggregator<Person>
 
     /// <inheritdoc />
     protected override IReadOnlyList<string> GetStoredNames() => LibraryManager.GetPeopleNames(new InternalPeopleQuery());
-
-    /// <inheritdoc />
-    protected override Guid GetId(string name) => LibraryManager.GetPersonId(name);
 
     /// <inheritdoc />
     protected override string GetPath(string name) => Person.GetPath(name);

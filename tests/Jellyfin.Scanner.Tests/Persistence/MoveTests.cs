@@ -188,8 +188,11 @@ public class MoveTests
         Assert.Equal([MetadataField.Name], after.LockedFields);
     }
 
-    [Fact]
-    public async Task NewFileInOldPlace_GetsOwnId()
+    // A full scan has the moved file in the same plan.
+    [Theory]
+    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.Full)]
+    public async Task NewFileInOldPlace_GetsOwnId(ScanMode mode)
     {
         await using var host = await CreateAsync(OldPath);
         var moved = host.GetItem<Movie>(OldPath);
@@ -197,10 +200,84 @@ public class MoveTests
         await host.ScanAsync();
 
         host.FileSystem.AddFile(host.GetPath(OldPath), 4444, DateTime.UtcNow);
-        await host.ScanAsync();
+        await host.ScanAsync(mode);
 
         Assert.Equal(moved.Id, host.GetItem<Movie>(NewPath).Id);
         Assert.NotEqual(moved.Id, host.GetItem<Movie>(OldPath).Id);
+    }
+
+    [Theory]
+    [InlineData(ScanMode.Incremental, false)]
+    [InlineData(ScanMode.Incremental, true)]
+    [InlineData(ScanMode.Full, false)]
+    public async Task NewSeriesInOldPlace_GetsOwnIds(ScanMode mode, bool hasMovedOneNewEpisode)
+    {
+        const string Episode = "Show/Season 1/Show S01E01.mkv";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Tv", CollectionType.tvshows, Episode));
+        host.AddFile(Episode, 1111);
+        await host.ScanAsync();
+        var ids = host.GetItems().Select(i => i.Id).Order().ToList();
+        host.Move("Show", "The Show");
+        await host.ScanAsync();
+
+        host.AddFile(Episode, 2222);
+        if (hasMovedOneNewEpisode)
+        {
+            host.AddFile("The Show/Season 1/Show S01E02.mkv", 3333);
+        }
+
+        await host.ScanAsync(mode);
+
+        Assert.Equal(ids, new[] { "The Show", "The Show/Season 1", "The Show/Season 1/Show S01E01.mkv" }.Select(p => host.GetItems().Single(i => i.Path == host.GetPath(p)).Id).Order());
+        Assert.Equal((2, 2), (host.GetItems().OfType<Series>().Count(), host.GetItems().OfType<Season>().Count()));
+        AssertConsistent(host);
+        var byId = host.GetItems().ToDictionary(i => i.Id);
+        Assert.All(host.GetItems().OfType<Episode>(), e => Assert.StartsWith(byId[e.SeriesId].Path + Path.DirectorySeparatorChar, byId[e.SeasonId].Path, StringComparison.Ordinal));
+        Assert.All(host.GetItems().OfType<Episode>(), e => Assert.StartsWith(byId[e.SeasonId].Path + Path.DirectorySeparatorChar, e.Path, StringComparison.Ordinal));
+    }
+
+    // Some metadata files have the ID of the series in every episode.
+    [Fact]
+    public async Task OtherEpisodeWithIdOfSeries_IsNotAMove()
+    {
+        const string First = "Show/Season 1/Show S01E01.mkv";
+        const string Second = "Show/Season 1/Show S01E02.mkv";
+        var library = new FixtureLibrary("Tv", CollectionType.tvshows, First);
+        library.SetMetadata(First, i => i.SetProviderId(MetadataProvider.Imdb, "tt0000001"));
+        library.SetMetadata(Second, i => i.SetProviderId(MetadataProvider.Imdb, "tt0000001"));
+        await using var host = await PersistenceHost.CreateAsync(library);
+        host.AddFile(First, 1111);
+        await host.ScanAsync();
+        var first = host.GetItem<Episode>(First);
+        await host.SetPlayedAsync(first);
+
+        host.Remove(First);
+        host.AddFile(Second, 2222);
+        await host.ScanAsync();
+
+        var second = host.GetItem<Episode>(Second);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.False(host.IsPlayed(second));
+    }
+
+    [Fact]
+    public async Task OtherFileOfSameEpisode_KeepsId()
+    {
+        const string Old = "Show/Season 1/Show S01E01.mkv";
+        const string New = "Show/Season 1/Show S01E01 1080p.mkv";
+        var library = new FixtureLibrary("Tv", CollectionType.tvshows, Old);
+        library.SetMetadata(Old, i => i.SetProviderId(MetadataProvider.Tvdb, "11"));
+        library.SetMetadata(New, i => i.SetProviderId(MetadataProvider.Tvdb, "11"));
+        await using var host = await PersistenceHost.CreateAsync(library);
+        host.AddFile(Old, 1111);
+        await host.ScanAsync();
+        var before = host.GetItem<Episode>(Old);
+
+        host.Remove(Old);
+        host.AddFile(New, 2222);
+        await host.ScanAsync();
+
+        Assert.Equal(before.Id, host.GetItem<Episode>(New).Id);
     }
 
     [Fact]

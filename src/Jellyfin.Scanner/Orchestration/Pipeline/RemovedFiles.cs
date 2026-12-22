@@ -35,5 +35,5 @@ internal sealed class RemovedFiles
     /// Gets the files.
     /// </summary>
     /// <returns>The files, by path.</returns>
-    public IReadOnlyList<ScannedFile> GetAll() => _files.Values.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+    public IReadOnlyList<ScannedFile> GetAll() => _files.Values.OrderBy(f => f.Path, IdentityKey.PathComparer).ToList();
 }

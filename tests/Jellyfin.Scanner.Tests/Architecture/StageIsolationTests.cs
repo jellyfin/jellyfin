@@ -44,6 +44,22 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    [Fact]
+    public void ScannerStages_DoNotCreateIds()
+    {
+        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[2];
+
+        Assert.Empty(rule.Check(_scannerTypes));
+    }
+
+    [Fact]
+    public void ScannerStages_DoNotIdentifyItemsByEquality()
+    {
+        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[3];
+
+        Assert.Empty(rule.Check(_scannerTypes));
+    }
+
     [Theory]
     [InlineData(typeof(RepositoryInjectingProvider), "IItemRepository")]
     [InlineData(typeof(ItemCreatingClassifier), "ILibraryManager.CreateItem")]
@@ -68,6 +84,31 @@ public class StageIsolationTests
     public void ParallelismRule_DetectsViolation(Type violatingType, string expected)
     {
         var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[1];
+
+        var violations = rule.Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(IdHashingResolver), "ILibraryManager.GetNewItemId")]
+    [InlineData(typeof(IdCreatingPlanner), "Guid.NewGuid")]
+    public void IdRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[2];
+
+        var violations = rule.Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(ItemComparingPlanner), "Enumerable.Except")]
+    [InlineData(typeof(ItemKeyedPlanner), "Enumerable.ToDictionary")]
+    [InlineData(typeof(ItemListSearchingPlanner), "Contains")]
+    public void EqualityRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[3];
 
         var violations = rule.Check([violatingType]).ToList();
 

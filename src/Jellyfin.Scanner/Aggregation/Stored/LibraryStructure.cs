@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -25,32 +26,37 @@ internal sealed class LibraryStructure
     private readonly ILibraryManager _libraryManager;
     private readonly Dictionary<Guid, KnownItem> _byId;
     private readonly ILookup<string, KnownItem> _filesByPath;
-    private readonly ILookup<(string Type, string Path), KnownItem> _foldersByPath;
+    private readonly ILookup<(string Type, IdentityKey Path), KnownItem> _foldersByPath;
     private readonly ILookup<string, KnownItem> _foldersByType;
     private readonly ILookup<Guid, KnownItem> _seasonsBySeries;
     private readonly Dictionary<Guid, int> _positions;
     private readonly List<Guid> _sortedFolderIds;
     private readonly OnDemand<int, Dictionary<Guid, BaseItem>> _folders = new();
 
+    // Only needed once there is a new folder.
+    private readonly Lazy<IdentityIndex<KnownItem>> _identities;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructure"/> class.
     /// </summary>
     /// <param name="items">Everything in the library, and all folders of the server.</param>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
-    public LibraryStructure(IReadOnlyList<KnownItem> items, ILibraryManager libraryManager)
+    /// <param name="identities">Tells which items are the same.</param>
+    public LibraryStructure(IReadOnlyList<KnownItem> items, ILibraryManager libraryManager, IItemIdentityService identities)
     {
         _libraryManager = libraryManager;
         _byId = items.DistinctBy(i => i.ItemId).ToDictionary(i => i.ItemId);
 
         var folders = _byId.Values.Where(i => i.IsFolder).ToList();
-        _filesByPath = _byId.Values.Where(i => !i.IsFolder && i.Path is not null).ToLookup(i => i.Path!, StringComparer.Ordinal);
-        _foldersByPath = folders.Where(i => i.Path is not null).ToLookup(i => (i.Type, i.Path!));
+        _filesByPath = _byId.Values.Where(i => !i.IsFolder && i.Path is not null).ToLookup(i => i.Path!, IdentityKey.PathComparer);
+        _foldersByPath = folders.Where(i => !string.IsNullOrEmpty(i.Path)).ToLookup(i => (i.Type, IdentityKey.FromPath(i.Path!)));
         _foldersByType = folders.Where(i => i.IsInLibrary).ToLookup(i => i.Type, StringComparer.Ordinal);
         _seasonsBySeries = folders.Where(i => i.Type == typeof(Season).FullName).ToLookup(i => i.ParentId);
 
         // A season without a folder is loaded with its series.
-        _sortedFolderIds = folders.OrderBy(i => i.Path ?? Find(i.ParentId)?.Path, StringComparer.Ordinal).Select(i => i.ItemId).ToList();
+        _sortedFolderIds = folders.OrderBy(i => i.Path ?? Find(i.ParentId)?.Path, IdentityKey.PathComparer).Select(i => i.ItemId).ToList();
         _positions = _sortedFolderIds.Select((id, index) => (id, index)).ToDictionary(i => i.id, i => i.index);
+        _identities = new(() => identities.CreateIndex(folders.Where(i => i.IsInLibrary), ItemIdentity.FromKnownItem));
     }
 
     /// <summary>
@@ -73,7 +79,7 @@ internal sealed class LibraryStructure
     /// <param name="type">The type of the item.</param>
     /// <param name="path">The path.</param>
     /// <returns>The item that was added last, or <c>null</c> if there is none.</returns>
-    public KnownItem? FindFolder(Type type, string path) => _foldersByPath[(type.FullName!, path)].MaxBy(i => i.DateCreated);
+    public KnownItem? FindFolder(Type type, string path) => _foldersByPath[(type.FullName!, IdentityKey.FromPath(path))].MaxBy(i => i.DateCreated);
 
     /// <summary>
     /// Gets the folders of the library that have a type.
@@ -81,6 +87,13 @@ internal sealed class LibraryStructure
     /// <param name="type">The type of the items.</param>
     /// <returns>The folders.</returns>
     public IEnumerable<KnownItem> GetFolders(Type type) => _foldersByType[type.FullName!];
+
+    /// <summary>
+    /// Finds the folders of the library that are the same as another one, wherever they are.
+    /// </summary>
+    /// <param name="identity">What is known about the other folder.</param>
+    /// <returns>The folders, the best match first.</returns>
+    public IEnumerable<KnownItem> FindSame(ItemIdentity identity) => _identities.Value.Find(identity).Select(m => m.Item);
 
     /// <summary>
     /// Gets the seasons of a series.

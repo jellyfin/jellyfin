@@ -23,6 +23,7 @@ using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
 using Jellyfin.Scanner.Identification.Tv;
 using Jellyfin.Scanner.Identification.Video;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Modes;
 using Jellyfin.Scanner.Orchestration.Pipeline;
@@ -88,6 +89,9 @@ public static class ScannerServiceCollectionExtensions
         typeof(IScanAggregator),
         typeof(IPersistenceInterceptor),
 
+        // Stages 2.5 and 4: what identifies an item.
+        typeof(IItemIdentityProvider),
+
         // Stage 5: post-processing.
         typeof(IPostProcessingJobHandler),
         typeof(IPostProcessingInterceptor)
@@ -105,7 +109,10 @@ public static class ScannerServiceCollectionExtensions
         typeof(IPersistenceExecutor),
         typeof(IPostProcessingQueue),
         typeof(IKnownFileIndex),
-        typeof(IKnownItemIndex)
+        typeof(IKnownItemIndex),
+        typeof(IItemIdentityService),
+        typeof(IItemIdGenerator),
+        typeof(IFileComparer)
     ];
 
     /// <summary>
@@ -186,6 +193,9 @@ public static class ScannerServiceCollectionExtensions
         // - IPersistenceInterceptor: sees each plan right before it is written, and the result after it was committed. Can
         //   change the plan.
         AddPersistence(services);
+
+        // Stages 2.5 and 4 also find out whether something that looks new is stored already. Plugins can implement
+        // - IItemIdentityProvider: says what identifies an item. Is asked together with the built-in ones.
 
         // Stage 5: post-processing. Plugins can implement
         // - IPostProcessingJobHandler: does slow work on single items. Replaces the built-in one for the same type of job.

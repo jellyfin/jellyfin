@@ -47,7 +47,7 @@ internal sealed class ScanLibraries
     /// <returns>The libraries. A folder that several of them have is only part of the first one.</returns>
     public IReadOnlyList<ScanLibrary> Get(IReadOnlyCollection<Guid> ids)
     {
-        var paths = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var paths = new HashSet<string>(IdentityKey.PathComparer);
         var folders = GetFolders();
         return folders
             .Where(f => ids.Count == 0 || ids.Contains(f.Id))

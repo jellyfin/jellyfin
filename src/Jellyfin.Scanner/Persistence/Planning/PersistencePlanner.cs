@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Deletion;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -21,6 +22,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private readonly ILibraryManager _libraryManager;
     private readonly IFileSystem _fileSystem;
     private readonly StoredItems _storedItems;
+    private readonly IItemIdGenerator _ids;
     private readonly MoveMatcher _moves;
     private readonly ContainerMatcher _containers;
     private readonly ReferenceUpdater _references;
@@ -33,6 +35,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="storedItems">The stored items.</param>
+    /// <param name="ids">Creates the IDs of new items.</param>
     /// <param name="moves">Matches moved files.</param>
     /// <param name="containers">Matches containers.</param>
     /// <param name="references">Updates references between items.</param>
@@ -42,6 +45,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         ILibraryManager libraryManager,
         IFileSystem fileSystem,
         StoredItems storedItems,
+        IItemIdGenerator ids,
         MoveMatcher moves,
         ContainerMatcher containers,
         ReferenceUpdater references,
@@ -51,6 +55,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _libraryManager = libraryManager;
         _fileSystem = fileSystem;
         _storedItems = storedItems;
+        _ids = ids;
         _moves = moves;
         _containers = containers;
         _references = references;
@@ -204,12 +209,12 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         BaseItem? FindById(PlanItem item) => item.Source?.Source.ExistingItemId is { } id ? byId.GetValueOrDefault(id) : null;
     }
 
-    // The file is something else than before. The type of an item cannot change, and its ID depends on the type.
+    // The file is something else than before. The type of an item cannot change, so this is another item.
     private void Replace(PlanState state, PlanItem item, BaseItem stored)
     {
         if (item.Id.Equals(stored.Id))
         {
-            item.SetNewId(_libraryManager.GetNewItemId(item.Item.Path, item.Item.GetType()));
+            item.SetNewId(_ids.Create(item.Item.Path, item.Item.GetType(), id => id.Equals(stored.Id)));
         }
 
         item.Item.DateCreated = stored.DateCreated;
@@ -217,13 +222,13 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         state.Delete(stored, item.Primary ?? item);
     }
 
-    // The ID follows from the path, but an item that was moved away from there keeps it.
+    // Stage 2.5 only knows the IDs in its own library, and not those of the versions that were added since.
     private void AvoidUsedIds(PlanState state)
     {
         var used = _storedItems.GetByIds(state.Items.Where(i => i.IsNew).Select(i => i.Id));
         foreach (var item in state.Items.Where(i => i.IsNew && used.ContainsKey(i.Id)))
         {
-            item.SetNewId(Guid.NewGuid());
+            item.SetNewId(_ids.Create());
         }
     }
 }

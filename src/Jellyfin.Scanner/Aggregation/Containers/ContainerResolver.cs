@@ -48,10 +48,10 @@ internal abstract class ContainerResolver<T> : IContainerResolver
     protected virtual string? MetadataFileName => null;
 
     /// <summary>
-    /// Gets the providers whose IDs belong to the container itself. A metadata file can have others as well: an album has
-    /// the ID of its artist, which all albums of the artist share.
+    /// Gets a value indicating whether the folder name and the metadata file can have provider IDs. Not all of them have to be
+    /// about the container itself: an album also has the ID of its artist. <see cref="ItemIdentity"/> knows which ones are.
     /// </summary>
-    protected virtual IReadOnlyCollection<string> IdentifyingProviders => [];
+    protected virtual bool HasProviderIds => false;
 
     /// <inheritdoc />
     public async ValueTask<ContainerInfo> ResolveAsync(
@@ -110,7 +110,7 @@ internal abstract class ContainerResolver<T> : IContainerResolver
             PremiereDate = hints.PremiereDate
         };
 
-        if (IdentifyingProviders.Count > 0)
+        if (HasProviderIds)
         {
             foreach (var (provider, id) in PathProviderIds.Read(key.Name).Concat(hints.ProviderIds))
             {
@@ -146,10 +146,7 @@ internal abstract class ContainerResolver<T> : IContainerResolver
             return Existing.FindByName(key, type, item.Name, context) as T;
         }
 
-        var providerIds = item.ProviderIds
-            .Where(i => IdentifyingProviders.Contains(i.Key, StringComparer.OrdinalIgnoreCase))
-            .ToDictionary(i => i.Key, i => i.Value, StringComparer.OrdinalIgnoreCase);
-        return (Existing.FindByPath(key.Path, type, context) ?? Existing.FindMoved(key, type, providerIds, context)) as T;
+        return (Existing.FindByPath(key.Path, type, context) ?? Existing.FindMoved(key, item, context)) as T;
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -23,9 +24,10 @@ internal sealed class ArtistAggregator : ByNameAggregator<MusicArtist>
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="storedItems">The stored items.</param>
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
     /// <param name="itemRepository">The item repository.</param>
-    public ArtistAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemRepository itemRepository)
-        : base(libraryManager, storedItems)
+    public ArtistAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids, IItemRepository itemRepository)
+        : base(libraryManager, storedItems, ids)
     {
         _itemRepository = itemRepository;
     }
@@ -36,9 +38,6 @@ internal sealed class ArtistAggregator : ByNameAggregator<MusicArtist>
 
     /// <inheritdoc />
     protected override IReadOnlyList<string> GetStoredNames() => _itemRepository.GetAllArtistNames();
-
-    /// <inheritdoc />
-    protected override Guid GetId(string name) => LibraryManager.GetArtistId(name);
 
     /// <inheritdoc />
     protected override string GetPath(string name) => MusicArtist.GetPath(name);

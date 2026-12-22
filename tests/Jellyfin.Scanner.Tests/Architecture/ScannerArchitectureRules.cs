@@ -1,10 +1,13 @@
 using System;
+using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
@@ -22,13 +25,19 @@ internal static class ScannerArchitectureRules
     /// <summary>
     /// Stages that must not touch the database (Stages 1 to 3, including 2.5).
     /// </summary>
-    public static readonly IReadOnlyList<string> DatabaseFreeStages = ["FileScan", "Identification", "Aggregation", "Enrichment"];
+    public static readonly IReadOnlyList<string> DatabaseFreeStages = ["FileScan", "Identification", "Identity", "Aggregation", "Enrichment"];
 
     /// <summary>
     /// Stage components that must not decide on their own parallelism. The orchestrator and the post-processing
     /// queue worker are the only places allowed to fan out.
     /// </summary>
-    public static readonly IReadOnlyList<string> SequentialStages = ["FileScan", "Identification", "Aggregation", "Enrichment", "Persistence", "PostProcessing.Handlers"];
+    public static readonly IReadOnlyList<string> SequentialStages = ["FileScan", "Identification", "Identity", "Aggregation", "Enrichment", "Persistence", "PostProcessing.Handlers"];
+
+    /// <summary>
+    /// Everything that works with items before they are stored. Only the <c>Identity</c> namespace creates IDs and tells which items
+    /// are the same.
+    /// </summary>
+    public static readonly IReadOnlyList<string> IdentityUsers = ["FileScan", "Identification", "Aggregation", "Enrichment", "Persistence", "Orchestration"];
 
     private static readonly HashSet<Type> _forbiddenDatabaseTypes =
     [
@@ -100,6 +109,48 @@ internal static class ScannerArchitectureRules
         nameof(Task.Run)
     ];
 
+    // ILibraryManager members that work out an ID from a path or a name.
+    private static readonly HashSet<string> _libraryManagerIdMembers =
+    [
+        nameof(ILibraryManager.GetNewItemId),
+        nameof(ILibraryManager.GetPersonId),
+        nameof(ILibraryManager.GetArtistId),
+        nameof(ILibraryManager.GetStudioId),
+        nameof(ILibraryManager.GetGenreId),
+        nameof(ILibraryManager.GetMusicGenreId)
+    ];
+
+    // LINQ methods that compare the elements themselves.
+    private static readonly HashSet<string> _elementComparingMembers =
+    [
+        nameof(Enumerable.Contains),
+        nameof(Enumerable.Distinct),
+        nameof(Enumerable.Except),
+        nameof(Enumerable.Intersect),
+        nameof(Enumerable.SequenceEqual),
+        nameof(Enumerable.ToHashSet),
+        nameof(Enumerable.Union)
+    ];
+
+    // LINQ methods that compare a key, which is their second type argument.
+    private static readonly HashSet<string> _keyComparingMembers =
+    [
+        nameof(Enumerable.DistinctBy),
+        nameof(Enumerable.ExceptBy),
+        nameof(Enumerable.GroupBy),
+        nameof(Enumerable.IntersectBy),
+        nameof(Enumerable.ToDictionary),
+        nameof(Enumerable.ToLookup),
+        nameof(Enumerable.UnionBy)
+    ];
+
+    private static readonly HashSet<string> _listComparingMembers =
+    [
+        nameof(List<BaseItem>.Contains),
+        nameof(List<BaseItem>.IndexOf),
+        nameof(List<BaseItem>.Remove)
+    ];
+
     /// <summary>
     /// Creates the rules for a root namespace.
     /// </summary>
@@ -114,7 +165,15 @@ internal static class ScannerArchitectureRules
         new ArchitectureRule(
             "Stages never decide on their own parallelism",
             SequentialStages.Select(s => rootNamespace + "." + s).ToList(),
-            IsOwnParallelism)
+            IsOwnParallelism),
+        new ArchitectureRule(
+            "Only the ID generator creates IDs",
+            IdentityUsers.Select(s => rootNamespace + "." + s).ToList(),
+            IsIdCreation),
+        new ArchitectureRule(
+            "Equal items only have the same ID, so the identity service has to tell whether they are the same",
+            IdentityUsers.Append("Identity").Select(s => rootNamespace + "." + s).ToList(),
+            IsItemEquality)
     ];
 
     /// <summary>
@@ -164,5 +223,51 @@ internal static class ScannerArchitectureRules
         return (declaringType == typeof(Task) && _taskFanOutMembers.Contains(method.Name))
             || (declaringType == typeof(TaskFactory) || (declaringType.IsGenericType && declaringType.GetGenericTypeDefinition() == typeof(TaskFactory<>)))
             || (declaringType == typeof(ThreadPool) && method.Name.Contains("QueueUserWorkItem", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Checks whether a referenced member creates the ID of an item.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if only the ID generator may use it.</returns>
+    public static bool IsIdCreation(MemberInfo target)
+        => target is MethodBase { DeclaringType: { } declaringType } method
+            && ((typeof(ILibraryManager).IsAssignableFrom(declaringType) && _libraryManagerIdMembers.Contains(method.Name))
+                || (declaringType == typeof(Guid) && method.Name is nameof(Guid.NewGuid) or nameof(Guid.CreateVersion7))
+                || string.Equals(method.Name, nameof(BaseExtensions.GetMD5), StringComparison.Ordinal));
+
+    /// <summary>
+    /// Checks whether a referenced type or member compares items with <see cref="BaseItem.Equals(BaseItem)"/>, which only looks at
+    /// the ID.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsItemEquality(MemberInfo target)
+    {
+        if (target is not MethodBase { DeclaringType: { } declaringType } method)
+        {
+            return false;
+        }
+
+        // A dictionary or a set of items. Not EqualityComparer<T>, which is in the generated code of every record that has an item.
+        if (declaringType.IsGenericType && IsItem(declaringType.GetGenericArguments()[0]))
+        {
+            var definition = declaringType.GetGenericTypeDefinition();
+            return definition == typeof(HashSet<>)
+                || definition == typeof(Dictionary<,>)
+                || definition == typeof(ConcurrentDictionary<,>)
+                || (definition.IsAssignableTo(typeof(IEnumerable)) && _listComparingMembers.Contains(method.Name));
+        }
+
+        if (declaringType == typeof(Enumerable) && method.IsGenericMethod)
+        {
+            var arguments = method.GetGenericArguments();
+            return (_elementComparingMembers.Contains(method.Name) && IsItem(arguments[0]))
+                || (_keyComparingMembers.Contains(method.Name) && IsItem(arguments[1]));
+        }
+
+        return IsItem(declaringType) && string.Equals(method.Name, nameof(BaseItem.Equals), StringComparison.Ordinal);
+
+        static bool IsItem(Type type) => type.IsAssignableTo(typeof(BaseItem));
     }
 }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
@@ -21,6 +22,7 @@ internal sealed class SubtreeWriter : IDisposable
     private readonly IItemRepository _itemRepository;
     private readonly StoredItems _storedItems;
     private readonly VersionPlanner _versions;
+    private readonly IItemIdentityService _identities;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeWriter"/> class.
@@ -29,12 +31,14 @@ internal sealed class SubtreeWriter : IDisposable
     /// <param name="itemRepository">The item repository.</param>
     /// <param name="storedItems">Reads stored items.</param>
     /// <param name="versions">Knows the versions of the videos.</param>
-    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems, VersionPlanner versions)
+    /// <param name="identities">Tells which items are the same.</param>
+    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems, VersionPlanner versions, IItemIdentityService identities)
     {
         _runner = runner;
         _itemRepository = itemRepository;
         _storedItems = storedItems;
         _versions = versions;
+        _identities = identities;
     }
 
     /// <summary>
@@ -135,8 +139,9 @@ internal sealed class SubtreeWriter : IDisposable
             // Any version can be a new one.
             var state = new PlanState(CreateInput(subtree));
             _versions.AddItems(state);
-            var newItems = state.Items.Where(i => i.Container is null && !i.IsPart && i.Source?.Source.ExistingItemId is null).Select(i => i.Item).ToList();
-            candidates = _storedItems.GetByIds(removedIds).Values.Where(s => newItems.Exists(i => MoveMatcher.CouldMatch(i, s))).Select(s => s.Id).ToList();
+            var newItems = state.Items.Where(i => i.Container is null && !i.IsPart && i.Source?.Source.ExistingItemId is null).Select(i => i.Item);
+            var index = _identities.CreateIndex(newItems, ItemIdentity.FromItem);
+            candidates = _storedItems.GetByIds(removedIds).Values.Where(s => index.Find(ItemIdentity.FromItem(s)).Any()).Select(s => s.Id).ToList();
         }
 #pragma warning disable CA1031 // If that cannot be found out either, each of them can be one.
         catch (Exception)

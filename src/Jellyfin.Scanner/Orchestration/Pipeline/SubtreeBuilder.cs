@@ -51,7 +51,7 @@ internal static class SubtreeBuilder
         var ids = containersByGroup.Select(g => g.Key)
             .Union(itemsByGroup.Select(g => g.Key))
             .OrderBy(id => !detached.Contains(id))
-            .ThenBy(id => containersByGroup[id].Concat(itemsByGroup[id]).Select(GetPath).Where(p => p.Length > 0).Min(StringComparer.Ordinal), StringComparer.Ordinal);
+            .ThenBy(id => containersByGroup[id].Concat(itemsByGroup[id]).Select(GetPath).Where(p => p.Length > 0).Min(IdentityKey.PathComparer), IdentityKey.PathComparer);
 
         var parts = new List<Subtree>();
         foreach (var id in ids)
@@ -59,8 +59,8 @@ internal static class SubtreeBuilder
             parts.Add(new Subtree
             {
                 LibraryId = libraryId,
-                Containers = containersByGroup[id].OrderBy(c => c.Source.Containers.Count).ThenBy(GetPath, StringComparer.Ordinal).ToList(),
-                Items = itemsByGroup[id].OrderBy(GetPath, StringComparer.Ordinal).ToList(),
+                Containers = containersByGroup[id].OrderBy(c => c.Source.Containers.Count).ThenBy(GetPath, IdentityKey.PathComparer).ToList(),
+                Items = itemsByGroup[id].OrderBy(GetPath, IdentityKey.PathComparer).ToList(),
                 RemovedFiles = removedFiles
             });
             if (parts.Sum(p => p.ItemCount) >= MinimumSize)

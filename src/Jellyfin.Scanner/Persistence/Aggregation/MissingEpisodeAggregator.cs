@@ -48,9 +48,10 @@ internal sealed class MissingEpisodeAggregator : IScanAggregator
     public static IEnumerable<Episode> FindObsolete(IEnumerable<Episode> missing, IReadOnlyCollection<Episode> present)
     {
         // Across the whole series: aired, DVD and absolute orders do not agree on the season of an episode, nor on its number.
+        // So the keys are without the numbers, unlike those that tell whether a file was moved.
         var presentIds = present
-            .SelectMany(e => e.ProviderIds.Where(p => !string.IsNullOrWhiteSpace(p.Value)))
-            .GroupBy(p => (Provider: p.Key.ToUpperInvariant(), Id: p.Value.ToUpperInvariant()))
+            .SelectMany(GetIds)
+            .GroupBy(id => id)
 
             // An ID that several episodes have is that of the series, or stands for an unknown one.
             .Where(g => g.Count() == 1)
@@ -59,7 +60,9 @@ internal sealed class MissingEpisodeAggregator : IScanAggregator
         return missing.Where(m =>
             m.IndexNumber is not { } number
             || present.Any(e => e.ParentIndexNumber == m.ParentIndexNumber && e.ContainsEpisodeNumber(number))
-            || m.ProviderIds.Any(p => !string.IsNullOrWhiteSpace(p.Value) && presentIds.Contains((p.Key.ToUpperInvariant(), p.Value.ToUpperInvariant()))));
+            || GetIds(m).Any(presentIds.Contains));
+
+        static IEnumerable<IdentityKey> GetIds(Episode episode) => ItemIdentity.FromItem(episode).ProviderIds.Select(p => IdentityKey.FromProviderId(p.Key, p.Value));
     }
 
     /// <inheritdoc />

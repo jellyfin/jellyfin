@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -24,10 +25,11 @@ internal sealed class MusicGenreAggregator : ByNameAggregator<MusicGenre>
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="storedItems">The stored items.</param>
+    /// <param name="ids">Knows the IDs that the server gives to names.</param>
     /// <param name="itemRepository">The item repository.</param>
     /// <param name="itemTypes">Tells which items are music.</param>
-    public MusicGenreAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemRepository itemRepository, IItemTypeLookup itemTypes)
-        : base(libraryManager, storedItems)
+    public MusicGenreAggregator(ILibraryManager libraryManager, StoredItems storedItems, IItemIdGenerator ids, IItemRepository itemRepository, IItemTypeLookup itemTypes)
+        : base(libraryManager, storedItems, ids)
     {
         _itemRepository = itemRepository;
         _itemTypes = itemTypes;
@@ -39,9 +41,6 @@ internal sealed class MusicGenreAggregator : ByNameAggregator<MusicGenre>
 
     /// <inheritdoc />
     protected override IReadOnlyList<string> GetStoredNames() => _itemRepository.GetMusicGenreNames();
-
-    /// <inheritdoc />
-    protected override Guid GetId(string name) => LibraryManager.GetMusicGenreId(name);
 
     /// <inheritdoc />
     protected override string GetPath(string name) => MusicGenre.GetPath(name);

@@ -11,6 +11,7 @@ using Emby.Naming.Video;
 using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
 using Jellyfin.Scanner.FileScan.Subtitles;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
@@ -26,13 +27,9 @@ namespace Jellyfin.Scanner.FileScan.Delta;
 /// </remarks>
 internal sealed class ChangeDetector
 {
-    // File systems and the database store times with different precision.
-    private static readonly TimeSpan _timeTolerance = TimeSpan.FromSeconds(1);
-
-    private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
     private readonly IKnownFileIndex _knownFiles;
     private readonly IFileSystem _fileSystem;
+    private readonly IFileComparer _files;
     private readonly NamingOptions _namingOptions;
     private readonly MultiFileSubtitles _multiFileSubtitles;
     private readonly string[] _videoExternalExtensions;
@@ -43,13 +40,15 @@ internal sealed class ChangeDetector
     /// </summary>
     /// <param name="knownFiles">The files the database knows.</param>
     /// <param name="fileSystem">The file system.</param>
+    /// <param name="files">Compares files.</param>
     /// <param name="namingOptions">The naming options.</param>
     /// <param name="multiFileSubtitles">The subtitle formats made of several files.</param>
     /// <param name="logger">The logger.</param>
-    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, NamingOptions namingOptions, MultiFileSubtitles multiFileSubtitles, ILogger<ChangeDetector> logger)
+    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, IFileComparer files, NamingOptions namingOptions, MultiFileSubtitles multiFileSubtitles, ILogger<ChangeDetector> logger)
     {
         _knownFiles = knownFiles;
         _fileSystem = fileSystem;
+        _files = files;
         _namingOptions = namingOptions;
         _multiFileSubtitles = multiFileSubtitles;
         _videoExternalExtensions = [.. namingOptions.SubtitleFileExtensions, .. multiFileSubtitles.Extensions, .. namingOptions.ExternalAudioFileExtensions];
@@ -69,7 +68,7 @@ internal sealed class ChangeDetector
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // A library can have several roots, each scanned on its own. Only files below this one can be missing here.
-        var knownFiles = new Dictionary<string, KnownFile>(_pathComparer);
+        var knownFiles = new Dictionary<string, KnownFile>(IdentityKey.PathComparer);
         await foreach (var knownFile in _knownFiles.GetKnownFilesAsync(context.Root.LibraryId, cancellationToken).ConfigureAwait(false))
         {
             if (IsInScope(knownFile.Path, context.Root))
@@ -112,14 +111,10 @@ internal sealed class ChangeDetector
         }
     }
 
-    private static bool HasFileChanged(ScannedFile file, KnownFile knownFile)
-    {
-        // The file system reports neither size nor date of a disc folder. What the database has for it is the size of
-        // the disc content and the date the item was added.
-        return !file.IsDirectory
-            && ((file.LastModifiedUtc - knownFile.DateModifiedUtc).Duration() > _timeTolerance
-                || (knownFile.Size is { } size && size != file.Size));
-    }
+    // The file system reports neither size nor date of a disc folder. What the database has for it is the size of the disc
+    // content and the date the item was added.
+    private bool HasFileChanged(ScannedFile file, KnownFile knownFile)
+        => !file.IsDirectory && _files.HasChanged(knownFile.DateModifiedUtc, knownFile.Size, file.LastModifiedUtc, file.Size);
 
     private bool IsInScope(string path, LibraryScanRoot root)
     {
@@ -137,15 +132,15 @@ internal sealed class ChangeDetector
         => !knownFile.IsPartOfOtherItem
             && (FileDates.IsRefreshDue(knownFile.DateLastRefreshedUtc, context.LibraryOptions.AutomaticRefreshIntervalDays)
                 || file.SidecarsLastModifiedUtc > knownFile.DateLastSavedUtc
-                || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, _pathComparer) && !_fileSystem.FileExists(p)));
+                || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, IdentityKey.PathComparer) && !_fileSystem.FileExists(p)));
 
     // Subtitles, audio tracks and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and
     // images do not change the file: Stage 3 tracks those. What is found is compared with what the media probe would record of
     // it, which for a subtitle made of several files depends on which of them are there.
     private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile, ScanContext context)
     {
-        var foundPaths = _multiFileSubtitles.GetRecordedPaths(file.SidecarPaths.Where(p => IsExternalFileOf(file, p, context)).ToList()).ToHashSet(_pathComparer);
-        var knownPaths = knownFile.ExternalFilePaths.ToHashSet(_pathComparer);
+        var foundPaths = _multiFileSubtitles.GetRecordedPaths(file.SidecarPaths.Where(p => IsExternalFileOf(file, p, context)).ToList()).ToHashSet(IdentityKey.PathComparer);
+        var knownPaths = knownFile.ExternalFilePaths.ToHashSet(IdentityKey.PathComparer);
 
         // A known path that was not found is not necessarily gone: downloaded subtitles can be in the metadata folder. Only a
         // part of a subtitle made of several files can be next to the item and still not be recorded, because another is missing.
@@ -197,7 +192,7 @@ internal sealed class ChangeDetector
         }
 
         // Checked after the walk, because the share can go offline while it runs.
-        if (!IsRootAccessible(context))
+        if (!_files.IsRootAccessible(context.Root.Path, context.DirectoryService))
         {
             _logger.LogWarning(
                 "Library folder {Path} is inaccessible or empty, keeping {Count} items that were not found",
@@ -213,17 +208,5 @@ internal sealed class ChangeDetector
             // Without the subfolders, a disc in one of them is not seen.
             .Where(f => context.Root.IsRecursive || !_fileSystem.DirectoryExists(f.Path) || _fileSystem.AreEqual(f.Path, context.Root.StartPath!))
             .ToList();
-    }
-
-    private bool IsRootAccessible(ScanContext context)
-    {
-        try
-        {
-            return context.DirectoryService.IsAccessible(context.Root.Path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
     }
 }

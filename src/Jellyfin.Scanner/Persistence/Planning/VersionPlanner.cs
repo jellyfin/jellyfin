@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Enrichment.Probe;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -18,7 +19,8 @@ namespace Jellyfin.Scanner.Persistence.Planning;
 /// </summary>
 internal sealed class VersionPlanner
 {
-    private readonly ILibraryManager _libraryManager;
+    private readonly IItemIdGenerator _ids;
+    private readonly IFileComparer _files;
     private readonly IFileSystem _fileSystem;
     private readonly StoredItems _storedItems;
     private readonly CarrierInitializer _initializer;
@@ -26,13 +28,15 @@ internal sealed class VersionPlanner
     /// <summary>
     /// Initializes a new instance of the <see cref="VersionPlanner"/> class.
     /// </summary>
-    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="ids">Creates the IDs of new items.</param>
+    /// <param name="files">Compares files with what is stored about them.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="storedItems">The stored items.</param>
     /// <param name="initializer">Knows the date that a new item gets.</param>
-    public VersionPlanner(ILibraryManager libraryManager, IFileSystem fileSystem, StoredItems storedItems, CarrierInitializer initializer)
+    public VersionPlanner(IItemIdGenerator ids, IFileComparer files, IFileSystem fileSystem, StoredItems storedItems, CarrierInitializer initializer)
     {
-        _libraryManager = libraryManager;
+        _ids = ids;
+        _files = files;
         _fileSystem = fileSystem;
         _storedItems = storedItems;
         _initializer = initializer;
@@ -230,7 +234,7 @@ internal sealed class VersionPlanner
             if (isVersion)
             {
                 SetPrimary(item, primary);
-                if (!video.LocalAlternateVersions.Contains(stored.Path, StringComparer.Ordinal))
+                if (!video.LocalAlternateVersions.Contains(stored.Path, IdentityKey.PathComparer))
                 {
                     video.LocalAlternateVersions = [.. video.LocalAlternateVersions, stored.Path];
                     primary.IsChanged = true;
@@ -285,7 +289,9 @@ internal sealed class VersionPlanner
     private PlanItem Create(PlanItem primary, Video primaryVideo, string path, Type type, bool isPart)
     {
         var video = (Video)Activator.CreateInstance(type)!;
-        video.Id = _libraryManager.GetNewItemId(path, type);
+
+        // The planner replaces an ID that is used, once it has looked for the stored items.
+        video.Id = isPart ? _ids.GetPartId(path) : _ids.Create(path, type, _ => false);
         video.Path = path;
         video.VideoType = OtherFilesProber.GetVideoType(path, primaryVideo);
 
@@ -307,7 +313,7 @@ internal sealed class VersionPlanner
         var probed = primary.Source!.OtherFiles.FirstOrDefault(f => string.Equals(f.Item.Path, found.Path, StringComparison.Ordinal));
         if (item.Stored is Video stored)
         {
-            var isModified = stored.DateModified != found.DateModified || (found.Size is not null && stored.Size != found.Size);
+            var isModified = _files.HasChanged(stored.DateModified, stored.Size, found.DateModified, found.Size);
             item.Item = stored;
             item.Set(stored.Path, found.Path, v => stored.Path = v);
             item.Set(stored.VideoType, found.VideoType, v => stored.VideoType = v);

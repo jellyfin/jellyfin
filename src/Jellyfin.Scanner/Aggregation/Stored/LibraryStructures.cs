@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.CompilerServices;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 
@@ -13,16 +14,19 @@ internal sealed class LibraryStructures
     private readonly ConditionalWeakTable<FileScanScope, OnDemand<Guid, LibraryStructure>> _structures = new();
     private readonly IKnownItemIndex _items;
     private readonly ILibraryManager _libraryManager;
+    private readonly IItemIdentityService _identities;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructures"/> class.
     /// </summary>
     /// <param name="items">Reads where the items are.</param>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
-    public LibraryStructures(IKnownItemIndex items, ILibraryManager libraryManager)
+    /// <param name="identities">Tells which items are the same.</param>
+    public LibraryStructures(IKnownItemIndex items, ILibraryManager libraryManager, IItemIdentityService identities)
     {
         _items = items;
         _libraryManager = libraryManager;
+        _identities = identities;
     }
 
     /// <summary>
@@ -34,7 +38,7 @@ internal sealed class LibraryStructures
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        return _structures.GetOrCreateValue(context.Scope).Get(context.Root.LibraryId, id => new LibraryStructure(_items.GetKnownItems(id), _libraryManager));
+        return _structures.GetOrCreateValue(context.Scope).Get(context.Root.LibraryId, id => new LibraryStructure(_items.GetKnownItems(id), _libraryManager, _identities));
     }
 
     /// <summary>

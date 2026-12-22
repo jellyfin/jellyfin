@@ -4,8 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
@@ -24,7 +24,8 @@ internal sealed class OtherFilesProber
 {
     private readonly ProviderInvoker _providers;
     private readonly StoredItemLoader _storedItems;
-    private readonly ILibraryManager _libraryManager;
+    private readonly IItemIdGenerator _ids;
+    private readonly IFileComparer _files;
     private readonly IFileSystem _fileSystem;
     private readonly ILogger<OtherFilesProber> _logger;
 
@@ -33,19 +34,22 @@ internal sealed class OtherFilesProber
     /// </summary>
     /// <param name="providers">Knows the probe provider.</param>
     /// <param name="storedItems">Loads the stored versions and parts.</param>
-    /// <param name="libraryManager">The library manager.</param>
+    /// <param name="ids">Creates the IDs of new items.</param>
+    /// <param name="files">Compares files with what is stored about them.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="logger">The logger.</param>
     public OtherFilesProber(
         ProviderInvoker providers,
         StoredItemLoader storedItems,
-        ILibraryManager libraryManager,
+        IItemIdGenerator ids,
+        IFileComparer files,
         IFileSystem fileSystem,
         ILogger<OtherFilesProber> logger)
     {
         _providers = providers;
         _storedItems = storedItems;
-        _libraryManager = libraryManager;
+        _ids = ids;
+        _files = files;
         _fileSystem = fileSystem;
         _logger = logger;
     }
@@ -124,19 +128,21 @@ internal sealed class OtherFilesProber
         }
     }
 
-    private static bool NeedsProbe(VideoItem? stored, FileSystemMetadata info, ProbeProvider provider, EnrichmentRun run)
+    private bool NeedsProbe(VideoItem? stored, FileSystemMetadata info, ProbeProvider provider, EnrichmentRun run)
         => stored is null
             || run.IsForced
             || run.Context.Request.Mode == ScanMode.Full
 
-            // A copy can keep the date of another file.
-            || (!info.IsDirectory && stored.Size is { } size && size != info.Length)
+            // The provider only looks at the date, and a copy can keep that of another file.
+            || (!info.IsDirectory && _files.HasChanged(stored.DateModified, stored.Size, info.LastWriteTimeUtc, info.Length))
             || provider.HasChanged(stored, run.Context.DirectoryService);
 
     private VideoItem Create(string path, Type type, VideoItem primary, VideoItem? stored)
     {
         var file = (VideoItem)Activator.CreateInstance(type)!;
-        file.Id = stored?.Id ?? _libraryManager.GetNewItemId(path, type);
+
+        // Stage 4 decides on the real one.
+        file.Id = stored?.Id ?? _ids.Create(path, type, _ => false);
         file.Path = path;
         file.Name = primary.Name;
         file.ParentId = primary.ParentId;

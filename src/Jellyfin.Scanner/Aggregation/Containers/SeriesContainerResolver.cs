@@ -40,16 +40,7 @@ internal sealed class SeriesContainerResolver : ContainerResolver<Series>
     protected override string MetadataFileName => "tvshow.nfo";
 
     /// <inheritdoc />
-    protected override IReadOnlyCollection<string> IdentifyingProviders { get; } =
-    [
-        nameof(MetadataProvider.Tvdb),
-        nameof(MetadataProvider.Tmdb),
-        nameof(MetadataProvider.Imdb),
-        nameof(MetadataProvider.TvMaze),
-        "AniDB",
-        "AniList",
-        "AniSearch"
-    ];
+    protected override bool HasProviderIds => true;
 
     /// <inheritdoc />
     protected override Series Create(

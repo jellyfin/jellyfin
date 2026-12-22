@@ -30,7 +30,7 @@ internal sealed class BoxSetContainerResolver : ContainerResolver<BoxSet>
     protected override string MetadataFileName => BoxSetFolder.MetadataFileName;
 
     /// <inheritdoc />
-    protected override IReadOnlyCollection<string> IdentifyingProviders { get; } = [nameof(MetadataProvider.Tmdb)];
+    protected override bool HasProviderIds => true;
 
     /// <inheritdoc />
     protected override string GetName(ContainerKey key, IdentificationResult source, ScanContext context)

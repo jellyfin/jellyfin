@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Jellyfin.Scanner.Enrichment;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.IO;
@@ -14,16 +15,19 @@ internal sealed class MovedItemUpdater
 {
     private readonly ILibraryManager _libraryManager;
     private readonly IFileSystem _fileSystem;
+    private readonly IFileComparer _files;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MovedItemUpdater"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="fileSystem">The file system.</param>
-    public MovedItemUpdater(ILibraryManager libraryManager, IFileSystem fileSystem)
+    /// <param name="files">Compares files.</param>
+    public MovedItemUpdater(ILibraryManager libraryManager, IFileSystem fileSystem, IFileComparer files)
     {
         _libraryManager = libraryManager;
         _fileSystem = fileSystem;
+        _files = files;
     }
 
     /// <summary>
@@ -36,7 +40,7 @@ internal sealed class MovedItemUpdater
         var stored = item.Stored!;
 
         // Another file of the same movie: what was extracted from the old one is of no use.
-        var isOtherFile = item.Container is null && (found.Size != stored.Size || found.DateModified != stored.DateModified);
+        var isOtherFile = item.Container is null && _files.HasChanged(stored.DateModified, stored.Size, found.DateModified, found.Size);
         if (isOtherFile && item.Source is not null)
         {
             item.Source = item.Source with { WasFileModified = true };

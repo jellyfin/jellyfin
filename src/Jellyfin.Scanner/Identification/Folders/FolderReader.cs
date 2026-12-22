@@ -4,6 +4,7 @@ using System.Linq;
 using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.FileScan.Ignore;
 using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Scanner.Identification.Folders;
@@ -35,10 +36,7 @@ internal sealed class FolderReader
     /// <param name="context">The scan context.</param>
     /// <returns><c>true</c> if it is.</returns>
     public static bool IsRoot(string path, ScanContext context)
-        => string.Equals(
-            Path.TrimEndingDirectorySeparator(path),
-            Path.TrimEndingDirectorySeparator(context.Root.Path),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        => IdentityKey.FromOptionalPath(path) == IdentityKey.FromOptionalPath(context.Root.Path);
 
     /// <summary>
     /// Lists a folder that the scanned file depends on.

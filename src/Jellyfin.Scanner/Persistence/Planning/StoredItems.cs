@@ -67,7 +67,7 @@ internal sealed class StoredItems
     public ILookup<string, BaseItem> GetByPaths(IEnumerable<string?> paths)
     {
         var distinctPaths = paths.Where(p => !string.IsNullOrEmpty(p)).Select(p => p!).Distinct().ToList();
-        return (distinctPaths.Count == 0 ? [] : _itemRepository.GetItemsByPath(distinctPaths)).ToLookup(i => i.Path, StringComparer.Ordinal);
+        return (distinctPaths.Count == 0 ? [] : _itemRepository.GetItemsByPath(distinctPaths)).ToLookup(i => i.Path, IdentityKey.PathComparer);
     }
 
     /// <summary>

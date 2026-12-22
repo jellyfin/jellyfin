@@ -35,6 +35,16 @@ public class ScannerServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void AddScanner_IdentityProviderOfPlugin_JoinsTheBuiltInOnes()
+    {
+        var services = new ServiceCollection().AddScanner([typeof(PluginIdentityProvider)]);
+
+        var types = services.Where(d => d.ServiceType == typeof(IItemIdentityProvider)).Select(d => d.ImplementationType).ToList();
+        Assert.Equal(6, types.Count);
+        Assert.Contains(typeof(PluginIdentityProvider), types);
+    }
+
+    [Fact]
     public void EveryInterceptorInterface_IsAnExtensionPoint()
     {
         var interfaces = typeof(IScanInterceptor).Assembly.GetTypes()
@@ -100,6 +110,15 @@ public class ScannerServiceCollectionExtensionsTests
 
         public ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
             => ValueTask.FromResult<IdentificationResult?>(null);
+    }
+
+    private sealed class PluginIdentityProvider : IItemIdentityProvider
+    {
+        public string Name => "Plugin";
+
+        public int Order => 1000;
+
+        public IEnumerable<IdentityKey> GetKeys(ItemIdentity item) => [];
     }
 
     private class FakeScanner : ILibraryScanner

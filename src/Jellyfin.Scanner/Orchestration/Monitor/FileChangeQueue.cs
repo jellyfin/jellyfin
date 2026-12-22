@@ -27,10 +27,8 @@ namespace Jellyfin.Scanner.Orchestration.Monitor;
 /// </remarks>
 internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
 {
-    private static readonly StringComparer _pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
     private readonly ConcurrentQueue<(string Path, long Timestamp)> _changes = new();
-    private readonly Dictionary<string, FolderChanges> _folders = new(_pathComparer);
+    private readonly Dictionary<string, FolderChanges> _folders = new(IdentityKey.PathComparer);
     private readonly Lazy<ILibraryScanner> _scanner;
     private readonly ScanLibraries _libraries;
     private readonly FileScanScopeFactory _scopes;
@@ -133,7 +131,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
 
     private async Task SortChangesAsync()
     {
-        var latest = new Dictionary<string, long>(_pathComparer);
+        var latest = new Dictionary<string, long>(IdentityKey.PathComparer);
         while (_changes.TryDequeue(out var change))
         {
             latest[change.Path] = change.Timestamp;
@@ -173,7 +171,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
     {
         var delay = DebounceChanges;
         var now = _timeProvider.GetTimestamp();
-        var ages = _folders.ToDictionary(f => f.Key, f => _timeProvider.GetElapsedTime(f.Value.LastChange, now), _pathComparer);
+        var ages = _folders.ToDictionary(f => f.Key, f => _timeProvider.GetElapsedTime(f.Value.LastChange, now), IdentityKey.PathComparer);
         var paths = new List<string>();
 
         // Once one is ready, those that soon will be go with it.
@@ -241,7 +239,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
     /// </summary>
     private sealed class FolderChanges
     {
-        public HashSet<string> Paths { get; } = new(_pathComparer);
+        public HashSet<string> Paths { get; } = new(IdentityKey.PathComparer);
 
         public long LastChange { get; set; }
     }

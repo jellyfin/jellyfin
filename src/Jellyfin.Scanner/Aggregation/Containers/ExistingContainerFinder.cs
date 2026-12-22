@@ -1,15 +1,14 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using Jellyfin.Extensions;
 using Jellyfin.Scanner.Aggregation.Stored;
+using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
-using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Scanner.Aggregation.Containers;
 
@@ -28,17 +27,17 @@ internal sealed class ExistingContainerFinder
 {
     private readonly ConditionalWeakTable<FileScanScope, ConcurrentDictionary<Guid, ContainerKey>> _takenOver = new();
     private readonly LibraryStructures _structures;
-    private readonly IFileSystem _fileSystem;
+    private readonly IFileComparer _files;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ExistingContainerFinder"/> class.
     /// </summary>
     /// <param name="structures">The structure of the libraries.</param>
-    /// <param name="fileSystem">The file system.</param>
-    public ExistingContainerFinder(LibraryStructures structures, IFileSystem fileSystem)
+    /// <param name="files">Tells which folders are gone.</param>
+    public ExistingContainerFinder(LibraryStructures structures, IFileComparer files)
     {
         _structures = structures;
-        _fileSystem = fileSystem;
+        _files = files;
     }
 
     /// <summary>
@@ -55,26 +54,14 @@ internal sealed class ExistingContainerFinder
     }
 
     /// <summary>
-    /// Finds a container of the library whose folder was renamed or moved, by its provider IDs.
+    /// Finds a container of the library whose folder was renamed or moved.
     /// </summary>
     /// <param name="key">The container to find it for.</param>
-    /// <param name="type">The type of the item.</param>
-    /// <param name="providerIds">The provider IDs. One match is enough.</param>
+    /// <param name="item">The carrier of the container, with its provider IDs.</param>
     /// <param name="context">The scan context.</param>
     /// <returns>The item, or <c>null</c> if there is none.</returns>
-    public BaseItem? FindMoved(ContainerKey key, Type type, IReadOnlyDictionary<string, string> providerIds, ScanContext context)
-    {
-        if (providerIds.Count == 0)
-        {
-            return null;
-        }
-
-        var ids = new Dictionary<string, string>(providerIds, StringComparer.OrdinalIgnoreCase);
-        return TakeOver(
-            _structures.Get(context).GetFolders(type).Where(f => f.ProviderIds.Any(i => !string.IsNullOrEmpty(i.Value) && ids.GetValueOrDefault(i.Key) == i.Value)),
-            key,
-            context);
-    }
+    public BaseItem? FindMoved(ContainerKey key, BaseItem item, ScanContext context)
+        => TakeOver(_structures.Get(context).FindSame(ItemIdentity.FromItem(item)), key, context);
 
     /// <summary>
     /// Finds a container of the library that has no folder, or no longer has it, by its name.
@@ -101,18 +88,6 @@ internal sealed class ExistingContainerFinder
     public BaseItem? FindSeason(ContainerKey key, Guid seriesId, int? number, ScanContext context)
         => TakeOver(_structures.Get(context).GetSeasons(seriesId).Where(s => s.IndexNumber == number), key, context);
 
-    private static bool IsAccessible(string path, ScanContext context)
-    {
-        try
-        {
-            return context.DirectoryService.IsAccessible(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     private BaseItem? TakeOver(IEnumerable<KnownItem> items, ContainerKey key, ScanContext context)
     {
         var takenOver = _takenOver.GetValue(context.Scope, _ => new ConcurrentDictionary<Guid, ContainerKey>());
@@ -125,20 +100,6 @@ internal sealed class ExistingContainerFinder
         return found is null ? null : _structures.Get(context).Load(found);
     }
 
-    // A folder on a drive that is offline is not gone.
     private bool IsFolderGone(string? path, ScanContext context)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return true;
-        }
-
-        if (context.DirectoryService.GetDirectory(path) is not null)
-        {
-            return false;
-        }
-
-        var rootPath = context.LibraryOptions.PathInfos.Select(p => p.Path).FirstOrDefault(p => _fileSystem.ContainsSubPath(p, path));
-        return rootPath is null || IsAccessible(rootPath, context);
-    }
+        => _files.IsFolderGone(path, context.LibraryOptions.PathInfos.Select(p => p.Path), context.DirectoryService);
 }
