@@ -87,6 +87,7 @@ public class SessionManagerTests
     /// recorded history has to keep describing the transcode instead of reading as a direct play of
     /// the source streams.
     /// </summary>
+    /// <returns>A <see cref="Task"/> representing the asynchronous test.</returns>
     [Fact]
     public async Task OnPlaybackStopped_AfterSessionRecycled_Should_StillRecordTranscode()
     {
