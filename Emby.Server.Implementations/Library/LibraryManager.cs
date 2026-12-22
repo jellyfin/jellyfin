@@ -3899,17 +3899,27 @@ namespace Emby.Server.Implementations.Library
                 {
                     try
                     {
-                        await ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
+                        var scanStarted = false;
+                        try
+                        {
+                            await ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
 
-                        if (shouldRefreshLibrary)
-                        {
-                            _ = StartScanInBackground();
+                            if (shouldRefreshLibrary)
+                            {
+                                _ = StartScanInBackground();
+                                scanStarted = true;
+                            }
                         }
-                        else
+                        finally
                         {
-                            // Need to add a delay here or directory watchers may still pick up the changes
-                            await Task.Delay(1000).ConfigureAwait(false);
-                            LibraryMonitor.Start();
+                            // A scan starts the monitor again when it ends. Without one it has to happen here,
+                            // also after a failure, or nothing is watched until the server restarts.
+                            if (!scanStarted)
+                            {
+                                // Need to add a delay here or directory watchers may still pick up the changes
+                                await Task.Delay(1000).ConfigureAwait(false);
+                                LibraryMonitor.Start();
+                            }
                         }
                     }
                     catch (Exception ex)
