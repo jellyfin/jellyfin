@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
+using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Tests.Baseline;
@@ -118,6 +119,12 @@ public class ChangeDetectorTests
     [InlineData("Up.mkv", "Up.txt", FileChangeKind.Unchanged)]
     [InlineData("Song.mp3", "Song.srt", FileChangeKind.Unchanged)]
     [InlineData("Up.dvd.disc", "Up.dvd.srt", FileChangeKind.Unchanged)]
+
+    // They have the extension of an audio file, but only point to one
+    [InlineData("Up.mkv", "Up.en.strm", FileChangeKind.Unchanged)]
+    [InlineData("Up.mkv", "Up.strm", FileChangeKind.Unchanged)]
+    [InlineData("Up.bin", "Up.cue", FileChangeKind.Unchanged)]
+    [InlineData("Up.mkv", "Up.pls", FileChangeKind.Unchanged)]
     public async Task DetectAsync_UnknownExternalFile(string media, string sidecar, FileChangeKind expected)
     {
         AddKnownFile(media);
@@ -182,6 +189,25 @@ public class ChangeDetectorTests
         var result = await DetectAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() });
 
         Assert.Equal(expected, Assert.Single(result).Kind);
+    }
+
+    // Only the library tells whether a .strm is a song or a video. The probe looks for the lyrics of a song and the tracks of a video.
+    [Theory]
+    [InlineData(CollectionType.music, "Up.mp3", FileChangeKind.Unchanged)]
+    [InlineData(CollectionType.music, "Up.lrc", FileChangeKind.Changed)]
+    [InlineData(CollectionType.books, "Up.mp3", FileChangeKind.Unchanged)]
+    [InlineData(CollectionType.books, "Up.lrc", FileChangeKind.Changed)]
+    [InlineData(CollectionType.movies, "Up.mp3", FileChangeKind.Changed)]
+    [InlineData(CollectionType.movies, "Up.lrc", FileChangeKind.Unchanged)]
+    public async Task DetectAsync_FileNextToStream_DependsOnTheLibrary(CollectionType collectionType, string sidecar, FileChangeKind expected)
+    {
+        AddKnownFile("Up.strm");
+
+        var result = await CreateDetector()
+            .DetectAsync(new[] { WithSidecar("Up.strm", sidecar) }.ToAsyncEnumerable(), ScanContextFactory.Create(_fileSystem, _root, collectionType), TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, Assert.Single(result).ChangeKind);
     }
 
     [Theory]

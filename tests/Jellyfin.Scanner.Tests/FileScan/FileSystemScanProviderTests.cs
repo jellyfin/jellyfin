@@ -248,6 +248,22 @@ public class FileSystemScanProviderTests
         Assert.Empty(files["Up.es.mka"]);
     }
 
+    // They have the extension of an audio file, but only point to one, so they are no track of the video.
+    [Theory]
+    [InlineData("Up.en.strm")]
+    [InlineData("Up.cue")]
+    [InlineData("Up.pls")]
+    public async Task ScanAsync_PointerToAudioNamedAfterVideo_IsMediaFileOnly(string pointer)
+    {
+        var fileSystem = CreateFileSystem(_root, ["Up/Up.mkv", "Up/" + pointer]);
+        var context = ScanContextFactory.Create(fileSystem, _root);
+
+        var files = (await ScanAsync(fileSystem, context)).ToDictionary(f => Path.GetFileName(f.Path), f => f.SidecarPaths);
+
+        Assert.Equal(new[] { "Up.mkv", pointer }.Order(StringComparer.Ordinal), files.Keys.Order(StringComparer.Ordinal));
+        Assert.Empty(files["Up.mkv"]);
+    }
+
     [Fact]
     public async Task ScanAsync_MissingRoot_IsReported()
     {

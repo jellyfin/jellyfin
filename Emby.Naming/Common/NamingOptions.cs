@@ -294,6 +294,9 @@ namespace Emby.Naming.Common
                 ".ymf"
             ];
 
+            // The others only point to audio, so the probe finds no track in them.
+            ExternalAudioFileExtensions = AudioFileExtensions.Except([".cue", ".pls", ".strm"]).ToArray();
+
             ComicFileExtensions =
             [
                 ".cb7",
@@ -831,6 +834,11 @@ namespace Emby.Naming.Common
         /// Gets or sets list of audio file extensions.
         /// </summary>
         public string[] AudioFileExtensions { get; set; }
+
+        /// <summary>
+        /// Gets or sets list of audio file extensions that can be an external audio track of a video.
+        /// </summary>
+        public string[] ExternalAudioFileExtensions { get; set; }
 
         /// <summary>
         /// Gets or sets list of extensions used by comics for images stored directly in an archive file.

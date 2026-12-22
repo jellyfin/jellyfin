@@ -40,7 +40,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     private readonly HashSet<string> _folderSidecarExtensions;
     private readonly HashSet<string> _fileSidecarExtensions;
     private readonly HashSet<string> _videoExtensions;
-    private readonly HashSet<string> _audioExtensions;
+    private readonly HashSet<string> _externalAudioExtensions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FileSystemScanProvider"/> class.
@@ -71,7 +71,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             Playlist.SupportedExtensions);
         _photoExtensions = CreateSet(imageProcessor.SupportedInputFormats.Select(f => "." + f));
         _videoExtensions = CreateSet(namingOptions.VideoFileExtensions);
-        _audioExtensions = CreateSet(namingOptions.AudioFileExtensions);
+        _externalAudioExtensions = CreateSet(namingOptions.ExternalAudioFileExtensions);
         _folderSidecarExtensions = CreateSet(_metadataExtensions, BaseItem.SupportedImageExtensions);
         _fileSidecarExtensions = CreateSet(
             _folderSidecarExtensions,
@@ -264,7 +264,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         }
 
         // The probe takes an audio file named after a video as a track of it, so the video changes with it.
-        foreach (var file in files.Where(f => HasExtension(f, _audioExtensions)))
+        foreach (var file in files.Where(f => HasExtension(f, _externalAudioExtensions)))
         {
             content.AddMediaAsSidecar(file, IsVideo);
         }

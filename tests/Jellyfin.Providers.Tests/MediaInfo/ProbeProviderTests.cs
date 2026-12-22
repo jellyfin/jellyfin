@@ -1,4 +1,5 @@
 using Emby.Naming.Common;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -23,6 +24,7 @@ namespace Jellyfin.Providers.Tests.MediaInfo;
 
 public class ProbeProviderTests
 {
+    private readonly Mock<IFileSystem> _fileSystem = new();
     private readonly ProbeProvider _probeProvider;
 
     public ProbeProviderTests()
@@ -44,7 +46,7 @@ public class ProbeProviderTests
             Mock.Of<IServerConfigurationManager>(),
             Mock.Of<ISubtitleManager>(),
             Mock.Of<ILibraryManager>(),
-            Mock.Of<IFileSystem>(),
+            _fileSystem.Object,
             NullLoggerFactory.Instance,
             new NamingOptions(),
             Mock.Of<ILyricManager>(),
@@ -100,6 +102,23 @@ public class ProbeProviderTests
         var item = new Episode { Path = "/media/show/S01E01.disc", IsPlaceHolder = true };
 
         Assert.False(_probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
+    }
+
+    // Only what the probe would record as a track can be missing. It skips a .strm, ffprobe cannot read a .cue and takes a .pls
+    // for lyrics.
+    [Theory]
+    [InlineData("S01E01.es.mka", true)]
+    [InlineData("S01E01.en.strm", false)]
+    [InlineData("S01E01.cue", false)]
+    [InlineData("S01E01.pls", false)]
+    public void HasChanged_AudioFileNextToVideo_DependsOnWhetherItIsATrack(string file, bool expected)
+    {
+        BaseItem.ConfigurationManager = Mock.Of<IServerConfigurationManager>(c => c.ApplicationPaths == Mock.Of<IServerApplicationPaths>());
+        _fileSystem.Setup(f => f.DirectoryExists("/media/show")).Returns(true);
+        var directoryService = Mock.Of<IDirectoryService>(d => d.GetFilePaths("/media/show", It.IsAny<bool>()) == new[] { "/media/show/S01E01.mkv", "/media/show/" + file });
+        var item = new Episode { Path = "/media/show/S01E01.mkv", RunTimeTicks = 12345 };
+
+        Assert.Equal(expected, _probeProvider.HasChanged(item, directoryService));
     }
 
     [Fact]

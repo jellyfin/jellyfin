@@ -1,14 +1,16 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
-using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.MediaInfo;
 using MediaBrowser.Providers.MediaInfo;
@@ -27,6 +29,8 @@ public class ExternalAudioTests
 {
     private const string Video = "Alpha (2000)/Alpha (2000).mkv";
     private const string Audio = "Alpha (2000)/Alpha (2000).es.mka";
+
+    private readonly ConcurrentQueue<string> _probes = new();
 
     [Fact]
     public async Task RemovedAndRestoredExternalAudio_ChangesTheTracks()
@@ -55,16 +59,37 @@ public class ExternalAudioTests
         Assert.Equal([host.GetPath(Audio)], GetExternalAudio(host));
     }
 
+    // The last three have the extension of an audio file, but only point to one, so the probe never records them. In a library of
+    // home videos a .strm is not a version of the video next to it, which the probe would read from the disk.
+    [Theory]
+    [InlineData(Audio, true)]
+    [InlineData("Alpha (2000)/Alpha (2000).en.strm", false)]
+    [InlineData("Alpha (2000)/Alpha (2000).cue", false)]
+    [InlineData("Alpha (2000)/Alpha (2000).pls", false)]
+    public async Task UnchangedFiles_AreNotProbedAgain(string file, bool isTrack)
+    {
+        await using var host = await CreateAsync(CollectionType.homevideos, Video, file);
+        Assert.Equal(isTrack ? [host.GetPath(file)] : [], GetExternalAudio(host));
+
+        _probes.Clear();
+        await host.ScanAsync();
+
+        Assert.Empty(_probes);
+        Assert.Empty(host.Events);
+    }
+
     private static List<string> GetExternalAudio(PersistenceHost host)
         => host.GetService<IMediaStreamRepository>()
-            .GetMediaStreams(new MediaStreamQuery { ItemId = host.GetItem<Movie>(Video).Id })
+            .GetMediaStreams(new MediaStreamQuery { ItemId = host.GetItems().Single(i => i.Path == host.GetPath(Video)).Id })
             .Where(s => s.IsExternal && s.Type == MediaStreamType.Audio)
             .Select(s => s.Path)
             .ToList();
 
-    private static async Task<PersistenceHost> CreateAsync(params string[] files)
+    private Task<PersistenceHost> CreateAsync(params string[] files) => CreateAsync(CollectionType.movies, files);
+
+    private async Task<PersistenceHost> CreateAsync(CollectionType type, params string[] files)
     {
-        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, Video), AddProbe);
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", type, Video), AddProbe);
         for (var i = 0; i < files.Length; i++)
         {
             host.AddFile(files[i], 1000 + (i * 1000));
@@ -74,20 +99,40 @@ public class ExternalAudioTests
         return host;
     }
 
-    private static void AddProbe(IServiceCollection services)
+    private void AddProbe(IServiceCollection services)
     {
         var encoder = new Mock<IMediaEncoder>();
         encoder.Setup(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync((MediaInfoRequest request, CancellationToken _) =>
-            request.MediaSource.Path.EndsWith(".mka", StringComparison.Ordinal)
-                ? new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Audio, Codec = "aac" }] }
-                : new MediaInfo
+        {
+            _probes.Enqueue(request.MediaSource.Path);
+            return System.IO.Path.GetExtension(request.MediaSource.Path) switch
+            {
+                ".mka" => new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Audio, Codec = "aac" }] },
+                ".mkv" => new MediaInfo
                 {
                     Container = "mkv",
                     RunTimeTicks = TimeSpan.TicksPerHour,
                     MediaStreams = [new() { Type = MediaStreamType.Video, Width = 1920, Height = 1080 }, new() { Type = MediaStreamType.Audio }]
-                });
+                },
+
+                // What ffprobe makes of a .pls. It cannot read a .cue at all, which comes to the same thing.
+                _ => new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "lrc" }] }
+            };
+        });
         services.AddSingleton(encoder.Object);
+        services.AddSingleton<IFileScanInterceptor, ShortcutFilter>();
         services.AddSingleton(Mock.Of<IMediaAttachmentRepository>());
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
+    }
+
+    // The probe reads a .strm from the disk, so it is left out as an item. It is still next to the video.
+    private sealed class ShortcutFilter : IFileScanInterceptor
+    {
+        public string Name => "Shortcuts";
+
+        public int Order => 0;
+
+        public ValueTask<ScannedFile?> InterceptAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(file.Path.EndsWith(".strm", StringComparison.Ordinal) ? null : file);
     }
 }
