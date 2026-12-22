@@ -23,5 +23,11 @@ internal sealed class KnownItemIndex : IKnownItemIndex
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId) => _itemRepository.GetKnownItems(libraryId);
+    public IReadOnlyList<KnownItem> GetFolders(Guid libraryId) => _itemRepository.GetKnownFolderItems(libraryId);
+
+    /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetFiles(Guid libraryId, FolderScope? scope) => _itemRepository.GetKnownFileItems(libraryId, scope);
+
+    /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetOwned(IReadOnlyCollection<Guid> ownerIds) => _itemRepository.GetKnownOwnedItems(ownerIds);
 }

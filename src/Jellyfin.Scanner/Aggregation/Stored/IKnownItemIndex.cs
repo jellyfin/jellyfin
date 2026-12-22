@@ -10,9 +10,24 @@ namespace Jellyfin.Scanner.Aggregation.Stored;
 internal interface IKnownItemIndex
 {
     /// <summary>
-    /// Gets everything in a library, and all folders of the server.
+    /// Gets all folders of the server.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library that is scanned. The result tells which folders are in it.</param>
+    /// <returns>The folders.</returns>
+    IReadOnlyList<KnownItem> GetFolders(Guid libraryId);
+
+    /// <summary>
+    /// Gets what is in a library, without the folders.
     /// </summary>
     /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="scope">Limits the items to a folder, or <c>null</c> to get all of them. A few from elsewhere can still be there.</param>
     /// <returns>The items.</returns>
-    IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId);
+    IReadOnlyList<KnownItem> GetFiles(Guid libraryId, FolderScope? scope);
+
+    /// <summary>
+    /// Gets the extras, parts and versions of items, wherever they are.
+    /// </summary>
+    /// <param name="ownerIds">The IDs of the items.</param>
+    /// <returns>What belongs to them.</returns>
+    IReadOnlyList<KnownItem> GetOwned(IReadOnlyCollection<Guid> ownerIds);
 }

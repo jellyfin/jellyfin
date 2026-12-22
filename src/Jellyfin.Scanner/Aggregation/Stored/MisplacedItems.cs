@@ -33,12 +33,16 @@ internal sealed class MisplacedItems
     /// <returns>The folders, and a function that gets the item of a file in them, or <c>null</c> if it has none.</returns>
     public (IReadOnlyList<string> Folders, Func<string, KnownItem?> FindItem) GetAffected(IReadOnlyCollection<ScannedFile> removedFiles, ScanContext context)
     {
+        // They do not have to be in a folder that is scanned.
         var structure = _structures.Get(context);
-        var owned = removedFiles
-            .SelectMany(f => structure.GetOwnedFiles(f.KnownItemId!.Value))
+        var removedIds = removedFiles.Select(f => f.KnownItemId!.Value).ToList();
+        structure.LoadOwnedFiles(removedIds);
+        var owned = removedIds
+            .SelectMany(structure.GetOwnedFiles)
             .DistinctBy(i => i.Path, IdentityKey.PathComparer)
             .ToDictionary(i => i.Path!, IdentityKey.PathComparer);
         var folders = removedFiles.Select(f => f.Path).Concat(owned.Keys).Select(p => Path.GetDirectoryName(p)!).Distinct(StringComparer.Ordinal).ToList();
+        folders.ForEach(f => structure.LoadFiles(new FolderScope(f, false)));
         return (folders, path => structure.FindFile(path) ?? owned.GetValueOrDefault(path));
     }
 

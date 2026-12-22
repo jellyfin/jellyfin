@@ -50,7 +50,7 @@ internal sealed class CarrierInitializer
     {
         // What was moved away from here keeps its ID, and can be in the same scan.
         var structure = _structures.Get(context);
-        item.Id = _ids.Create(idKey, item.GetType(), id => structure.Find(id) is not null);
+        item.Id = _ids.Create(idKey, item.GetType(), structure.IsUsed);
         item.IsLocked = parent?.Item.IsLocked == true || item.Path?.Contains(LockMarker, StringComparison.OrdinalIgnoreCase) == true;
 
         var entry = string.IsNullOrEmpty(item.Path) ? null : context.DirectoryService.GetFileSystemEntry(item.Path);

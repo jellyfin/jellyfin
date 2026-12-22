@@ -495,7 +495,11 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var otherMovie = CreateMovie("other");
         await _repository.ApplyPersistencePlanAsync(new PersistencePlan { LibraryId = Guid.NewGuid(), Operations = [Save(otherSeries), Save(otherMovie)] }, CancellationToken.None);
 
-        var items = _repository.GetKnownItems(_library.Id).ToDictionary(i => i.ItemId);
+        var folders = _repository.GetKnownFolderItems(_library.Id);
+        var files = _repository.GetKnownFileItems(_library.Id, null);
+        Assert.All(folders, f => Assert.True(f.IsFolder));
+        Assert.All(files, f => Assert.False(f.IsFolder));
+        var items = folders.Concat(files).ToDictionary(i => i.ItemId);
 
         Assert.Equal((typeof(Series).FullName, "/config/metadata/Series", _root.Id), (items[series.Id].Type, items[series.Id].Path, items[series.Id].ParentId));
         Assert.Equal([KeyValuePair.Create("Tvdb", "123")], items[series.Id].ProviderIds);
@@ -506,6 +510,19 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.Equal((episode.Id, true), (items[version.Id].OwnerId, items[version.Id].IsVersion));
         Assert.Equal((true, true, false), (items[series.Id].IsInLibrary, items[episode.Id].IsInLibrary, items[otherSeries.Id].IsInLibrary));
         Assert.DoesNotContain(otherMovie.Id, items.Keys);
+    }
+
+    [Fact]
+    public async Task KnownFileItems_CanBeLimitedToAFolderOrAnOwner()
+    {
+        var (movie, other) = (CreateMovie("A/a"), CreateMovie("A 2/a"));
+        var trailer = new Trailer { Id = Guid.NewGuid(), Name = "Trailer", Path = "/media/movies/A/trailers/t.mkv", OwnerId = movie.Id, ExtraType = ExtraType.Trailer };
+        await ApplyAsync(Save(movie), Save(other), Save(trailer));
+
+        Assert.Equal(new[] { movie.Id, trailer.Id }.Order(), _repository.GetKnownFileItems(_library.Id, new FolderScope("/media/movies/A")).Select(i => i.ItemId).Order());
+        Assert.Equal([movie.Id], _repository.GetKnownFileItems(_library.Id, new FolderScope("/media/movies/A", false)).Select(i => i.ItemId));
+        Assert.Equal([trailer.Id], _repository.GetKnownOwnedItems([movie.Id, other.Id]).Select(i => i.ItemId));
+        Assert.Empty(_repository.GetKnownOwnedItems([]));
     }
 
     [Fact]
@@ -535,7 +552,8 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         int Count()
         {
             _counter.Reset();
-            _repository.GetKnownItems(_library.Id);
+            _repository.GetKnownFolderItems(_library.Id);
+            _repository.GetKnownFileItems(_library.Id, null);
             _repository.GetKnownChildren([_root.Id, _library.Id]);
             return _counter.Count;
         }

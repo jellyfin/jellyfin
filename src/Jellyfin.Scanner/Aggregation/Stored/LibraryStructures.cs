@@ -30,7 +30,8 @@ internal sealed class LibraryStructures
     }
 
     /// <summary>
-    /// Gets the structure of the library that is being scanned. It is loaded when the scan needs it first.
+    /// Gets the structure of the library that is being scanned. It is loaded when the scan needs it first, with the files of the folders
+    /// that are scanned.
     /// </summary>
     /// <param name="context">The scan context.</param>
     /// <returns>The structure.</returns>
@@ -38,7 +39,9 @@ internal sealed class LibraryStructures
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        return _structures.GetOrCreateValue(context.Scope).Get(context.Root.LibraryId, id => new LibraryStructure(_items.GetKnownItems(id), _libraryManager, _identities));
+        var structure = _structures.GetOrCreateValue(context.Scope).Get(context.Root.LibraryId, id => new LibraryStructure(id, _items, _libraryManager, _identities));
+        structure.LoadFiles(context.Root.StartPath is null ? null : context.Root.Scope);
+        return structure;
     }
 
     /// <summary>

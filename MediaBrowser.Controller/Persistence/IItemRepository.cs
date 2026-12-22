@@ -202,11 +202,27 @@ public interface IItemRepository
     Task<IReadOnlyList<Guid>> GetNeverRefreshedNamesAsync(IReadOnlyCollection<BaseItemKind> types, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Gets where everything in a library is, and all folders of the server, with a fixed number of queries.
+    /// Gets where all folders of the server are, with a fixed number of queries.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library that the scan is about. The result tells which folders are in it.</param>
+    /// <returns>The folders.</returns>
+    IReadOnlyList<KnownItem> GetKnownFolderItems(Guid libraryId);
+
+    /// <summary>
+    /// Gets where everything in a library is that is not a folder, with one query.
     /// </summary>
     /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="scope">Limits the items to a folder, or <c>null</c> for all, also those without a file. Nothing in it is missing, but
+    /// there can be a few items from elsewhere.</param>
     /// <returns>The items.</returns>
-    IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId);
+    IReadOnlyList<KnownItem> GetKnownFileItems(Guid libraryId, FolderScope scope);
+
+    /// <summary>
+    /// Gets where everything is that belongs to some items, such as their extras, wherever that is.
+    /// </summary>
+    /// <param name="ownerIds">The IDs of the items.</param>
+    /// <returns>What belongs to them.</returns>
+    IReadOnlyList<KnownItem> GetKnownOwnedItems(IReadOnlyCollection<Guid> ownerIds);
 
     /// <summary>
     /// Gets what is directly in some folders. This includes the episodes of a season, even if they are in another folder.

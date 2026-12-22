@@ -131,7 +131,7 @@ public sealed partial class BaseItemRepository
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<KnownItem> GetKnownItems(Guid libraryId)
+    public IReadOnlyList<KnownItem> GetKnownFolderItems(Guid libraryId)
     {
         using var context = _dbProvider.CreateDbContext();
         var folders = context.BaseItems.AsNoTracking().Where(e => e.IsFolder);
@@ -141,12 +141,29 @@ public sealed partial class BaseItemRepository
             .Select(p => new { p.ItemId, p.ProviderId, p.ProviderValue })
             .AsEnumerable()
             .ToLookup(p => p.ItemId, p => KeyValuePair.Create(p.ProviderId, p.ProviderValue));
-        var result = GetKnownItems(context, folders, libraryId, providerIds);
-        result.AddRange(GetKnownItems(
-            context,
-            context.BaseItems.AsNoTracking().Where(e => !e.IsFolder && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId)),
-            libraryId));
-        return result;
+        return GetKnownItems(context, folders, libraryId, providerIds);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetKnownFileItems(Guid libraryId, FolderScope? scope)
+    {
+        using var context = _dbProvider.CreateDbContext();
+        var items = context.BaseItems.AsNoTracking().Where(e => !e.IsFolder && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+        return GetKnownItems(context, LimitToFolder(items, scope), libraryId);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<KnownItem> GetKnownOwnedItems(IReadOnlyCollection<Guid> ownerIds)
+    {
+        ArgumentNullException.ThrowIfNull(ownerIds);
+        if (ownerIds.Count == 0)
+        {
+            return [];
+        }
+
+        using var context = _dbProvider.CreateDbContext();
+        Guid?[] ids = ownerIds.Distinct().Select(id => (Guid?)id).ToArray();
+        return GetKnownItems(context, context.BaseItems.AsNoTracking().WhereOneOrMany(ids, e => e.OwnerId));
     }
 
     /// <inheritdoc />

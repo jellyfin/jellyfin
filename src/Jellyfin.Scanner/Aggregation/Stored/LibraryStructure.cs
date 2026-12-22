@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Scanner.Identity;
@@ -14,7 +15,8 @@ namespace Jellyfin.Scanner.Aggregation.Stored;
 /// Where everything in a library was stored when the scan got to it. Safe for use by several threads.
 /// </summary>
 /// <remarks>
-/// Without it, every file and every folder would need queries of its own.
+/// Without it, every file and every folder would need queries of its own. All folders are loaded, because a moved one can have been
+/// anywhere. Files are only loaded where the scan looks for them: there are many more of them, and a scan is often about a single folder.
 /// </remarks>
 internal sealed class LibraryStructure
 {
@@ -23,34 +25,40 @@ internal sealed class LibraryStructure
     /// </summary>
     internal const int FoldersPerQuery = 100;
 
+    private static readonly FolderScope _wholeLibrary = new(string.Empty);
+
+    private readonly Guid _libraryId;
+    private readonly IKnownItemIndex _items;
     private readonly ILibraryManager _libraryManager;
-    private readonly Dictionary<Guid, KnownItem> _byId;
-    private readonly ILookup<string, KnownItem> _filesByPath;
+    private readonly Dictionary<Guid, KnownItem> _foldersById;
     private readonly ILookup<(string Type, IdentityKey Path), KnownItem> _foldersByPath;
     private readonly ILookup<string, KnownItem> _foldersByType;
     private readonly ILookup<Guid, KnownItem> _seasonsBySeries;
-    private readonly ILookup<Guid, KnownItem> _filesByOwner;
     private readonly Dictionary<Guid, int> _positions;
     private readonly List<Guid> _sortedFolderIds;
     private readonly OnDemand<int, Dictionary<Guid, BaseItem>> _folders = new();
+    private readonly OnDemand<FolderScope, LoadedFiles> _filesByScope = new();
+    private readonly ConcurrentQueue<LoadedFiles> _files = new();
 
     // Only needed once there is a new folder.
     private readonly Lazy<IdentityIndex<KnownItem>> _identities;
 
+    private volatile bool _hasAllFiles;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructure"/> class.
     /// </summary>
-    /// <param name="items">Everything in the library, and all folders of the server.</param>
+    /// <param name="libraryId">The ID of the library.</param>
+    /// <param name="items">Reads where the items are.</param>
     /// <param name="libraryManager">The library manager. Only used to read.</param>
     /// <param name="identities">Tells which items are the same.</param>
-    public LibraryStructure(IReadOnlyList<KnownItem> items, ILibraryManager libraryManager, IItemIdentityService identities)
+    public LibraryStructure(Guid libraryId, IKnownItemIndex items, ILibraryManager libraryManager, IItemIdentityService identities)
     {
+        _libraryId = libraryId;
+        _items = items;
         _libraryManager = libraryManager;
-        _byId = items.DistinctBy(i => i.ItemId).ToDictionary(i => i.ItemId);
-
-        var folders = _byId.Values.Where(i => i.IsFolder).ToList();
-        _filesByPath = _byId.Values.Where(i => !i.IsFolder && i.Path is not null).ToLookup(i => i.Path!, IdentityKey.PathComparer);
-        _filesByOwner = _byId.Values.Where(i => i is { IsFolder: false, IsVersion: false, Path: not null } && !i.OwnerId.Equals(Guid.Empty)).ToLookup(i => i.OwnerId);
+        var folders = items.GetFolders(libraryId).DistinctBy(i => i.ItemId).ToList();
+        _foldersById = folders.ToDictionary(i => i.ItemId);
         _foldersByPath = folders.Where(i => !string.IsNullOrEmpty(i.Path)).ToLookup(i => (i.Type, IdentityKey.FromPath(i.Path!)));
         _foldersByType = folders.Where(i => i.IsInLibrary).ToLookup(i => i.Type, StringComparer.Ordinal);
         _seasonsBySeries = folders.Where(i => i.Type == typeof(Season).FullName).ToLookup(i => i.ParentId);
@@ -62,26 +70,64 @@ internal sealed class LibraryStructure
     }
 
     /// <summary>
-    /// Finds an item by its ID.
+    /// Loads the files of a folder, unless they are there already.
     /// </summary>
-    /// <param name="id">The ID.</param>
-    /// <returns>The item, or <c>null</c> if the library does not have it.</returns>
-    public KnownItem? Find(Guid id) => _byId.GetValueOrDefault(id);
+    /// <param name="scope">The folder, or <c>null</c> for the whole library.</param>
+    public void LoadFiles(FolderScope? scope)
+    {
+        if (!_hasAllFiles)
+        {
+            _filesByScope.Get(
+                scope ?? _wholeLibrary,
+                _ =>
+                {
+                    var files = Add(_items.GetFiles(_libraryId, scope));
+                    _hasAllFiles |= scope is null;
+                    return files;
+                });
+        }
+    }
 
     /// <summary>
-    /// Finds the item of a file. The file of an item that belongs to another one, such as a version, is not found.
+    /// Loads the files that belong to items, unless they are there already.
+    /// </summary>
+    /// <param name="ownerIds">The IDs of the items.</param>
+    public void LoadOwnedFiles(IReadOnlyCollection<Guid> ownerIds)
+    {
+        if (!_hasAllFiles)
+        {
+            Add(_items.GetOwned(ownerIds));
+        }
+    }
+
+    /// <summary>
+    /// Finds a folder by its ID, or a file among those that were loaded.
+    /// </summary>
+    /// <param name="id">The ID.</param>
+    /// <returns>The item, or <c>null</c> if it is not there.</returns>
+    public KnownItem? Find(Guid id) => _foldersById.GetValueOrDefault(id) ?? _files.Select(f => f.ById.GetValueOrDefault(id)).FirstOrDefault(i => i is not null);
+
+    /// <summary>
+    /// Checks whether an item has an ID. It can be anywhere in the library, whatever was loaded.
+    /// </summary>
+    /// <param name="id">The ID.</param>
+    /// <returns><c>true</c> if one does.</returns>
+    public bool IsUsed(Guid id) => Find(id) is not null || (!_hasAllFiles && _libraryManager.GetItemIds(CreateQuery([id])).Count > 0);
+
+    /// <summary>
+    /// Finds the item of a file that was loaded. The file of an item that belongs to another one, such as a version, is not found.
     /// </summary>
     /// <param name="path">The path.</param>
     /// <returns>The item, or <c>null</c> if there is none.</returns>
-    public KnownItem? FindFile(string path) => _filesByPath[path].Where(i => i.OwnerId.Equals(Guid.Empty)).MaxBy(i => i.DateCreated);
+    public KnownItem? FindFile(string path) => _files.SelectMany(f => f.ByPath[path]).Where(i => i.OwnerId.Equals(Guid.Empty)).MaxBy(i => i.DateCreated);
 
     /// <summary>
-    /// Gets the files of the extras and parts of an item. If the item is deleted, one of its versions takes its place, which Stage 4
+    /// Gets the files of the extras and parts of an item that were loaded. If the item is deleted, one of its versions takes its place, which Stage 4
     /// takes care of.
     /// </summary>
     /// <param name="ownerId">The ID of the item.</param>
     /// <returns>The items of the files.</returns>
-    public IEnumerable<KnownItem> GetOwnedFiles(Guid ownerId) => _filesByOwner[ownerId];
+    public IEnumerable<KnownItem> GetOwnedFiles(Guid ownerId) => _files.SelectMany(f => f.ByOwner[ownerId]).DistinctBy(i => i.ItemId);
 
     /// <summary>
     /// Finds a folder.
@@ -130,16 +176,31 @@ internal sealed class LibraryStructure
             ? _folders.Get(position / FoldersPerQuery, LoadFolders).GetValueOrDefault(folder.ItemId)
             : null;
 
+    private static InternalItemsQuery CreateQuery(Guid[] ids)
+        => new()
+        {
+            ItemIds = ids,
+            IncludeOwnedItems = true,
+            IncludeAlternateVersions = true,
+            GroupByPresentationUniqueKey = false,
+            DtoOptions = new DtoOptions(true)
+        };
+
     private Dictionary<Guid, BaseItem> LoadFolders(int part)
         => _libraryManager
-            .GetItemList(new InternalItemsQuery
-            {
-                ItemIds = _sortedFolderIds.Skip(part * FoldersPerQuery).Take(FoldersPerQuery).ToArray(),
-                IncludeOwnedItems = true,
-                IncludeAlternateVersions = true,
-                GroupByPresentationUniqueKey = false,
-                DtoOptions = new DtoOptions(true)
-            })
+            .GetItemList(CreateQuery(_sortedFolderIds.Skip(part * FoldersPerQuery).Take(FoldersPerQuery).ToArray()))
             .DistinctBy(i => i.Id)
             .ToDictionary(i => i.Id);
+
+    private LoadedFiles Add(IReadOnlyList<KnownItem> items)
+    {
+        var files = new LoadedFiles(
+            items.DistinctBy(i => i.ItemId).ToDictionary(i => i.ItemId),
+            items.Where(i => i.Path is not null).ToLookup(i => i.Path!, IdentityKey.PathComparer),
+            items.Where(i => i is { IsVersion: false, Path: not null } && !i.OwnerId.Equals(Guid.Empty)).ToLookup(i => i.OwnerId));
+        _files.Enqueue(files);
+        return files;
+    }
+
+    private sealed record LoadedFiles(Dictionary<Guid, KnownItem> ById, ILookup<string, KnownItem> ByPath, ILookup<Guid, KnownItem> ByOwner);
 }
