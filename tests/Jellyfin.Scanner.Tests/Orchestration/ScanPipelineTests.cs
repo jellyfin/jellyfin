@@ -243,6 +243,40 @@ public class ScanPipelineTests
     }
 
     [Fact]
+    public async Task MovieThatCannotBePlanned_KeepsWhatWasMovedToItAsVersion()
+    {
+        const string Primary = "Alien (1979)/Alien (1979) - 1080p.mkv";
+        const string Version = "Alien (1979)/Alien (1979) - 720p.mkv";
+        const string OldPath = "Nostromo (1979)/Nostromo (1979).mkv";
+        const string Unrelated = "Zulu (1964)/Zulu (1964).mkv";
+        var planner = new BreakablePlanner(Primary);
+        await using var host = await PersistenceHost.CreateAsync(
+            new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', Primary, OldPath, Unrelated)),
+            s => s.AddSingleton<IPersistencePlanner>(p => planner.Wrap(ActivatorUtilities.CreateInstance<PersistencePlanner>(p))));
+        host.AddFile(Primary, 1000);
+        host.AddFile(OldPath, 2000);
+        host.AddFile(Unrelated, 3000);
+        await host.ScanAsync();
+        var movie = host.GetItem<Movie>(OldPath);
+        await host.SetPlayedAsync(movie);
+
+        host.Move(OldPath, Version);
+        host.Remove(Unrelated);
+        planner.IsBroken = true;
+        var result = await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(host.Errors);
+        Assert.Equal(1, result.ItemsRemoved);
+        Assert.Contains(host.GetItems(), i => i.Id.Equals(movie.Id));
+
+        planner.IsBroken = false;
+        await host.Scanner.RunAsync(new ScanRequest(), null, TestContext.Current.CancellationToken);
+        var moved = host.GetItem<Movie>(Version);
+        Assert.Equal((movie.Id, host.GetItem<Movie>(Primary).Id), (moved.Id, moved.PrimaryVersionId));
+        Assert.True(host.IsPlayed(moved));
+    }
+
+    [Fact]
     public async Task NewVersionAndNewExtra_JoinAnUnchangedMovie()
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "A (2000)/A (2000) - 1080p.mkv\nB (2000)/B (2000).mkv"));

@@ -71,9 +71,10 @@ internal sealed class MetadataSaveQueue
     /// <returns>A task.</returns>
     public Task SaveAsync(Guid itemId, CancellationToken cancellationToken) => SaveAsync([itemId], cancellationToken);
 
+    // The file of a new playlist or box set must not be written before it is read. What Stage 3 does not know, such as a genre, has no source.
     private static bool HasNewMetadata(PersistenceOperation operation)
-        => operation.Kind == PersistenceOperationKind.Insert
-            || (operation.Kind != PersistenceOperationKind.Delete && operation.Source is { MetadataChanged: true } or { ImagesChanged: true });
+        => operation.Kind != PersistenceOperationKind.Delete
+            && (operation.Source is { } source ? source.MetadataChanged || source.ImagesChanged : operation.Kind == PersistenceOperationKind.Insert);
 
     private async Task SaveAsync(IEnumerable<Guid> ids, CancellationToken cancellationToken)
     {

@@ -16,16 +16,19 @@ internal sealed class SubtreeEnricher
 {
     private readonly EnrichmentRunner _runner;
     private readonly SubtreePreloader _preloader;
+    private readonly UnreadLists _unreadLists;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeEnricher"/> class.
     /// </summary>
     /// <param name="runner">Runs Stage 3 for one item.</param>
     /// <param name="preloader">Loads what is stored about the items.</param>
-    public SubtreeEnricher(EnrichmentRunner runner, SubtreePreloader preloader)
+    /// <param name="unreadLists">Holds back the lists that cannot be read yet.</param>
+    public SubtreeEnricher(EnrichmentRunner runner, SubtreePreloader preloader, UnreadLists unreadLists)
     {
         _runner = runner;
         _preloader = preloader;
+        _unreadLists = unreadLists;
     }
 
     /// <summary>
@@ -85,6 +88,11 @@ internal sealed class SubtreeEnricher
 
     private async Task<EnrichedItem?> EnrichItemAsync(ScanItem item, ScanRun run, SemaphoreSlim limit, CancellationToken cancellationToken)
     {
+        if (_unreadLists.HoldBack(item, run) is { } list)
+        {
+            return list;
+        }
+
         await limit.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

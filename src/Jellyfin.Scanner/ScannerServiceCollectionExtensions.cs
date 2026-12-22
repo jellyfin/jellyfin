@@ -315,6 +315,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<SubtreeEnricher>();
         services.AddSingleton<SubtreePreloader>();
         services.AddSingleton<SubtreeWriter>();
+        services.AddSingleton<UnreadLists>();
         services.AddSingleton<NewNameRefresher>();
         services.AddSingleton<FileSource>();
         services.AddSingleton<FileWalker>();

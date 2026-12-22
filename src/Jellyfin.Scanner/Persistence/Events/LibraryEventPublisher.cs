@@ -28,7 +28,8 @@ internal sealed class LibraryEventPublisher
     /// moved ones, then deleted ones.
     /// </summary>
     /// <param name="plan">The plan. It has to be committed.</param>
-    public void Publish(PersistencePlan plan)
+    /// <param name="reroutedIds">The IDs of the playlists and collections that link to a replacement now.</param>
+    public void Publish(PersistencePlan plan, IReadOnlyList<Guid> reroutedIds)
     {
         var saves = plan.Operations.Where(o => o.Kind != PersistenceOperationKind.Delete).ToList();
         var deletes = plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete).ToList();
@@ -42,6 +43,12 @@ internal sealed class LibraryEventPublisher
         foreach (var operation in deletes)
         {
             _libraryManager.UnregisterItem(operation.ItemId);
+        }
+
+        // Saving one with its old links would lose the replacements, so it is read again when it is needed.
+        foreach (var id in reroutedIds)
+        {
+            _libraryManager.UnregisterItem(id);
         }
 
         // Before the first event, so that every listener sees the library as it is now.

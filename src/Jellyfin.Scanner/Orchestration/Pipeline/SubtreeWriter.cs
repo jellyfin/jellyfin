@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -19,6 +20,7 @@ internal sealed class SubtreeWriter : IDisposable
     private readonly PersistenceRunner _runner;
     private readonly IItemRepository _itemRepository;
     private readonly StoredItems _storedItems;
+    private readonly VersionPlanner _versions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeWriter"/> class.
@@ -26,11 +28,13 @@ internal sealed class SubtreeWriter : IDisposable
     /// <param name="runner">Stage 4.</param>
     /// <param name="itemRepository">The item repository.</param>
     /// <param name="storedItems">Reads stored items.</param>
-    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems)
+    /// <param name="versions">Knows the versions of the videos.</param>
+    public SubtreeWriter(PersistenceRunner runner, IItemRepository itemRepository, StoredItems storedItems, VersionPlanner versions)
     {
         _runner = runner;
         _itemRepository = itemRepository;
         _storedItems = storedItems;
+        _versions = versions;
     }
 
     /// <summary>
@@ -84,12 +88,14 @@ internal sealed class SubtreeWriter : IDisposable
     /// <inheritdoc />
     public void Dispose() => _gate.Dispose();
 
+    // Only a file that the database does not know can be a moved one. A version of a video is not an item of its own yet, so
+    // whether it is new only turns out in the plan.
+    private static bool CanHaveNewFiles(EnrichedSubtree subtree)
+        => subtree.Items.Any(i => i.Source.ExistingItemId is null || i.Item is Video { LocalAlternateVersions.Length: > 0 });
+
     private static PersistenceInput CreateInput(EnrichedSubtree subtree)
     {
         var source = subtree.Source;
-
-        // Only a file that the database does not know can be a moved one.
-        var hasNewFiles = subtree.Items.Any(i => i.Source.ExistingItemId is null);
         var outermost = source.Containers.Where(c => c.Source.Containers.Count == 0).ToList();
         return new PersistenceInput
         {
@@ -98,7 +104,7 @@ internal sealed class SubtreeWriter : IDisposable
             Containers = subtree.Containers,
             Items = subtree.Items,
             RemovedFiles = source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : [],
-            MovableFiles = hasNewFiles && !source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : []
+            MovableFiles = CanHaveNewFiles(subtree) && !source.IsLastOfLibrary ? source.RemovedFiles.GetAll() : []
         };
     }
 
@@ -116,10 +122,9 @@ internal sealed class SubtreeWriter : IDisposable
     // them can be found to be stay, and are deleted in a later scan if they are still gone.
     private void KeepMoveCandidates(EnrichedSubtree subtree)
     {
-        var newItems = subtree.Items.Where(i => i.Source.ExistingItemId is null).Select(i => i.Item).ToList();
         var removedFiles = subtree.Source.RemovedFiles;
         var removedIds = removedFiles.GetAll().Select(f => f.KnownItemId!.Value).ToList();
-        if (newItems.Count == 0 || removedIds.Count == 0)
+        if (!CanHaveNewFiles(subtree) || removedIds.Count == 0)
         {
             return;
         }
@@ -127,9 +132,13 @@ internal sealed class SubtreeWriter : IDisposable
         IEnumerable<Guid> candidates;
         try
         {
+            // Any version can be a new one.
+            var state = new PlanState(CreateInput(subtree));
+            _versions.AddItems(state);
+            var newItems = state.Items.Where(i => i.Container is null && !i.IsPart && i.Source?.Source.ExistingItemId is null).Select(i => i.Item).ToList();
             candidates = _storedItems.GetByIds(removedIds).Values.Where(s => newItems.Exists(i => MoveMatcher.CouldMatch(i, s))).Select(s => s.Id).ToList();
         }
-#pragma warning disable CA1031 // Without the stored items, each of them can be one.
+#pragma warning disable CA1031 // If that cannot be found out either, each of them can be one.
         catch (Exception)
 #pragma warning restore CA1031
         {

@@ -16,6 +16,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -208,6 +209,31 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         // A replacement that is in the same collection already is not added twice.
         await ApplyAsync(Delete(other, replacement.Id));
         Assert.Equal([replacement.Id], GetLinks(both.Id));
+    }
+
+    // Every letter is a movie, and a is replaced by c. Unlike a collection, a playlist can have the same item several times.
+    // The replaced movie is deleted, or stays as a version of the other one.
+    [Theory]
+    [InlineData(typeof(Playlist), "aba", "cbc", true)]
+    [InlineData(typeof(Playlist), "aab", "ccb", true)]
+    [InlineData(typeof(Playlist), "abc", "cbc", true)]
+    [InlineData(typeof(Playlist), "abc", "cbc", false)]
+    [InlineData(typeof(BoxSet), "abc", "bc", true)]
+    [InlineData(typeof(BoxSet), "abc", "bc", false)]
+    [InlineData(typeof(BoxSet), "ab", "cb", false)]
+    public async Task Replacement_TakesOverLinks(Type parentType, string before, string after, bool isDeleted)
+    {
+        var movies = "abc".ToDictionary(c => c, c => CreateMovie(c.ToString()));
+        await ApplyAsync(movies.Values.Select(m => Save(m)).ToArray());
+        var parent = (Folder)Activator.CreateInstance(parentType)!;
+        parent.Id = Guid.NewGuid();
+        parent.Name = "List";
+        parent.LinkedChildren = before.Select(c => new LinkedChild { ItemId = movies[c].Id, Type = LinkedChildType.Manual }).ToArray();
+        await ApplyAsync(Save(parent));
+
+        await ApplyAsync(isDeleted ? Delete(movies['a'], movies['c'].Id) : Save(movies['a']) with { ReplacementId = movies['c'].Id });
+
+        Assert.Equal(after, string.Concat(GetLinks(parent.Id).Select(id => movies.Single(m => m.Value.Id.Equals(id)).Key)));
     }
 
     [Fact]

@@ -197,7 +197,7 @@ public sealed partial class BaseItemRepository
     }
 
     /// <inheritdoc />
-    public async Task ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<Guid>> ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
@@ -217,6 +217,7 @@ public sealed partial class BaseItemRepository
             throw new ArgumentException("An empty ID and the placeholder cannot be deleted.", nameof(plan));
         }
 
+        IReadOnlyList<Guid> reroutedIds = [];
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
@@ -236,7 +237,7 @@ public sealed partial class BaseItemRepository
                     .ToDictionary(o => o.ItemId, o => o.ReplacementId!.Value);
                 if (replacements.Count > 0)
                 {
-                    RerouteLinks(context, replacements);
+                    reroutedIds = RerouteLinks(context, replacements);
                     UserDataWriter.Copy(context, replacements, saves.ToDictionary(o => o.ItemId, o => o.UserDataKeys));
                     context.ChangeTracker.Clear();
                 }
@@ -259,6 +260,8 @@ public sealed partial class BaseItemRepository
                 }
             }
         }
+
+        return reroutedIds;
     }
 
     /// <inheritdoc />
@@ -358,12 +361,24 @@ public sealed partial class BaseItemRepository
         }
     }
 
-    private static void RerouteLinks(JellyfinDbContext context, Dictionary<Guid, Guid> replacements)
+    private static List<Guid> RerouteLinks(JellyfinDbContext context, Dictionary<Guid, Guid> replacements)
     {
         var links = context.LinkedChildren
             .Where(e => e.ChildType == DbLinkedChildType.Manual)
             .WhereOneOrMany(replacements.Keys.ToList(), e => e.ChildId)
             .ToList();
+        if (links.Count == 0)
+        {
+            return [];
+        }
+
+        var parentIds = links.Select(l => l.ParentId).Distinct().ToList();
+        var playlistType = typeof(Playlist).FullName;
+        var playlistIds = context.BaseItems
+            .WhereOneOrMany(parentIds, e => e.Id)
+            .Where(e => e.Type == playlistType)
+            .Select(e => e.Id)
+            .ToHashSet();
         var targetIds = replacements.Values.Distinct().ToList();
         var present = context.LinkedChildren
             .Where(e => e.ChildType == DbLinkedChildType.Manual)
@@ -373,12 +388,20 @@ public sealed partial class BaseItemRepository
             .Select(e => (e.ParentId, e.ChildId))
             .ToHashSet();
 
-        // What already has the replacement does not get it twice.
-        foreach (var link in links.Where(l => present.Add((l.ParentId, replacements[l.ChildId]))))
+        // As when they are saved, a playlist can have the same item several times, and anything else only once.
+        foreach (var link in links)
         {
-            link.ChildId = replacements[link.ChildId];
+            if (playlistIds.Contains(link.ParentId) || present.Add((link.ParentId, replacements[link.ChildId])))
+            {
+                link.ChildId = replacements[link.ChildId];
+            }
+            else
+            {
+                context.LinkedChildren.Remove(link);
+            }
         }
 
         context.SaveChanges();
+        return parentIds;
     }
 }

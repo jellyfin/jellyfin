@@ -224,7 +224,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
         return _responses[path] = new MemoryStream();
     }
 
-    public string MakeAbsolutePath(string folderPath, string filePath) => throw Unsupported();
+    public string MakeAbsolutePath(string folderPath, string filePath) => Path.GetFullPath(filePath, folderPath);
 
     public string GetValidFilename(string filename) => filename;
 

@@ -70,6 +70,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
             return new PersistenceResult { Plan = plan, Committed = true };
         }
 
+        IReadOnlyList<Guid> reroutedIds;
         try
         {
             // Before the plan, which writes the new chapters.
@@ -79,7 +80,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
             }
 
             plan = _userDataKeys.AddKeys(plan);
-            await _itemRepository.ApplyPersistencePlanAsync(plan, cancellationToken).ConfigureAwait(false);
+            reroutedIds = await _itemRepository.ApplyPersistencePlanAsync(plan, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -95,7 +96,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
 
         // It is committed now. What is left must not be skipped because the scan is cancelled.
         _files.Delete(plan.Operations.Where(o => o.Kind == PersistenceOperationKind.Delete).Select(o => o.Item!));
-        _events.Publish(plan);
+        _events.Publish(plan, reroutedIds);
         _savers.Enqueue(plan);
         var queuedJobs = 0;
         if (_postProcessing is not null && plan.FollowUpJobs.Count > 0)

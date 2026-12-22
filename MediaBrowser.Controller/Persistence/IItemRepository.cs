@@ -236,8 +236,8 @@ public interface IItemRepository
     /// </remarks>
     /// <param name="plan">The plan. The user data of its items is replaced with what is stored.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task.</returns>
-    Task ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken);
+    /// <returns>The IDs of the playlists and collections that had one of the replaced items. Only the database has their new links.</returns>
+    Task<IReadOnlyList<Guid>> ApplyPersistencePlanAsync(PersistencePlan plan, CancellationToken cancellationToken);
 
     /// <summary>
     /// Sets the date that items were last saved, without changing anything else about them.

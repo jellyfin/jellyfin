@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using Jellyfin.Scanner.Orchestration.Progress;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -35,6 +37,16 @@ internal sealed class ScanRun
     /// Gets or sets the totals so far.
     /// </summary>
     public required ScanResult Totals { get; set; }
+
+    /// <summary>
+    /// Gets the playlists and box sets that are read once everything else is stored.
+    /// </summary>
+    public ConcurrentQueue<(Folder List, ScanContext Context)> UnreadLists { get; } = new();
+
+    /// <summary>
+    /// Gets or sets a value indicating whether everything that a playlist or box set can name is stored.
+    /// </summary>
+    public bool IsEverythingStored { get; set; }
 
     /// <summary>
     /// Creates the context for a root.

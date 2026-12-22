@@ -42,7 +42,10 @@ internal sealed class MovedItemUpdater
             item.Source = item.Source with { WasFileModified = true };
         }
 
-        var images = GetImages(found, stored);
+        // A playlist or box set that is not read yet comes without images.
+        var images = item.Source is { MetadataChanged: false, ImagesChanged: false }
+            ? stored.ImageInfos.Where(i => IsInFolderOf(stored, i)).ToArray()
+            : GetImages(found, stored);
 
         // What the user edited does not come from anywhere else.
         if (stored.IsLocked || stored.LockedFields.Length > 0)
@@ -77,17 +80,16 @@ internal sealed class MovedItemUpdater
     // Images that were downloaded for the new item are in a folder that belongs to the ID it does not get.
     private ItemImageInfo[] GetImages(BaseItem found, BaseItem stored)
     {
-        var temporaryFolder = found.GetInternalMetadataPath();
         return found.ImageInfos
             .Where(i => !IsTemporary(i) || !stored.ImageInfos.Any(s => IsKept(s, i)))
             .Concat(stored.ImageInfos.Where(s => found.ImageInfos.Any(i => IsTemporary(i) && IsKept(s, i))))
             .ToArray();
 
-        bool IsTemporary(ItemImageInfo image) => image.IsLocalFile && _fileSystem.ContainsSubPath(temporaryFolder, image.Path);
+        bool IsTemporary(ItemImageInfo image) => IsInFolderOf(found, image);
 
-        bool IsKept(ItemImageInfo storedImage, ItemImageInfo image)
-            => storedImage.Type == image.Type
-                && storedImage.IsLocalFile
-                && _fileSystem.ContainsSubPath(stored.GetInternalMetadataPath(), storedImage.Path);
+        bool IsKept(ItemImageInfo storedImage, ItemImageInfo image) => storedImage.Type == image.Type && IsInFolderOf(stored, storedImage);
     }
+
+    // The folder in which the server keeps what does not lie next to the file.
+    private bool IsInFolderOf(BaseItem item, ItemImageInfo image) => image.IsLocalFile && _fileSystem.ContainsSubPath(item.GetInternalMetadataPath(), image.Path);
 }

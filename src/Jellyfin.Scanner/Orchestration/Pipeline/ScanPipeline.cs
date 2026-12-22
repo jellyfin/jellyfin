@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -30,6 +31,7 @@ internal sealed class ScanPipeline : IScanRunner
     private readonly SubtreeEnricher _enricher;
     private readonly SubtreeWriter _writer;
     private readonly MetadataSaveQueue _savers;
+    private readonly UnreadLists _unreadLists;
     private readonly NewNameRefresher _newNames;
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
@@ -46,6 +48,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="enricher">Stage 3.</param>
     /// <param name="writer">Stage 4.</param>
     /// <param name="savers">Writes metadata files.</param>
+    /// <param name="unreadLists">Has the playlists and box sets that are read at the end.</param>
     /// <param name="newNames">Refreshes new genres, studios and artists.</param>
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
@@ -59,6 +62,7 @@ internal sealed class ScanPipeline : IScanRunner
         SubtreeEnricher enricher,
         SubtreeWriter writer,
         MetadataSaveQueue savers,
+        UnreadLists unreadLists,
         NewNameRefresher newNames,
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
@@ -72,6 +76,7 @@ internal sealed class ScanPipeline : IScanRunner
         _enricher = enricher;
         _writer = writer;
         _savers = savers;
+        _unreadLists = unreadLists;
         _newNames = newNames;
         _refreshReporter = refreshReporter;
         _scopes = scopes;
@@ -112,7 +117,8 @@ internal sealed class ScanPipeline : IScanRunner
                 Scope = scope,
                 DirectoryService = new DirectoryService(_fileSystem),
                 Progress = progress,
-                Totals = new ScanResult { Request = request, StartedUtc = _timeProvider.GetUtcNow().UtcDateTime }
+                Totals = new ScanResult { Request = request, StartedUtc = _timeProvider.GetUtcNow().UtcDateTime },
+                IsEverythingStored = IsRefresh(request)
             };
 
             var (status, error) = await RunAsync(run, cancellationToken).ConfigureAwait(false);
@@ -143,7 +149,10 @@ internal sealed class ScanPipeline : IScanRunner
     {
         try
         {
-            await RunStagesAsync(run, cancellationToken).ConfigureAwait(false);
+            await RunStagesAsync(GetSource(run.Request).ReadAsync(run, cancellationToken), run, cancellationToken).ConfigureAwait(false);
+
+            // Stages 3 and 4 for the playlists and box sets whose items had to be stored first.
+            await RunStagesAsync(_unreadLists.Take(run).ToAsyncEnumerable(), run, cancellationToken).ConfigureAwait(false);
             await CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             return (ScanStatus.Completed, null);
         }
@@ -160,10 +169,8 @@ internal sealed class ScanPipeline : IScanRunner
         }
     }
 
-    private async Task RunStagesAsync(ScanRun run, CancellationToken cancellationToken)
+    private async Task RunStagesAsync(IAsyncEnumerable<Subtree> source, ScanRun run, CancellationToken cancellationToken)
     {
-        var source = GetSource(run.Request);
-
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         // Stage 3 (enrichment): how many items at once, and the subtrees on their way to Stage 4.
@@ -191,7 +198,7 @@ internal sealed class ScanPipeline : IScanRunner
         {
             try
             {
-                await foreach (var subtree in source.ReadAsync(run, cancellation.Token).ConfigureAwait(false))
+                await foreach (var subtree in source.WithCancellation(cancellation.Token).ConfigureAwait(false))
                 {
                     // Nothing starts before there is room for it, so nothing gets lost that is still running.
                     await subtrees.Writer.WaitToWriteAsync(cancellation.Token).ConfigureAwait(false);
@@ -262,7 +269,7 @@ internal sealed class ScanPipeline : IScanRunner
     private async Task CompleteAsync(ScanRun run, CancellationToken cancellationToken)
     {
         // End of Stage 4: what needs all subtrees, such as deleting people that nothing refers to any more.
-        if (run.Request.Mode is not (ScanMode.MetadataOnly or ScanMode.ImagesOnly))
+        if (!IsRefresh(run.Request))
         {
             await _writer.CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             await SaveMetadataFilesAsync().ConfigureAwait(false);
@@ -280,8 +287,9 @@ internal sealed class ScanPipeline : IScanRunner
 
     // Stage 1 (file scan), Stage 2 (identification) and Stage 2.5 (aggregation) run in the file source.
     // A refresh of stored items skips them and starts with Stage 3.
-    private ISubtreeSource GetSource(ScanRequest request)
-        => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly ? _storedItemSource : _fileSource;
+    private ISubtreeSource GetSource(ScanRequest request) => IsRefresh(request) ? _storedItemSource : _fileSource;
+
+    private static bool IsRefresh(ScanRequest request) => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
 
     /// <summary>
     /// Passes the progress of a step at the end of the scan on at once. <see cref="Progress{T}"/> would do it some time later.

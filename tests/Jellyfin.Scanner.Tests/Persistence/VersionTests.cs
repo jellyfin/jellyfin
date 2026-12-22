@@ -11,6 +11,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
@@ -28,6 +29,7 @@ public class VersionTests
     private const string First = "Dune (1984)/Dune (1984) - A.mkv";
     private const string Second = "Dune (1984)/Dune (1984) - B.mkv";
     private const string Third = "Dune (1984)/Dune (1984) - C.mkv";
+    private const string Unrelated = "Alien (1979)/Alien (1979).mkv";
 
     private readonly ConcurrentQueue<string> _probes = new();
     private MediaInfo _media = Create(1080);
@@ -145,6 +147,55 @@ public class VersionTests
         Assert.True(host.IsPlayed(version));
     }
 
+    // A playlist can have the same movie several times.
+    [Fact]
+    public async Task RemovedPrimary_IsReplacedEverywhereInPlaylist()
+    {
+        await using var host = await CreateAsync(First, Second, Unrelated);
+        AddLinks<Playlist>(host, First, Unrelated, First);
+
+        host.Remove(First);
+        await host.ScanAsync();
+
+        Assert.Equal([Second, Unrelated, Second], GetLinks(host, host.GetItems().OfType<Playlist>().Single()));
+    }
+
+    [Fact]
+    public async Task MovieThatBecomesVersion_IsReplacedEverywhereInPlaylist()
+    {
+        await using var host = await CreateAsync(Second, Unrelated);
+        AddLinks<Playlist>(host, Second, Unrelated, Second);
+
+        host.AddFile(First, 4711);
+        await host.ScanAsync();
+
+        Assert.Equal([First, Unrelated, First], GetLinks(host, host.GetItems().OfType<Playlist>().Single()));
+    }
+
+    // A third movie in the folder kept them apart. The one that becomes a version is no longer listed itself.
+    [Fact]
+    public async Task MoviesThatBecomeVersions_AreCollectedOnce()
+    {
+        const string Other = "Dune (1984)/Making of.mkv";
+        await using var host = await CreateAsync(First, Second, Other, Unrelated);
+        AddLinks<BoxSet>(host, First, Unrelated, Second);
+        AddLinks<Playlist>(host, First, Unrelated, Second);
+
+        host.Remove(Other);
+        await host.ScanAsync();
+
+        Assert.Equal(host.GetItem<Movie>(First).Id, host.GetItem<Movie>(Second).PrimaryVersionId);
+        Assert.Equal([First, Unrelated], GetLinks(host, host.GetItems().OfType<BoxSet>().Single()));
+        Assert.Equal([First, Unrelated, First], GetLinks(host, host.GetItems().OfType<Playlist>().Single()));
+    }
+
+    // The server keeps what it used in memory, and whoever edits it saves all of its links again.
+    [Fact]
+    public Task RemovedPrimary_IsReplacedInLoadedPlaylist() => AssertLoadedLinksFollowAsync<Playlist>();
+
+    [Fact]
+    public Task RemovedPrimary_IsReplacedInLoadedCollection() => AssertLoadedLinksFollowAsync<BoxSet>();
+
     [Fact]
     public async Task MovedVersions_KeepTheirIds()
     {
@@ -158,6 +209,29 @@ public class VersionTests
         var primary = host.GetItem<Movie>("Scifi/" + First);
         Assert.Equal([host.GetPath("Scifi/" + Second)], primary.LocalAlternateVersions);
         Assert.Equal(primary.Id, host.GetItem<Movie>("Scifi/" + Second).PrimaryVersionId);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    // The movie it now belongs to did not change itself. The file was a movie, or a version of another one.
+    [Theory]
+    [InlineData("Arrakis (1984)/Arrakis (1984).mkv")]
+    [InlineData("Arrakis (1984)/Arrakis (1984) - B.mkv", "Arrakis (1984)/Arrakis (1984) - A.mkv")]
+    public async Task FileMovedToAnotherMovie_KeepsItsItem(string oldPath, params string[] others)
+    {
+        await using var host = await CreateAsync([First, Unrelated, oldPath, .. others]);
+        var before = host.GetItem<Movie>(oldPath);
+        await host.SetPlayedAsync(before);
+        AddLinks<Playlist>(host, oldPath, Unrelated);
+
+        host.Move(oldPath, Second);
+        await host.ScanAsync();
+
+        var version = host.GetItem<Movie>(Second);
+        Assert.Equal((before.Id, host.GetItem<Movie>(First).Id), (version.Id, version.PrimaryVersionId));
+        Assert.True(host.IsPlayed(version));
+        Assert.Equal((0, 1, 0), (host.LastScan!.ItemsAdded, host.LastScan.ItemsMoved, host.LastScan.ItemsRemoved));
+        Assert.DoesNotContain("gone", GetLinks(host, host.GetItems().OfType<Playlist>().Single()));
+        Assert.Equal(2, host.GetItems().OfType<Playlist>().Single().LinkedChildren.Length);
         Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
     }
 
@@ -311,7 +385,38 @@ public class VersionTests
     private static void AddToCollection(PersistenceHost host, BaseItem item)
         => host.Save(new BoxSet { Id = Guid.NewGuid(), Name = "List", LinkedChildren = [new LinkedChild { ItemId = item.Id, Type = LinkedChildType.Manual }] });
 
+    private static T AddLinks<T>(PersistenceHost host, params string[] files)
+        where T : Folder, new()
+    {
+        var item = new T { Id = Guid.NewGuid(), Name = "List", LinkedChildren = files.Select(f => new LinkedChild { ItemId = host.GetItem<Movie>(f).Id, Type = LinkedChildType.Manual }).ToArray() };
+        host.Save(item);
+        return item;
+    }
+
+    private static IEnumerable<string> GetLinks(PersistenceHost host, Folder item)
+    {
+        var files = host.GetItems().OfType<Movie>().ToDictionary(m => m.Id, m => System.IO.Path.GetRelativePath(host.Library.RootPath, m.Path).Replace('\\', '/'));
+        return item.LinkedChildren.Select(l => files.GetValueOrDefault(l.ItemId!.Value, "gone"));
+    }
+
     private static Guid? GetCollectedId(PersistenceHost host) => Assert.Single(host.GetItems().OfType<BoxSet>().Single().LinkedChildren).ItemId;
+
+    private async Task AssertLoadedLinksFollowAsync<T>()
+        where T : Folder, new()
+    {
+        await using var host = await CreateAsync(First, Second, Unrelated);
+        var id = AddLinks<T>(host, First, Unrelated).Id;
+        Assert.Equal([First, Unrelated], GetLinks(host, (Folder)host.LibraryManager.GetItemById(id)!));
+
+        host.Remove(First);
+        await host.ScanAsync();
+
+        var loaded = (Folder)host.LibraryManager.GetItemById(id)!;
+        Assert.Equal([Second, Unrelated], GetLinks(host, loaded));
+
+        host.Save(loaded);
+        Assert.Equal([Second, Unrelated], GetLinks(host, host.GetItems().OfType<T>().Single()));
+    }
 
     private Task<PersistenceHost> CreateAsync(params string[] files) => CreateAsync(CollectionType.movies, files);
 
