@@ -603,13 +603,14 @@ public sealed partial class BaseItemRepository
                     .Where(v => v.PrimaryVersionId != null && playedOrPrimaryIds.Contains(v.PrimaryVersionId.Value))
                     .Select(v => v.Id));
 
-            // Whether the query can return folders at all.
-            var canReturnFolders = filter.IsFolder != false
-                && (filter.MediaTypes.Length == 0 || filter.MediaTypes.Contains(MediaType.Unknown));
+            // Whether the query can return folders at all. A media type does not rule them out: playlists carry one.
+            var canReturnFolders = filter.IsFolder != false;
 
             // Whether any folder it can return could be resumable. Folder kinds outside
             // _resumableFolderKinds are never resumable, but they are still folders the query returns.
+            // The resumable kinds have no media type.
             var canReturnResumableFolders = canReturnFolders
+                && (filter.MediaTypes.Length == 0 || filter.MediaTypes.Contains(MediaType.Unknown))
                 && (filter.IncludeItemTypes.Length == 0 || filter.IncludeItemTypes.Any(_resumableFolderKinds.Contains));
 
             // Series and Seasons are resumable when a descendant is in progress, or when they hold both
