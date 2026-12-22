@@ -135,12 +135,16 @@ public class GuideManager : IGuideManager
             {
                 var innerProgress = new Progress<double>(p => progress.Report(p * progressPerService));
 
-                var idList = await RefreshChannelsInternal(service, innerProgress, cancellationToken).ConfigureAwait(false);
+                var (channelIds, programIds, hasErrors) = await RefreshChannelsInternal(service, innerProgress, cancellationToken).ConfigureAwait(false);
 
-                newChannelIdList.AddRange(idList.Item1);
-                newProgramIdList.AddRange(idList.Item2);
+                newChannelIdList.AddRange(channelIds);
+                newProgramIdList.AddRange(programIds);
+
+                // The channels that failed did not report any programs, so cleaning the database
+                // would delete every program they provide instead of keeping the previous ones.
+                cleanDatabase &= !hasErrors;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
@@ -182,9 +186,11 @@ public class GuideManager : IGuideManager
             : 7;
     }
 
-    private async Task<Tuple<List<Guid>, List<Guid>>> RefreshChannelsInternal(ILiveTvService service, IProgress<double> progress, CancellationToken cancellationToken)
+    private async Task<(List<Guid> ChannelIds, List<Guid> ProgramIds, bool HasErrors)> RefreshChannelsInternal(ILiveTvService service, IProgress<double> progress, CancellationToken cancellationToken)
     {
         progress.Report(10);
+
+        var hasErrors = false;
 
         var allChannelsList = (await service.GetChannelsAsync(cancellationToken).ConfigureAwait(false))
             .Select(i => new Tuple<string, ChannelInfo>(service.Name, i))
@@ -214,12 +220,13 @@ public class GuideManager : IGuideManager
                     changedChannels.Add(item.Id);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex)
             {
+                hasErrors = true;
                 _logger.LogError(ex, "Error getting channel information for {Name}", channelInfo.Item2.Name);
             }
 
@@ -377,12 +384,13 @@ public class GuideManager : IGuideManager
                     channelsToSave.Add(currentChannel);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
             catch (Exception ex)
             {
+                hasErrors = true;
                 _logger.LogError(ex, "Error getting programs for channel {Name}", currentChannel.Name);
             }
 
@@ -403,7 +411,7 @@ public class GuideManager : IGuideManager
         channelsToSave.Clear();
 
         progress.Report(100);
-        return new Tuple<List<Guid>, List<Guid>>(channels, programIds);
+        return (channels, programIds, hasErrors);
     }
 
     private async Task SaveChannelsInBatchesAsync(
@@ -1109,26 +1117,17 @@ public class GuideManager : IGuideManager
         return true;
     }
 
-    private async Task PreCacheImages(IReadOnlyList<BaseItem> programs, DateTime maxCacheDate)
+    internal async Task PreCacheImages(IReadOnlyList<BaseItem> programs, DateTime maxCacheDate)
     {
-        var sdLimitActive = _schedulesDirectService.IsImageDailyLimitActive();
-
         await Parallel.ForEachAsync(
             programs
                 .Where(p => p.EndDate.HasValue && p.EndDate.Value < maxCacheDate)
-                .Where(p => !sdLimitActive || !p.ImageInfos.All(
-                    img => img.IsLocalFile || img.Path.Contains("schedulesdirect", StringComparison.OrdinalIgnoreCase)))
+                .Where(p => p.ImageInfos.Any(img => !img.IsLocalFile))
                 .DistinctBy(p => p.Id),
             _cacheParallelOptions,
             async (program, cancellationToken) =>
             {
-                // Re-check: limit may have been set by a parallel task since the LINQ filter ran.
-                if (_schedulesDirectService.IsImageDailyLimitActive()
-                    && program.ImageInfos.All(
-                        img => img.IsLocalFile || img.Path.Contains("schedulesdirect", StringComparison.OrdinalIgnoreCase)))
-                {
-                    return;
-                }
+                List<ItemImageInfo>? deadImages = null;
 
                 for (var i = 0; i < program.ImageInfos.Length; i++)
                 {
@@ -1143,10 +1142,12 @@ public class GuideManager : IGuideManager
                         continue;
                     }
 
-                    // Skip SD downloads once the daily limit has been hit.
-                    if (imageInfo.Path.Contains("schedulesdirect", StringComparison.OrdinalIgnoreCase)
-                        && _schedulesDirectService.IsImageDailyLimitActive())
+                    // Re-checked per image: the limit may have been hit by a parallel task. A blocked
+                    // url left on the program would still be fetched when a client asks for it.
+                    if (!_schedulesDirectService.CanDownloadImage(imageInfo.Path))
                     {
+                        deadImages ??= [];
+                        deadImages.Add(imageInfo);
                         continue;
                     }
 
@@ -1159,11 +1160,34 @@ public class GuideManager : IGuideManager
                                 imageIndex: 0,
                                 removeOnFailure: false)
                             .ConfigureAwait(false);
+                        _schedulesDirectService.ReportImageDownloadSuccess(imageInfo.Path);
                     }
                     catch (Exception ex)
                     {
+                        // A rejected download never surfaces as an error on its own, so feed the
+                        // response back to the provider to stop us hammering an exhausted account.
+                        var httpException = (ex as HttpRequestException) ?? ex.InnerException as HttpRequestException;
+                        var action = _schedulesDirectService.ReportImageDownloadFailure(
+                            imageInfo.Path,
+                            httpException?.StatusCode,
+                            (httpException as HttpResponseBodyException)?.ResponseBody);
+
+                        if (action == ImageDownloadFailureAction.RemoveImage)
+                        {
+                            deadImages ??= [];
+                            deadImages.Add(imageInfo);
+                        }
+
                         _logger.LogWarning(ex, "Unable to pre-cache {Url}", imageInfo.Path);
                     }
+                }
+
+                if (deadImages is not null)
+                {
+                    // Requesting a url Schedules Direct has already rejected is what gets an
+                    // account blocked, so it must not survive to the next refresh.
+                    program.RemoveImages(deadImages);
+                    await program.UpdateToRepositoryAsync(ItemUpdateType.ImageUpdate, cancellationToken).ConfigureAwait(false);
                 }
             }).ConfigureAwait(false);
     }
