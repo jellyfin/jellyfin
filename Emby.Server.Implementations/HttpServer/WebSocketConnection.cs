@@ -41,6 +41,8 @@ namespace Emby.Server.Implementations.HttpServer
         /// Serializes sends. The WebSocket API permits only a single outstanding send at a time;
         /// without this, an overlapping send (e.g. a broadcast racing the keep-alive timer) throws
         /// <see cref="InvalidOperationException"/>.
+        /// Deliberately never disposed: senders can still be queued on it when the connection is torn down,
+        /// and disposing it would leave them waiting forever. It holds no unmanaged resources.
         /// </summary>
         private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -314,7 +316,6 @@ namespace Emby.Server.Implementations.HttpServer
             if (dispose)
             {
                 _socket.Dispose();
-                _sendLock.Dispose();
             }
 
             _disposed = true;
@@ -340,7 +341,6 @@ namespace Emby.Server.Implementations.HttpServer
             }
 
             _socket.Dispose();
-            _sendLock.Dispose();
         }
     }
 }
