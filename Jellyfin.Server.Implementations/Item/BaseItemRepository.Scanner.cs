@@ -341,6 +341,27 @@ public sealed partial class BaseItemRepository
             .ToLookup(i => i.ItemId, i => i.Path);
     }
 
+    // The probe does not know the images of the chapters. As long as the file is the same, they still show what they are for.
+    private static Dictionary<(Guid ItemId, long StartPositionTicks), (string? Path, DateTime? DateModified)> GetChapterImages(
+        JellyfinDbContext context,
+        IReadOnlyList<PersistenceOperation> operations)
+    {
+        var ids = operations
+            .Where(o => o is { Kind: not PersistenceOperationKind.Insert, Source: { WasProbed: true, WasFileModified: false } })
+            .Select(o => o.ItemId)
+            .ToArray();
+        return ids.Length == 0
+            ? []
+            : context.Chapters
+                .AsNoTracking()
+                .WhereOneOrMany(ids, e => e.ItemId)
+                .Where(e => e.ImagePath != null)
+                .Select(e => new { e.ItemId, e.StartPositionTicks, e.ImagePath, e.ImageDateModified })
+                .AsEnumerable()
+                .DistinctBy(e => (e.ItemId, e.StartPositionTicks))
+                .ToDictionary(e => (e.ItemId, e.StartPositionTicks), e => (e.ImagePath, e.ImageDateModified));
+    }
+
     private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations, IReadOnlyList<Guid> libraryIds)
     {
         // The plan says what happens to versions that a video no longer has.
@@ -352,13 +373,23 @@ public sealed partial class BaseItemRepository
         if (probed.Count > 0)
         {
             var ids = probed.Select(p => p.ItemId).ToArray();
+            var chapterImages = GetChapterImages(context, operations);
             context.MediaStreamInfos.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
             context.Chapters.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
             context.AttachmentStreamInfos.WhereOneOrMany(ids, e => e.ItemId).ExecuteDelete();
             foreach (var (id, source) in probed)
             {
                 context.MediaStreamInfos.AddRange(source.MediaStreams.Select(s => MediaStreamRepository.Map(s, id, _appHost)));
-                context.Chapters.AddRange(source.Chapters.Select((c, i) => ChapterRepository.Map(c, i, id)));
+                context.Chapters.AddRange(source.Chapters.Select((c, i) =>
+                {
+                    var chapter = ChapterRepository.Map(c, i, id);
+                    if (chapterImages.TryGetValue((id, c.StartPositionTicks), out var image))
+                    {
+                        (chapter.ImagePath, chapter.ImageDateModified) = image;
+                    }
+
+                    return chapter;
+                }));
                 context.AttachmentStreamInfos.AddRange(source.Attachments.Select(a => MediaAttachmentRepository.Map(a, id)));
             }
 

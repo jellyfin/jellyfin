@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
@@ -29,7 +30,7 @@ internal sealed class MediaProbe : IProbeResultSink
     public IReadOnlyList<MediaAttachment> Attachments { get; private set; } = [];
 
     /// <summary>
-    /// Gets the chapters.
+    /// Gets the chapters. Those that start after the end of the file are left out.
     /// </summary>
     public IReadOnlyList<ChapterInfo> Chapters { get; private set; } = [];
 
@@ -57,7 +58,8 @@ internal sealed class MediaProbe : IProbeResultSink
     /// <inheritdoc />
     public Task SetChaptersAsync(BaseItem item, IReadOnlyList<ChapterInfo> chapters, IDirectoryService directoryService, bool extractImages, CancellationToken cancellationToken)
     {
-        Chapters = chapters;
+        // Some files have chapters after their end.
+        Chapters = chapters.Where(c => c.StartPositionTicks < item.RunTimeTicks).ToList();
         return Task.CompletedTask;
     }
 

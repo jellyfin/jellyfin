@@ -266,24 +266,21 @@ namespace MediaBrowser.Providers.MediaInfo
 
             sink.SetMediaAttachments(video, mediaAttachments, cancellationToken);
 
-            if (options.MetadataRefreshMode == MetadataRefreshMode.FullRefresh
-                || options.MetadataRefreshMode == MetadataRefreshMode.Default)
+            // They replace the stored ones like the streams do, so they are reported whatever is refreshed.
+            if (_config.Configuration.DummyChapterDuration > 0 && chapters.Length <= 1 && mediaStreams.Any(i => i.Type == MediaStreamType.Video))
             {
-                if (_config.Configuration.DummyChapterDuration > 0 && chapters.Length <= 1 && mediaStreams.Any(i => i.Type == MediaStreamType.Video))
-                {
-                    chapters = CreateDummyChapters(video);
-                }
-
-                NormalizeChapterNames(chapters);
-
-                var extractDuringScan = false;
-                if (libraryOptions is not null)
-                {
-                    extractDuringScan = libraryOptions.ExtractChapterImagesDuringLibraryScan;
-                }
-
-                await sink.SetChaptersAsync(video, chapters, options.DirectoryService, extractDuringScan, cancellationToken).ConfigureAwait(false);
+                chapters = CreateDummyChapters(video);
             }
+
+            NormalizeChapterNames(chapters);
+
+            var extractDuringScan = false;
+            if (libraryOptions is not null)
+            {
+                extractDuringScan = libraryOptions.ExtractChapterImagesDuringLibraryScan;
+            }
+
+            await sink.SetChaptersAsync(video, chapters, options.DirectoryService, extractDuringScan, cancellationToken).ConfigureAwait(false);
         }
 
         private void NormalizeChapterNames(ChapterInfo[] chapters)
