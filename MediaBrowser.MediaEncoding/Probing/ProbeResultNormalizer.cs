@@ -247,9 +247,9 @@ namespace MediaBrowser.MediaEncoding.Probing
 
                 ExtractTimestamp(info);
 
-                if (tags.TryGetValue("stereo_mode", out var stereoMode) && string.Equals(stereoMode, "left_right", StringComparison.OrdinalIgnoreCase))
+                if (tags.TryGetValue("stereo_mode", out var stereoMode))
                 {
-                    info.Video3DFormat = Video3DFormat.FullSideBySide;
+                    info.Video3DFormat = GetVideo3DFormat(stereoMode, tagStream?.SampleAspectRatio);
                 }
 
                 foreach (var mediaStream in info.MediaStreams)
@@ -1214,6 +1214,39 @@ namespace MediaBrowser.MediaEncoding.Probing
             }
 
             return string.Equals(sar, "1:1", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Gets the 3D format a Matroska StereoMode declares, half or full from the size it gives one view.
+        /// </summary>
+        /// <param name="stereoMode">The stereo_mode tag of the stream.</param>
+        /// <param name="sampleAspectRatio">The sample aspect ratio of the stream.</param>
+        /// <returns>The 3D format, or null for a mode other than side by side or top and bottom with the left view first.</returns>
+        private static Video3DFormat? GetVideo3DFormat(string stereoMode, string sampleAspectRatio)
+        {
+            var isSideBySide = string.Equals(stereoMode, "left_right", StringComparison.Ordinal);
+            if (!isSideBySide && !string.Equals(stereoMode, "top_bottom", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            // FFmpeg folds DisplayWidth and DisplayHeight, the display size of one view (RFC 9559 section 18.10), into
+            // the SAR. A view declared with the coded frame's own shape, a SAR of 2:1 (1:2 for top and bottom), is half:
+            // both views fit into one ordinary frame. Any other view is full, and the full path keeps its SAR as it is.
+            var parts = (sampleAspectRatio ?? string.Empty).Split(':');
+            var isHalf = parts.Length == 2
+                && long.TryParse(parts[0], CultureInfo.InvariantCulture, out var num)
+                && long.TryParse(parts[1], CultureInfo.InvariantCulture, out var den)
+                && num > 0
+                && (isSideBySide ? num == 2 * den : 2 * num == den);
+
+            return (isSideBySide, isHalf) switch
+            {
+                (true, true) => Video3DFormat.HalfSideBySide,
+                (true, false) => Video3DFormat.FullSideBySide,
+                (false, true) => Video3DFormat.HalfTopAndBottom,
+                (false, false) => Video3DFormat.FullTopAndBottom
+            };
         }
 
         /// <summary>
