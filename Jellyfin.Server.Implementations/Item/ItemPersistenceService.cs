@@ -730,7 +730,7 @@ public class ItemPersistenceService : IItemPersistenceService
         List<(BaseItemDto Item, List<Guid>? AncestorIds, BaseItemDto TopParent, IEnumerable<string> UserDataKey)> tuples,
         Guid[] ids)
     {
-        var existingTags = context.BaseItemTags.Where(e => ids.Contains(e.ItemId)).ToList();
+        var existingTags = context.BaseItemTags.WhereOneOrMany(ids, e => e.ItemId).ToList();
 
         foreach (var (item, _, _, _) in tuples)
         {
