@@ -243,7 +243,8 @@ public class SubtitleController : BaseJellyfinApiController
         }
 
         // Resolve the item scoped to the requesting user so library-visibility and parental-control
-        // filtering apply; return 404 when the user has no access.
+        // filtering apply; return 404 when the user has no access. Requests without a token are
+        // deliberately still served, because not every player sends one when fetching subtitles.
         var item = _libraryManager.GetItemById<BaseItem>(itemId.Value, User.GetUserId());
         if (item is null)
         {
