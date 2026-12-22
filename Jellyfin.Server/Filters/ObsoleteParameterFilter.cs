@@ -9,7 +9,7 @@ namespace Jellyfin.Server.Filters
     /// <summary>
     /// Mark parameter as deprecated if it has the <see cref="ParameterObsoleteAttribute"/>.
     /// </summary>
-    public class ParameterObsoleteFilter : IOperationFilter
+    public class ObsoleteParameterFilter : IOperationFilter
     {
         /// <inheritdoc />
         public void Apply(OpenApiOperation operation, OperationFilterContext context)

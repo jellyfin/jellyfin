@@ -304,7 +304,7 @@ public class DtoServiceImageInheritanceTests
         var appHost = new Mock<IApplicationHost>();
         var mediaSourceManager = new Mock<IMediaSourceManager>();
         var liveTvManager = new Mock<ILiveTvManager>();
-        var trickplayManager = new Mock<ITrickplayManager>();
+        var trickPlayManager = new Mock<ITrickplayManager>();
         var chapterManager = new Mock<IChapterManager>();
         var logger = new Mock<Microsoft.Extensions.Logging.ILogger<DtoService>>();
 
@@ -326,7 +326,7 @@ public class DtoServiceImageInheritanceTests
             appHost.Object,
             mediaSourceManager.Object,
             new Lazy<ILiveTvManager>(() => liveTvManager.Object),
-            trickplayManager.Object,
+            trickPlayManager.Object,
             chapterManager.Object);
     }
 }

@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "dotnet-ef": {
-      "version": "10.0.14",
+      "version": "10.0.16",
       "commands": [
         "dotnet-ef"
       ]
