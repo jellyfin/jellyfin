@@ -15,6 +15,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -110,6 +111,7 @@ public sealed class MusicArtistCreditTests : IDisposable
             new Mock<IServerApplicationHost>().Object,
             itemTypeLookup,
             serverConfigurationManager.Object,
+            Mock.Of<ILocalizationManager>(),
             NullLogger<BaseItemRepository>.Instance);
 
         var queryHelpers = new Mock<IItemQueryHelpers>();
