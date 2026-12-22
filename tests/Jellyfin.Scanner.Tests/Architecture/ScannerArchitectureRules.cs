@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Collections;
@@ -224,6 +225,13 @@ internal static class ScannerArchitectureRules
             ? _itemWritingTypes.Contains(type)
             : target is MethodBase { DeclaringType: { } declaringType } method
                 && ((typeof(IItemRepository).IsAssignableFrom(declaringType) && _itemRepositoryWriteMembers.Contains(method.Name)) || IsWriteThroughManager(method, declaringType));
+
+    /// <summary>
+    /// Checks whether a referenced member tells the type of a library.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsLibraryType(MemberInfo target) => target is MethodInfo { ReturnType: { } type } && type == typeof(CollectionType?);
 
     /// <summary>
     /// Checks whether a referenced type or member starts parallel work.

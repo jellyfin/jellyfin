@@ -11,6 +11,7 @@ using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.Enrichment.Images;
 using Jellyfin.Scanner.Enrichment.People;
 using Jellyfin.Scanner.Enrichment.Probe;
+using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.FileScan.Subtitles;
@@ -233,6 +234,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ScanIgnoreRuleSet>();
         services.AddSingleton<ChangeDetector>();
         services.AddSingleton<MultiFileSubtitles>();
+        services.AddSingleton<ExternalFileExtensions>();
         services.AddSingleton<IMultiFileSubtitle, VobSub>();
     }
 

@@ -39,7 +39,7 @@ internal sealed class PhotoFolderRule : IFolderRule
         IReadOnlyList<string> metadataPaths,
         ScanContext context)
     {
-        if (!PhotoRules.AreEnabled(context))
+        if (!context.Root.HasPhotos)
         {
             return null;
         }

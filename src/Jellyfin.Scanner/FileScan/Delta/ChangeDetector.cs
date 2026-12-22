@@ -5,11 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Emby.Naming.Audio;
 using Emby.Naming.Common;
-using Emby.Naming.Video;
-using Jellyfin.Data.Enums;
-using Jellyfin.Extensions;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Scanning;
@@ -32,7 +28,7 @@ internal sealed class ChangeDetector
     private readonly IFileComparer _files;
     private readonly NamingOptions _namingOptions;
     private readonly MultiFileSubtitles _multiFileSubtitles;
-    private readonly string[] _videoExternalExtensions;
+    private readonly ExternalFileExtensions _externalExtensions;
     private readonly ILogger<ChangeDetector> _logger;
 
     /// <summary>
@@ -43,15 +39,16 @@ internal sealed class ChangeDetector
     /// <param name="files">Compares files.</param>
     /// <param name="namingOptions">The naming options.</param>
     /// <param name="multiFileSubtitles">The subtitle formats made of several files.</param>
+    /// <param name="externalExtensions">Knows which files can be streams of another one.</param>
     /// <param name="logger">The logger.</param>
-    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, IFileComparer files, NamingOptions namingOptions, MultiFileSubtitles multiFileSubtitles, ILogger<ChangeDetector> logger)
+    public ChangeDetector(IKnownFileIndex knownFiles, IFileSystem fileSystem, IFileComparer files, NamingOptions namingOptions, MultiFileSubtitles multiFileSubtitles, ExternalFileExtensions externalExtensions, ILogger<ChangeDetector> logger)
     {
         _knownFiles = knownFiles;
         _fileSystem = fileSystem;
         _files = files;
         _namingOptions = namingOptions;
         _multiFileSubtitles = multiFileSubtitles;
-        _videoExternalExtensions = [.. namingOptions.SubtitleFileExtensions, .. multiFileSubtitles.Extensions, .. namingOptions.ExternalAudioFileExtensions];
+        _externalExtensions = externalExtensions;
         _logger = logger;
     }
 
@@ -88,11 +85,11 @@ internal sealed class ChangeDetector
 
             seen.Add(knownFile.ItemId);
 
-            var isChanged = context.Request.Mode == ScanMode.Full || HasFileChanged(file, knownFile) || HaveExternalFilesChanged(file, knownFile, context);
+            var isChanged = context.Request.Mode == ScanMode.Full || HasFileChanged(file, knownFile);
             yield return file with
             {
                 ChangeKind = isChanged ? FileChangeKind.Changed : FileChangeKind.Unchanged,
-                NeedsRefresh = !isChanged && NeedsRefresh(file, knownFile, context),
+                NeedsRefresh = !isChanged && (HaveExternalFilesChanged(file, knownFile) || NeedsRefresh(file, knownFile, context)),
                 KnownItemId = knownFile.ItemId
             };
         }
@@ -134,12 +131,11 @@ internal sealed class ChangeDetector
                 || file.SidecarsLastModifiedUtc > knownFile.DateLastSavedUtc
                 || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, IdentityKey.PathComparer) && !_fileSystem.FileExists(p)));
 
-    // Subtitles, audio tracks and lyrics are streams of the item, so adding or deleting one changes it. Edited NFO files and
-    // images do not change the file: Stage 3 tracks those. What is found is compared with what the media probe would record of
-    // it, which for a subtitle made of several files depends on which of them are there.
-    private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile, ScanContext context)
+    // Subtitles, audio tracks and lyrics are streams of the item, but not part of the file. A renamed one keeps its dates, so only the
+    // paths tell that it is new. For a subtitle made of several files, it depends on which of them are there what is recorded.
+    private bool HaveExternalFilesChanged(ScannedFile file, KnownFile knownFile)
     {
-        var foundPaths = _multiFileSubtitles.GetRecordedPaths(file.SidecarPaths.Where(p => IsExternalFileOf(file, p, context)).ToList()).ToHashSet(IdentityKey.PathComparer);
+        var foundPaths = _multiFileSubtitles.GetRecordedPaths(file.SidecarPaths.Where(p => IsExternalFileOf(file, p)).ToList()).ToHashSet(IdentityKey.PathComparer);
         var knownPaths = knownFile.ExternalFilePaths.ToHashSet(IdentityKey.PathComparer);
 
         // A known path that was not found is not necessarily gone: downloaded subtitles can be in the metadata folder. Only a
@@ -152,35 +148,19 @@ internal sealed class ChangeDetector
         => Path.GetDirectoryName(path) is { } folder
             && (_fileSystem.AreEqual(folder, Path.GetDirectoryName(file.Path) ?? string.Empty) || (file.IsDirectory && _fileSystem.AreEqual(folder, file.Path)));
 
-    // Accepts only what the media probe would also pick up for this file. Anything else would never be recorded, and
-    // so look new in every scan.
-    private bool IsExternalFileOf(ScannedFile file, string sidecarPath, ScanContext context)
+    // Anything else would never be recorded, and so look new in every scan.
+    private bool IsExternalFileOf(ScannedFile file, string sidecarPath)
     {
-        IReadOnlyList<string> extensions;
-        if (IsVideo(file, context))
-        {
-            extensions = _videoExternalExtensions;
-        }
-        else if (AudioFileParser.IsAudioFile(file.Path, _namingOptions))
-        {
-            extensions = _namingOptions.LyricFileExtensions;
-        }
-        else
+        if (!_externalExtensions.CanBelongTo(sidecarPath, file.Path, file.IsDirectory))
         {
             return false;
         }
 
         var name = Path.GetFileNameWithoutExtension(file.Path.AsSpan());
         var sidecarName = Path.GetFileNameWithoutExtension(sidecarPath.AsSpan());
-        return extensions.Contains(Path.GetExtension(sidecarPath.AsSpan()), StringComparison.OrdinalIgnoreCase)
-            && sidecarName.StartsWith(name, StringComparison.OrdinalIgnoreCase)
+        return sidecarName.StartsWith(name, StringComparison.OrdinalIgnoreCase)
             && (sidecarName.Length == name.Length || _namingOptions.MediaFlagDelimiters.Contains(sidecarName[name.Length]));
     }
-
-    // Some extensions, such as .strm, are used for videos and songs. A library of music or books has no videos.
-    private bool IsVideo(ScannedFile file, ScanContext context)
-        => file.IsDirectory
-            || (context.CollectionType is not (CollectionType.music or CollectionType.books) && VideoResolver.IsVideoFile(file.Path, _namingOptions));
 
     // A file that was not seen is only gone if its folder could be read. Anything else, such as a share that is
     // offline, must not delete items.

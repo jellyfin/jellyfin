@@ -79,6 +79,60 @@ public class ExternalAudioTests
         Assert.Empty(_probes);
     }
 
+    // The version is not an item of its own to the scan, so the look at its new subtitle has to go through the video it belongs to.
+    [Fact]
+    public async Task AddedAndRemovedSubtitleOfVersion_ChangesTheVersion()
+    {
+        const string Version = "Alpha (2000)/Alpha (2000) - 4K.mkv";
+        const string Subtitle = "Alpha (2000)/Alpha (2000) - 4K.es.srt";
+        await using var host = await CreateAsync(Video, Version);
+
+        host.AddFile(Subtitle, 3000);
+        await host.ScanAsync();
+        Assert.Equal([host.GetPath(Subtitle)], GetExternal(host, MediaStreamType.Subtitle, Version));
+        Assert.Empty(GetExternal(host, MediaStreamType.Subtitle));
+
+        host.Remove(Subtitle);
+        await host.ScanAsync();
+        Assert.Empty(GetExternal(host, MediaStreamType.Subtitle, Version));
+    }
+
+    // Only the first of two lyrics files is stored as a stream.
+    [Theory]
+    [InlineData("Band/Album/Song.mp3", "Band/Album/Song.lrc")]
+    [InlineData("Band/Album/Song.3gp", "Band/Album/Song.lrc")]
+    [InlineData("Band/Album/Song.mp3", "Band/Album/Song.lrc", "Band/Album/Song.txt")]
+    public async Task AddedLyrics_ChangeTheSongOnce(string song, params string[] lyrics)
+    {
+        await using var host = await CreateAsync(CollectionType.music, song);
+
+        Array.ForEach(lyrics, l => host.AddFile(l, 3000));
+        await host.ScanAsync();
+        Assert.Equal([host.GetPath(lyrics[0])], GetExternal(host, MediaStreamType.Lyric, song));
+
+        _probes.Clear();
+        await host.ScanAsync();
+        Assert.Empty(_probes);
+        Assert.Empty(host.Events);
+    }
+
+    // The extensions of these files are used for videos and for songs. Only Stage 3 knows that what is next to them is no stream.
+    [Theory]
+    [InlineData(CollectionType.homevideos, "Trip/Clip.3gp", "Trip/Clip.txt")]
+    [InlineData(CollectionType.homevideos, "Trip/Clip.nsv", "Trip/Clip.lrc")]
+    [InlineData(CollectionType.music, "Band/Album/Song.3gp", "Band/Album/Song.en.srt")]
+    public async Task FileThatIsNoStream_ChangesNothing(CollectionType type, string media, string other)
+    {
+        await using var host = await CreateAsync(type, media, other);
+        Assert.Contains(host.GetItems(), i => i.Path == host.GetPath(media));
+
+        _probes.Clear();
+        await host.ScanAsync();
+
+        Assert.Empty(_probes);
+        Assert.Empty(host.Events);
+    }
+
     // The last three have the extension of an audio file, but only point to one, so the probe never records them. In a library of
     // home videos a .strm is not a version of the video next to it, which the probe would read from the disk.
     [Theory]
@@ -100,10 +154,10 @@ public class ExternalAudioTests
 
     private static List<string> GetExternalAudio(PersistenceHost host) => GetExternal(host, MediaStreamType.Audio);
 
-    private static List<string> GetExternal(PersistenceHost host, MediaStreamType type)
+    private static List<string> GetExternal(PersistenceHost host, MediaStreamType type, string item = Video)
         => host.GetService<IMediaStreamRepository>()
-            .GetMediaStreams(new MediaStreamQuery { ItemId = host.GetItems().Single(i => i.Path == host.GetPath(Video)).Id })
-            .Where(s => s.IsExternal && s.Type == type)
+            .GetMediaStreams(new MediaStreamQuery { ItemId = host.GetItems().Single(i => i.Path == host.GetPath(item)).Id })
+            .Where(s => (s.IsExternal || s.Type == MediaStreamType.Lyric) && s.Type == type)
             .Select(s => s.Path)
             .ToList();
 
@@ -111,7 +165,7 @@ public class ExternalAudioTests
 
     private async Task<PersistenceHost> CreateAsync(CollectionType type, params string[] files)
     {
-        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", type, Video), AddProbe);
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, files[0]), AddProbe);
         for (var i = 0; i < files.Length; i++)
         {
             host.AddFile(files[i], 1000 + (i * 1000));
@@ -130,6 +184,7 @@ public class ExternalAudioTests
             return System.IO.Path.GetExtension(request.MediaSource.Path) switch
             {
                 ".mka" => new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Audio, Codec = "aac" }] },
+                ".mp3" or ".3gp" or ".nsv" => new MediaInfo { RunTimeTicks = TimeSpan.TicksPerMinute, MediaStreams = [new() { Type = MediaStreamType.Audio }] },
                 ".mkv" => new MediaInfo
                 {
                     Container = "mkv",

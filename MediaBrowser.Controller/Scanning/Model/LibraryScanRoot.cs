@@ -39,4 +39,11 @@ public sealed record LibraryScanRoot
     /// Gets the library options.
     /// </summary>
     public required LibraryOptions LibraryOptions { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether an image in the library is a photo. Otherwise it belongs to the media next to it.
+    /// </summary>
+    public bool HasPhotos
+        => CollectionType == Jellyfin.Data.Enums.CollectionType.photos
+            || (CollectionType == Jellyfin.Data.Enums.CollectionType.homevideos && LibraryOptions.EnablePhotos);
 }

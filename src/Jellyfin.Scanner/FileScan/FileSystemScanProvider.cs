@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Emby.Naming.Common;
-using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using MediaBrowser.Controller.Drawing;
@@ -39,7 +38,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     private readonly HashSet<string> _photoExtensions;
     private readonly HashSet<string> _folderSidecarExtensions;
     private readonly HashSet<string> _fileSidecarExtensions;
-    private readonly HashSet<string> _videoExtensions;
+    private readonly ExternalFileExtensions _externalExtensions;
     private readonly HashSet<string> _externalAudioExtensions;
     private readonly HashSet<string> _subtitleExtensions;
 
@@ -51,6 +50,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     /// <param name="imageProcessor">The image processor, which defines what counts as a photo.</param>
     /// <param name="ignoreRules">The ignore rules.</param>
     /// <param name="multiFileSubtitles">The subtitle formats made of several files, whose files are sidecars too.</param>
+    /// <param name="externalExtensions">Knows which files can be streams of another one.</param>
     /// <param name="logger">The logger.</param>
     public FileSystemScanProvider(
         IFileSystem fileSystem,
@@ -58,6 +58,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         IImageProcessor imageProcessor,
         ScanIgnoreRuleSet ignoreRules,
         MultiFileSubtitles multiFileSubtitles,
+        ExternalFileExtensions externalExtensions,
         ILogger<FileSystemScanProvider> logger)
     {
         _fileSystem = fileSystem;
@@ -71,7 +72,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             namingOptions.BookFileExtensions,
             Playlist.SupportedExtensions);
         _photoExtensions = CreateSet(imageProcessor.SupportedInputFormats.Select(f => "." + f));
-        _videoExtensions = CreateSet(namingOptions.VideoFileExtensions);
+        _externalExtensions = externalExtensions;
         _externalAudioExtensions = CreateSet(namingOptions.ExternalAudioFileExtensions);
         _subtitleExtensions = CreateSet(namingOptions.SubtitleFileExtensions, multiFileSubtitles.Extensions);
         _folderSidecarExtensions = CreateSet(_metadataExtensions, BaseItem.SupportedImageExtensions);
@@ -98,12 +99,6 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
     private static bool HasName(FileSystemMetadata entry, string name)
         => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase);
-
-    private bool IsVideo(FileSystemMetadata entry) => entry.IsDirectory || HasExtension(entry, _videoExtensions);
-
-    private static bool ArePhotosEnabled(LibraryScanRoot root)
-        => root.CollectionType == CollectionType.photos
-            || (root.CollectionType == CollectionType.homevideos && root.LibraryOptions.EnablePhotos);
 
     private IEnumerable<ScannedFile> Scan(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
     {
@@ -264,19 +259,19 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         // The probe takes an audio file named after a video as a track of it, so the video changes with it.
         foreach (var file in files.Where(f => HasExtension(f, _externalAudioExtensions)))
         {
-            content.AddMediaAsSidecar(file, IsVideo);
+            content.AddMediaAsSidecar(file, m => _externalExtensions.CanBelongTo(file.FullName, m.FullName, m.IsDirectory));
         }
 
-        var arePhotosEnabled = ArePhotosEnabled(context.Root);
         foreach (var file in files.Where(f => !HasExtension(f, _mediaExtensions)))
         {
             // The probe looks for subtitles of videos only. An audio track with a longer name must not take them.
-            if (HasExtension(file, _fileSidecarExtensions) && content.TryAddSidecar(file, HasExtension(file, _subtitleExtensions) ? IsVideo : null))
+            Func<FileSystemMetadata, bool>? canOwn = HasExtension(file, _subtitleExtensions) ? m => _externalExtensions.CanBelongTo(file.FullName, m.FullName, m.IsDirectory) : null;
+            if (HasExtension(file, _fileSidecarExtensions) && content.TryAddSidecar(file, canOwn))
             {
                 continue;
             }
 
-            if (arePhotosEnabled && HasExtension(file, _photoExtensions))
+            if (context.Root.HasPhotos && HasExtension(file, _photoExtensions))
             {
                 content.AddPhoto(file);
             }

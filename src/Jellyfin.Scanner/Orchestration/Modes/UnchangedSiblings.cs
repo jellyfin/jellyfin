@@ -7,15 +7,17 @@ using MediaBrowser.Controller.Scanning.Model;
 namespace Jellyfin.Scanner.Orchestration.Modes;
 
 /// <summary>
-/// Remembers the unchanged files that are in the same folder as a new or changed one, which can be a version or a part of one
-/// of them.
+/// Remembers the unchanged files that are in the same folder as a new or changed one, or one that has to be refreshed. It can be a
+/// version or a part of one of them.
 /// </summary>
 internal sealed class UnchangedSiblings
 {
     private readonly Dictionary<string, List<ScannedFile>> _filesByFolder = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _changedFolders = new(StringComparer.Ordinal);
     private List<ScannedFile> _files = [];
     private string? _folder;
     private bool _isChanged;
+    private bool _needsRefresh;
 
     /// <summary>
     /// Adds a file. Those of a folder come one after the other.
@@ -33,6 +35,7 @@ internal sealed class UnchangedSiblings
         if (file.ChangeKind == FileChangeKind.Unchanged)
         {
             _files.Add(file);
+            _needsRefresh |= file.NeedsRefresh;
         }
         else
         {
@@ -41,9 +44,9 @@ internal sealed class UnchangedSiblings
     }
 
     /// <summary>
-    /// Gets the unchanged files next to some new or changed ones, after all files were added.
+    /// Gets the unchanged files next to some others, after all files were added.
     /// </summary>
-    /// <param name="paths">The paths of the new or changed files.</param>
+    /// <param name="paths">The paths of files that are new or changed, or have to be refreshed.</param>
     /// <returns>The files.</returns>
     public IEnumerable<ScannedFile> Get(IEnumerable<string> paths)
     {
@@ -58,19 +61,24 @@ internal sealed class UnchangedSiblings
     public IEnumerable<ScannedFile> GetAll()
     {
         CompleteFolder();
-        return _filesByFolder.Values.SelectMany(f => f);
+        return _changedFolders.SelectMany(f => _filesByFolder[f]);
     }
 
     private static string GetFolder(string path) => Path.GetDirectoryName(path) ?? string.Empty;
 
     private void CompleteFolder()
     {
-        if (_isChanged && _files.Count > 0)
+        if ((_isChanged || _needsRefresh) && _files.Count > 0)
         {
             _filesByFolder[_folder!] = _files;
+            if (_isChanged)
+            {
+                _changedFolders.Add(_folder!);
+            }
         }
 
         _files = [];
         _isChanged = false;
+        _needsRefresh = false;
     }
 }

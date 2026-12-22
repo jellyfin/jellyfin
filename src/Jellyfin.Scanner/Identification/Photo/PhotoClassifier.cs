@@ -34,7 +34,7 @@ internal sealed class PhotoClassifier : IFileClassificationProvider
 
     /// <inheritdoc />
     public bool CanClassify(ScannedFile file, ScanContext context)
-        => PhotoRules.AreEnabled(context) && !file.IsDirectory && _photos.IsImage(file.Path);
+        => context.Root.HasPhotos && !file.IsDirectory && _photos.IsImage(file.Path);
 
     /// <inheritdoc />
     public ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)

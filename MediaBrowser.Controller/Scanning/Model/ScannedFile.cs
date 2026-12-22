@@ -41,8 +41,8 @@ public sealed record ScannedFile
 
     /// <summary>
     /// Gets a value indicating whether the item has to go through Stage 3 although the file is
-    /// <see cref="FileChangeKind.Unchanged"/>: its metadata file or images changed, its metadata is too old, or the last attempt
-    /// to get it failed.
+    /// <see cref="FileChangeKind.Unchanged"/>: its metadata file or images changed, a file next to it that can be a subtitle, an
+    /// audio track or lyrics of it was added or deleted, its metadata is too old, or the last attempt to get it failed.
     /// </summary>
     public bool NeedsRefresh { get; init; }
 

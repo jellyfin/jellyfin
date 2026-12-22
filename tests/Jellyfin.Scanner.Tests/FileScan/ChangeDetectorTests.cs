@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
-using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Identity;
@@ -107,32 +107,30 @@ public class ChangeDetectorTests
     {
         AddKnownFile("Up.mkv");
 
-        Assert.Equal(FileChangeKind.Unchanged, Assert.Single(await DetectAsync(WithSidecar("Up.mkv", sidecar))).Kind);
+        Assert.False(await NeedsRefreshAsync(WithSidecar("Up.mkv", sidecar)));
     }
 
     [Theory]
-    [InlineData("Up.mkv", "Up.en.srt", FileChangeKind.Changed)]
-    [InlineData("Up.mkv", "Up.srt", FileChangeKind.Changed)]
-    [InlineData("Song.mp3", "Song.lrc", FileChangeKind.Changed)]
+    [InlineData("Up.mkv", "Up.en.srt", true)]
+    [InlineData("Up.mkv", "Up.srt", true)]
+    [InlineData("Song.mp3", "Song.lrc", true)]
 
     // The media probe does not pick these up, so they would be reported by every scan
-    [InlineData("Up.mkv", "Up-en.srt", FileChangeKind.Unchanged)]
-    [InlineData("Up.mkv", "Up.txt", FileChangeKind.Unchanged)]
-    [InlineData("Song.mp3", "Song.srt", FileChangeKind.Unchanged)]
-    [InlineData("Up.dvd.disc", "Up.dvd.srt", FileChangeKind.Unchanged)]
+    [InlineData("Up.mkv", "Up-en.srt", false)]
+    [InlineData("Up.mkv", "Up.txt", false)]
+    [InlineData("Song.mp3", "Song.srt", false)]
+    [InlineData("Up.dvd.disc", "Up.dvd.srt", false)]
 
     // They have the extension of an audio file, but only point to one
-    [InlineData("Up.mkv", "Up.en.strm", FileChangeKind.Unchanged)]
-    [InlineData("Up.mkv", "Up.strm", FileChangeKind.Unchanged)]
-    [InlineData("Up.bin", "Up.cue", FileChangeKind.Unchanged)]
-    [InlineData("Up.mkv", "Up.pls", FileChangeKind.Unchanged)]
-    public async Task DetectAsync_UnknownExternalFile(string media, string sidecar, FileChangeKind expected)
+    [InlineData("Up.mkv", "Up.en.strm", false)]
+    [InlineData("Up.mkv", "Up.strm", false)]
+    [InlineData("Up.bin", "Up.cue", false)]
+    [InlineData("Up.mkv", "Up.pls", false)]
+    public async Task DetectAsync_UnknownExternalFile(string media, string sidecar, bool expected)
     {
         AddKnownFile(media);
 
-        var result = await DetectAsync(WithSidecar(media, sidecar));
-
-        Assert.Equal(expected, Assert.Single(result).Kind);
+        Assert.Equal(expected, await NeedsRefreshAsync(WithSidecar(media, sidecar)));
     }
 
     [Theory]
@@ -141,23 +139,21 @@ public class ChangeDetectorTests
     {
         AddKnownFile("Up.mkv", externalFiles: [known]);
 
-        var result = await DetectAsync(WithSidecar("Up.mkv", found));
-
-        Assert.Equal(FileChangeKind.Unchanged, Assert.Single(result).Kind);
+        Assert.False(await NeedsRefreshAsync(WithSidecar("Up.mkv", found)));
     }
 
     // What the server records of a VobSub pair (#17746): the .idx while both are there, the .sub alone without the .idx, and
     // nothing for an .idx without its .sub, which cannot be probed. The video itself does not change.
     [Theory]
-    [InlineData("Up.en.idx", "Up.en.idx,Up.en.sub", FileChangeKind.Unchanged)]
-    [InlineData("Up.en.idx", "Up.en.sub", FileChangeKind.Changed)]
-    [InlineData("Up.en.idx", "Up.en.idx", FileChangeKind.Changed)]
-    [InlineData("Up.en.idx", "", FileChangeKind.Changed)]
-    [InlineData("Up.en.sub", "Up.en.sub", FileChangeKind.Unchanged)]
-    [InlineData("Up.en.sub", "Up.en.idx,Up.en.sub", FileChangeKind.Changed)]
-    [InlineData("", "Up.en.idx", FileChangeKind.Unchanged)]
-    [InlineData("", "Up.en.idx,Up.en.sub", FileChangeKind.Changed)]
-    public async Task DetectAsync_VobSubPair_ChangesWithEitherFile(string recorded, string present, FileChangeKind expected)
+    [InlineData("Up.en.idx", "Up.en.idx,Up.en.sub", false)]
+    [InlineData("Up.en.idx", "Up.en.sub", true)]
+    [InlineData("Up.en.idx", "Up.en.idx", true)]
+    [InlineData("Up.en.idx", "", true)]
+    [InlineData("Up.en.sub", "Up.en.sub", false)]
+    [InlineData("Up.en.sub", "Up.en.idx,Up.en.sub", true)]
+    [InlineData("", "Up.en.idx", false)]
+    [InlineData("", "Up.en.idx,Up.en.sub", true)]
+    public async Task DetectAsync_VobSubPair_ChangesWithEitherFile(string recorded, string present, bool expected)
     {
         AddKnownFile("Up.mkv", externalFiles: recorded.Length == 0 ? [] : [recorded]);
         var files = present.Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -166,19 +162,17 @@ public class ChangeDetectorTests
             _fileSystem.AddFile(GetFullPath(file));
         }
 
-        var result = await DetectAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() });
-
-        Assert.Equal(expected, Assert.Single(result).Kind);
+        Assert.Equal(expected, await NeedsRefreshAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() }));
     }
 
     // An audio file named after a video is a track of it. The video itself does not change.
     [Theory]
-    [InlineData("", "Up.es.mka", FileChangeKind.Changed)]
-    [InlineData("Up.es.mka", "Up.es.mka", FileChangeKind.Unchanged)]
-    [InlineData("Up.es.mka", "", FileChangeKind.Changed)]
-    [InlineData("Up.mka", "Up.mka", FileChangeKind.Unchanged)]
-    [InlineData("", "Upside.mka", FileChangeKind.Unchanged)]
-    public async Task DetectAsync_ExternalAudio_ChangesTheVideo(string recorded, string present, FileChangeKind expected)
+    [InlineData("", "Up.es.mka", true)]
+    [InlineData("Up.es.mka", "Up.es.mka", false)]
+    [InlineData("Up.es.mka", "", true)]
+    [InlineData("Up.mka", "Up.mka", false)]
+    [InlineData("", "Upside.mka", false)]
+    public async Task DetectAsync_ExternalAudio_ChangesTheVideo(string recorded, string present, bool expected)
     {
         AddKnownFile("Up.mkv", externalFiles: recorded.Length == 0 ? [] : [recorded]);
         var files = present.Split(',', StringSplitOptions.RemoveEmptyEntries);
@@ -187,34 +181,28 @@ public class ChangeDetectorTests
             _fileSystem.AddFile(GetFullPath(file));
         }
 
-        var result = await DetectAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() });
-
-        Assert.Equal(expected, Assert.Single(result).Kind);
+        Assert.Equal(expected, await NeedsRefreshAsync(Found("Up.mkv") with { SidecarPaths = files.Select(GetFullPath).ToList() }));
     }
 
-    // Only the library tells whether a .strm is a song or a video. The probe looks for the lyrics of a song and the tracks of a video.
+    // The extension does not tell whether it is a song or a video, and it is not up to this stage. So it gets a look for everything that
+    // can be a stream of either.
     [Theory]
-    [InlineData(CollectionType.music, "Up.mp3", FileChangeKind.Unchanged)]
-    [InlineData(CollectionType.music, "Up.lrc", FileChangeKind.Changed)]
-    [InlineData(CollectionType.books, "Up.mp3", FileChangeKind.Unchanged)]
-    [InlineData(CollectionType.books, "Up.lrc", FileChangeKind.Changed)]
-    [InlineData(CollectionType.movies, "Up.mp3", FileChangeKind.Changed)]
-    [InlineData(CollectionType.movies, "Up.lrc", FileChangeKind.Unchanged)]
-    public async Task DetectAsync_FileNextToStream_DependsOnTheLibrary(CollectionType collectionType, string sidecar, FileChangeKind expected)
+    [InlineData("Up.strm", "Up.mp3", true)]
+    [InlineData("Up.strm", "Up.en.srt", true)]
+    [InlineData("Up.strm", "Up.lrc", true)]
+    [InlineData("Up.strm", "Up.nfo", false)]
+    [InlineData("Up.3gp", "Up.lrc", true)]
+    public async Task DetectAsync_FileOfAnyKind_GetsALookForEveryKindOfStream(string media, string sidecar, bool expected)
     {
-        AddKnownFile("Up.strm");
+        AddKnownFile(media);
 
-        var result = await CreateDetector()
-            .DetectAsync(new[] { WithSidecar("Up.strm", sidecar) }.ToAsyncEnumerable(), ScanContextFactory.Create(_fileSystem, _root, collectionType), TestContext.Current.CancellationToken)
-            .ToListAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(expected, Assert.Single(result).ChangeKind);
+        Assert.Equal(expected, await NeedsRefreshAsync(WithSidecar(media, sidecar)));
     }
 
     [Theory]
-    [InlineData(true, FileChangeKind.Unchanged)]
-    [InlineData(false, FileChangeKind.Changed)]
-    public async Task DetectAsync_KnownExternalFileNotFound_DependsOnWhetherItExists(bool exists, FileChangeKind expected)
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task DetectAsync_KnownExternalFileNotFound_DependsOnWhetherItExists(bool exists, bool expected)
     {
         const string Subtitle = "../metadata/Up.en.srt";
         AddKnownFile("Up.mkv", externalFiles: [Subtitle]);
@@ -224,7 +212,7 @@ public class ChangeDetectorTests
             _fileSystem.AddFile(_knownFiles[0].ExternalFilePaths[0]);
         }
 
-        Assert.Equal(expected, Assert.Single(await DetectAsync(Found("Up.mkv"))).Kind);
+        Assert.Equal(expected, await NeedsRefreshAsync(Found("Up.mkv")));
     }
 
     [Fact]
@@ -344,15 +332,28 @@ public class ChangeDetectorTests
     }
 
     private ChangeDetector CreateDetector()
-        => new(new KnownFileList(_knownFiles), _fileSystem, new FileComparer(_fileSystem), new NamingOptions(), new MultiFileSubtitles([new VobSub()]), NullLogger<ChangeDetector>.Instance);
+    {
+        var (namingOptions, subtitles) = (new NamingOptions(), new MultiFileSubtitles([new VobSub()]));
+        return new(new KnownFileList(_knownFiles), _fileSystem, new FileComparer(_fileSystem), namingOptions, subtitles, new ExternalFileExtensions(namingOptions, subtitles), NullLogger<ChangeDetector>.Instance);
+    }
+
+    // Whatever is next to it, the file itself did not change.
+    private async Task<bool> NeedsRefreshAsync(ScannedFile file)
+    {
+        var result = Assert.Single(await DetectFilesAsync(ScanMode.Incremental, file));
+        Assert.Equal(FileChangeKind.Unchanged, result.ChangeKind);
+        return result.NeedsRefresh;
+    }
 
     private Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(params ScannedFile[] files)
         => DetectAsync(ScanMode.Incremental, files);
 
     private async Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(ScanMode mode, params ScannedFile[] files)
+        => (await DetectFilesAsync(mode, files)).Select(f => (Path.GetRelativePath(_root, f.Path), f.ChangeKind, f.KnownItemId)).ToList();
+
+    private async Task<List<ScannedFile>> DetectFilesAsync(ScanMode mode, params ScannedFile[] files)
         => await CreateDetector()
             .DetectAsync(files.ToAsyncEnumerable(), ScanContextFactory.Create(_fileSystem, _root, mode: mode), TestContext.Current.CancellationToken)
-            .Select(f => (Path.GetRelativePath(_root, f.Path), f.ChangeKind, f.KnownItemId))
             .ToListAsync(TestContext.Current.CancellationToken);
 
     private sealed class KnownFileList(IReadOnlyList<KnownFile> files) : IKnownFileIndex

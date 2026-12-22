@@ -1,9 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
-using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Drawing;
-using MediaBrowser.Controller.Scanning;
 
 namespace Jellyfin.Scanner.Identification.Photo;
 
@@ -24,15 +22,6 @@ internal sealed class PhotoRules
     {
         _imageProcessor = imageProcessor;
     }
-
-    /// <summary>
-    /// Checks whether a library has photos.
-    /// </summary>
-    /// <param name="context">The scan context.</param>
-    /// <returns><c>true</c> if it has.</returns>
-    public static bool AreEnabled(ScanContext context)
-        => context.CollectionType == CollectionType.photos
-            || (context.CollectionType == CollectionType.homevideos && context.LibraryOptions.EnablePhotos);
 
     /// <summary>
     /// Checks whether a file is an image.

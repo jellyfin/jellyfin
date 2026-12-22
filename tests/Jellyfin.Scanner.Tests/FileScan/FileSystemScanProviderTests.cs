@@ -160,6 +160,25 @@ public class FileSystemScanProviderTests
         Assert.Equal(["Up.mkv < Up.nfo"], found);
     }
 
+    [Theory]
+    [InlineData(CollectionType.photos, true, true)]
+    [InlineData(CollectionType.photos, false, true)]
+    [InlineData(CollectionType.homevideos, true, true)]
+    [InlineData(CollectionType.homevideos, false, false)]
+    [InlineData(CollectionType.movies, true, false)]
+    [InlineData(null, true, false)]
+    public async Task ScanAsync_Image_IsOnlyAFileOfItsOwnInALibraryWithPhotos(CollectionType? type, bool arePhotosEnabled, bool isFile)
+    {
+        var fileSystem = CreateFileSystem(_root, ["Trip/Clip.mp4", "Trip/Beach.jpg"]);
+        var context = ScanContextFactory.Create(fileSystem, _root, type);
+        context.LibraryOptions.EnablePhotos = arePhotosEnabled;
+
+        var files = (await ScanAsync(fileSystem, context)).ToDictionary(f => Path.GetFileName(f.Path), f => f.SidecarPaths.Select(Path.GetFileName));
+
+        Assert.Equal(isFile, files.ContainsKey("Beach.jpg"));
+        Assert.Equal(isFile ? [] : ["Beach.jpg"], files["Clip.mp4"]);
+    }
+
     [Fact]
     public async Task ScanAsync_PhotoOfVideo_IsSidecar()
     {
@@ -410,12 +429,14 @@ public class FileSystemScanProviderTests
             ],
             NullLogger<ScanIgnoreRuleSet>.Instance);
 
+        var (namingOptions, subtitles) = (new NamingOptions(), new MultiFileSubtitles([new VobSub()]));
         return new FileSystemScanProvider(
             fileSystem,
-            new NamingOptions(),
+            namingOptions,
             Mock.Of<IImageProcessor>(p => p.SupportedInputFormats == new[] { "jpg", "jpeg", "png" }),
             ignoreRules,
-            new MultiFileSubtitles([new VobSub()]),
+            subtitles,
+            new ExternalFileExtensions(namingOptions, subtitles),
             NullLogger<FileSystemScanProvider>.Instance);
     }
 

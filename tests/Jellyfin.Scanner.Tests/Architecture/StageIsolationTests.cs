@@ -38,6 +38,16 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    // Files are found in the same way in every library. What they are is up to Stage 2.
+    [Fact]
+    public void FileScan_DoesNotAskForTheTypeOfTheLibrary()
+    {
+        var rule = new ArchitectureRule("Stage 1 does not depend on the library type", ["Jellyfin.Scanner.FileScan"], ScannerArchitectureRules.IsLibraryType);
+
+        Assert.Empty(rule.Check(_scannerTypes));
+        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsLibraryType).Check(_scannerTypes));
+    }
+
     // What a scan finds is only written by the executor. The others are not about that:
     // - ScanLibraries has the libraries themselves updated before the scan.
     // - CollectionAggregator leaves collections to the collection manager.

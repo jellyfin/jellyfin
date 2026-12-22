@@ -203,7 +203,7 @@ internal sealed class FileSource : ISubtreeSource
                 {
                     await AddAsync(result, file.Context, token).ConfigureAwait(false);
                 }
-                else if (file.File.ChangeKind != FileChangeKind.Unchanged)
+                else
                 {
                     partsOfOthers.Enqueue(file);
                 }
