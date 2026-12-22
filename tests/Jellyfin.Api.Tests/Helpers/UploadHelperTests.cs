@@ -50,6 +50,25 @@ namespace Jellyfin.Api.Tests.Helpers
             Assert.Throws<ArgumentNullException>(() => _uploadHelper.GetAttachmentMimeType(null!));
         }
 
+        [Fact]
+        public void GetMimeInfo_MatchingContent_ReturnsExtensionWithoutDot()
+        {
+            using var stream = new MemoryStream(Header([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52]), writable: false);
+
+            var match = _uploadHelper.GetMimeInfo(stream, MediaTypeNames.Image.Png);
+
+            Assert.NotNull(match);
+            Assert.Equal("png", match.Definition.File.Extensions[0], ignoreCase: true);
+        }
+
+        [Fact]
+        public void GetMimeInfo_ContentNotMatchingContentType_ReturnsNull()
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("<html></html>"), writable: false);
+
+            Assert.Null(_uploadHelper.GetMimeInfo(stream, MediaTypeNames.Image.Png));
+        }
+
         public static TheoryData<byte[], string> GetAttachmentMimeType_TestData()
         {
             return new TheoryData<byte[], string>

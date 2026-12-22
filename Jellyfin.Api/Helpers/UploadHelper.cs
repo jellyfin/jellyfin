@@ -187,7 +187,8 @@ public class UploadHelper
     /// <param name="stream">The data stream.</param>
     /// <param name="filePath">The file path to write the data to.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    public static async void WriteStreamToFile(Stream stream, string filePath, CancellationToken cancellationToken)
+    /// <returns>A <see cref="Task"/> representing the write.</returns>
+    public static async Task WriteStreamToFileAsync(Stream stream, string filePath, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(filePath);

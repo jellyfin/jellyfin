@@ -1587,14 +1587,24 @@ public class ImageController : BaseJellyfinApiController
     [AcceptsImageFile]
     public async Task<ActionResult> UploadCustomSplashscreen()
     {
-        var stream = GetFromBase64Stream(Request.Body);
-        await using (stream.ConfigureAwait(false))
+        // The decoded body can only be read once and only asynchronously, but it is needed twice:
+        // to detect its format and to store it.
+        var imageStream = new MemoryStream();
+        await using (imageStream.ConfigureAwait(false))
         {
-            var mimeInfo = _uploadHelper.GetMimeInfo(stream, Request.ContentType);
+            var stream = GetFromBase64Stream(Request.Body);
+            await using (stream.ConfigureAwait(false))
+            {
+                await stream.CopyToAsync(imageStream, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            imageStream.Position = 0;
+            var mimeInfo = _uploadHelper.GetMimeInfo(imageStream, Request.ContentType);
             if (mimeInfo is not null)
             {
-                var filePathWithExtension = Path.Combine(_appPaths.DataPath, "splashscreen-upload" + mimeInfo.Definition.File.Extensions.First());
-                UploadHelper.WriteStreamToFile(stream, filePathWithExtension, CancellationToken.None);
+                var filePathWithExtension = Path.Combine(_appPaths.DataPath, "splashscreen-upload." + mimeInfo.Definition.File.Extensions.First().ToLowerInvariant());
+                imageStream.Position = 0;
+                await UploadHelper.WriteStreamToFileAsync(imageStream, filePathWithExtension, CancellationToken.None).ConfigureAwait(false);
                 var brandingOptions = _serverConfigurationManager.GetConfiguration<BrandingOptions>("branding");
                 brandingOptions.SplashscreenLocation = filePathWithExtension;
                 _serverConfigurationManager.SaveConfiguration("branding", brandingOptions);
