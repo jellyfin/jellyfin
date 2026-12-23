@@ -19,10 +19,13 @@ public class ItemTypeLookup : IItemTypeLookup
 {
     /// <inheritdoc />
     // From the interface, because a hand-written list drifts (AudioBook is an Audio).
-    public IReadOnlyList<string> MusicGenreTypes { get; } = [.. typeof(BaseItem).Assembly
-        .GetTypes()
-        .Where(e => !e.IsAbstract && e.IsAssignableTo(typeof(IHasMusicGenres)))
-        .Select(e => e.FullName!)];
+    public IReadOnlyList<string> MusicGenreTypes { get; } =
+    [
+        .. typeof(BaseItem).Assembly
+            .GetTypes()
+            .Where(e => !e.IsAbstract && e.IsAssignableTo(typeof(IHasMusicGenres)))
+            .Select(e => e.FullName!)
+    ];
 
     /// <inheritdoc />
     public IReadOnlyDictionary<BaseItemKind, string> BaseItemKindNames { get; } = new Dictionary<BaseItemKind, string>()

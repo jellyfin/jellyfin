@@ -1061,9 +1061,12 @@ namespace Emby.Server.Implementations.Dto
         {
             if (linked is null || linked.Count == 0)
             {
-                return [.. names
-                    .Where(e => !string.IsNullOrEmpty(e))
-                    .Select(e => new NameGuidPair { Name = e, Id = idFor(e) })];
+                return
+                [
+                    .. names
+                        .Where(e => !string.IsNullOrEmpty(e))
+                        .Select(e => new NameGuidPair { Name = e, Id = idFor(e) })
+                ];
             }
 
             var byCleanName = new Dictionary<string, NameGuidPair>(linked.Count, StringComparer.Ordinal);
