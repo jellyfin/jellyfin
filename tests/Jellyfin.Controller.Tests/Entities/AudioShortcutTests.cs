@@ -33,7 +33,7 @@ public class AudioShortcutTests
             BaseItem.MediaSegmentManager = Mock.Of<IMediaSegmentManager>();
             var item = new Audio { Id = Guid.NewGuid(), Path = "/music/track.strm", Container = "flac", IsShortcut = true, ShortcutPath = target };
 
-            var source = Assert.Single(item.GetMediaSources(false));
+            var source = Assert.Single(item.GetMediaSources());
 
             Assert.Equal(remote ? target : item.Path, source.Path);
             Assert.Equal(remote ? MediaProtocol.Http : MediaProtocol.File, source.Protocol);
