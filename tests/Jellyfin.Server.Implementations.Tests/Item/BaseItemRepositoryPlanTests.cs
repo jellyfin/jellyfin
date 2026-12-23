@@ -53,7 +53,9 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var libraryManager = new Mock<ILibraryManager>();
         libraryManager.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([]);
         BaseItem.LibraryManager = libraryManager.Object;
-        var configurationManager = Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration());
+        var configurationManager = Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration()
+            && c.ApplicationPaths.DataPath == "/config"
+            && c.ApplicationPaths.InternalMetadataPath == "/config/metadata");
         BaseItem.ConfigurationManager = configurationManager;
         Video.RecordingsManager = Mock.Of<IRecordingsManager>();
 
@@ -397,19 +399,21 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.Equal((false, true, false), (files[movie.Id].IsPartOfOtherItem, files[part.Id].IsPartOfOtherItem, files[extra.Id].IsPartOfOtherItem));
     }
 
-    // The placeholder for the data folder of the server can stand for a folder in the scope, so what is in there always comes along.
+    // The data folder of the server is stored as a placeholder. What is in there still belongs to the folders around it.
     [Theory]
     [InlineData("/media/movies/A", true, "/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv")]
     [InlineData("/media/movies/A/", false, "/media/movies/A/a.mkv")]
     [InlineData("/media/movies/A/a.mkv", true, "/media/movies/A/a.mkv")]
     [InlineData("/media/movies", false, "/media/movies/c.mkv")]
     [InlineData("/media/movies/Gone", true)]
-    [InlineData("/config/library", true)]
-    [InlineData("/", true, "/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv")]
+    [InlineData("/config/library", true, "/config/library/d.mkv")]
+    [InlineData("/config", true, "/config/library/d.mkv")]
+    [InlineData("/Config/", true, "/config/library/d.mkv")]
+    [InlineData("/conf", true)]
+    [InlineData("/", true, "/config/library/d.mkv", "/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv")]
     public async Task KnownFiles_CanBeLimitedToAFolder(string path, bool includesSubfolders, params string[] expected)
     {
-        const string InDataFolder = "/config/library/d.mkv";
-        string[] paths = ["/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv", InDataFolder];
+        string[] paths = ["/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv", "/config/library/d.mkv"];
         var movies = paths.Select(p => new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id }).ToList();
         await ApplyAsync(movies.Select(m => Save(m, CreateSource(m, "Actor") with
         {
@@ -422,7 +426,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
             files.Add(file);
         }
 
-        Assert.Equal(expected.Append(InDataFolder).Order(StringComparer.Ordinal), files.Select(f => f.Path).Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Order(StringComparer.Ordinal), files.Select(f => f.Path).Order(StringComparer.Ordinal));
         Assert.All(files, f => Assert.Equal([f.Path + ".srt"], f.ExternalFilePaths));
     }
 
@@ -437,9 +441,115 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         await ApplyAsync(paths.Select(p => Save(new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id })).ToArray());
 
         using var context = CreateDbContext();
-        var found = BaseItemRepository.LimitToFolder(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")), path, includesSubfolders, ignoresCase: true).Select(e => e.Path!).ToList();
+        var found = BaseItemRepository.LimitToFolder(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")), path, includesSubfolders, ignoresCase: true, hasDataFolders: false).Select(e => e.Path!).ToList();
 
         Assert.Equal(expected.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+    }
+
+    // Their folders are in the data folder of the server, and there can be many more of them than files.
+    [Fact]
+    public async Task KnownItemsOfAFolder_DoNotReadThePeopleOfTheServer()
+    {
+        await ApplyAsync(Enumerable.Range(1, 20).Select(i => Save(CreateMovie("a" + i))).ToArray());
+        var scope = new FolderScope(_root.Path);
+        await AddPeopleAsync(10);
+        var few = await CountAsync();
+        await AddPeopleAsync(1000);
+        var many = await CountAsync();
+
+        Assert.All(few.Zip(many), s => Assert.InRange(s.Second, 1, s.First * 1.2));
+
+        async Task<int[]> CountAsync() =>
+        [
+            await CountStepsAsync(async () => Assert.Equal(20, await _repository.GetKnownFilesAsync(_library.Id, scope, CancellationToken.None).CountAsync())),
+            await CountStepsAsync(async () => Assert.Empty(await _repository.GetKnownFoldersAsync(_library.Id, new FolderScope("/media/movies/a1"), CancellationToken.None))),
+            await CountStepsAsync(() =>
+            {
+                Assert.Equal(20, _repository.GetKnownFileItems(_library.Id, scope).Count);
+                return Task.CompletedTask;
+            })
+        ];
+
+        async Task AddPeopleAsync(int count)
+        {
+            await using var context = CreateDbContext();
+            context.BaseItems.AddRange(Enumerable.Range(1, count).Select(i => new BaseItemEntity { Id = Guid.NewGuid(), Type = typeof(Person).FullName!, Path = $"%Data%/metadata/People/{count}-{i}" }));
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
+    [Fact]
+    public async Task KnownItemsOfAFolder_DoNotReadTheRestOfTheLibrary()
+    {
+        var scope = new FolderScope("/media/movies/A");
+        await AddAsync("A", 10);
+        var alone = await CountAsync();
+        await AddAsync("B", 500);
+        var withOthers = await CountAsync();
+
+        Assert.All(alone.Zip(withOthers), s => Assert.InRange(s.Second, 1, s.First * 1.2));
+
+        async Task<int[]> CountAsync() =>
+        [
+            await CountStepsAsync(async () => Assert.Equal(10, await _repository.GetKnownFilesAsync(_library.Id, scope, CancellationToken.None).CountAsync())),
+            await CountStepsAsync(async () => Assert.Empty(await _repository.GetKnownFoldersAsync(_library.Id, scope, CancellationToken.None))),
+            await CountStepsAsync(() =>
+            {
+                Assert.Equal(10, _repository.GetKnownFileItems(_library.Id, scope).Count);
+                return Task.CompletedTask;
+            })
+        ];
+
+        Task AddAsync(string folder, int count) => ApplyAsync(Enumerable.Range(1, count).Select(i => Save(CreateMovie($"{folder}/{i}"))).ToArray());
+    }
+
+    [Fact]
+    public async Task KnownItemsOfALibrary_DoNotReadTheOtherLibraries()
+    {
+        await AddAsync(_library.Id, 10);
+        var alone = await CountAsync();
+        var other = Guid.NewGuid();
+        await using (var context = CreateDbContext())
+        {
+            context.BaseItems.Add(new BaseItemEntity { Id = other, Type = typeof(CollectionFolder).FullName!, IsFolder = true });
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        await AddAsync(other, 500);
+        var withOther = await CountAsync();
+
+        Assert.All(alone.Zip(withOther), s => Assert.InRange(s.Second, 1, s.First * 1.2));
+
+        async Task<int[]> CountAsync() =>
+        [
+            await CountStepsAsync(async () => Assert.Equal(10, (await _repository.GetKnownFoldersAsync(_library.Id, null, CancellationToken.None)).Count)),
+            await CountStepsAsync(async () => Assert.Equal(10, await _repository.GetKnownFilesAsync(_library.Id, null, CancellationToken.None).CountAsync())),
+            await CountStepsAsync(() =>
+            {
+                Assert.Equal(10, _repository.GetKnownFileItems(_library.Id, null).Count);
+                return Task.CompletedTask;
+            }),
+            await CountStepsAsync(() =>
+            {
+                Assert.Empty(_repository.GetEmptyFolders(_library.Id));
+                return Task.CompletedTask;
+            })
+        ];
+
+        async Task AddAsync(Guid libraryId, int count)
+        {
+            await using var context = CreateDbContext();
+            for (var i = 0; i < count; i++)
+            {
+                var series = new BaseItemEntity { Id = Guid.NewGuid(), Type = typeof(Series).FullName!, IsFolder = true, Path = $"/media/{libraryId}/{i}" };
+                var episode = new BaseItemEntity { Id = Guid.NewGuid(), Type = typeof(Episode).FullName!, ParentId = series.Id, Path = $"/media/{libraryId}/{i}/1.mkv" };
+                context.BaseItems.AddRange(series, episode);
+                context.BaseItemImageInfos.Add(new BaseItemImageInfo { Id = Guid.NewGuid(), ItemId = series.Id, Item = null!, Path = series.Path + "/poster.jpg" });
+                context.AncestorIds.AddRange(new[] { series, episode }.Select(e => new AncestorId { ItemId = e.Id, ParentItemId = libraryId, Item = null!, ParentItem = null! }));
+            }
+
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]

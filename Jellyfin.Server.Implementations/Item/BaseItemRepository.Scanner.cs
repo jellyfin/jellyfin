@@ -39,12 +39,9 @@ public sealed partial class BaseItemRepository
             // A playlist, and a box set without media in its folder, are folders to the server and still found as files.
             var playlistType = typeof(Playlist).FullName;
             var boxSetType = typeof(BoxSet).FullName;
-            var items = context.BaseItems
-                .AsNoTracking()
+            var items = GetItemsOfLibrary(context, libraryId, scope)
                 .Where(e => e.Path != null && !e.IsVirtualItem)
-                .Where(e => !e.IsFolder || e.Type == playlistType || (e.Type == boxSetType && !context.BaseItems.Any(c => c.ParentId == e.Id)))
-                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
-            items = LimitToFolder(items, scope);
+                .Where(e => !e.IsFolder || e.Type == playlistType || (e.Type == boxSetType && !context.BaseItems.Any(c => c.ParentId == e.Id)));
 
             // The streams that the probe takes from other files: subtitles and audio tracks of videos, and lyrics of audio. The latter are
             // not marked as external.
@@ -91,11 +88,7 @@ public sealed partial class BaseItemRepository
         await using (context.ConfigureAwait(false))
         {
             var playlistType = typeof(Playlist).FullName;
-            var items = context.BaseItems
-                .AsNoTracking()
-                .Where(e => e.IsFolder && !e.IsVirtualItem && e.Type != playlistType)
-                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
-            items = LimitToFolder(items, scope);
+            var items = GetItemsOfLibrary(context, libraryId, scope).Where(e => e.IsFolder && !e.IsVirtualItem && e.Type != playlistType);
             var imagesByItem = await GetImagePathsAsync(context, items, cancellationToken).ConfigureAwait(false);
             var rows = await items
                 .Select(e => new { e.Id, e.Path, e.DateLastSaved, e.DateLastRefreshed })
@@ -148,8 +141,7 @@ public sealed partial class BaseItemRepository
     public IReadOnlyList<KnownItem> GetKnownFileItems(Guid libraryId, FolderScope? scope)
     {
         using var context = _dbProvider.CreateDbContext();
-        var items = context.BaseItems.AsNoTracking().Where(e => !e.IsFolder && context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
-        return GetKnownItems(context, LimitToFolder(items, scope), libraryId);
+        return GetKnownItems(context, GetItemsOfLibrary(context, libraryId, scope).Where(e => !e.IsFolder), libraryId);
     }
 
     /// <inheritdoc />
@@ -209,10 +201,8 @@ public sealed partial class BaseItemRepository
     {
         string[] linkedTypes = [typeof(Playlist).FullName!, typeof(BoxSet).FullName!];
         using var context = _dbProvider.CreateDbContext();
-        var folders = context.BaseItems
-            .AsNoTracking()
+        var folders = GetItemsOfLibrary(context, libraryId, null)
             .Where(e => e.IsFolder && !e.IsVirtualItem && !linkedTypes.Contains(e.Type))
-            .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId))
             .Where(e => !context.BaseItems.Any(c => c.ParentId == e.Id && !c.IsVirtualItem))
 
             // The episodes of a season without a folder are in the folder of the series.
@@ -445,8 +435,10 @@ public sealed partial class BaseItemRepository
     /// <param name="path">The path of the folder, as it is stored.</param>
     /// <param name="includesSubfolders">Whether what is in the subfolders is included as well.</param>
     /// <param name="ignoresCase">Whether paths are the same that only differ in upper and lower case.</param>
+    /// <param name="hasDataFolders">Whether a data folder of the server is in the folder. These are stored as placeholders that start with a
+    /// percent sign, so nothing in them starts with the path. People and studios are in there as well, and there can be many of them.</param>
     /// <returns>Those that can be in the folder.</returns>
-    internal static IQueryable<BaseItemEntity> LimitToFolder(IQueryable<BaseItemEntity> items, string path, bool includesSubfolders, bool ignoresCase)
+    internal static IQueryable<BaseItemEntity> LimitToFolder(IQueryable<BaseItemEntity> items, string path, bool includesSubfolders, bool ignoresCase, bool hasDataFolders)
     {
         // The database only knows the lower case of ASCII letters.
         if (ignoresCase && !Ascii.IsValid(path))
@@ -458,32 +450,52 @@ public sealed partial class BaseItemRepository
         var start = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
         var separator = Path.DirectorySeparatorChar.ToString();
 
-        // The data folders of the server are stored as placeholders that start with a percent sign. They can be anywhere on the disk, so
-        // what is in them always comes along.
 #pragma warning disable CA1304, CA1309, CA1310, CA1311, CA1862, CA1866 // The database compares them.
         if (ignoresCase)
         {
             folder = folder.ToLowerInvariant();
             start = start.ToLowerInvariant();
-            items = items.Where(e => e.Path!.ToLower() == folder || e.Path.ToLower().StartsWith(start) || e.Path.StartsWith("%"));
+            items = items.Where(e => e.Path!.ToLower() == folder || e.Path.ToLower().StartsWith(start) || (hasDataFolders && e.Path.StartsWith("%")));
         }
         else
         {
             // Unlike StartsWith, this uses the index.
             var end = start[..^1] + (char)(start[^1] + 1);
-            items = items.Where(e => e.Path == folder
-                || (string.Compare(e.Path, start) >= 0 && string.Compare(e.Path, end) < 0)
-                || (string.Compare(e.Path, "%") >= 0 && string.Compare(e.Path, "&") < 0));
+            items = hasDataFolders
+                ? items.Where(e => e.Path == folder
+                    || (string.Compare(e.Path, start) >= 0 && string.Compare(e.Path, end) < 0)
+                    || (string.Compare(e.Path, "%") >= 0 && string.Compare(e.Path, "&") < 0))
+                : items.Where(e => e.Path == folder || (string.Compare(e.Path, start) >= 0 && string.Compare(e.Path, end) < 0));
         }
 
         return includesSubfolders
             ? items
-            : items.Where(e => e.Path!.Length <= start.Length || !e.Path.Substring(start.Length).Contains(separator) || e.Path.StartsWith("%"));
+            : items.Where(e => e.Path!.Length <= start.Length || !e.Path.Substring(start.Length).Contains(separator) || (hasDataFolders && e.Path.StartsWith("%")));
 #pragma warning restore CA1304, CA1309, CA1310, CA1311, CA1862, CA1866
     }
 
-    private IQueryable<BaseItemEntity> LimitToFolder(IQueryable<BaseItemEntity> items, FolderScope? scope)
-        => scope is null ? items : LimitToFolder(items, GetPathToSave(scope.Path)!, scope.IncludesSubfolders, OperatingSystem.IsWindows());
+    // The database does not know which way is shorter: starting from the library would read all of it for a single folder, and starting from
+    // the items would read those of all libraries for a whole one.
+    private IQueryable<BaseItemEntity> GetItemsOfLibrary(JellyfinDbContext context, Guid libraryId, FolderScope? scope)
+    {
+        var items = context.BaseItems.AsNoTracking();
+        return scope is null
+            ? context.AncestorIds.AsNoTracking().Where(a => a.ParentItemId == libraryId).Join(items, a => a.ItemId, e => e.Id, (_, e) => e)
+            : LimitToFolder(items, GetPathToSave(scope.Path)!, scope.IncludesSubfolders, OperatingSystem.IsWindows(), HasDataFolders(scope.Path))
+                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+    }
+
+    private bool HasDataFolders(string path)
+    {
+        var start = AddSeparator(path);
+        var paths = _serverConfigurationManager.ApplicationPaths;
+        return IsInside(paths.DataPath) || IsInside(paths.InternalMetadataPath);
+
+        // The placeholders are put in without looking at the case. A folder that is not known could be anywhere.
+        bool IsInside(string? dataPath) => string.IsNullOrEmpty(dataPath) || AddSeparator(dataPath).StartsWith(start, StringComparison.OrdinalIgnoreCase);
+
+        static string AddSeparator(string folder) => Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+    }
 
     private async Task<ILookup<Guid, string>> GetImagePathsAsync(JellyfinDbContext context, IQueryable<BaseItemEntity> items, CancellationToken cancellationToken)
     {
