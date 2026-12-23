@@ -42,7 +42,7 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
     public List<ScanRequest> Started { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether two scans of a library ran at the same time.
+    /// Gets a value indicating whether two scans or two refreshes of a library ran at the same time.
     /// </summary>
     public bool HasOverlap { get; private set; }
 
@@ -67,7 +67,7 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
         var completion = new TaskCompletionSource<ScanStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
         using (_lock.Write())
         {
-            HasOverlap |= Started.Any(r => _running.ContainsKey(r.CorrelationId) && GetLibraryIds(r).Overlaps(GetLibraryIds(request)));
+            HasOverlap |= Started.Any(r => _running.ContainsKey(r.CorrelationId) && RequestMerger.IsRefresh(r) == RequestMerger.IsRefresh(request) && GetLibraryIds(r).Overlaps(GetLibraryIds(request)));
             _running[request.CorrelationId] = completion;
             Started.Add(request);
         }

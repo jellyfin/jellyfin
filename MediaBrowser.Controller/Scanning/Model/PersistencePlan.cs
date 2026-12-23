@@ -47,8 +47,9 @@ public sealed record PersistencePlan
     public DateTime CheckedUtc { get; init; }
 
     /// <summary>
-    /// Gets the stored items that somebody else has saved since Stage 3 loaded them, for example a user who edited them. What Stage 3
-    /// changed is not in the plan, because it would undo that. These items have to go through Stage 3 again.
+    /// Gets the items that have to go through Stage 3 again. Somebody else has saved them since Stage 3 loaded them, for example a user
+    /// who edited them. What Stage 3 changed is not in the plan, because it would undo that. Or they are in a container that was
+    /// identified as something else since then. Those that are new are in the plan, but not up to date.
     /// </summary>
     public IReadOnlyList<Guid> OutdatedItems { get; init; } = [];
 

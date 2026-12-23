@@ -19,6 +19,13 @@ internal static class RequestMerger
     public static bool IsForAllLibraries(ScanRequest request) => IsWalk(request) && request.LibraryIds.Count == 0;
 
     /// <summary>
+    /// Checks whether a request is a refresh of stored items, which does not look at the files of a library.
+    /// </summary>
+    /// <param name="request">The request.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public static bool IsRefresh(ScanRequest request) => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
+
+    /// <summary>
     /// Merges two scans that have not started.
     /// </summary>
     /// <param name="a">One scan.</param>

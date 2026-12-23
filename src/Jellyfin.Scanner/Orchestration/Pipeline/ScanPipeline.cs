@@ -129,7 +129,7 @@ internal sealed class ScanPipeline : IScanRunner
                 Progress = progress,
                 EnrichmentLimit = enrichmentLimit,
                 Totals = new ScanResult { Request = request, StartedUtc = _timeProvider.GetUtcNow().UtcDateTime },
-                IsEverythingStored = IsRefresh(request)
+                IsEverythingStored = RequestMerger.IsRefresh(request)
             };
 
             var (status, error) = await RunAsync(run, cancellationToken).ConfigureAwait(false);
@@ -296,7 +296,7 @@ internal sealed class ScanPipeline : IScanRunner
     private async Task CompleteAsync(ScanRun run, CancellationToken cancellationToken)
     {
         // End of Stage 4: what needs all subtrees, such as deleting people that nothing refers to any more.
-        if (!IsRefresh(run.Request))
+        if (!RequestMerger.IsRefresh(run.Request))
         {
             await _writer.CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             await SaveMetadataFilesAsync().ConfigureAwait(false);
@@ -314,9 +314,7 @@ internal sealed class ScanPipeline : IScanRunner
 
     // Stage 1 (file scan), Stage 2 (identification) and Stage 2.5 (aggregation) run in the file source.
     // A refresh of stored items skips them and starts with Stage 3.
-    private ISubtreeSource GetSource(ScanRequest request) => IsRefresh(request) ? _storedItemSource : _fileSource;
-
-    private static bool IsRefresh(ScanRequest request) => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
+    private ISubtreeSource GetSource(ScanRequest request) => RequestMerger.IsRefresh(request) ? _storedItemSource : _fileSource;
 
     /// <summary>
     /// Passes the progress of a step at the end of the scan on at once. <see cref="Progress{T}"/> would do it some time later.

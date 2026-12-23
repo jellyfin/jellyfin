@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning.Model;
@@ -105,9 +106,20 @@ internal sealed class PlanItem
     public bool IsDropped { get; set; }
 
     /// <summary>
-    /// Gets a value indicating whether somebody else has saved the item since Stage 3 loaded it.
+    /// Gets a value indicating whether the result of Stage 3 is not used, because it was made from something that somebody else has
+    /// changed since then.
     /// </summary>
     public bool IsOutdated { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether what the providers know the item by is not the same any more since Stage 3 loaded it.
+    /// </summary>
+    public bool IsReidentified { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether Stage 3 has to look at the item again, once it is stored.
+    /// </summary>
+    public bool NeedsRepeat { get; private set; }
 
     /// <summary>
     /// Gets or sets the item that takes over the playlist entries and user data of this one, which stays.
@@ -172,8 +184,30 @@ internal sealed class PlanItem
         // A new item can turn out to be stored as well, but was never loaded.
         if (Source?.Source.ExistingItemId is { } id && id.Equals(stored.Id) && Item.DateLastSaved != stored.DateLastSaved)
         {
+            IsReidentified = !string.Equals(Item.Name, stored.Name, StringComparison.Ordinal)
+                || Item.ProviderIds.Count != stored.ProviderIds.Count
+                || Item.ProviderIds.Any(p => !string.Equals(stored.ProviderIds.GetValueOrDefault(p.Key), p.Value, StringComparison.Ordinal));
             Item = stored;
             IsOutdated = true;
+            NeedsRepeat = true;
+        }
+    }
+
+    /// <summary>
+    /// Has the item looked up again, because it lies in something that is not what Stage 3 took it for, such as another series.
+    /// </summary>
+    public void Repeat()
+    {
+        NeedsRepeat = true;
+        if (Source?.Source.ExistingItemId is not null && Stored is not null)
+        {
+            Item = Stored;
+            IsOutdated = true;
+        }
+        else
+        {
+            // As if a provider had failed, so that all of them are asked again.
+            Item.DateLastRefreshed = default;
         }
     }
 

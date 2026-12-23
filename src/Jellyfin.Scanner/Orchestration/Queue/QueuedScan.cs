@@ -72,12 +72,17 @@ internal sealed class QueuedScan
     /// <summary>
     /// Checks whether this scan and another one need the same library.
     /// </summary>
+    /// <remarks>
+    /// A refresh of stored items does not wait for a scan of files, which can take hours. Stage 4 writes them one after the other, and
+    /// notices if one has changed what the other had loaded.
+    /// </remarks>
     /// <param name="other">The other scan.</param>
     /// <returns><c>true</c> if only one of them can run at a time.</returns>
     public bool ConflictsWith(QueuedScan other)
-        => LibraryIds.Overlaps(other.LibraryIds)
+        => RequestMerger.IsRefresh(Request) == RequestMerger.IsRefresh(other.Request)
+            && (LibraryIds.Overlaps(other.LibraryIds)
 
-            // A library that was added since is part of such a scan too.
-            || (RequestMerger.IsForAllLibraries(Request) && other.LibraryIds.Any(id => !id.Equals(Guid.Empty)))
-            || (RequestMerger.IsForAllLibraries(other.Request) && LibraryIds.Any(id => !id.Equals(Guid.Empty)));
+                // A library that was added since is part of such a scan too.
+                || (RequestMerger.IsForAllLibraries(Request) && other.LibraryIds.Any(id => !id.Equals(Guid.Empty)))
+                || (RequestMerger.IsForAllLibraries(other.Request) && LibraryIds.Any(id => !id.Equals(Guid.Empty))));
 }

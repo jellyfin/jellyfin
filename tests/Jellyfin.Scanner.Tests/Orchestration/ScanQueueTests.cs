@@ -96,14 +96,14 @@ public sealed class ScanQueueTests : IDisposable
         _runner.LibrariesByContent[artist] = _movies;
         _runner.LibrariesByContent[other] = _movies;
         _runner.IncludedItems[artist] = [album];
-        var running = await StartAsync(_movies);
+        var running = await StartRefreshAsync();
         _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [artist] });
         _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [other] });
 
         // The two refreshes wait as one.
         var scans = _queue.GetScans();
         Assert.Equal(2, scans.Count);
-        Assert.Empty(scans[0].ItemIds);
+        Assert.Equal(running.ItemIds, scans[0].ItemIds);
         Assert.Equal(new HashSet<Guid> { artist, album, other }, scans[1].ItemIds.ToHashSet());
 
         Assert.Equal(1, await RunAllAsync(running));
@@ -235,7 +235,7 @@ public sealed class ScanQueueTests : IDisposable
     {
         var items = new[] { Guid.NewGuid(), Guid.NewGuid() };
         Array.ForEach(items, i => _runner.LibrariesByContent[i] = _movies);
-        var running = await StartAsync(_movies);
+        var running = await (first == ScanMode.MetadataOnly ? StartRefreshAsync() : StartAsync(_movies));
         _ = _queue.AddAsync(Create(first, items[0]));
         _ = _queue.AddAsync(Create(second, items[1]));
 
@@ -253,14 +253,35 @@ public sealed class ScanQueueTests : IDisposable
                 : new ScanRequest { Mode = mode, ItemIds = [item] };
     }
 
+    // A scan can take hours. Two refreshes of the same library still run one after the other, and so do two scans.
+    [Theory]
+    [InlineData(ScanMode.MetadataOnly)]
+    [InlineData(ScanMode.ImagesOnly)]
+    public async Task Refresh_RunsNextToAScan(ScanMode mode)
+    {
+        var item = Guid.NewGuid();
+        _runner.LibrariesByContent[item] = _movies;
+        var scan = await StartAsync(_movies);
+        _ = _queue.AddAsync(Paths("/movies/a"));
+
+        var refresh = _queue.RunAsync(new ScanRequest { Mode = mode, ItemIds = [item] }, null, TestContext.Current.CancellationToken);
+        var started = await _runner.WaitForStartAsync(2);
+
+        Assert.Equal(mode, started.Mode);
+        _runner.End(started);
+        Assert.Equal(ScanStatus.Completed, (await refresh).Status);
+        Assert.Equal(2, _runner.Started.Count);
+        Assert.Equal(1, await RunAllAsync(scan));
+    }
+
     [Fact]
     public async Task UrgentItem_DoesNotWaitForManyOthers()
     {
-        var items = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var items = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
         Array.ForEach(items, i => _runner.LibrariesByContent[i] = _movies);
-        var running = await StartAsync(_movies);
+        var running = await StartRefreshAsync();
         _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[0]], Priority = RefreshPriority.Low });
-        _ = _queue.AddAsync(Paths("/movies/a"));
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[2]] });
         _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[1]], Priority = RefreshPriority.High });
 
         Assert.Equal(3, await RunAllAsync(running));
@@ -467,6 +488,14 @@ public sealed class ScanQueueTests : IDisposable
         var count = _runner.Started.Count;
         _ = _queue.AddAsync(Walk(libraries));
         return await _runner.WaitForStartAsync(count + 1);
+    }
+
+    private async Task<ScanRequest> StartRefreshAsync()
+    {
+        var item = Guid.NewGuid();
+        _runner.LibrariesByContent[item] = _movies;
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item] });
+        return await _runner.WaitForStartAsync(1);
     }
 
     // Ends a scan and all that wait, and counts those.

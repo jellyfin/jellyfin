@@ -288,11 +288,11 @@ public class ScanModeTests
     }
 
     /// <summary>
-    /// Only one scan at a time changes the items of a library.
+    /// Two refreshes of the same items run one after the other.
     /// </summary>
     /// <returns>A task.</returns>
     [Fact]
-    public async Task MetadataOnly_OfAnArtistWithoutAFolder_WaitsForTheScanOfTheAlbums()
+    public async Task MetadataOnly_OfAnArtistWithoutAFolder_WaitsForARefreshOfTheAlbums()
     {
         var library = CreateGuestLibrary();
         await using var host = await PersistenceHost.CreateAsync(library);
@@ -308,7 +308,7 @@ public class ScanModeTests
         var options = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh };
         var refresh = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id], RefreshOptions = options };
 
-        var scanned = host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.Full, LibraryIds = [host.LibraryId], RefreshOptions = options });
+        var scanned = host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<MusicAlbum>("Artist/Album").Id], RefreshOptions = options });
         Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
         var refreshed = host.Scanner.QueueScan(refresh);
         try

@@ -76,7 +76,8 @@ internal sealed class PersistencePlanner : IPersistencePlanner
 
         var state = new PlanState(input);
         _versions.AddItems(state);
-        LoadStored(state);
+        LoadStored(state, request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly);
+        RepeatContentOfReidentifiedContainers(state);
         cancellationToken.ThrowIfCancellationRequested();
 
         _moves.Match(state);
@@ -90,7 +91,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _deletions.Plan(state);
 
         var operations = CreateOperations(state);
-        var outdatedIds = state.Items.Where(i => i.IsOutdated).Select(i => i.Id).ToList();
+        var outdatedIds = state.Items.Where(i => i.NeedsRepeat).Select(i => i.Id).ToList();
         return ValueTask.FromResult(new PersistencePlan
         {
             LibraryId = input.LibraryId,
@@ -192,7 +193,23 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         return (item.Source is null || scannedId.Equals(Guid.Empty) ? ids : ids.Append(scannedId)).Distinct().ToList();
     }
 
-    private void LoadStored(PlanState state)
+    // Whoever identifies a series again changes what its episodes are. Those that Stage 3 looked up with the old one are wrong.
+    private static void RepeatContentOfReidentifiedContainers(PlanState state)
+    {
+        var ids = state.Items.Where(i => i.IsReidentified && i.Container is not null).Select(i => i.Id).ToHashSet();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in state.Items.Where(i => i is { IsOutdated: false, Source.MetadataChanged: true }
+            && i.Source.Source.Containers.Any(c => c.ExistingItemId is { } id && ids.Contains(id))))
+        {
+            item.Repeat();
+        }
+    }
+
+    private void LoadStored(PlanState state, bool isRefresh)
     {
         var removedIds = state.Input.IsLibraryRootReachable
             ? state.Input.RemovedFiles.Concat(state.Input.MovableFiles).Select(f => f.KnownItemId).OfType<Guid>().ToHashSet()
@@ -203,8 +220,14 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             state.Removed[removed.Id] = removed;
         }
 
-        var byPath = _storedItems.GetByPaths(state.Items.Where(i => FindById(i) is null).Select(i => i.Item.Path));
-        foreach (var item in state.Items)
+        // A scan can delete an item while it is refreshed. Only a scan adds items.
+        foreach (var item in state.Items.Where(i => isRefresh && FindById(i.Primary ?? i) is null))
+        {
+            item.IsDropped = true;
+        }
+
+        var byPath = _storedItems.GetByPaths(state.Items.Where(i => i.IsWritten && FindById(i) is null).Select(i => i.Item.Path));
+        foreach (var item in state.Items.Where(i => i.IsWritten))
         {
             var stored = FindById(item) is { } known ? [known] : string.IsNullOrEmpty(item.Item.Path) ? [] : byPath[item.Item.Path].ToList();
             if (stored.Find(i => i.GetType() == item.Item.GetType() && state.FindStored(i.Id) is null) is { } same)

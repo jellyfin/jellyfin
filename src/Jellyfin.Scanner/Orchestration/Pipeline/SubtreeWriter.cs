@@ -104,7 +104,8 @@ internal sealed class SubtreeWriter : IDisposable
             return;
         }
 
-        foreach (var item in source.Parts.SelectMany(p => p.Containers.Concat(p.Items)).Where(i => i.Source.ExistingItemId is { } id && result.Plan.OutdatedItems.Contains(id)))
+        // Stage 4 has given new ones their final IDs.
+        foreach (var item in source.Parts.SelectMany(p => p.Containers.Concat(p.Items)).Where(i => result.Plan.OutdatedItems.Contains(i.Source.Item.Id)))
         {
             run.OutdatedItems.Enqueue(item);
         }

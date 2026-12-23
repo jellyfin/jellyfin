@@ -129,6 +129,13 @@ internal sealed class ScannerRefreshQueue : IDisposable
         await RefreshLibraryItemAsync(item, options, cancellationToken).ConfigureAwait(false);
         foreach (var request in CreateRequests(item, options, RefreshPriority.High))
         {
+            // Whoever identifies an item waits for that, and not for a scan of its library that has to end first.
+            if (request.Mode == ScanMode.Path && options.SearchResult is not null)
+            {
+                _ = _scanner.Value.QueueScan(request);
+                continue;
+            }
+
             var result = await _scanner.Value.RunAsync(request, null, cancellationToken).ConfigureAwait(false);
             result.ThrowIfNotCompleted(cancellationToken);
         }
@@ -176,12 +183,18 @@ internal sealed class ScannerRefreshQueue : IDisposable
             yield break;
         }
 
-        if (item is Folder && item.IsFileProtocol)
+        var refresh = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
+        if (item is not Folder || !item.IsFileProtocol)
         {
-            yield return new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], RefreshOptions = GetFileScanOptions(options), Priority = priority };
+            yield return refresh;
+            yield break;
         }
 
-        yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
+        // The providers find what is new in the folder with the IDs of the item, so they have to be right by then.
+        var search = new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], RefreshOptions = GetFileScanOptions(options), Priority = priority };
+        var isIdentified = options.SearchResult is null;
+        yield return isIdentified ? search : refresh;
+        yield return isIdentified ? refresh : search;
     }
 
     // The scanner finds what is in a library. The library itself only has a name and images.
