@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Enrichment.Images;
 using Jellyfin.Scanner.Enrichment.Probe;
 using MediaBrowser.Controller.Configuration;
@@ -85,6 +86,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         var run = new EnrichmentRun(item, context, options);
         var (target, changes) = StoredItems.Load<TItem>(item);
         run.IsFirstRefresh = target.DateLastRefreshed == default;
+        run.FileInfo = GetFileInfo(target, item);
         run.RequiresRefresh = RequiresRefresh(target, run);
         SetChildren(target, run);
 
@@ -92,7 +94,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         var localImages = _services.Images.AddLocalImages(target, imageProviders, run);
         changes |= localImages.UpdateType;
 
-        var wasFileModified = UpdateFileDates(target);
+        var wasFileModified = UpdateFileDates(target, run.FileInfo);
         run.WasFileModified = wasFileModified;
         if (wasFileModified)
         {
@@ -168,7 +170,7 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         var hasImagesChanged = changes.HasFlag(ItemUpdateType.ImageUpdate);
         if (hasMetadataChanged || hasImagesChanged)
         {
-            UpdateFileInfo(target, context.DirectoryService);
+            UpdateFileInfo(target, run.FileInfo);
         }
 
         return new EnrichedItem
@@ -260,7 +262,31 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         var interval = run.Options.LibraryOptions.AutomaticRefreshIntervalDays;
         return (interval > 0 && (DateTime.UtcNow - item.DateLastRefreshed).TotalDays >= interval)
             || (run.RefreshOptions.MetadataRefreshMode != MetadataRefreshMode.None
-                && (item.RequiresRefresh() || (IsRefreshedWithContent && run.HasChangedContent)));
+                && (HasNewDate(item, run) || (IsRefreshedWithContent && run.HasChangedContent)));
+    }
+
+    private static bool HasNewDate(TItem item, EnrichmentRun run)
+    {
+        // It is refreshed as a whole anyway.
+        if (run.IsFirstRefresh)
+        {
+            return false;
+        }
+
+        return run.Source.File is null || run.FileInfo is not { } info || item is Folder
+            ? item.RequiresRefresh()
+            : item.DateModified != default && item.HasChanged(info.LastWriteTimeUtc);
+    }
+
+    private FileSystemMetadata? GetFileInfo(TItem item, IdentifiedItem source)
+    {
+        // The file system reports no dates for a folder, so there is only something to do if one is stored.
+        if (string.IsNullOrEmpty(item.Path) || (source.IsContainer && item.DateModified == default))
+        {
+            return null;
+        }
+
+        return (ListedFile.Get(source.File) ?? FileSystem.GetFileSystemInfo(item.Path)) is { Exists: true } info ? info : null;
     }
 
     private void SetChildren(TItem item, EnrichmentRun run)
@@ -281,29 +307,24 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         }
     }
 
-    private static void UpdateFileInfo(TItem item, IDirectoryService directoryService)
+    // A provider can have changed them. And whatever has happened to the file since then, the next scan has to notice it.
+    private static void UpdateFileInfo(TItem item, FileSystemMetadata? info)
     {
-        if (!item.IsFileProtocol || string.IsNullOrEmpty(item.Path) || directoryService.GetFileSystemEntry(item.Path) is not { } entry)
+        if (!item.IsFileProtocol || info is null)
         {
             return;
         }
 
-        item.DateModified = entry.LastWriteTimeUtc;
-        if (!entry.IsDirectory)
+        item.DateModified = info.LastWriteTimeUtc;
+        if (!info.IsDirectory)
         {
-            item.Size = entry.Length;
+            item.Size = info.Length;
         }
     }
 
-    private bool UpdateFileDates(TItem item)
+    private bool UpdateFileDates(TItem item, FileSystemMetadata? info)
     {
-        if (string.IsNullOrEmpty(item.Path))
-        {
-            return false;
-        }
-
-        var info = FileSystem.GetFileSystemInfo(item.Path);
-        if (!info.Exists)
+        if (info is null)
         {
             return false;
         }

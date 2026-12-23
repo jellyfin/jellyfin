@@ -73,7 +73,7 @@ internal sealed class IdentifiedItemBuilder : IDisposable
         }
         else
         {
-            _initializer.InitializeNew(item, file.Path, parent, context);
+            _initializer.InitializeNew(item, file.Path, parent, file, context);
         }
 
         var containerItems = containers.Select(c => c.Item).ToList();

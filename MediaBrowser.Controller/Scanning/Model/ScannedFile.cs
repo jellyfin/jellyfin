@@ -35,6 +35,12 @@ public sealed record ScannedFile
     public DateTime LastModifiedUtc { get; init; }
 
     /// <summary>
+    /// Gets the time at which the file was put where it is, in UTC. Not meaningful for folders. If this or
+    /// <see cref="LastModifiedUtc"/> is not set, the next stages ask the file system.
+    /// </summary>
+    public DateTime CreatedUtc { get; init; }
+
+    /// <summary>
     /// Gets the change relative to the database.
     /// </summary>
     public FileChangeKind ChangeKind { get; init; } = FileChangeKind.New;

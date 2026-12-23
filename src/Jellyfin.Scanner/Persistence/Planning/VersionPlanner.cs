@@ -364,6 +364,9 @@ internal sealed class VersionPlanner
         video.Size ??= file.Size;
     }
 
+    private static ProbedFile? FindProbed(PlanItem primary, string path)
+        => primary.Source!.OtherFiles.FirstOrDefault(f => string.Equals(f.Item.Path, path, StringComparison.Ordinal));
+
     private PlanItem Create(PlanItem primary, Video primaryVideo, string path, Type type, bool isPart)
     {
         var video = (Video)Activator.CreateInstance(type)!;
@@ -373,12 +376,19 @@ internal sealed class VersionPlanner
         video.Path = path;
         OtherVideoFile.SetKind(video, primary.Source!.Source, null);
 
-        var info = _fileSystem.GetFileSystemInfo(path);
+        var info = ListedFile.Get(primary.Source!.Source, path) ?? _fileSystem.GetFileSystemInfo(path);
         video.DateCreated = _initializer.GetDateCreated(info);
         if (info.Exists)
         {
             video.DateModified = info.LastWriteTimeUtc;
             video.Size = info.IsDirectory ? null : info.Length;
+        }
+
+        // What was probed can have changed since then.
+        if (FindProbed(primary, path) is { HasFailed: false } probed)
+        {
+            video.DateModified = probed.Item.DateModified;
+            video.Size = probed.Item.Size;
         }
 
         CopyMetadata(video, primaryVideo);
@@ -388,7 +398,7 @@ internal sealed class VersionPlanner
     private void UpdateOwned(PlanItem item, PlanItem primary)
     {
         var found = (Video)item.Item;
-        var probed = primary.Source!.OtherFiles.FirstOrDefault(f => string.Equals(f.Item.Path, found.Path, StringComparison.Ordinal));
+        var probed = FindProbed(primary, found.Path);
         if (item.Stored is Video stored)
         {
             var isModified = _files.HasChanged(stored.DateModified, stored.Size, found.DateModified, found.Size);

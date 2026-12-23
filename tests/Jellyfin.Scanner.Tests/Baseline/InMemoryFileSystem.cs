@@ -30,6 +30,11 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     /// </summary>
     public Action<string>? Listing { get; set; }
 
+    /// <summary>
+    /// Gets or sets what happens before a single file or directory is looked at.
+    /// </summary>
+    public Action<string>? Checking { get; set; }
+
     public IEnumerable<string> DirectoryPaths => _entries.Values.Where(e => e.IsDirectory).Select(e => e.FullName);
 
     public void AddFile(string path, long length = 1024)
@@ -115,24 +120,24 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     public string? ResolveShortcut(string filename) => _shortcuts.GetValueOrDefault(filename);
 
-    public bool FileExists(string path) => Find(path) is { IsDirectory: false };
+    public bool FileExists(string path) => Check(path) is { IsDirectory: false };
 
-    public bool DirectoryExists(string path) => Find(path) is { IsDirectory: true };
+    public bool DirectoryExists(string path) => Check(path) is { IsDirectory: true };
 
     public FileSystemMetadata GetFileSystemInfo(string path)
-        => Find(path) ?? CreateEntry(path, isDirectory: !Path.HasExtension(path), exists: false);
+        => Check(path) ?? CreateEntry(path, isDirectory: !Path.HasExtension(path), exists: false);
 
     public FileSystemMetadata GetFileInfo(string path)
-        => Find(path) is { IsDirectory: false } file ? file : CreateEntry(path, isDirectory: false, exists: false);
+        => Check(path) is { IsDirectory: false } file ? file : CreateEntry(path, isDirectory: false, exists: false);
 
     public FileSystemMetadata GetDirectoryInfo(string path)
-        => Find(path) is { IsDirectory: true } directory ? directory : CreateEntry(path, isDirectory: true, exists: false);
+        => Check(path) is { IsDirectory: true } directory ? directory : CreateEntry(path, isDirectory: true, exists: false);
 
     public IEnumerable<FileSystemMetadata> GetFileSystemEntries(string path, bool recursive = false)
     {
         var directory = Path.TrimEndingDirectorySeparator(path);
         Listing?.Invoke(directory);
-        if (!DirectoryExists(directory))
+        if (Find(directory) is not { IsDirectory: true })
         {
             throw new DirectoryNotFoundException($"Not in the in-memory file system: {path}");
         }
@@ -170,7 +175,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
             throw new NotSupportedException($"Search patterns are not supported: {searchPattern}");
         }
 
-        if (!DirectoryExists(path))
+        if (Find(path) is not { IsDirectory: true })
         {
             return [];
         }
@@ -189,7 +194,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
         => GetFiles(path, extensions, enableCaseSensitiveExtensions, recursive).Select(e => e.FullName);
 
     public IEnumerable<string> GetFileSystemEntryPaths(string path, bool recursive = false)
-        => DirectoryExists(path) ? GetFileSystemEntries(path, recursive).Select(e => e.FullName) : [];
+        => Find(path) is { IsDirectory: true } ? GetFileSystemEntries(path, recursive).Select(e => e.FullName) : [];
 
     public DateTime GetCreationTimeUtc(FileSystemMetadata info) => info.CreationTimeUtc;
 
@@ -264,6 +269,12 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
             CreationTimeUtc = isDirectory ? default : Timestamp,
             LastWriteTimeUtc = isDirectory ? default : Timestamp
         };
+
+    private FileSystemMetadata? Check(string path)
+    {
+        Checking?.Invoke(path);
+        return Find(path);
+    }
 
     private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path));
 }

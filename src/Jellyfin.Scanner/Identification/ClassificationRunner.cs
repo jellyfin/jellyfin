@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identification.Folders;
 using Jellyfin.Scanner.Identification.Video;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -17,6 +18,7 @@ namespace Jellyfin.Scanner.Identification;
 internal sealed class ClassificationRunner
 {
     private readonly IReadOnlyList<IFileClassificationProvider> _classifiers;
+    private readonly FolderReader _folders;
     private readonly VideoTypeReader _videoTypes;
     private readonly ILogger<ClassificationRunner> _logger;
 
@@ -24,11 +26,13 @@ internal sealed class ClassificationRunner
     /// Initializes a new instance of the <see cref="ClassificationRunner"/> class.
     /// </summary>
     /// <param name="classifiers">The classifiers.</param>
+    /// <param name="folders">Lists folders.</param>
     /// <param name="videoTypes">Tells how videos are stored.</param>
     /// <param name="logger">The logger.</param>
-    public ClassificationRunner(IEnumerable<IFileClassificationProvider> classifiers, VideoTypeReader videoTypes, ILogger<ClassificationRunner> logger)
+    public ClassificationRunner(IEnumerable<IFileClassificationProvider> classifiers, FolderReader folders, VideoTypeReader videoTypes, ILogger<ClassificationRunner> logger)
     {
         _classifiers = classifiers.OrderBy(c => c.Order).ToList();
+        _folders = folders;
         _videoTypes = videoTypes;
         _logger = logger;
     }
@@ -206,6 +210,13 @@ internal sealed class ClassificationRunner
     private ParsedVideoFile Complete(ParsedVideoFile other, bool isDirectory, ScanContext context)
     {
         other = other with { IsShortcut = !isDirectory && VideoTypeReader.IsShortcut(other.Path) };
+        if (!isDirectory
+            && Path.GetDirectoryName(other.Path) is { Length: > 0 } folder
+            && _folders.ReadNeighbour(folder, context).Files.FirstOrDefault(f => string.Equals(f.FullName, other.Path, StringComparison.Ordinal)) is { } entry)
+        {
+            other = other with { Size = entry.Length, LastModifiedUtc = entry.LastWriteTimeUtc, CreatedUtc = entry.CreationTimeUtc };
+        }
+
         if (other.VideoType is not null)
         {
             return other;

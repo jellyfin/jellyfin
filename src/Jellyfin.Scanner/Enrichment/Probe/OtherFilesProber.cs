@@ -102,7 +102,7 @@ internal sealed class OtherFilesProber
 
         try
         {
-            var info = _fileSystem.GetFileSystemInfo(path);
+            var info = ListedFile.Get(run.Source, path) ?? _fileSystem.GetFileSystemInfo(path);
             if (!info.Exists || !NeedsProbe(stored, info, provider, run))
             {
                 return null;
@@ -110,6 +110,14 @@ internal sealed class OtherFilesProber
 
             var probe = new MediaProbe();
             await provider.ProbeAsync(file, run.RefreshOptions, probe, cancellationToken).ConfigureAwait(false);
+
+            // The file can have changed since then. With these, the next scan notices it.
+            file.DateModified = info.LastWriteTimeUtc;
+            if (!info.IsDirectory)
+            {
+                file.Size = info.Length;
+            }
+
             return probe.WasProbed
                 ? new ProbedFile { Item = file, MediaStreams = probe.MediaStreams, Chapters = probe.Chapters, Attachments = probe.Attachments }
                 : null;

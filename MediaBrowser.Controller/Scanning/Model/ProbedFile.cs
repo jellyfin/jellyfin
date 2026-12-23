@@ -11,7 +11,8 @@ public sealed record ProbedFile
 {
     /// <summary>
     /// Gets a video that only has the path of the file and what describes the file itself, such as the runtime and the
-    /// resolution. Everything else is taken from the video that the file belongs to.
+    /// resolution, with the size and date that the file had before it was read. Everything else is taken from the video that the
+    /// file belongs to.
     /// </summary>
     public required Video Item { get; init; }
 

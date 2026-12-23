@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -149,16 +150,20 @@ public class IdentifiedItemBuilderTests
         Assert.Equal(!useFileCreationTime, item.DateCreated >= start);
     }
 
+    // The file system of the server does not report dates for folders.
     [Fact]
-    public async Task NewContainer_HasDateOfFolder()
+    public async Task NewContainer_DoesNotAskForTheDateOfItsFolder()
     {
-        var date = new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var start = DateTime.UtcNow;
         using var host = new IdentificationHost(CollectionType.tvshows, "Show/Show S01E01.mkv");
-        host.FileSystem.GetDirectoryInfo(host.GetFullPath("Show")).LastWriteTimeUtc = date;
+        var checks = new ConcurrentQueue<string>();
+        host.FileSystem.Checking = checks.Enqueue;
 
         var item = Assert.Single(await host.BuildAsync());
 
-        Assert.Equal(date, item.Containers[0].Item.DateModified);
+        Assert.DoesNotContain(host.GetFullPath("Show"), checks);
+        Assert.Equal(default, item.Containers[0].Item.DateModified);
+        Assert.InRange(item.Containers[0].Item.DateCreated, start.AddSeconds(-2), DateTime.UtcNow.AddSeconds(2));
     }
 
     [Fact]

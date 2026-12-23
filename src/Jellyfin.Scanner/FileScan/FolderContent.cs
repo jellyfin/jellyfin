@@ -186,6 +186,7 @@ internal sealed class FolderContent
                 IsDirectory = Entry.IsDirectory,
                 Size = Entry.IsDirectory ? 0 : Entry.Length,
                 LastModifiedUtc = Entry.LastWriteTimeUtc,
+                CreatedUtc = Entry.CreationTimeUtc,
                 SidecarPaths = sidecars.Select(s => s.FullName).ToArray(),
                 SidecarsLastModifiedUtc = sidecars.Select(FileDates.GetLastChange).DefaultIfEmpty().Max(),
                 ContainerMetadataPaths = containerMetadata

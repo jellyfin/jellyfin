@@ -1,3 +1,4 @@
+using System;
 using MediaBrowser.Model.Entities;
 
 namespace MediaBrowser.Controller.Scanning.Model;
@@ -39,4 +40,20 @@ public sealed record ParsedVideoFile(string Path)
     /// Gets a value indicating whether the file only has the address of the video. It is worked out from the path.
     /// </summary>
     public bool IsShortcut { get; init; }
+
+    /// <summary>
+    /// Gets the size in bytes. Like the dates, it is taken from the listing of the folder.
+    /// </summary>
+    public long Size { get; init; }
+
+    /// <summary>
+    /// Gets the last modification time, in UTC.
+    /// </summary>
+    public DateTime LastModifiedUtc { get; init; }
+
+    /// <summary>
+    /// Gets the time at which the file was put where it is, in UTC. If this or <see cref="LastModifiedUtc"/> is not set, the next
+    /// stages ask the file system.
+    /// </summary>
+    public DateTime CreatedUtc { get; init; }
 }

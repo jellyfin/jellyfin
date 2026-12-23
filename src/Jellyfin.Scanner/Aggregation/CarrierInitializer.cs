@@ -45,15 +45,17 @@ internal sealed class CarrierInitializer
     /// <param name="item">The carrier.</param>
     /// <param name="idKey">What the ID can be derived from: the path, or something else that is unique if there is none.</param>
     /// <param name="parent">The parent, or <c>null</c> if it is the library root.</param>
+    /// <param name="file">The file of the item, or <c>null</c> if it is a container.</param>
     /// <param name="context">The scan context.</param>
-    public void InitializeNew(BaseItem item, string idKey, ContainerInfo? parent, ScanContext context)
+    public void InitializeNew(BaseItem item, string idKey, ContainerInfo? parent, ScannedFile? file, ScanContext context)
     {
         // What was moved away from here keeps its ID, and can be in the same scan.
         var structure = _structures.Get(context);
         item.Id = _ids.Create(idKey, item.GetType(), structure.IsUsed);
         item.IsLocked = parent?.Item.IsLocked == true || item.Path?.Contains(LockMarker, StringComparison.OrdinalIgnoreCase) == true;
 
-        var entry = string.IsNullOrEmpty(item.Path) ? null : context.DirectoryService.GetFileSystemEntry(item.Path);
+        // The file system reports no dates for the folder of a container.
+        var entry = ListedFile.Get(file) ?? (file is null ? null : context.DirectoryService.GetFileSystemEntry(file.Path));
         item.DateCreated = GetDateCreated(entry);
         if (entry is not null)
         {

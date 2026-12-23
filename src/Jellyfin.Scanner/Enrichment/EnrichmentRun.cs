@@ -6,6 +6,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Scanner.Enrichment;
 
@@ -84,6 +85,11 @@ internal sealed class EnrichmentRun
     /// Gets or sets a value indicating whether the item is due for a refresh, although nobody asked for one.
     /// </summary>
     public bool RequiresRefresh { get; set; }
+
+    /// <summary>
+    /// Gets or sets the size and dates that the file had before anything in it was read, or <c>null</c> if there is no file.
+    /// </summary>
+    public FileSystemMetadata? FileInfo { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the file is another one than the stored one. In a refresh, only this stage looks at it.

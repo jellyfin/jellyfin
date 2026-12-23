@@ -70,7 +70,7 @@ internal abstract class ContainerResolver<T> : IContainerResolver
         var existingItem = FindExisting(key, item, parent, context);
         if (existingItem is null)
         {
-            _initializer.InitializeNew(item, GetIdKey(key, item, parent), parent, context);
+            _initializer.InitializeNew(item, GetIdKey(key, item, parent), parent, null, context);
         }
         else
         {
