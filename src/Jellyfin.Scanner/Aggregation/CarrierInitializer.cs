@@ -83,6 +83,7 @@ internal sealed class CarrierInitializer
                 : DateTime.UtcNow;
 
     private Guid GetRootFolderId(ScanContext context)
-        => _structures.Get(context).FindFolder(typeof(Folder), context.Root.Path)?.ItemId
+        => context.Root.FolderId
+            ?? _structures.Get(context).FindFolder(typeof(Folder), context.Root.Path)?.ItemId
             ?? _ids.GetLibraryFolderId(context.Root.Path);
 }

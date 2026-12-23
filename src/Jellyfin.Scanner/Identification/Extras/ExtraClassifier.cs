@@ -46,7 +46,7 @@ internal sealed class ExtraClassifier : IFileClassificationProvider
     public int Order => 0;
 
     /// <inheritdoc />
-    public bool CanClassify(ScannedFile file, ScanContext context) => true;
+    public bool CanClassify(ScannedFile file, ScanContext context) => !context.Root.HasPlaylistFolders;
 
     /// <inheritdoc />
     public ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)

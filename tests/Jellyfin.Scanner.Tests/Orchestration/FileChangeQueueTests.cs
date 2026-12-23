@@ -43,6 +43,7 @@ public sealed class FileChangeQueueTests : IDisposable
         {
             Children = [new CollectionFolder { Id = Guid.NewGuid(), Name = "Media", PhysicalLocationsList = [GetPath("/media")] }]
         });
+        _libraryManager.Setup(m => m.GetItemIds(It.IsAny<InternalItemsQuery>())).Returns([]);
         _libraryManager.Setup(m => m.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
         var rule = new Mock<IScanIgnoreRule>();
         rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>())).Returns((FileSystemMetadata f, ScanContext _) => f.Extension switch

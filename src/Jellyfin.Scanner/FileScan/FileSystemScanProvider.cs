@@ -232,7 +232,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
             folders.Add(_fileSystem.GetDirectoryInfo(path));
         }
 
-        if (folders.Exists(f => _ignoreRules.ShouldIgnore(f, context)))
+        if (!root.HasPlaylistFolders && folders.Exists(f => _ignoreRules.ShouldIgnore(f, context)))
         {
             return null;
         }
@@ -248,6 +248,11 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
     private FolderContent ReadFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)
     {
+        if (context.Root.HasPlaylistFolders)
+        {
+            return ReadPlaylistFolder(folder, isRoot, context);
+        }
+
         var files = new List<FileSystemMetadata>();
         var subfolders = new List<FileSystemMetadata>();
         foreach (var entry in _fileSystem.GetFileSystemEntries(folder.FullName))
@@ -301,6 +306,28 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         if (!isRoot && content.IsEmpty && PlaylistFolder.IsPlaylist(folder.Name, files))
         {
             content.AddMedia(folder);
+        }
+
+        return content;
+    }
+
+    // The users choose the names, so the ignore rules do not apply.
+    private FolderContent ReadPlaylistFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)
+    {
+        var entries = _fileSystem.GetFileSystemEntries(folder.FullName).ToList();
+        if (isRoot)
+        {
+            return new FolderContent(entries.Where(e => e.IsDirectory).ToList(), hasOwnSidecars: false);
+        }
+
+        var content = new FolderContent([], hasOwnSidecars: true);
+        if (_fileSystem.AreEqual(Path.GetDirectoryName(folder.FullName) ?? string.Empty, context.Root.Path))
+        {
+            content.AddMedia(folder);
+            foreach (var file in entries.Where(e => !e.IsDirectory && HasExtension(e, _folderSidecarExtensions)))
+            {
+                content.AddFolderSidecar(file);
+            }
         }
 
         return content;

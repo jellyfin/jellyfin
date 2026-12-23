@@ -33,7 +33,7 @@ internal sealed class BoxSetClassifier : IFileClassificationProvider
     public int Order => 4;
 
     /// <inheritdoc />
-    public bool CanClassify(ScannedFile file, ScanContext context) => file.IsDirectory;
+    public bool CanClassify(ScannedFile file, ScanContext context) => file.IsDirectory && !context.Root.HasPlaylistFolders;
 
     /// <inheritdoc />
     public ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)

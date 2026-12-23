@@ -41,6 +41,18 @@ public sealed record LibraryScanRoot
     public CollectionType? CollectionType { get; init; }
 
     /// <summary>
+    /// Gets the ID of the item that stands for the folder, if that is not a plain folder below the root folder of the server. What is directly
+    /// in the root is in this item.
+    /// </summary>
+    public Guid? FolderId { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether each folder directly in the root is a playlist, whatever its name and content, and nothing else is an
+    /// item. This is how the server keeps the playlists of its users.
+    /// </summary>
+    public bool HasPlaylistFolders => CollectionType == Jellyfin.Data.Enums.CollectionType.playlists;
+
+    /// <summary>
     /// Gets the library options.
     /// </summary>
     public required LibraryOptions LibraryOptions { get; init; }
