@@ -40,6 +40,8 @@ using MediaBrowser.Model.SyncPlay;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Audio = MediaBrowser.Controller.Entities.Audio.Audio;
+using AudioBook = MediaBrowser.Controller.Entities.AudioBook;
 using Episode = MediaBrowser.Controller.Entities.TV.Episode;
 
 namespace Emby.Server.Implementations.Session
@@ -877,23 +879,28 @@ namespace Emby.Server.Implementations.Session
         {
             var data = _userDataManager.GetUserData(user, item);
 
-            // The play count is a projection of the recorded history, so it is left to the projection that
-            // runs when the session stops. The played date of an unplayed item is set now so the item shows
-            // up as in progress straight away; the projection settles it once the play is recorded. A
-            // re-watch only counts once a progress or stop report gets past the resume threshold, otherwise
-            // rewatch Next Up moves on from an episode that was barely started.
-            if (!data.Played || !item.SupportsPositionTicksResume)
+            // For Audio items (excluding AudioBooks) the played date is set at stop time in OnPlaybackStopped,
+            // based on how much of the song was played.
+            if (item is not Audio || item is AudioBook)
             {
-                data.LastPlayedDate = DateTime.UtcNow;
-            }
+                // The play count is a projection of the recorded history, so it is left to the projection that
+                // runs when the session stops. The played date of an unplayed item is set now so the item shows
+                // up as in progress straight away; the projection settles it once the play is recorded. A
+                // re-watch only counts once a progress or stop report gets past the resume threshold, otherwise
+                // rewatch Next Up moves on from an episode that was barely started.
+                if (!data.Played || !item.SupportsPositionTicksResume)
+                {
+                    data.LastPlayedDate = DateTime.UtcNow;
+                }
 
-            if (item.SupportsPlayedStatus && !item.SupportsPositionTicksResume)
-            {
-                // An item that cannot be resumed counts as played the moment it starts. No record of
-                // observed playback can say that - the session has not produced one - so it goes in as
-                // an override, which the first recorded completion then retires.
-                data.PlayedOverride = true;
-                data.Played = true;
+                if (item.SupportsPlayedStatus && !item.SupportsPositionTicksResume)
+                {
+                    // An item that cannot be resumed counts as played the moment it starts. No record of
+                    // observed playback can say that - the session has not produced one - so it goes in as
+                    // an override, which the first recorded completion then retires.
+                    data.PlayedOverride = true;
+                    data.Played = true;
+                }
             }
 
             // Playing something undoes an earlier decision to hide it from Continue Watching.
@@ -1307,6 +1314,12 @@ namespace Emby.Server.Implementations.Session
                 playedToCompletion = true;
             }
 
+            // For Audio the played date and the skip count/date are managed here at stop time rather than at start time.
+            if (item is Audio and not AudioBook && positionTicks.HasValue)
+            {
+                UpdateAudioPlayAndSkipData(item, data, positionTicks.Value, playedToCompletion);
+            }
+
             _userDataManager.SaveUserData(user, item, data, UserDataSaveReason.PlaybackFinished, CancellationToken.None);
 
             // A completed version marks every alternate version played and clears their resume points, so the
@@ -1318,6 +1331,36 @@ namespace Emby.Server.Implementations.Session
             }
 
             return playedToCompletion;
+        }
+
+        /// <summary>
+        /// Dates a completed song as played, or counts a song stopped before the minimum resume percentage as a skip.
+        /// The play count itself is projected from the recorded history once the stop has been recorded.
+        /// </summary>
+        /// <param name="item">The audio item.</param>
+        /// <param name="data">The user data to update.</param>
+        /// <param name="positionTicks">The position where playback stopped.</param>
+        /// <param name="playedToCompletion">Whether the song was played to completion.</param>
+        private void UpdateAudioPlayAndSkipData(BaseItem item, UserItemData data, long positionTicks, bool playedToCompletion)
+        {
+            if (playedToCompletion)
+            {
+                data.LastPlayedDate = DateTime.UtcNow;
+                return;
+            }
+
+            var runtimeTicks = item.GetRunTimeTicksForPlayState();
+            if (runtimeTicks <= 0)
+            {
+                return;
+            }
+
+            var pctIn = decimal.Divide(positionTicks, runtimeTicks) * 100;
+            if (pctIn < _config.Configuration.MinAudioResumePct)
+            {
+                data.SkipCount++;
+                data.LastSkippedDate = DateTime.UtcNow;
+            }
         }
 
         /// <summary>

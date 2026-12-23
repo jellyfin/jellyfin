@@ -708,7 +708,10 @@ namespace Emby.Server.Implementations.Dto
                 Rating = data.Rating,
                 Played = data.Played,
                 ExcludedFromResume = data.ExcludedFromResume,
+                PartiallyPlayed = data.PartiallyPlayed,
                 LastPlayedDate = data.LastPlayedDate,
+                SkipCount = data.SkipCount,
+                LastSkippedDate = data.LastSkippedDate,
                 ItemId = itemId,
                 Key = data.Key
             };
