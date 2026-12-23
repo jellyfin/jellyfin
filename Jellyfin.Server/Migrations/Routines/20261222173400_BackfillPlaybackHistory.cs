@@ -272,7 +272,7 @@ public class BackfillPlaybackHistory : IAsyncMigrationRoutine
             return null;
         }
 
-        var lastDot = type.LastIndexOf('.');
+        var lastDot = type.LastIndexOf('.', StringComparison.Ordinal);
         return lastDot >= 0 && lastDot < type.Length - 1 ? type[(lastDot + 1)..] : type;
     }
 
