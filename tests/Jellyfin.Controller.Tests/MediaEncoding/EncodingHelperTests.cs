@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.IO;
@@ -317,6 +318,87 @@ public class EncodingHelperTests
 
         Assert.DoesNotContain("-ac ", args, StringComparison.Ordinal);
         Assert.Contains("pan=stereo", args, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("hevc_qsv", 10, "main10,main", 10, "-profile:v:0 main10")]
+    [InlineData("hevc_vaapi", 10, "main10,main", 10, "-profile:v:0 main10")]
+    [InlineData("libx265", 10, "main10,main", 10, "-profile:v:0 main10")]
+    [InlineData("hevc_qsv", 8, "main10,main", 10, "-profile:v:0 main")]
+    [InlineData("hevc_qsv", 10, "main,main10", 10, "-profile:v:0 main")]
+    [InlineData("hevc_qsv", 10, "main10,main", 8, "-profile:v:0 main")]
+    [InlineData("hevc_nvenc", 10, "main10,main", 10, "-profile:v:0 main")]
+    public void GetVideoQualityParam_HevcMain10_OnlyWhenRequestedAndSupported(
+        string videoEncoder,
+        int sourceBitDepth,
+        string requestedProfiles,
+        int requestedBitDepth,
+        string expectedProfile)
+    {
+        var state = BuildHevcState(sourceBitDepth, requestedProfiles, requestedBitDepth);
+        var args = CreateHelper().GetVideoQualityParam(state, videoEncoder, new EncodingOptions(), EncoderPreset.auto);
+
+        Assert.Contains(expectedProfile, args, StringComparison.Ordinal);
+        if (expectedProfile.EndsWith(" main", StringComparison.Ordinal))
+        {
+            Assert.DoesNotContain("main10", args, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(10, "format=yuv420p10le")]
+    [InlineData(8, "format=yuv420p")]
+    public void GetSwVidFilterChain_HevcMain10_Uses10BitPixelFormat(int sourceBitDepth, string expectedFormat)
+    {
+        var state = BuildHevcState(sourceBitDepth, "main10,main", 10);
+        var (mainFilters, _, _) = CreateHelper().GetSwVidFilterChain(state, new EncodingOptions(), "libx265");
+
+        Assert.Contains(expectedFormat, mainFilters);
+        if (sourceBitDepth < 10)
+        {
+            Assert.DoesNotContain("format=yuv420p10le", mainFilters);
+        }
+    }
+
+    private static EncodingJobInfo BuildHevcState(int sourceBitDepth, string requestedProfiles, int requestedBitDepth)
+    {
+        var video = new MediaStream
+        {
+            Index = 0,
+            Type = MediaStreamType.Video,
+            Codec = "h264",
+            Width = 1440,
+            Height = 1080,
+            BitDepth = sourceBitDepth,
+            PixelFormat = sourceBitDepth >= 10 ? "yuv422p10le" : "yuv420p",
+            ColorTransfer = "bt709",
+            ColorPrimaries = "bt709",
+            ColorSpace = "bt709",
+        };
+
+        return new EncodingJobInfo(TranscodingJobType.Progressive)
+        {
+            MediaSource = new MediaSourceInfo
+            {
+                Container = "mkv",
+                MediaStreams = new List<MediaStream> { video },
+                Path = "/media/movie.mkv",
+                Protocol = MediaProtocol.File,
+            },
+            VideoStream = video,
+            OutputVideoCodec = "hevc",
+            BaseRequest = new VideoRequestDto
+            {
+                VideoCodec = "hevc",
+                StreamOptions = new Dictionary<string, string>
+                {
+                    ["hevc-profile"] = requestedProfiles,
+                    ["hevc-videobitdepth"] = requestedBitDepth.ToString(CultureInfo.InvariantCulture),
+                },
+            },
+            IsVideoRequest = true,
+            IsInputVideo = true,
+        };
     }
 
     private static EncodingJobInfo BuildAudioState(string audioCodec, int requestedSampleRate, string? outputContainer = null)
