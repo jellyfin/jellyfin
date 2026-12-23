@@ -28,7 +28,7 @@ public sealed class UserLibraryControllerTests
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.AddAuthHeader(await _factory.GetAccessTokenAsync());
 
-        var response = await client.GetAsync($"Users/{Guid.NewGuid()}/Items/Root", TestContext.Current.CancellationToken);
+        var response = await client.GetAsync($"Items/Root?userId={Guid.NewGuid()}", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 

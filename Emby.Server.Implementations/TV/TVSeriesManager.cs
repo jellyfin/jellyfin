@@ -293,7 +293,7 @@ namespace Emby.Server.Implementations.TV
 
             // Match by version name
             var playedVersionId = playedVersion.Id.ToString("N", CultureInfo.InvariantCulture);
-            var playedVersionName = lastWatchedVideo.GetMediaSources(false)
+            var playedVersionName = lastWatchedVideo.GetMediaSources()
                 .FirstOrDefault(source => string.Equals(source.Id, playedVersionId, StringComparison.OrdinalIgnoreCase))?.Name;
 
             if (string.IsNullOrEmpty(playedVersionName))
@@ -301,7 +301,7 @@ namespace Emby.Server.Implementations.TV
                 return nextEpisode;
             }
 
-            var matchingSource = nextEpisode.GetMediaSources(false)
+            var matchingSource = nextEpisode.GetMediaSources()
                 .FirstOrDefault(source => string.Equals(source.Name, playedVersionName, StringComparison.OrdinalIgnoreCase));
 
             if (matchingSource is not null
