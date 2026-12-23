@@ -10,24 +10,18 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Persistence.Planning;
-using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
-using MediaBrowser.Controller;
+using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Collections;
-using MediaBrowser.Controller.Configuration;
-using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
-using MediaBrowser.Model.Globalization;
-using MediaBrowser.Model.IO;
-using MediaBrowser.Providers.MediaInfo;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Scanner.Tests.Architecture;
@@ -36,7 +30,7 @@ namespace Jellyfin.Scanner.Tests.Architecture;
 /// The rules from the execution plan ("Rules for every card", 5 and 6), parameterised by root namespace so the
 /// same rules can be run against deliberate violations in the test assembly.
 /// </summary>
-internal static class ScannerArchitectureRules
+internal static partial class ScannerArchitectureRules
 {
     /// <summary>
     /// Stages that must not touch the database (Stages 1 to 3, including 2.5).
@@ -56,6 +50,16 @@ internal static class ScannerArchitectureRules
     public static readonly IReadOnlyList<string> IdentityUsers = ["FileScan", "Identification", "Aggregation", "Enrichment", "Persistence", "Orchestration"];
 
     /// <summary>
+    /// The first two stages. They work with files, and Stage 2.5 makes items of them.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ItemFreeStages = ["FileScan", "Identification"];
+
+    /// <summary>
+    /// Everything that gets the result of Stage 2.
+    /// </summary>
+    public static readonly IReadOnlyList<string> IdentificationUsers = ["Aggregation", "Enrichment", "Persistence", "PostProcessing", "Orchestration"];
+
+    /// <summary>
     /// The folders of the scanner in the order in which they build on each other. None of them may use a later one.
     /// </summary>
     public static readonly IReadOnlyList<string> FolderOrder =
@@ -71,77 +75,6 @@ internal static class ScannerArchitectureRules
         "Persistence",
         "PostProcessing",
         "Orchestration"
-    ];
-
-    // Everything of the server that Stages 1 to 3 may use. A service only belongs here if it cannot write to the database, start a
-    // scan or do the work of another stage.
-    private static readonly HashSet<Type> _allowedInterfaces =
-    [
-        // What the stages consist of.
-        typeof(IContainerResolver),
-        typeof(IEnrichmentInterceptor),
-        typeof(IFileClassificationProvider),
-        typeof(IFileScanProvider),
-        typeof(IItemIdentityProvider),
-        typeof(IMetadataEnricher),
-        typeof(IResolverIgnoreRule),
-        typeof(IScanIgnoreRule),
-
-        // The metadata and image providers that Stage 3 asks.
-        typeof(ICustomMetadataProvider),
-        typeof(ICustomMetadataProvider<>),
-        typeof(IDynamicImageProvider),
-        typeof(IForcedProvider),
-        typeof(IHasItemChangeMonitor),
-        typeof(IHasOrder),
-        typeof(IImageProvider),
-        typeof(ILocalImageProvider),
-        typeof(IMetadataProvider),
-        typeof(IMetadataProvider<>),
-        typeof(IPreRefreshProvider),
-        typeof(IProbeResultSink),
-        typeof(IRemoteImageProvider),
-        typeof(IRemoteMetadataProvider),
-        typeof(IRemoteMetadataProvider<,>),
-        typeof(IRemoteSearchProvider),
-        typeof(IRemoteSearchProvider<>),
-        typeof(IStreamImageProvider),
-
-        // What items can do.
-        typeof(ICollectionFolder),
-        typeof(IHasArtist),
-        typeof(IHasLookupInfo<>),
-
-        // Services without access to the database.
-        typeof(IApplicationPaths),
-        typeof(IDirectoryService),
-        typeof(IFileSystem),
-        typeof(IImageProcessor),
-        typeof(ILocalizationManager),
-        typeof(IServerApplicationPaths),
-        typeof(IServerConfigurationManager),
-
-        // These two can write, so only the members below are allowed.
-        typeof(ILibraryManager),
-        typeof(IProviderManager)
-    ];
-
-    // What Stages 1 to 3 may use of the managers that can also write. The names of some other methods do not tell that they create
-    // items. Whether a member may be used to create an ID is up to the rule about IDs.
-    private static readonly HashSet<string> _allowedLibraryManagerMembers =
-    [
-        nameof(ILibraryManager.FindByPath),
-        nameof(ILibraryManager.GetItemIds),
-        nameof(ILibraryManager.GetItemList),
-        nameof(ILibraryManager.GetPeople),
-        nameof(ILibraryManager.RegisterItem)
-    ];
-
-    private static readonly HashSet<string> _allowedProviderManagerMembers =
-    [
-        nameof(IProviderManager.GetImageProviders),
-        nameof(IProviderManager.GetMetadataProviders),
-        nameof(IProviderManager.GetMetadataSavers)
     ];
 
     private static readonly HashSet<Type> _forbiddenDatabaseTypes =
@@ -224,7 +157,8 @@ internal static class ScannerArchitectureRules
         nameof(Task.WhenEach),
         nameof(Task.WaitAll),
         nameof(Task.WaitAny),
-        nameof(Task.Run)
+        nameof(Task.Run),
+        nameof(Task.Start)
     ];
 
     // ILibraryManager members that work out an ID from a path or a name.
@@ -238,19 +172,25 @@ internal static class ScannerArchitectureRules
         nameof(ILibraryManager.GetMusicGenreId)
     ];
 
-    // Services that save items on their own.
+    // Services that save items on their own, and direct access to the tables.
     private static readonly HashSet<Type> _itemWritingTypes =
     [
         typeof(IItemPersistenceService),
         typeof(ICollectionManager),
-        typeof(IPlaylistManager)
+        typeof(IPlaylistManager),
+        typeof(IDbContextFactory<>)
     ];
 
-    private static readonly HashSet<string> _itemRepositoryWriteMembers =
-    [
-        nameof(IItemRepository.ApplyPersistencePlanAsync),
-        nameof(IItemRepository.UpdateDateLastSavedAsync)
-    ];
+    // Everything else in a repository counts as a write, so that a new member cannot be forgotten here.
+    private static readonly string[] _repositoryReadPrefixes = ["Get", "get_", "Find", "Retrieve", "ItemExists"];
+
+    // Members of other services that write to the database.
+    private static readonly Dictionary<Type, HashSet<string>> _serviceWriteMembers = new()
+    {
+        [typeof(IChapterManager)] = [nameof(IChapterManager.SaveChapters), nameof(IChapterManager.DeleteChapterDataAsync)],
+        [typeof(IExternalDataManager)] = [nameof(IExternalDataManager.DeleteExternalItemDataAsync)],
+        [typeof(IUserDataManager)] = [nameof(IUserDataManager.SaveUserData), nameof(IUserDataManager.ResetPlaybackStreamSelections)]
+    };
 
     // LINQ methods that compare the elements themselves.
     private static readonly HashSet<string> _elementComparingMembers =
@@ -284,34 +224,105 @@ internal static class ScannerArchitectureRules
     ];
 
     /// <summary>
-    /// Creates the rules for a root namespace.
+    /// Creates all rules for a root namespace.
     /// </summary>
     /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
     /// <returns>The rules.</returns>
     public static IReadOnlyList<ArchitectureRule> Create(string rootNamespace) =>
     [
-        new ArchitectureRule(
-            "Stages 1-3 never touch the database",
-            DatabaseFreeStages.Select(s => rootNamespace + "." + s).ToList(),
-            IsDatabaseAccess),
-        new ArchitectureRule(
-            "Stages never decide on their own parallelism",
-            SequentialStages.Select(s => rootNamespace + "." + s).ToList(),
-            IsOwnParallelism),
-        new ArchitectureRule(
-            "Only the ID generator creates IDs",
-            IdentityUsers.Select(s => rootNamespace + "." + s).ToList(),
-            IsIdCreation),
-        new ArchitectureRule(
-            "Equal items only have the same ID, so the identity service has to tell whether they are the same",
-            IdentityUsers.Append("Identity").Select(s => rootNamespace + "." + s).ToList(),
-            IsItemEquality),
-        new ArchitectureRule(
-            "Stages 1-3 only use what cannot write",
-            DatabaseFreeStages.Select(s => rootNamespace + "." + s).ToList(),
-            IsUnknownService),
+        Database(rootNamespace),
+        Parallelism(rootNamespace),
+        Ids(rootNamespace),
+        ItemEquality(rootNamespace),
+        ItemCreation(rootNamespace),
+        MediaTypes(rootNamespace),
+        FileIdentification(rootNamespace),
+        Planning(rootNamespace),
+        ItemWrites(rootNamespace),
+        Locks(rootNamespace),
+        .. Services(rootNamespace),
         .. CreateFolderOrder(rootNamespace)
     ];
+
+    /// <summary>
+    /// Creates the rule that keeps Stages 1 to 3 from using the database.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule Database(string rootNamespace)
+        => new("Stages 1-3 never touch the database", GetNamespaces(rootNamespace, DatabaseFreeStages), IsDatabaseAccess);
+
+    /// <summary>
+    /// Creates the rule that leaves parallel work to the orchestration.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule Parallelism(string rootNamespace)
+        => new("Stages never decide on their own parallelism", GetNamespaces(rootNamespace, SequentialStages), IsOwnParallelism);
+
+    /// <summary>
+    /// Creates the rule that leaves IDs to the ID generator.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule Ids(string rootNamespace)
+        => new("Only the ID generator creates IDs", GetNamespaces(rootNamespace, IdentityUsers), IsIdCreation);
+
+    /// <summary>
+    /// Creates the rule that leaves it to the identity service to tell which items are the same.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule ItemEquality(string rootNamespace)
+        => new("Equal items only have the same ID, so the identity service has to tell whether they are the same", GetNamespaces(rootNamespace, IdentityUsers.Append("Identity")), IsItemEquality);
+
+    /// <summary>
+    /// Creates the rule that leaves the creation of items to Stage 2.5.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule ItemCreation(string rootNamespace)
+        => new("Stages 1 and 2 do not create items", GetNamespaces(rootNamespace, ItemFreeStages), IsItemCreation);
+
+    /// <summary>
+    /// Creates the rule that keeps Stage 1 from knowing what kind of media a file is.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule MediaTypes(string rootNamespace)
+        => new("Stage 1 does not know the kind of media", GetNamespaces(rootNamespace, ["FileScan"]), IsMediaType);
+
+    /// <summary>
+    /// Creates the rule that leaves it to Stage 2 to tell what a file is.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule FileIdentification(string rootNamespace)
+        => new("Only Stage 2 tells from the name what a file is", GetNamespaces(rootNamespace, IdentificationUsers), IsFileIdentification);
+
+    /// <summary>
+    /// Creates the rule that leaves planning to Stage 4.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule Planning(string rootNamespace)
+        => new("Only Stage 4 makes plans", GetNamespaces(rootNamespace, ["Orchestration"]), IsPlanning);
+
+    /// <summary>
+    /// Creates the rule that leaves writing to the executor.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule ItemWrites(string rootNamespace)
+        => new("Only the executor writes items", [rootNamespace], IsItemWrite);
+
+    /// <summary>
+    /// Creates the rule that forbids plain locks.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule Locks(string rootNamespace)
+        => new("Nothing uses plain locks", [rootNamespace], IsLock);
 
     /// <summary>
     /// Creates the rules that keep every folder from using a later one.
@@ -351,46 +362,41 @@ internal static class ScannerArchitectureRules
     }
 
     /// <summary>
-    /// Checks whether a referenced type or member belongs to the server and is not known to be harmless for Stages 1 to 3.
-    /// </summary>
-    /// <param name="target">The referenced type or member.</param>
-    /// <returns><c>true</c> if the reference is forbidden for Stages 1 to 3.</returns>
-    public static bool IsUnknownService(MemberInfo target)
-    {
-        if (target is Type type)
-        {
-            return type.IsInterface
-                && IsPartOfTheServer(type.Namespace ?? string.Empty)
-                && !_allowedInterfaces.Contains(type.IsGenericType ? type.GetGenericTypeDefinition() : type);
-        }
-
-        return target is MethodBase { DeclaringType: { } declaringType } method
-            && ((declaringType == typeof(ILibraryManager) && !_allowedLibraryManagerMembers.Contains(method.Name) && !_libraryManagerIdMembers.Contains(method.Name))
-                || (declaringType == typeof(IProviderManager) && !_allowedProviderManagerMembers.Contains(method.Name)));
-
-        static bool IsPartOfTheServer(string name)
-            => !name.StartsWith("Jellyfin.Scanner", StringComparison.Ordinal)
-                && (name.StartsWith("MediaBrowser.", StringComparison.Ordinal) || name.StartsWith("Jellyfin.", StringComparison.Ordinal) || name.StartsWith("Emby.", StringComparison.Ordinal));
-    }
-
-    /// <summary>
-    /// Checks whether a referenced type or member saves or deletes items, which only the executor of Stage 4 should do.
+    /// Checks whether a referenced type or member saves or deletes items or what belongs to them, which only the executor of Stage 4
+    /// should do.
     /// </summary>
     /// <param name="target">The referenced type or member.</param>
     /// <returns><c>true</c> if it does.</returns>
     public static bool IsItemWrite(MemberInfo target)
         => target is Type type
-            ? _itemWritingTypes.Contains(type)
+            ? _itemWritingTypes.Contains(type.IsGenericType ? type.GetGenericTypeDefinition() : type) || typeof(DbContext).IsAssignableFrom(type)
             : target is MethodBase { DeclaringType: { } declaringType } method
-                && ((typeof(IItemRepository).IsAssignableFrom(declaringType) && _itemRepositoryWriteMembers.Contains(method.Name)) || IsWriteThroughManager(method, declaringType));
+                && ((IsRepository(declaringType) && !_repositoryReadPrefixes.Any(p => method.Name.StartsWith(p, StringComparison.Ordinal)))
+                    || (_serviceWriteMembers.TryGetValue(declaringType, out var members) && members.Contains(method.Name))
+                    || IsWriteThroughManager(method, declaringType));
 
     /// <summary>
-    /// Checks whether a referenced member tells the kind of a file from its extension.
+    /// Checks whether a referenced type or member tells from the name of a file what it is.
     /// </summary>
     /// <param name="target">The referenced type or member.</param>
-    /// <returns><c>true</c> if only Stages 1 and 2 may use it for the files that a scan finds.</returns>
-    public static bool IsExtensionCheck(MemberInfo target)
-        => target is MethodBase { Name: nameof(Path.GetExtension) or nameof(Path.HasExtension) } method && method.DeclaringType == typeof(Path);
+    /// <returns><c>true</c> if only Stage 2 may use it for the files that a scan finds.</returns>
+    public static bool IsFileIdentification(MemberInfo target)
+        => (target as Type ?? target.DeclaringType)?.Namespace?.StartsWith("Emby.Naming", StringComparison.Ordinal) == true
+            || (target is MethodBase { Name: nameof(Path.GetExtension) or nameof(Path.HasExtension) } method && method.DeclaringType == typeof(Path));
+
+    /// <summary>
+    /// Checks whether a referenced member creates an item.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsItemCreation(MemberInfo target) => target is ConstructorInfo { DeclaringType: { } type } && type.IsAssignableTo(typeof(BaseItem));
+
+    /// <summary>
+    /// Checks whether a referenced type or member is a plain lock.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public static bool IsLock(MemberInfo target) => (target as Type ?? target.DeclaringType) is { } type && (type == typeof(Lock) || type == typeof(Monitor));
 
     /// <summary>
     /// Checks whether a referenced member creates a plan or something in it, or belongs to the planner.
@@ -403,11 +409,14 @@ internal static class ScannerArchitectureRules
             : target is Type type && (type == typeof(VersionPlanner) || type == typeof(MoveMatcher) || type == typeof(IPersistencePlanner));
 
     /// <summary>
-    /// Checks whether a referenced member tells the type of a library.
+    /// Checks whether a referenced type or member tells the kind of media: the type of a library, a file or a stored item.
     /// </summary>
     /// <param name="target">The referenced type or member.</param>
     /// <returns><c>true</c> if it does.</returns>
-    public static bool IsLibraryType(MemberInfo target) => target is MethodInfo { ReturnType: { } type } && type == typeof(CollectionType?);
+    public static bool IsMediaType(MemberInfo target)
+        => target is Type type
+            ? type == typeof(MediaKind) || type == typeof(BaseItemKind) || type == typeof(KnownItem)
+            : target is MethodInfo { ReturnType: { } result } && result == typeof(CollectionType?);
 
     /// <summary>
     /// Checks whether a referenced type or member starts parallel work.
@@ -480,6 +489,10 @@ internal static class ScannerArchitectureRules
 
         static bool IsItem(Type type) => type.IsAssignableTo(typeof(BaseItem));
     }
+
+    private static IReadOnlyList<string> GetNamespaces(string rootNamespace, IEnumerable<string> folders) => folders.Select(f => rootNamespace + "." + f).ToList();
+
+    private static bool IsRepository(Type type) => type.IsInterface && type.Namespace == typeof(IItemRepository).Namespace;
 
     // Tasks in a list have been started together. Dictionaries of tasks are fine, they are there to do the same work only once.
     private static bool IsTaskCollection(MethodBase method, Type declaringType)

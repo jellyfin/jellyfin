@@ -1,16 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Aggregation;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Enrichment;
 using Jellyfin.Scanner.Tests.Architecture.Violations.FileScan;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Orchestration;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Persistence;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Library;
+using MediaBrowser.Providers.Manager;
 using MediaBrowser.Providers.MediaInfo;
 using Xunit;
 
@@ -38,18 +39,16 @@ public class StageIsolationTests
     [Fact]
     public void ScannerStages_DoNotAccessTheDatabase()
     {
-        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[0];
+        var rule = ScannerArchitectureRules.Database("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
-    // A service that is new to these stages fails here until somebody has checked that it does not write.
+    // A service that is new to a folder fails here until somebody has checked that the folder needs it for its own work.
     [Fact]
-    public void ScannerStages_OnlyUseServicesThatCannotWrite()
+    public void ScannerFolders_OnlyUseTheirServices()
     {
-        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[4];
-
-        Assert.Empty(rule.Check(_scannerTypes));
+        Assert.All(ScannerArchitectureRules.Services("Jellyfin.Scanner"), rule => Assert.Empty(rule.Check(_scannerTypes)));
     }
 
     [Fact]
@@ -79,15 +78,11 @@ public class StageIsolationTests
         var unknown = typeof(BaseItem).Assembly.GetTypes()
             .Where(t => t.IsAssignableTo(typeof(BaseItem)))
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
-            .Where(m => IlReferenceReader.GetReferences(GetBody(m)).OfType<MethodBase>().Any(IsWrite))
+            .Where(m => IlReferenceReader.GetReferences(GetBody(m)).OfType<MethodBase>().Any(ScannerArchitectureRules.IsItemWrite))
             .Where(m => !ScannerArchitectureRules.IsDatabaseAccess(m))
             .Select(m => $"{m.DeclaringType!.Name}.{m.Name}");
 
         Assert.Empty(unknown);
-
-        static bool IsWrite(MethodBase method)
-            => ScannerArchitectureRules.IsItemWrite(method)
-                || (method.DeclaringType == typeof(IUserDataManager) && method.Name.StartsWith("Save", StringComparison.Ordinal));
 
         static MethodBase GetBody(MethodInfo method)
             => method.GetCustomAttribute<StateMachineAttribute>()?.StateMachineType.GetMethod("MoveNext", BindingFlags.NonPublic | BindingFlags.Instance) ?? method;
@@ -101,56 +96,94 @@ public class StageIsolationTests
     {
         var rule = new ArchitectureRule("The orchestration never touches the database", ["Jellyfin.Scanner.Orchestration"], ScannerArchitectureRules.IsDatabaseAccess);
 
-        var users = _scannerTypes.Where(t => rule.Check([t]).Any()).Select(t => t.Name).Order(StringComparer.Ordinal);
-
-        Assert.Equal(["LibraryScanner", "ScanLibraries"], users);
+        Assert.Equal(["LibraryScanner", "ScanLibraries"], GetUsers(rule));
     }
 
     // It passes on what Stage 3 returns. What that means for the database is up to Stage 4.
     [Fact]
     public void Orchestration_LeavesPlanningToStage4()
     {
-        var rule = new ArchitectureRule("Only Stage 4 makes plans", ["Jellyfin.Scanner.Orchestration"], ScannerArchitectureRules.IsPlanning);
+        var rule = ScannerArchitectureRules.Planning("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
-    // Stage 2 has told what the file is. Stage 2.5 only makes an item of it.
+    // Stage 2 has told what a file is, and passes that on in its result. These three do something else:
+    // - FolderCheck looks at the files around one that can be a movie or an episode. The proposal leaves such conflicts to Stage 3.
+    // - SeasonContainerResolver and SeriesContainerResolver read the names of folders, which are no files of a scan.
     [Fact]
-    public void Aggregation_DoesNotIdentifyFiles()
+    public void OnlyStage2_IdentifiesFiles()
     {
-        var rule = new ArchitectureRule("Stage 2.5 does not look at extensions", ["Jellyfin.Scanner.Aggregation"], ScannerArchitectureRules.IsExtensionCheck);
+        var rule = ScannerArchitectureRules.FileIdentification("Jellyfin.Scanner");
 
-        Assert.Empty(rule.Check(_scannerTypes));
-        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsExtensionCheck).Check(_scannerTypes));
+        Assert.Equal(["FolderCheck", "SeasonContainerResolver", "SeriesContainerResolver"], GetUsers(rule));
+        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsFileIdentification).Check(_scannerTypes));
     }
 
-    // Files are found in the same way in every library. What they are is up to Stage 2.
+    // Files are found in the same way in every library. What they are is up to Stage 2, also if they are stored already.
     [Fact]
-    public void FileScan_DoesNotAskForTheTypeOfTheLibrary()
+    public void FileScan_DoesNotKnowTheKindOfMedia()
     {
-        var rule = new ArchitectureRule("Stage 1 does not depend on the library type", ["Jellyfin.Scanner.FileScan"], ScannerArchitectureRules.IsLibraryType);
+        var rule = ScannerArchitectureRules.MediaTypes("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
-        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsLibraryType).Check(_scannerTypes));
+        Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsMediaType).Check(_scannerTypes));
+    }
+
+    // Stage 2.5 does that. The adapter makes a folder that only has a path, because ignore rules of plugins expect one.
+    [Fact]
+    public void FirstStages_DoNotCreateItems()
+    {
+        var rule = ScannerArchitectureRules.ItemCreation("Jellyfin.Scanner");
+
+        Assert.Equal(["LegacyIgnoreRuleAdapter"], GetUsers(rule));
+    }
+
+    // See the folder Threading for what to use instead.
+    [Fact]
+    public void Scanner_HasNoPlainLocks()
+    {
+        var rule = ScannerArchitectureRules.Locks("Jellyfin.Scanner");
+
+        Assert.Empty(rule.Check(_scannerTypes));
     }
 
     // What a scan finds is only written by the executor. The others are not about that:
     // - ScanLibraries has the libraries themselves updated before the scan.
     // - CollectionAggregator leaves collections to the collection manager.
     // - MetadataSaveQueue sets the date of items after it wrote their metadata files.
+    // - JobStore has a table of its own for the jobs of Stage 5.
     // - The jobs of Stage 5 store their own results, or refresh the item when they are done.
     [Fact]
     public void OnlyTheExecutor_WritesItems()
     {
-        var rule = new ArchitectureRule("Only the executor writes items", ["Jellyfin.Scanner"], ScannerArchitectureRules.IsItemWrite);
+        var rule = ScannerArchitectureRules.ItemWrites("Jellyfin.Scanner");
 
-        var writers = _scannerTypes
-            .Where(t => t != typeof(PersistenceExecutor) && rule.Check([t]).Any())
-            .Select(t => t.Name)
-            .Order(StringComparer.Ordinal);
+        Assert.Equal(
+            ["AudioNormalizationHandler", "CollectionAggregator", "JobStore", "MetadataSaveQueue", "PersistenceExecutor", "ScanLibraries", "SubtitlesHandler"],
+            GetUsers(rule));
+    }
 
-        Assert.Equal(["AudioNormalizationHandler", "CollectionAggregator", "MetadataSaveQueue", "ScanLibraries", "SubtitlesHandler"], writers);
+    // Stage 3 gets its merge rules and images from classes in another project, so they have to keep to its rules. The manager saves
+    // images with the last one.
+    [Fact]
+    public void MetadataMerging_DoesNotAccessTheDatabase()
+    {
+        var merging = typeof(ItemImageProvider);
+        var enrichment = new ArchitectureRule(string.Empty, ["Jellyfin.Scanner.Enrichment"], _ => false);
+        var used = _scannerTypes
+            .Where(enrichment.AppliesTo)
+            .SelectMany(DependencyCollector.GetReferences)
+            .Select(r => r.Target as Type ?? r.Target.DeclaringType)
+            .OfType<Type>()
+            .Where(t => t.Assembly == merging.Assembly && t.Namespace == merging.Namespace)
+            .Select(t => t.IsGenericType ? t.GetGenericTypeDefinition() : t)
+            .Append(typeof(ImageSaver))
+            .ToHashSet();
+        var rule = new ArchitectureRule("Merging never touches the database", [merging.Namespace!], IsAnyWrite);
+
+        Assert.Superset(new HashSet<Type> { merging, typeof(MetadataMerger<,>), typeof(ChildMetadata) }, used);
+        Assert.Empty(rule.Check(used));
     }
 
     // Stage 3 calls these classes, which are in another project. What they find goes to the sink that Stage 3 passes to them.
@@ -158,7 +191,7 @@ public class StageIsolationTests
     public void MediaProbing_DoesNotAccessTheDatabase()
     {
         var probing = typeof(ProbeProvider);
-        var rule = new ArchitectureRule("Probing never touches the database", [probing.Namespace!], ScannerArchitectureRules.IsDatabaseAccess);
+        var rule = new ArchitectureRule("Probing never touches the database", [probing.Namespace!], IsAnyWrite);
 
         Assert.Empty(rule.Check(probing.Assembly.GetTypes()));
     }
@@ -166,7 +199,7 @@ public class StageIsolationTests
     [Fact]
     public void ScannerStages_DoNotStartTheirOwnParallelWork()
     {
-        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[1];
+        var rule = ScannerArchitectureRules.Parallelism("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
     }
@@ -181,15 +214,13 @@ public class StageIsolationTests
             ScannerArchitectureRules.SequentialStages.Select(s => "Jellyfin.Scanner." + s).ToList(),
             target => target is Type type && type == typeof(SemaphoreSlim));
 
-        var users = _scannerTypes.Where(t => rule.Check([t]).Any()).Select(t => t.Name);
-
-        Assert.Equal(["ProviderThrottle"], users);
+        Assert.Equal(["ProviderThrottle"], GetUsers(rule));
     }
 
     [Fact]
     public void ScannerStages_DoNotCreateIds()
     {
-        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[2];
+        var rule = ScannerArchitectureRules.Ids("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
     }
@@ -197,7 +228,7 @@ public class StageIsolationTests
     [Fact]
     public void ScannerStages_DoNotIdentifyItemsByEquality()
     {
-        var rule = ScannerArchitectureRules.Create("Jellyfin.Scanner")[3];
+        var rule = ScannerArchitectureRules.ItemEquality("Jellyfin.Scanner");
 
         Assert.Empty(rule.Check(_scannerTypes));
     }
@@ -212,7 +243,7 @@ public class StageIsolationTests
     [InlineData(typeof(ChildAddingEnricher), "Folder.AddChild")]
     public void DatabaseRule_DetectsViolation(Type violatingType, string expected)
     {
-        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[0];
+        var rule = ScannerArchitectureRules.Database(ViolationsNamespace);
 
         var violations = rule.Check([violatingType]).ToList();
 
@@ -225,9 +256,10 @@ public class StageIsolationTests
     [InlineData(typeof(ChannelEnricher), "System.Threading.Channels")]
     [InlineData(typeof(TaskRunPlanner), "Task.Run")]
     [InlineData(typeof(TaskCollectingEnricher), "Enumerable.Select")]
+    [InlineData(typeof(TaskStartingEnricher), "Task.Start")]
     public void ParallelismRule_DetectsViolation(Type violatingType, string expected)
     {
-        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[1];
+        var rule = ScannerArchitectureRules.Parallelism(ViolationsNamespace);
 
         var violations = rule.Check([violatingType]).ToList();
 
@@ -239,7 +271,7 @@ public class StageIsolationTests
     [InlineData(typeof(IdCreatingPlanner), "Guid.NewGuid")]
     public void IdRule_DetectsViolation(Type violatingType, string expected)
     {
-        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[2];
+        var rule = ScannerArchitectureRules.Ids(ViolationsNamespace);
 
         var violations = rule.Check([violatingType]).ToList();
 
@@ -252,7 +284,7 @@ public class StageIsolationTests
     [InlineData(typeof(ItemListSearchingPlanner), "Contains")]
     public void EqualityRule_DetectsViolation(Type violatingType, string expected)
     {
-        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[3];
+        var rule = ScannerArchitectureRules.ItemEquality(ViolationsNamespace);
 
         var violations = rule.Check([violatingType]).ToList();
 
@@ -270,12 +302,71 @@ public class StageIsolationTests
     [InlineData(typeof(ExternalDataDeletingEnricher), "IExternalDataManager")]
     [InlineData(typeof(PlanExecutingEnricher), "IPersistencePlanner")]
     [InlineData(typeof(PlanExecutingEnricher), "IPersistenceExecutor")]
+    [InlineData(typeof(ScheduledTaskEnricher), "SubtitleScheduledTask")]
     [InlineData(typeof(ViewCreatingClassifier), "ILibraryManager.GetNamedView")]
+    [InlineData(typeof(StoredTypeProvider), "ILibraryManager")]
+    [InlineData(typeof(OnlineClassifier), "IRemoteMetadataProvider")]
+    [InlineData(typeof(EnrichingClassifier), "IMetadataEnricher")]
+    [InlineData(typeof(OnlineResolver), "IRemoteMetadataProvider")]
+    [InlineData(typeof(OnlinePlanner), "IRemoteMetadataProvider")]
+    [InlineData(typeof(ScanStartingPlanner), "ILibraryScanner")]
+    [InlineData(typeof(StreamSavingPlanner), "IMediaStreamRepository")]
+    [InlineData(typeof(TableWritingPlanner), "IDbContextFactory")]
+    [InlineData(typeof(OnlinePipeline), "IRemoteMetadataProvider")]
+    [InlineData(typeof(UserDataSavingPipeline), "IUserDataManager")]
+    [InlineData(typeof(ItemUpdatingPipeline), "ILibraryManager.UpdateItemAsync")]
     public void ServiceRule_DetectsViolation(Type violatingType, string expected)
     {
-        var rule = ScannerArchitectureRules.Create(ViolationsNamespace)[4];
+        var violations = ScannerArchitectureRules.Services(ViolationsNamespace).SelectMany(r => r.Check([violatingType])).ToList();
 
-        var violations = rule.Check([violatingType]).ToList();
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(PeopleSavingPlanner), "IPeopleRepository.UpdatePeople")]
+    [InlineData(typeof(StreamSavingPlanner), "IMediaStreamRepository.SaveMediaStreams")]
+    [InlineData(typeof(TableWritingPlanner), "IDbContextFactory")]
+    [InlineData(typeof(ChapterSavingEnricher), "IChapterManager.SaveChapters")]
+    [InlineData(typeof(UserDataSavingPipeline), "IUserDataManager.SaveUserData")]
+    public void WriteRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var violations = ScannerArchitectureRules.ItemWrites(ViolationsNamespace).Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(EpisodeParsingResolver), "EpisodePathParser")]
+    [InlineData(typeof(ExtensionCheckingPipeline), "Path.GetExtension")]
+    public void IdentificationRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var violations = ScannerArchitectureRules.FileIdentification(ViolationsNamespace).Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(typeof(KnownItemProvider), "KnownItem")]
+    [InlineData(typeof(LibraryTypeProvider), "LibraryScanRoot.get_CollectionType")]
+    public void MediaTypeRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var violations = ScannerArchitectureRules.MediaTypes(ViolationsNamespace).Check([violatingType]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ItemCreationRule_DetectsViolation()
+    {
+        Assert.NotEmpty(ScannerArchitectureRules.ItemCreation(ViolationsNamespace).Check([typeof(CarrierCreatingClassifier)]));
+    }
+
+    [Theory]
+    [InlineData(typeof(LockingEnricher), "Threading.Lock")]
+    [InlineData(typeof(MonitorEnricher), "Threading.Monitor")]
+    public void LockRule_DetectsViolation(Type violatingType, string expected)
+    {
+        var violations = ScannerArchitectureRules.Locks(ViolationsNamespace).Check([violatingType]).ToList();
 
         Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
     }
@@ -295,7 +386,7 @@ public class StageIsolationTests
     {
         var rules = ScannerArchitectureRules.Create(ViolationsNamespace);
 
-        Assert.All(rules, rule => Assert.Empty(rule.Check([typeof(ReadOnlyProvider)])));
+        Assert.All(rules, rule => Assert.Empty(rule.Check([typeof(ReadOnlyResolver)])));
     }
 
     [Fact]
@@ -310,7 +401,7 @@ public class StageIsolationTests
     public void Rules_CoverEveryViolationFixture()
     {
         var rules = ScannerArchitectureRules.Create(ViolationsNamespace);
-        var clean = new[] { typeof(ReadOnlyProvider) };
+        var clean = new[] { typeof(ReadOnlyResolver) };
 
         var undetected = _violationTypes
             .Where(t => !t.IsNested && !clean.Contains(t))
@@ -320,4 +411,9 @@ public class StageIsolationTests
 
         Assert.Empty(undetected);
     }
+
+    private static bool IsAnyWrite(MemberInfo target) => ScannerArchitectureRules.IsDatabaseAccess(target) || ScannerArchitectureRules.IsItemWrite(target);
+
+    private static IEnumerable<string> GetUsers(ArchitectureRule rule)
+        => _scannerTypes.Where(t => rule.Check([t]).Any()).Select(t => t.Name).Order(StringComparer.Ordinal);
 }

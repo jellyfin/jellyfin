@@ -2,9 +2,12 @@
 
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Tests.Architecture.Violations.FileScan;
 
@@ -35,20 +38,25 @@ public static class ParallelForEachProvider
 }
 
 /// <summary>
-/// Allowed: read-only manager access and plain sequential awaits.
+/// Violation: a Stage 1 type that asks the database what a file is.
 /// </summary>
-public class ReadOnlyProvider
+public static class StoredTypeProvider
 {
-    private readonly ILibraryManager _libraryManager;
+    public static bool IsMovie(ILibraryManager libraryManager, string path) => libraryManager.FindByPath(path, isFolder: false) is Movie;
+}
 
-    public ReadOnlyProvider(ILibraryManager libraryManager)
-    {
-        _libraryManager = libraryManager;
-    }
+/// <summary>
+/// Violation: a Stage 1 type that gets to know the type of the stored item in another way.
+/// </summary>
+public static class KnownItemProvider
+{
+    public static string GetType(KnownItem item) => item.Type;
+}
 
-    public async Task<BaseItem?> FindAsync(string path)
-    {
-        await Task.Yield();
-        return _libraryManager.FindByPath(path, isFolder: false);
-    }
+/// <summary>
+/// Violation: a Stage 1 type that depends on the type of the library.
+/// </summary>
+public static class LibraryTypeProvider
+{
+    public static bool IsMusic(LibraryScanRoot root) => root.CollectionType == CollectionType.music;
 }

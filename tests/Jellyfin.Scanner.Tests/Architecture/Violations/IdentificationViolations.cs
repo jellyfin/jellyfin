@@ -3,11 +3,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Architecture.Violations.Aggregation;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
 
@@ -66,4 +71,28 @@ public sealed class WhenAllClassifier
 public static class LaterStageClassifier
 {
     public static Task<int> ClassifyAsync(DbContextFactoryResolver resolver) => resolver.CountAsync();
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that makes the item itself.
+/// </summary>
+public static class CarrierCreatingClassifier
+{
+    public static BaseItem Classify(string path) => new Movie { Path = path };
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that asks an online provider.
+/// </summary>
+public static class OnlineClassifier
+{
+    public static Task<MetadataResult<Movie>> AskAsync(IRemoteMetadataProvider<Movie, MovieInfo> provider, MovieInfo info) => provider.GetMetadata(info, CancellationToken.None);
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that uses Stage 3 through its interface.
+/// </summary>
+public static class EnrichingClassifier
+{
+    public static bool CanEnrich(IMetadataEnricher enricher, IdentifiedItem item) => enricher.CanEnrich(item);
 }

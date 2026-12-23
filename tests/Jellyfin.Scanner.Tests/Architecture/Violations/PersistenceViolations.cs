@@ -3,8 +3,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Database.Implementations;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Scanner.Tests.Architecture.Violations.Persistence;
 
@@ -46,4 +54,48 @@ public static class ItemKeyedPlanner
 public static class ItemListSearchingPlanner
 {
     public static bool Plan(BaseItem item, IEnumerable<BaseItem> stored) => stored.ToList().Contains(item);
+}
+
+/// <summary>
+/// Violation: a Stage 4 type that saves people past the executor.
+/// </summary>
+public static class PeopleSavingPlanner
+{
+    public static void Plan(IPeopleRepository people, Guid id) => people.UpdatePeople(id, []);
+}
+
+/// <summary>
+/// Violation: a Stage 4 type that saves streams past the executor.
+/// </summary>
+public static class StreamSavingPlanner
+{
+    public static void Plan(IMediaStreamRepository streams, Guid id) => streams.SaveMediaStreams(id, [], CancellationToken.None);
+}
+
+/// <summary>
+/// Violation: a Stage 4 type that writes to the tables itself.
+/// </summary>
+public static class TableWritingPlanner
+{
+    public static void Plan(IDbContextFactory<JellyfinDbContext> factory)
+    {
+        using var context = factory.CreateDbContext();
+        context.BaseItems.ExecuteDelete();
+    }
+}
+
+/// <summary>
+/// Violation: a Stage 4 type that asks an online provider.
+/// </summary>
+public static class OnlinePlanner
+{
+    public static Task<MetadataResult<Movie>> AskAsync(IRemoteMetadataProvider<Movie, MovieInfo> provider, MovieInfo info) => provider.GetMetadata(info, CancellationToken.None);
+}
+
+/// <summary>
+/// Violation: a Stage 4 type that starts another scan.
+/// </summary>
+public static class ScanStartingPlanner
+{
+    public static Task PlanAsync(ILibraryScanner scanner) => scanner.QueueScan(new ScanRequest());
 }

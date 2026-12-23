@@ -19,6 +19,7 @@ using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
+using MediaBrowser.Providers.MediaInfo;
 
 namespace Jellyfin.Scanner.Tests.Architecture.Violations.Enrichment;
 
@@ -155,6 +156,56 @@ public static class TaskCollectingEnricher
         foreach (var task in running)
         {
             await task.ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>
+/// Violation: a Stage 3 type that runs a class of the server that does the work of Stage 5.
+/// </summary>
+public static class ScheduledTaskEnricher
+{
+    public static Task EnrichAsync(SubtitleScheduledTask task) => task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+}
+
+/// <summary>
+/// Violation: a Stage 3 type that starts a task by hand.
+/// </summary>
+public static class TaskStartingEnricher
+{
+    public static void Enrich(Task task) => task.Start();
+}
+
+/// <summary>
+/// Violation: a type that uses a <see cref="Lock"/>.
+/// </summary>
+public class LockingEnricher
+{
+    private readonly Lock _lock = new();
+
+    public int Count { get; private set; }
+
+    public void Enrich()
+    {
+        lock (_lock)
+        {
+            Count++;
+        }
+    }
+}
+
+/// <summary>
+/// Violation: a type that locks an object.
+/// </summary>
+public class MonitorEnricher
+{
+    private readonly List<string> _names = [];
+
+    public void Enrich(string name)
+    {
+        lock (_names)
+        {
+            _names.Add(name);
         }
     }
 }
