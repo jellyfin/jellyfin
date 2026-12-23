@@ -407,7 +407,7 @@ namespace Emby.Server.Implementations.Dto
             if (item is IHasMediaSources
                 && options.ContainsField(ItemFields.MediaSources))
             {
-                dto.MediaSources = _mediaSourceManager.GetStaticMediaSources(item, true, user).ToArray();
+                dto.MediaSources = _mediaSourceManager.GetStaticMediaSources(item, user).ToArray();
 
                 NormalizeMediaSourceContainers(dto);
             }
@@ -622,7 +622,9 @@ namespace Emby.Server.Implementations.Dto
                         // Use pre-fetched user data
                         dto.UserData = GetUserItemDataDto(userData, item.Id);
                         (int Played, int Total)? precomputed = playedCountBatch is not null
-                            && playedCountBatch.TryGetValue(item.Id, out var counts) ? counts : null;
+                            && playedCountBatch.TryGetValue(item.Id, out var counts)
+                                ? counts
+                                : null;
                         item.FillUserDataDtoValues(dto.UserData, userData, dto, user, options, precomputed);
                     }
                     else
@@ -1244,7 +1246,7 @@ namespace Emby.Server.Implementations.Dto
 
             if (options.ContainsField(ItemFields.Path))
             {
-                dto.Path = GetMappedPath(item, owner);
+                dto.Path = item.Path;
             }
 
             if (options.ContainsField(ItemFields.EnableMediaSourceDisplay))
@@ -1488,7 +1490,7 @@ namespace Emby.Server.Implementations.Dto
                     }
                     else
                     {
-                        mediaStreams = _mediaSourceManager.GetStaticMediaSources(item, true)[0].MediaStreams.ToArray();
+                        mediaStreams = _mediaSourceManager.GetStaticMediaSources(item)[0].MediaStreams.ToArray();
                     }
 
                     dto.MediaStreams = mediaStreams;
@@ -1823,18 +1825,6 @@ namespace Emby.Server.Implementations.Dto
 
                 parent = GetImageDisplayParent(parent, item, artistsBatch);
             }
-        }
-
-        private string GetMappedPath(BaseItem item, BaseItem? ownerItem)
-        {
-            var path = item.Path;
-
-            if (item.IsFileProtocol)
-            {
-                path = _libraryManager.GetPathAfterNetworkSubstitution(path, ownerItem ?? item);
-            }
-
-            return path;
         }
 
         /// <summary>
