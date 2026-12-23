@@ -10,15 +10,24 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Scanner.Persistence.Planning;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Collections;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Globalization;
+using MediaBrowser.Model.IO;
+using MediaBrowser.Providers.MediaInfo;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jellyfin.Scanner.Tests.Architecture;
@@ -45,6 +54,95 @@ internal static class ScannerArchitectureRules
     /// are the same.
     /// </summary>
     public static readonly IReadOnlyList<string> IdentityUsers = ["FileScan", "Identification", "Aggregation", "Enrichment", "Persistence", "Orchestration"];
+
+    /// <summary>
+    /// The folders of the scanner in the order in which they build on each other. None of them may use a later one.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FolderOrder =
+    [
+        "Configuration",
+        "Interception",
+        "Threading",
+        "Identity",
+        "FileScan",
+        "Identification",
+        "Aggregation",
+        "Enrichment",
+        "Persistence",
+        "PostProcessing",
+        "Orchestration"
+    ];
+
+    // Everything of the server that Stages 1 to 3 may use. A service only belongs here if it cannot write to the database, start a
+    // scan or do the work of another stage.
+    private static readonly HashSet<Type> _allowedInterfaces =
+    [
+        // What the stages consist of.
+        typeof(IContainerResolver),
+        typeof(IEnrichmentInterceptor),
+        typeof(IFileClassificationProvider),
+        typeof(IFileScanProvider),
+        typeof(IItemIdentityProvider),
+        typeof(IMetadataEnricher),
+        typeof(IResolverIgnoreRule),
+        typeof(IScanIgnoreRule),
+
+        // The metadata and image providers that Stage 3 asks.
+        typeof(ICustomMetadataProvider),
+        typeof(ICustomMetadataProvider<>),
+        typeof(IDynamicImageProvider),
+        typeof(IForcedProvider),
+        typeof(IHasItemChangeMonitor),
+        typeof(IHasOrder),
+        typeof(IImageProvider),
+        typeof(ILocalImageProvider),
+        typeof(IMetadataProvider),
+        typeof(IMetadataProvider<>),
+        typeof(IPreRefreshProvider),
+        typeof(IProbeResultSink),
+        typeof(IRemoteImageProvider),
+        typeof(IRemoteMetadataProvider),
+        typeof(IRemoteMetadataProvider<,>),
+        typeof(IRemoteSearchProvider),
+        typeof(IRemoteSearchProvider<>),
+        typeof(IStreamImageProvider),
+
+        // What items can do.
+        typeof(ICollectionFolder),
+        typeof(IHasArtist),
+        typeof(IHasLookupInfo<>),
+
+        // Services without access to the database.
+        typeof(IApplicationPaths),
+        typeof(IDirectoryService),
+        typeof(IFileSystem),
+        typeof(IImageProcessor),
+        typeof(ILocalizationManager),
+        typeof(IServerApplicationPaths),
+        typeof(IServerConfigurationManager),
+
+        // These two can write, so only the members below are allowed.
+        typeof(ILibraryManager),
+        typeof(IProviderManager)
+    ];
+
+    // What Stages 1 to 3 may use of the managers that can also write. The names of some other methods do not tell that they create
+    // items. Whether a member may be used to create an ID is up to the rule about IDs.
+    private static readonly HashSet<string> _allowedLibraryManagerMembers =
+    [
+        nameof(ILibraryManager.FindByPath),
+        nameof(ILibraryManager.GetItemIds),
+        nameof(ILibraryManager.GetItemList),
+        nameof(ILibraryManager.GetPeople),
+        nameof(ILibraryManager.RegisterItem)
+    ];
+
+    private static readonly HashSet<string> _allowedProviderManagerMembers =
+    [
+        nameof(IProviderManager.GetImageProviders),
+        nameof(IProviderManager.GetMetadataProviders),
+        nameof(IProviderManager.GetMetadataSavers)
+    ];
 
     private static readonly HashSet<Type> _forbiddenDatabaseTypes =
     [
@@ -91,13 +189,23 @@ internal static class ScannerArchitectureRules
         nameof(ILibraryManager.GetStudio),
         nameof(ILibraryManager.GetGenre),
         nameof(ILibraryManager.GetMusicGenre),
-        nameof(ILibraryManager.GetYear)
+        nameof(ILibraryManager.GetYear),
+        nameof(ILibraryManager.GetNamedView),
+        nameof(ILibraryManager.GetShadowView)
     ];
 
-    // BaseItem members that persist the item.
+    // Members of items that write to the database. A test makes sure that none is missing.
     private static readonly HashSet<string> _baseItemWriteMembers =
     [
-        nameof(BaseItem.UpdateToRepositoryAsync)
+        nameof(BaseItem.UpdateToRepositoryAsync),
+        nameof(BaseItem.DeleteImageAsync),
+        nameof(BaseItem.SwapImagesAsync),
+        nameof(BaseItem.MarkPlayed),
+        nameof(BaseItem.MarkUnplayed),
+        nameof(Video.PropagatePlayedState),
+        nameof(Folder.AddChild),
+        nameof(MusicAlbum.GetMusicArtist),
+        "get_" + nameof(MusicAlbum.MusicArtist)
     ];
 
     // IProviderManager members that refresh and save items.
@@ -112,7 +220,10 @@ internal static class ScannerArchitectureRules
     private static readonly HashSet<string> _taskFanOutMembers =
     [
         nameof(Task.WhenAll),
+        nameof(Task.WhenAny),
         nameof(Task.WhenEach),
+        nameof(Task.WaitAll),
+        nameof(Task.WaitAny),
         nameof(Task.Run)
     ];
 
@@ -194,8 +305,28 @@ internal static class ScannerArchitectureRules
         new ArchitectureRule(
             "Equal items only have the same ID, so the identity service has to tell whether they are the same",
             IdentityUsers.Append("Identity").Select(s => rootNamespace + "." + s).ToList(),
-            IsItemEquality)
+            IsItemEquality),
+        new ArchitectureRule(
+            "Stages 1-3 only use what cannot write",
+            DatabaseFreeStages.Select(s => rootNamespace + "." + s).ToList(),
+            IsUnknownService),
+        .. CreateFolderOrder(rootNamespace)
     ];
+
+    /// <summary>
+    /// Creates the rules that keep every folder from using a later one.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>A rule for every folder but the last.</returns>
+    public static IReadOnlyList<ArchitectureRule> CreateFolderOrder(string rootNamespace)
+        => FolderOrder.SkipLast(1).Select((folder, i) =>
+        {
+            var later = new ArchitectureRule(string.Empty, FolderOrder.Skip(i + 1).Select(f => rootNamespace + "." + f).ToList(), _ => false);
+            return new ArchitectureRule(
+                folder + " does not use what comes after it",
+                [rootNamespace + "." + folder],
+                target => (target as Type ?? target.DeclaringType) is { } type && later.AppliesTo(type));
+        }).ToList();
 
     /// <summary>
     /// Checks whether a referenced type or member reads or writes the database directly, or writes through a manager.
@@ -217,6 +348,29 @@ internal static class ScannerArchitectureRules
         }
 
         return IsWriteThroughManager(method, declaringType);
+    }
+
+    /// <summary>
+    /// Checks whether a referenced type or member belongs to the server and is not known to be harmless for Stages 1 to 3.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if the reference is forbidden for Stages 1 to 3.</returns>
+    public static bool IsUnknownService(MemberInfo target)
+    {
+        if (target is Type type)
+        {
+            return type.IsInterface
+                && IsPartOfTheServer(type.Namespace ?? string.Empty)
+                && !_allowedInterfaces.Contains(type.IsGenericType ? type.GetGenericTypeDefinition() : type);
+        }
+
+        return target is MethodBase { DeclaringType: { } declaringType } method
+            && ((declaringType == typeof(ILibraryManager) && !_allowedLibraryManagerMembers.Contains(method.Name) && !_libraryManagerIdMembers.Contains(method.Name))
+                || (declaringType == typeof(IProviderManager) && !_allowedProviderManagerMembers.Contains(method.Name)));
+
+        static bool IsPartOfTheServer(string name)
+            => !name.StartsWith("Jellyfin.Scanner", StringComparison.Ordinal)
+                && (name.StartsWith("MediaBrowser.", StringComparison.Ordinal) || name.StartsWith("Jellyfin.", StringComparison.Ordinal) || name.StartsWith("Emby.", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -276,6 +430,7 @@ internal static class ScannerArchitectureRules
         }
 
         return (declaringType == typeof(Task) && _taskFanOutMembers.Contains(method.Name))
+            || IsTaskCollection(method, declaringType)
             || (declaringType == typeof(TaskFactory) || (declaringType.IsGenericType && declaringType.GetGenericTypeDefinition() == typeof(TaskFactory<>)))
             || (declaringType == typeof(ThreadPool) && method.Name.Contains("QueueUserWorkItem", StringComparison.Ordinal));
     }
@@ -324,6 +479,23 @@ internal static class ScannerArchitectureRules
         return IsItem(declaringType) && string.Equals(method.Name, nameof(BaseItem.Equals), StringComparison.Ordinal);
 
         static bool IsItem(Type type) => type.IsAssignableTo(typeof(BaseItem));
+    }
+
+    // Tasks in a list have been started together. Dictionaries of tasks are fine, they are there to do the same work only once.
+    private static bool IsTaskCollection(MethodBase method, Type declaringType)
+    {
+        if (declaringType == typeof(Enumerable))
+        {
+            return method.IsGenericMethod && method.GetGenericArguments().Any(IsTask);
+        }
+
+        return declaringType.IsGenericType
+            && declaringType.IsAssignableTo(typeof(IEnumerable))
+            && declaringType.GetGenericArguments() is [var element]
+            && IsTask(element);
+
+        static bool IsTask(Type type)
+            => type.IsAssignableTo(typeof(Task)) || type == typeof(ValueTask) || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueTask<>));
     }
 
     private static bool IsWriteThroughManager(MethodBase method, Type declaringType)

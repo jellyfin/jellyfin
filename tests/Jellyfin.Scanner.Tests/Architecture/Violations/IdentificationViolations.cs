@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Aggregation;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 
@@ -40,6 +42,14 @@ public class ByNameCreatingClassifier
 }
 
 /// <summary>
+/// Violation: a Stage 2 type that calls a method that does not look like it creates an item.
+/// </summary>
+public static class ViewCreatingClassifier
+{
+    public static Guid GetViewId(ILibraryManager libraryManager, string name) => libraryManager.GetNamedView(name, CollectionType.movies, string.Empty).Id;
+}
+
+/// <summary>
 /// Violation: a Stage 2 type that fans out with <see cref="Task.WhenAll(IEnumerable{Task})"/> inside an async method.
 /// </summary>
 public sealed class WhenAllClassifier
@@ -48,4 +58,12 @@ public sealed class WhenAllClassifier
     {
         await Task.WhenAll(paths.Select(_ => Task.CompletedTask)).ConfigureAwait(false);
     }
+}
+
+/// <summary>
+/// Violation: a Stage 2 type that uses a later stage.
+/// </summary>
+public static class LaterStageClassifier
+{
+    public static Task<int> ClassifyAsync(DbContextFactoryResolver resolver) => resolver.CountAsync();
 }
