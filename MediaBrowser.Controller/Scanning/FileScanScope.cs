@@ -15,14 +15,18 @@ namespace MediaBrowser.Controller.Scanning;
 /// <remarks>
 /// The scope resolves each <see cref="ContainerKey"/> once. Callers that ask for the same key at the same
 /// time all wait for that single resolution; callers for different keys never block each other. Memory is
-/// bounded by the number of distinct containers, not by the number of files. A resolution that fails is not
-/// remembered, so the next caller tries again.
+/// bounded by the number of distinct containers, not by the number of files, and there is a limit for the content of files. A resolution
+/// that fails is not remembered, so the next caller tries again.
 /// <para>
 /// It holds no database connection and is disposed by the orchestrator when the scan ends.
 /// </para>
 /// <para>
 /// Stage 3 leaves enriched items here for the container they are in, because the database does not have them until Stage 4.
 /// They stay until the container takes them.
+/// </para>
+/// <para>
+/// Stage 2 leaves here what it has read from files that Stage 3 needs as well, such as the tags of a song. There is not always room for it,
+/// so it can only save opening a file again.
 /// </para>
 /// <para>
 /// Entities and plugins look up others by ID with the <see cref="ILibraryManager"/>, such as an episode its series. While a stage calls them,
@@ -139,6 +143,58 @@ public abstract class FileScanScope : IAsyncDisposable
     /// <param name="id">The ID.</param>
     /// <returns>The item, or <c>null</c> if there is none.</returns>
     public abstract BaseItem? FindItem(Guid id);
+
+    /// <summary>
+    /// Takes what was read from a file out of the scope that the caller is connected with.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <typeparam name="T">The type of the content.</typeparam>
+    /// <returns>The content, or <c>null</c> if the caller has to open the file.</returns>
+    public static T? TakeContentFromCurrent<T>(string path)
+        where T : class
+        => _current.Value?.Scope?.TakeContent<T>(path);
+
+    /// <summary>
+    /// Tells the scope that the caller is connected with how old a file is now. If somebody has changed it since it was read, what was read
+    /// is dropped.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="lastModifiedUtc">When the file was changed last, in UTC.</param>
+    public static void CheckContentOfCurrent(string path, DateTime lastModifiedUtc)
+    {
+        if (_current.Value?.Scope is { } scope && scope.FindContent(path) is { } content && content.LastModifiedUtc != lastModifiedUtc)
+        {
+            scope.TakeContent<object>(path);
+        }
+    }
+
+    /// <summary>
+    /// Keeps what was read from a file, if there is room for it.
+    /// </summary>
+    /// <param name="content">The content.</param>
+    public abstract void AddContent(FileContent content);
+
+    /// <summary>
+    /// Finds what was read from a file, and leaves it for others.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <returns>The content, or <c>null</c> if there is none.</returns>
+    public abstract FileContent? FindContent(string path);
+
+    /// <summary>
+    /// Takes out what was read from a file, because nobody else needs it.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <typeparam name="T">The type of the content.</typeparam>
+    /// <returns>The content, or <c>null</c> if there is none of this type.</returns>
+    public abstract T? TakeContent<T>(string path)
+        where T : class;
+
+    /// <summary>
+    /// Takes out everything that was read from the files of a library.
+    /// </summary>
+    /// <param name="libraryId">The ID of the library.</param>
+    public abstract void ReleaseContents(Guid libraryId);
 
     /// <summary>
     /// Checks whether something in a container, at any depth, was enriched in this scan and got other metadata.

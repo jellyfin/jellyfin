@@ -6,6 +6,7 @@ using System.Linq;
 using System.Xml;
 using System.Xml.Linq;
 using MediaBrowser.Common.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
@@ -63,8 +64,9 @@ internal sealed class SidecarHintReader
     /// </summary>
     /// <param name="file">The video.</param>
     /// <param name="hasOwnFolder">Whether the folder of the video has no other media, so that <c>movie.nfo</c> is about it.</param>
+    /// <param name="context">The scan context.</param>
     /// <returns>The hints, or <c>null</c> if there is no NFO file or nothing in it.</returns>
-    public SidecarHints? ReadNfo(ScannedFile file, bool hasOwnFolder)
+    public SidecarHints? ReadNfo(ScannedFile file, bool hasOwnFolder, ScanContext context)
     {
         var name = file.IsDirectory ? Path.GetFileName(file.Path) : Path.GetFileNameWithoutExtension(file.Path);
         string[] fileNames = file.IsDirectory
@@ -74,20 +76,23 @@ internal sealed class SidecarHintReader
         var path = fileNames
             .Select(n => file.SidecarPaths.FirstOrDefault(p => string.Equals(Path.GetFileName(p), n, StringComparison.OrdinalIgnoreCase)))
             .FirstOrDefault(p => p is not null);
-        return path is null ? null : Read(path);
+        return path is null ? null : Read(path, context);
     }
 
     /// <summary>
-    /// Reads an NFO or XML file.
+    /// Reads an NFO or XML file, and keeps its text for Stage 3.
     /// </summary>
     /// <param name="path">The path of the file.</param>
+    /// <param name="context">The scan context.</param>
     /// <returns>The hints, or <c>null</c> if the file cannot be read or has none.</returns>
-    public SidecarHints? Read(string path)
+    public SidecarHints? Read(string path, ScanContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
         string text;
         try
         {
-            text = _readText(path);
+            text = context.Scope.FindContent(path)?.Value as string ?? ReadText(path, context);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -115,6 +120,20 @@ internal sealed class SidecarHintReader
         }
 
         return hints with { Info = hints.Info with { ProviderIds = linkedIds } };
+    }
+
+    private string ReadText(string path, ScanContext context)
+    {
+        var text = _readText(path);
+
+        // The folder was listed before the file is read. If the file has changed since then, Stage 3 finds another date and reads it again.
+        var entries = context.DirectoryService.GetFileSystemEntries(Path.GetDirectoryName(path)!);
+        if (Array.Find(entries, e => string.Equals(e.FullName, path, StringComparison.Ordinal)) is { } entry)
+        {
+            context.Scope.AddContent(new FileContent(path, entry.LastWriteTimeUtc, context.Root.LibraryId, text, 2L * text.Length));
+        }
+
+        return text;
     }
 
     private static Dictionary<string, string> CreateProviderMap()

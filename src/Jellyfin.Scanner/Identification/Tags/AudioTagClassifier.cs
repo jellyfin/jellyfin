@@ -42,7 +42,7 @@ internal sealed class AudioTagClassifier : IFileClassificationProvider
 
     /// <inheritdoc />
     public ValueTask<IdentificationResult?> ClassifyAsync(ScannedFile file, ScanContext context, CancellationToken cancellationToken)
-        => ValueTask.FromResult(_tags.Read(file.Path, context.LibraryOptions) is { } info
+        => ValueTask.FromResult(_tags.Read(file, context) is { } info
             ? new IdentificationResult
             {
                 File = file,

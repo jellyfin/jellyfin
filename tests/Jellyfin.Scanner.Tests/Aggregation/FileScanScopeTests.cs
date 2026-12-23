@@ -47,6 +47,65 @@ public class FileScanScopeTests
     }
 
     [Fact]
+    public async Task Content_IsKeptUntilSomebodyTakesIt()
+    {
+        await using var scope = CreateScope();
+        var (library, otherLibrary) = (Guid.NewGuid(), Guid.NewGuid());
+        scope.AddContent(new FileContent("/a.nfo", DateTime.UnixEpoch, library, "text", 100));
+        scope.AddContent(new FileContent("/a.nfo", DateTime.UnixEpoch, library, "read at the same time", 100));
+        scope.AddContent(new FileContent("/b.nfo", DateTime.UnixEpoch, library, "left", 10));
+        scope.AddContent(new FileContent("/c.nfo", DateTime.UnixEpoch, otherLibrary, "other", 1));
+
+        Assert.Equal(111, scope.ContentSize);
+        Assert.Equal("text", scope.FindContent("/a.nfo")!.Value);
+        Assert.Equal("text", scope.TakeContent<string>("/a.nfo"));
+        Assert.Null(scope.TakeContent<string>("/a.nfo"));
+
+        scope.ReleaseContents(library);
+        Assert.Null(scope.FindContent("/b.nfo"));
+        Assert.Equal(1, scope.ContentSize);
+        Assert.Equal("other", scope.TakeContent<string>("/c.nfo"));
+        Assert.Equal(0, scope.ContentSize);
+    }
+
+    [Fact]
+    public async Task Content_HasALimit()
+    {
+        await using var scope = CreateScope();
+        const int Size = 1024 * 1024;
+        Parallel.For(0, 200, i => scope.AddContent(new FileContent($"/{i}.nfo", default, Guid.Empty, "text", Size)));
+
+        var kept = Enumerable.Range(0, 200).Count(i => scope.FindContent($"/{i}.nfo") is not null);
+        Assert.InRange(kept, 1, (int)(DefaultFileScanScope.MaxContentSize / Size));
+        Assert.Equal(kept * (long)Size, scope.ContentSize);
+
+        // There is room again once somebody has taken something.
+        var path = Enumerable.Range(0, 200).Select(i => $"/{i}.nfo").First(p => scope.FindContent(p) is not null);
+        scope.TakeContent<string>(path);
+        scope.AddContent(new FileContent("/new.nfo", default, Guid.Empty, "text", Size));
+        Assert.NotNull(scope.FindContent("/new.nfo"));
+    }
+
+    [Fact]
+    public async Task Content_IsOnlyFoundInItsScopeAndIfTheFileIsTheSame()
+    {
+        await using var scope = CreateScope();
+        scope.AddContent(new FileContent("/a.nfo", DateTime.UnixEpoch, Guid.Empty, "a", 1));
+        scope.AddContent(new FileContent("/b.nfo", DateTime.UnixEpoch, Guid.Empty, "b", 1));
+
+        Assert.Null(FileScanScope.TakeContentFromCurrent<string>("/a.nfo"));
+        using (scope.Connect())
+        {
+            FileScanScope.CheckContentOfCurrent("/a.nfo", DateTime.UnixEpoch);
+            FileScanScope.CheckContentOfCurrent("/b.nfo", DateTime.UnixEpoch.AddDays(1));
+            Assert.Equal("a", FileScanScope.TakeContentFromCurrent<string>("/a.nfo"));
+            Assert.Null(FileScanScope.TakeContentFromCurrent<string>("/b.nfo"));
+        }
+
+        Assert.Equal(0, scope.ContentSize);
+    }
+
+    [Fact]
     public async Task ChangedItem_IsRecordedForEveryContainerItLiesIn()
     {
         await using var scope = CreateScope();
@@ -203,7 +262,7 @@ public class FileScanScopeTests
         await Assert.ThrowsAsync<ObjectDisposedException>(async () => await scope.GetOrAddContainerAsync(_key, Fail, cancellationToken));
     }
 
-    private static FileScanScope CreateScope() => new FileScanScopeFactory([]).Create(Guid.NewGuid());
+    private static DefaultFileScanScope CreateScope() => (DefaultFileScanScope)new FileScanScopeFactory([]).Create(Guid.NewGuid());
 
     private static ContainerInfo CreateContainer(ContainerKey key) => new() { Key = key, Item = new Folder { Name = key.Name } };
 

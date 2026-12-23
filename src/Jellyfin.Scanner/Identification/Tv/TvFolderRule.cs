@@ -55,7 +55,7 @@ internal sealed class TvFolderRule : IFolderRule
         if (parents.Any(p => p.Kind == ContainerKind.Series))
         {
             return parents[^1].Kind == ContainerKind.Series
-                ? ClassifyInSeries(folder, parents[^1], metadataPaths)
+                ? ClassifyInSeries(folder, parents[^1], metadataPaths, context)
                 : new LibraryFolder(folder.Path, ContainerKind.Folder);
         }
 
@@ -90,7 +90,7 @@ internal sealed class TvFolderRule : IFolderRule
         return Classify(folder, [], folder.Files.Select(f => f.FullName).ToList(), context) is { Kind: ContainerKind.Series }
             || GetEpisodes(folder).Any(e => e is not null)
             || folder.Subfolders.Any(f => _episodeNames.ParseStrictly(f.FullName, true) is not null)
-            || folder.Files.Any(f => string.Equals(f.Extension, ".nfo", StringComparison.OrdinalIgnoreCase) && _sidecars.Read(f.FullName)?.RootElement == "episodedetails");
+            || folder.Files.Any(f => string.Equals(f.Extension, ".nfo", StringComparison.OrdinalIgnoreCase) && _sidecars.Read(f.FullName, context)?.RootElement == "episodedetails");
     }
 
     // A single file of this kind must not turn a folder of movies or series into a series. The first of those ends the search, so
@@ -134,13 +134,13 @@ internal sealed class TvFolderRule : IFolderRule
                     && _episodeNames.CanBeFolderOf(subfolder.Path, e.SeriesName));
     }
 
-    private LibraryFolder ClassifyInSeries(FolderListing folder, LibraryFolder series, IReadOnlyList<string> metadataPaths)
+    private LibraryFolder ClassifyInSeries(FolderListing folder, LibraryFolder series, IReadOnlyList<string> metadataPaths, ScanContext context)
     {
         var season = SeasonPathParser.Parse(folder.Path, series.Path, true, true);
         var number = season.IsSeasonFolder ? season.SeasonNumber : null;
         if (number is null && metadataPaths.FindMetadata("season.nfo") is { } metadataPath)
         {
-            number = _sidecars.Read(metadataPath)?.Info.IndexNumber;
+            number = _sidecars.Read(metadataPath, context)?.Info.IndexNumber;
         }
 
         // A folder per episode is not a season.

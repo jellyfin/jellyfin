@@ -40,6 +40,6 @@ internal sealed class ContainerMetadataReader
     public ParsedMediaInfo Read(string folderPath, string fileName, ScanContext context)
     {
         var file = _folders.ReadNeighbour(folderPath, context).Files.FirstOrDefault(f => string.Equals(f.Name, fileName, StringComparison.OrdinalIgnoreCase));
-        return file is null ? ParsedMediaInfo.Empty : _sidecars.Read(file.FullName)?.Info ?? ParsedMediaInfo.Empty;
+        return file is null ? ParsedMediaInfo.Empty : _sidecars.Read(file.FullName, context)?.Info ?? ParsedMediaInfo.Empty;
     }
 }

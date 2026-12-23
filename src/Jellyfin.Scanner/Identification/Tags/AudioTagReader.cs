@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using ATL;
 using Jellyfin.Extensions;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Extensions;
+using MediaBrowser.Providers.MediaInfo;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Scanner.Identification.Tags;
@@ -42,33 +44,38 @@ internal sealed class AudioTagReader
         _open = open;
         _logger = logger;
 
-        // These settings are global. They must be the same as in AudioFileProber, which reads the same tags again later.
+        // These settings are global. They must be the same as in AudioFileProber, which uses the same tags later.
         ATL.Settings.DisplayValueSeparator = ValueSeparator;
         ATL.Settings.UseFileNameWhenNoTitle = false;
         ATL.Settings.ID3v2_separatev2v3Values = false;
     }
 
     /// <summary>
-    /// Reads the tags of a file.
+    /// Reads the tags of a file, and keeps them for Stage 3.
     /// </summary>
-    /// <param name="path">The path of the file.</param>
-    /// <param name="options">The library options, which define how tags with several artists are split.</param>
+    /// <param name="file">The file.</param>
+    /// <param name="context">The scan context. The library options define how tags with several artists are split.</param>
     /// <returns>The fields, or <c>null</c> if the file cannot be read.</returns>
-    public ParsedMediaInfo? Read(string path, LibraryOptions options)
+    public ParsedMediaInfo? Read(ScannedFile file, ScanContext context)
     {
-        Track track;
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(context);
+
+        AudioTags track;
         try
         {
-            track = _open(path);
+            track = new AudioTags(_open(file.Path));
         }
 #pragma warning disable CA1031 // The library throws all kinds of exceptions on broken files, and none of them should stop the scan.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
-            _logger.LogWarning(ex, "Unable to read the tags of {Path}, identifying it by its path", path);
+            _logger.LogWarning(ex, "Unable to read the tags of {Path}, identifying it by its path", file.Path);
             return null;
         }
 
+        context.Scope.AddContent(new FileContent(file.Path, file.LastModifiedUtc, file.LibraryId, track, track.GetSize()));
+        var options = context.LibraryOptions;
         var artists = ReadArtists(track, track.Artist, "ARTISTS", options);
         var albumArtists = ReadArtists(track, track.AlbumArtist, "ALBUMARTISTS", options);
 
@@ -88,7 +95,7 @@ internal sealed class AudioTagReader
     private static string? Clean(string? tag)
         => tag?.TruncateAtNull().Trim() is { Length: > 0 } value ? value : null;
 
-    private static IReadOnlyList<string> ReadArtists(Track track, string? standardTag, string listTag, LibraryOptions options)
+    private static IReadOnlyList<string> ReadArtists(AudioTags track, string? standardTag, string listTag, LibraryOptions options)
     {
         var value = Clean(standardTag);
         if (options.PreferNonstandardArtistsTag

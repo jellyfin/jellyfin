@@ -4,6 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Identification.Sidecars;
+using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.FileScan;
+using MediaBrowser.Controller.Scanning;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -88,14 +91,14 @@ public class SidecarTests
     [MemberData(nameof(Files))]
     public void Reader_ReadsIdentity(string content, string expected)
     {
-        var hints = new SidecarHintReader(_ => content, NullLogger<SidecarHintReader>.Instance).Read("/x.nfo");
+        var hints = new SidecarHintReader(_ => content, NullLogger<SidecarHintReader>.Instance).Read("/x.nfo", CreateContext());
 
         Assert.Equal(expected, Describe(hints));
     }
 
     [Fact]
     public void Reader_UnreadableFile_GivesNothing()
-        => Assert.Null(new SidecarHintReader(_ => throw new IOException(), NullLogger<SidecarHintReader>.Instance).Read("/x.nfo"));
+        => Assert.Null(new SidecarHintReader(_ => throw new IOException(), NullLogger<SidecarHintReader>.Instance).Read("/x.nfo", CreateContext()));
 
     [Theory]
 
@@ -171,6 +174,13 @@ public class SidecarTests
                 "Extra | Up/Up-trailer.mkv |  | Extra: Trailer | In: ExtrasOwner(Up/Up cd1.avi)"
             ],
             await host.DescribeAsync());
+    }
+
+    private static ScanContext CreateContext()
+    {
+        var fileSystem = new InMemoryFileSystem();
+        fileSystem.AddFile("/x.nfo");
+        return ScanContextFactory.Create(fileSystem, "/");
     }
 
     private static string Describe(SidecarHints? hints)

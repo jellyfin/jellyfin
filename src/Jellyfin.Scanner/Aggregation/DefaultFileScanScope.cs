@@ -16,6 +16,12 @@ namespace Jellyfin.Scanner.Aggregation;
 /// </summary>
 internal sealed class DefaultFileScanScope : FileScanScope
 {
+    /// <summary>
+    /// How many bytes of file contents are kept. Stage 2 goes through a whole library before Stage 3 starts, so without a limit they would
+    /// pile up. This is enough for the tags of several thousand songs. Other files are opened again.
+    /// </summary>
+    internal const long MaxContentSize = 32 * 1024 * 1024;
+
     private readonly ConcurrentDictionary<ContainerKey, Task<ContainerInfo>> _resolutions = new();
     private readonly ConcurrentDictionary<ContainerKey, ContainerInfo> _resolvedContainers = new();
 
@@ -23,7 +29,9 @@ internal sealed class DefaultFileScanScope : FileScanScope
     private readonly ConcurrentDictionary<Guid, ConcurrentQueue<BaseItem>?> _enrichedChildren = new();
     private readonly ConcurrentDictionary<Guid, BaseItem> _items = new();
     private readonly ConcurrentDictionary<Guid, bool> _withChangedContent = new();
+    private readonly ConcurrentDictionary<string, FileContent> _contents = new(StringComparer.Ordinal);
     private readonly IReadOnlyDictionary<ContainerKind, IContainerResolver> _resolvers;
+    private long _contentSize;
     private volatile bool _isDisposed;
 
     /// <summary>
@@ -39,6 +47,11 @@ internal sealed class DefaultFileScanScope : FileScanScope
 
     /// <inheritdoc />
     public override Guid CorrelationId { get; }
+
+    /// <summary>
+    /// Gets about how many bytes the contents of files take.
+    /// </summary>
+    internal long ContentSize => Interlocked.Read(ref _contentSize);
 
     /// <inheritdoc />
     public override ValueTask<ContainerInfo> GetOrAddContainerAsync(
@@ -155,6 +168,43 @@ internal sealed class DefaultFileScanScope : FileScanScope
     public override BaseItem? FindItem(Guid id) => _items.GetValueOrDefault(id);
 
     /// <inheritdoc />
+    public override void AddContent(FileContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ObjectDisposedException.ThrowIf(_isDisposed, this);
+
+        if (Interlocked.Add(ref _contentSize, content.Size) > MaxContentSize || !_contents.TryAdd(content.Path, content))
+        {
+            Interlocked.Add(ref _contentSize, -content.Size);
+        }
+    }
+
+    /// <inheritdoc />
+    public override FileContent? FindContent(string path) => _contents.GetValueOrDefault(path);
+
+    /// <inheritdoc />
+    public override T? TakeContent<T>(string path)
+        where T : class
+    {
+        if (!_contents.TryRemove(path, out var content))
+        {
+            return null;
+        }
+
+        Interlocked.Add(ref _contentSize, -content.Size);
+        return content.Value as T;
+    }
+
+    /// <inheritdoc />
+    public override void ReleaseContents(Guid libraryId)
+    {
+        foreach (var content in _contents.Values.Where(c => c.LibraryId.Equals(libraryId)))
+        {
+            TakeContent<object>(content.Path);
+        }
+    }
+
+    /// <inheritdoc />
     public override bool HasChangedContent(Guid containerId) => _withChangedContent.ContainsKey(containerId);
 
     /// <inheritdoc />
@@ -166,6 +216,7 @@ internal sealed class DefaultFileScanScope : FileScanScope
         _enrichedChildren.Clear();
         _items.Clear();
         _withChangedContent.Clear();
+        _contents.Clear();
         return base.DisposeAsyncCore();
     }
 

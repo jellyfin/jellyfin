@@ -13,6 +13,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -169,17 +170,16 @@ namespace MediaBrowser.Providers.MediaInfo
         private async Task FetchDataFromTags(Audio audio, Model.MediaInfo.MediaInfo mediaInfo, MetadataRefreshOptions options, IProbeResultSink sink, bool tryExtractEmbeddedLyrics)
         {
             var libraryOptions = _libraryManager.GetLibraryOptions(audio);
-            Track track = new Track(audio.Path);
 
-            if (track.MetadataFormats
-                .All(mf => string.Equals(mf.ShortName, "ID3v1", StringComparison.OrdinalIgnoreCase)))
+            // During a scan, Stage 2 has already read them.
+            FileScanScope.CheckContentOfCurrent(audio.Path, audio.DateModified);
+            var track = FileScanScope.TakeContentFromCurrent<AudioTags>(audio.Path) ?? AudioTags.Read(audio.Path);
+
+            if (track.HasOnlyId3v1)
             {
                 _logger.LogWarning("File {File} only has ID3v1 tags, some fields may be truncated", audio.Path);
             }
 
-            // We should never use the property setter of the ATL.Track class.
-            // That setter is meant for its own tag parser and external editor usage and will have unwanted side effects
-            // For example, setting the Year property will also set the Date property, which is not what we want here.
             // To properly handle fallback values, we make a clone of those fields when valid.
             var trackTitle = (string.IsNullOrEmpty(track.Title) ? mediaInfo.Name : track.Title)?.Trim();
             var trackAlbum = (string.IsNullOrEmpty(track.Album) ? mediaInfo.Album : track.Album)?.Trim();
@@ -638,14 +638,14 @@ namespace MediaBrowser.Providers.MediaInfo
             return result;
         }
 
-        private bool TryGetSanitizedAdditionalFields(Track track, string field, out string? value)
+        private bool TryGetSanitizedAdditionalFields(AudioTags track, string field, out string? value)
         {
             var hasField = TryGetAdditionalFieldWithFallback(track, field, out value);
             value = GetSanitizedStringTag(value, track.Path);
             return hasField;
         }
 
-        private bool TryGetSanitizedUFIDFields(Track track, out string? owner, out string? identifier)
+        private bool TryGetSanitizedUFIDFields(AudioTags track, out string? owner, out string? identifier)
         {
             var hasField = TryGetAdditionalFieldWithFallback(track, "UFID", out string? value);
             if (hasField && !string.IsNullOrEmpty(value))
@@ -677,7 +677,7 @@ namespace MediaBrowser.Providers.MediaInfo
         }
 
         // First try the normal key exactly; if missing, try the mka-style fallback key.
-        private bool TryGetAdditionalFieldWithFallback(Track track, string key, out string? value)
+        private bool TryGetAdditionalFieldWithFallback(AudioTags track, string key, out string? value)
         {
             // Prefer the normal key (as-is, case-sensitive)
             if (track.AdditionalFields.TryGetValue(key, out value))

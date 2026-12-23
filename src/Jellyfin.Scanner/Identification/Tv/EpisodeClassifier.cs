@@ -97,7 +97,7 @@ internal sealed class EpisodeClassifier : IFileClassificationProvider
         // Without a season folder the number decides which season the episode belongs to, so the NFO file has to be
         // considered here already.
         var seasonNumber = seasonFolder is null
-            ? _sidecars.ReadNfo(file, video.Item.HasOwnFolder)?.Info.ParentIndexNumber ?? info?.SeasonNumber
+            ? _sidecars.ReadNfo(file, video.Item.HasOwnFolder, context)?.Info.ParentIndexNumber ?? info?.SeasonNumber
             : info?.SeasonNumber ?? seasonFolder.Number;
         var seriesName = _episodeNames.GetSeriesName(series?.Path ?? info?.SeriesName);
 

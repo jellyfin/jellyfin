@@ -88,7 +88,7 @@ internal sealed class SidecarClassifier : IFileClassificationProvider
         var folders = _folderChain.GetFolders(file, context);
         var libraryKind = VideoFolderReader.GetKind(context, folders)!.Value;
         if (_videos.Find(file, libraryKind, folders, context) is not { } video
-            || _sidecars.ReadNfo(file, video.Item.HasOwnFolder || video.Item.IsAlone) is not { } hints
+            || _sidecars.ReadNfo(file, video.Item.HasOwnFolder || video.Item.IsAlone, context) is not { } hints
             || GetKind(hints, video.Kind, context.CollectionType) is not { } kind)
         {
             return null;

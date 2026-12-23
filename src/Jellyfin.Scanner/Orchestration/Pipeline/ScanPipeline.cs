@@ -251,6 +251,7 @@ internal sealed class ScanPipeline : IScanRunner
                     if (subtree.Source.IsLastOfLibrary)
                     {
                         _extraOwners.Release(run.Scope, subtree.Source.LibraryId);
+                        run.Scope.ReleaseContents(subtree.Source.LibraryId);
                     }
                 }
             }

@@ -3,6 +3,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.FileScan;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,6 +15,8 @@ namespace Jellyfin.Scanner.Tests.Identification;
 
 public class AudioTagTests
 {
+    private static readonly ScannedFile _file = new() { Path = "/x.mp3", LibraryId = Guid.NewGuid() };
+
     [Fact]
     public async Task Tags_ReplaceWhatThePathSays()
     {
@@ -64,7 +69,7 @@ public class AudioTagTests
             DelimiterWhitelist = ["AC/DC"]
         };
 
-        var info = CreateReader(content).Read("/x.mp3", options)!;
+        var info = CreateReader(content).Read(_file, CreateContext(options))!;
 
         Assert.Equal(expectedArtists, string.Join('|', info.Artists));
         Assert.Equal(expectedAlbumArtists, string.Join('|', info.AlbumArtists));
@@ -77,12 +82,12 @@ public class AudioTagTests
             _ => new ATL.Track(new System.IO.MemoryStream(Id3Tag.Create()), ".mp3") { Album = "Title\0garbage" },
             NullLogger<AudioTagReader>.Instance);
 
-        Assert.Equal("Title", reader.Read("/x.mp3", new LibraryOptions())!.Album);
+        Assert.Equal("Title", reader.Read(_file, CreateContext(new LibraryOptions()))!.Album);
     }
 
     [Fact]
     public void BrokenFile_GivesNothing()
-        => Assert.Null(new AudioTagReader(_ => throw new InvalidOperationException(), NullLogger<AudioTagReader>.Instance).Read("/x.mp3", new LibraryOptions()));
+        => Assert.Null(new AudioTagReader(_ => throw new InvalidOperationException(), NullLogger<AudioTagReader>.Instance).Read(_file, CreateContext(new LibraryOptions())));
 
     [Theory]
     [InlineData(FileChangeKind.New, true)]
@@ -94,6 +99,12 @@ public class AudioTagTests
         var classifier = new AudioTagClassifier(new Emby.Naming.Common.NamingOptions(), CreateReader([]));
 
         Assert.Equal(expected, classifier.CanClassify(new ScannedFile { Path = "/x.mp3", LibraryId = Guid.Empty, ChangeKind = changeKind }, host.Context));
+    }
+
+    private static ScanContext CreateContext(LibraryOptions options)
+    {
+        var context = ScanContextFactory.Create(new InMemoryFileSystem(), "/");
+        return new ScanContext(context.Request, context.Root with { LibraryOptions = options }, context.Scope, context.DirectoryService);
     }
 
     private static AudioTagReader CreateReader(byte[] content)
