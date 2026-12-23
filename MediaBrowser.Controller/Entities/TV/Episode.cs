@@ -341,7 +341,7 @@ namespace MediaBrowser.Controller.Entities.TV
                             var mediaInfo = MediaEncoder.GetMediaInfo(
                                 new MediaInfoRequest
                                 {
-                                    MediaSource = GetMediaSources(false)[0],
+                                    MediaSource = GetMediaSources()[0],
                                     MediaType = DlnaProfileType.Video
                                 },
                                 CancellationToken.None).GetAwaiter().GetResult();
