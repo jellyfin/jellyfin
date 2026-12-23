@@ -22,6 +22,17 @@ namespace Jellyfin.Providers.Tests.Tmdb
         }
 
         [Theory]
+        [InlineData("es-419", null, "es,null,en")]
+        [InlineData("es-419", "MX", "es-MX,null,en")]
+        [InlineData("pt-BR", null, "pt-BR,null,en")]
+        [InlineData("en", null, "en,null")]
+        [InlineData("", null, "null,en")]
+        public static void GetImageLanguagesParam_Valid_Success(string language, string? countryCode, string expected)
+        {
+            Assert.Equal(expected, TmdbUtils.GetImageLanguagesParam(language, countryCode));
+        }
+
+        [Theory]
         [InlineData(null, null)]
         [InlineData("", "")]
         public static void NormalizeLanguage_Invalid_Equal(string? input, string? expected)
@@ -36,6 +47,11 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("en", "GB", "en-US", "en-GB")]
         [InlineData("en", "US", "en-US", "en-US")]
         [InlineData("en", null, "en-US", "en-US")]
+        // Regions TMDb does not have match the images it files under the countries they cover.
+        [InlineData("es", "MX", "es-419", "es-419")]
+        [InlineData("es", "AR", "es-419", "es-419")]
+        [InlineData("es", "ES", "es-419", "es-ES")]
+        [InlineData("de", "DE", "de-CH", "de-CH")]
         // TMDb files nearly every image under a region, which must not stop a plain request matching.
         [InlineData("en", "US", "en", "en")]
         [InlineData("pt", "PT", "pt", "pt")]
@@ -217,6 +233,19 @@ namespace Jellyfin.Providers.Tests.Tmdb
                 {
                     "Off by one year", "Some Movie", 2011,
                     [Movie(1, "Some Movie", "Some Movie", 2015), Movie(2, "Some Movie", "Some Movie", 2010)],
+                    2
+                },
+                // M. Night Shyamalan's Split premiered at a festival in 2016 and was released in 2017, so the obscure
+                // 2016 film of the same name must not outrank it. Years one apart tie and TMDb's own ordering decides.
+                {
+                    "Split (2016)", "Split", 2016,
+                    [Movie(381288, "Split", "Split", 2017), Movie(358364, "Split", "Split", 2016)],
+                    381288
+                },
+                // Two years apart is a different film, so the tie only covers a year off by one.
+                {
+                    "Two years apart", "Some Movie", 2016,
+                    [Movie(1, "Some Movie", "Some Movie", 2018), Movie(2, "Some Movie", "Some Movie", 2016)],
                     2
                 },
                 // Nothing matches the name, so TMDb's own ordering is kept.

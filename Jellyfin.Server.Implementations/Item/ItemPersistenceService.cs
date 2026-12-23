@@ -149,7 +149,6 @@ public class ItemPersistenceService : IItemPersistenceService
         context.Chapters.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.CustomItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.ItemDisplayPreferences.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
-        context.ItemValues.Where(e => e.BaseItemsMap!.Count == 0).ExecuteDelete();
         context.ItemValuesMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ParentId).ExecuteDelete();
         context.LinkedChildren.WhereOneOrMany(relatedItems, e => e.ChildId).ExecuteDelete();
@@ -157,6 +156,7 @@ public class ItemPersistenceService : IItemPersistenceService
         // MediaSegments does not cascade, so it has to go before the item does.
         context.MediaSegments.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.BaseItems.WhereOneOrMany(relatedItems, e => e.Id).ExecuteDelete();
+        context.ItemValues.Where(e => !e.BaseItemsMap!.Any()).ExecuteDelete();
         context.KeyframeData.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.MediaStreamInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.PeopleBaseItemMap.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
@@ -237,17 +237,18 @@ public class ItemPersistenceService : IItemPersistenceService
             var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
             await using (transaction.ConfigureAwait(false))
             {
-                var userKeys = item.GetUserDataKeys().ToArray();
-                var retentionDate = (DateTime?)null;
+                var userKeys = item.GetUserDataKeys().Distinct().ToList();
 
-                await dbContext.UserData
+                var detached = await dbContext.UserData
                     .Where(e => e.ItemId == BaseItemRepository.PlaceholderId)
                     .Where(e => userKeys.Contains(e.CustomDataKey))
-                    .ExecuteUpdateAsync(
-                        e => e
-                            .SetProperty(f => f.ItemId, item.Id)
-                            .SetProperty(f => f.RetentionDate, retentionDate),
-                        cancellationToken).ConfigureAwait(false);
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (detached.Count > 0)
+                {
+                    await ReconcileUserDataAsync(dbContext, item, userKeys, detached, cancellationToken).ConfigureAwait(false);
+                }
 
                 item.UserData = await dbContext.UserData
                     .AsNoTracking()
@@ -258,6 +259,62 @@ public class ItemPersistenceService : IItemPersistenceService
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    private static async Task ReconcileUserDataAsync(
+        JellyfinDbContext dbContext,
+        BaseItemDto item,
+        IReadOnlyList<string> userKeys,
+        List<UserData> detached,
+        CancellationToken cancellationToken)
+    {
+        var existing = await dbContext.UserData
+            .Where(e => e.ItemId == item.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        // Keys the item no longer reports are carried over: they may only be missing mid-refresh.
+        var winners = detached.Concat(existing)
+            .GroupBy(e => e.UserId)
+            .Select(g => (
+                Winner: g
+                    .OrderByDescending(e => e.LastPlayedDate)
+                    .ThenByDescending(e => e.PlayCount)
+                    .ThenByDescending(e => e.PlaybackPositionTicks)
+                    .First(),
+                Keys: userKeys.Union(g.Select(e => e.CustomDataKey)).ToList()))
+            .ToList();
+
+        dbContext.UserData.RemoveRange(detached);
+        dbContext.UserData.RemoveRange(existing);
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        foreach (var (winner, keys) in winners)
+        {
+            foreach (var key in keys)
+            {
+                dbContext.UserData.Add(new UserData
+                {
+                    ItemId = item.Id,
+                    Item = null,
+                    UserId = winner.UserId,
+                    User = null,
+                    CustomDataKey = key,
+                    RetentionDate = null,
+                    AudioStreamIndex = winner.AudioStreamIndex,
+                    IsFavorite = winner.IsFavorite,
+                    LastPlayedDate = winner.LastPlayedDate,
+                    Likes = winner.Likes,
+                    PlaybackPositionTicks = winner.PlaybackPositionTicks,
+                    PlayCount = winner.PlayCount,
+                    Played = winner.Played,
+                    Rating = winner.Rating,
+                    SubtitleStreamIndex = winner.SubtitleStreamIndex
+                });
+            }
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private void UpdateOrInsertItems(IReadOnlyList<BaseItemDto> items, CancellationToken cancellationToken)
@@ -324,7 +381,8 @@ public class ItemPersistenceService : IItemPersistenceService
         var allListedItemValuesSet = allListedItemValues.ToHashSet();
 
         var existingValues = context.ItemValues
-            .Where(e => types.Contains(e.Type) && values.Contains(e.Value))
+            .WhereOneOrMany(types, e => e.Type)
+            .WhereOneOrMany(values, e => e.Value)
             .AsEnumerable()
             .Where(e => allListedItemValuesSet.Contains((e.Type, e.Value)))
             .ToArray();
@@ -378,7 +436,7 @@ public class ItemPersistenceService : IItemPersistenceService
 
         var allExistingAncestorIds = itemsWithAncestors.Count > 0
             ? context.AncestorIds
-                .Where(e => itemsWithAncestors.Contains(e.ItemId))
+                .WhereOneOrMany(itemsWithAncestors, e => e.ItemId)
                 .ToList()
                 .GroupBy(e => e.ItemId)
                 .ToDictionary(g => g.Key, g => g.ToList())
@@ -392,7 +450,7 @@ public class ItemPersistenceService : IItemPersistenceService
 
         var validAncestorIdsSet = allRequestedAncestorIds.Count > 0
             ? context.BaseItems
-                .Where(e => allRequestedAncestorIds.Contains(e.Id))
+                .WhereOneOrMany(allRequestedAncestorIds, e => e.Id)
                 .Select(f => f.Id)
                 .ToHashSet()
             : new HashSet<Guid>();
@@ -452,7 +510,7 @@ public class ItemPersistenceService : IItemPersistenceService
         {
             var allParentIds = folderIds.Concat(videoIds).Distinct().ToList();
             var allLinkedChildren = context.LinkedChildren
-                .Where(e => allParentIds.Contains(e.ParentId))
+                .WhereOneOrMany(allParentIds, e => e.ParentId)
                 .ToList();
 
             allLinkedChildrenByParent = allLinkedChildren
@@ -524,7 +582,7 @@ public class ItemPersistenceService : IItemPersistenceService
 
                 var pathToIdMap = pathsToResolve.Count > 0
                     ? context.BaseItems
-                        .Where(e => e.Path != null && pathsToResolve.Contains(e.Path))
+                        .WhereOneOrMany(pathsToResolve, e => e.Path!)
                         .Select(e => new { e.Path, e.Id })
                         .GroupBy(e => e.Path!)
                         .ToDictionary(g => g.Key, g => g.First().Id)
