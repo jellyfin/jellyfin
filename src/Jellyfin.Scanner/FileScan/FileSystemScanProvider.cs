@@ -246,6 +246,11 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         return (folders[0], containerMetadata);
     }
 
+    // The next stages need the same folders, so they are listed through the cache of the scan. A folder that is not there is empty to it,
+    // and then everything in it would be deleted. So only the file system can tell that a folder is empty: it fails if there is none.
+    private IReadOnlyList<FileSystemMetadata> ListFolder(string path, ScanContext context)
+        => context.DirectoryService.GetFileSystemEntries(path) is { Length: > 0 } entries ? entries : _fileSystem.GetFileSystemEntries(path).ToList();
+
     private FolderContent ReadFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)
     {
         if (context.Root.HasPlaylistFolders)
@@ -255,7 +260,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
         var files = new List<FileSystemMetadata>();
         var subfolders = new List<FileSystemMetadata>();
-        foreach (var entry in _fileSystem.GetFileSystemEntries(folder.FullName))
+        foreach (var entry in ListFolder(folder.FullName, context))
         {
             if (!_ignoreRules.ShouldIgnore(entry, context))
             {
@@ -314,7 +319,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     // The users choose the names, so the ignore rules do not apply.
     private FolderContent ReadPlaylistFolder(FileSystemMetadata folder, bool isRoot, ScanContext context)
     {
-        var entries = _fileSystem.GetFileSystemEntries(folder.FullName).ToList();
+        var entries = ListFolder(folder.FullName, context).ToList();
         if (isRoot)
         {
             return new FolderContent(entries.Where(e => e.IsDirectory).ToList(), hasOwnSidecars: false);

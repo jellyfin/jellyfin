@@ -60,6 +60,7 @@ internal static partial class ScannerArchitectureRules
         // Without the library manager, Stages 1 and 2 cannot ask the database what a file is.
         ["FileScan"] =
         [
+            typeof(IDirectoryService),
             typeof(IFileScanProvider),
             typeof(IFileSystem),
             typeof(IImageProcessor),

@@ -25,6 +25,11 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     /// </summary>
     public static DateTime Timestamp { get; } = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
+    /// <summary>
+    /// Gets or sets what happens before a directory is listed.
+    /// </summary>
+    public Action<string>? Listing { get; set; }
+
     public IEnumerable<string> DirectoryPaths => _entries.Values.Where(e => e.IsDirectory).Select(e => e.FullName);
 
     public void AddFile(string path, long length = 1024)
@@ -126,6 +131,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     public IEnumerable<FileSystemMetadata> GetFileSystemEntries(string path, bool recursive = false)
     {
         var directory = Path.TrimEndingDirectorySeparator(path);
+        Listing?.Invoke(directory);
         if (!DirectoryExists(directory))
         {
             throw new DirectoryNotFoundException($"Not in the in-memory file system: {path}");
