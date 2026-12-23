@@ -4,33 +4,36 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Naming.Common;
 using Jellyfin.Extensions;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 using SharpCompress.Archives;
 
 namespace MediaBrowser.Providers.Books;
 
 /// <summary>
-/// The ComicImageProvider tries to find either an image named "cover" or, in case that
-/// fails, just takes the first image inside the archive, hoping that it is the cover.
+/// This image provider looks for a primary image named cover in a comic archive file. When an image
+/// with that name is missing it will simply use the first image it finds. SharpCompress is required
+/// to support non-ZIP archives.
 /// </summary>
 public class ComicImageProvider : IDynamicImageProvider
 {
-    private readonly string[] _comicBookExtensions = [".cb7", ".cbr", ".cbt", ".cbz"];
-    private readonly string[] _coverExtensions = [".png", ".jpeg", ".jpg", ".webp", ".bmp", ".gif"];
-
+    private readonly NamingOptions _namingOptions;
     private readonly ILogger<ComicImageProvider> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ComicImageProvider"/> class.
     /// </summary>
+    /// <param name="namingOptions">Instance of the <see cref="NamingOptions"/>.</param>
     /// <param name="logger">Instance of the <see cref="ILogger{ComicImageProvider}"/> interface.</param>
-    public ComicImageProvider(ILogger<ComicImageProvider> logger)
+    public ComicImageProvider(NamingOptions namingOptions, ILogger<ComicImageProvider> logger)
     {
+        _namingOptions = namingOptions;
         _logger = logger;
     }
 
@@ -38,16 +41,16 @@ public class ComicImageProvider : IDynamicImageProvider
     public string Name => "Comic Book Archive Cover Extractor";
 
     /// <inheritdoc />
-    public Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
+    public async Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
     {
         var extension = Path.GetExtension(item.Path);
 
-        if (_comicBookExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+        if (_namingOptions.ComicFileExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
         {
-            return LoadCover(item);
+            return await LoadCoverAsync(item, cancellationToken).ConfigureAwait(false);
         }
 
-        return Task.FromResult(new DynamicImageResponse { HasImage = false });
+        return new DynamicImageResponse { HasImage = false };
     }
 
     /// <inheritdoc />
@@ -67,7 +70,8 @@ public class ComicImageProvider : IDynamicImageProvider
     /// with no image if nothing is found.
     /// </summary>
     /// <param name="item">Item to check for covers.</param>
-    private async Task<DynamicImageResponse> LoadCover(BaseItem item)
+    /// <param name="cancellationToken">The cancellation token.</param>
+    private async Task<DynamicImageResponse> LoadCoverAsync(BaseItem item, CancellationToken cancellationToken)
     {
         var memoryStream = new MemoryStream();
 
@@ -75,14 +79,22 @@ public class ComicImageProvider : IDynamicImageProvider
         {
             ImageFormat imageFormat;
 
-            using (Stream stream = File.OpenRead(item.Path))
-            using (var archive = ArchiveFactory.Open(stream))
+            using (Stream stream = AsyncFile.OpenRead(item.Path))
             {
-                // throw exception to log results if no cover is found
-                (var cover, imageFormat) = FindCoverEntryInArchive(archive) ?? throw new InvalidOperationException("no supported cover found");
+                var archive = await ArchiveFactory.OpenAsyncArchive(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await using (archive.ConfigureAwait(false))
+                {
+                    // throw exception to log results if no cover is found
+                    (var cover, imageFormat) = await FindCoverEntryInArchiveAsync(archive).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("no supported cover found");
 
-                // copy the cover to memory stream
-                await cover.OpenEntryStream().CopyToAsync(memoryStream).ConfigureAwait(false);
+                    // copy the cover to memory stream
+                    var coverStream = await cover.OpenEntryStreamAsync(cancellationToken).ConfigureAwait(false);
+                    await using (coverStream.ConfigureAwait(false))
+                    {
+                        await coverStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+                    }
+                }
             }
 
             // reset stream position after copying
@@ -102,15 +114,15 @@ public class ComicImageProvider : IDynamicImageProvider
     /// </summary>
     /// <param name="archive">The archive to search.</param>
     /// <returns>The search result.</returns>
-    private (IArchiveEntry CoverEntry, ImageFormat ImageFormat)? FindCoverEntryInArchive(IArchive archive)
+    private async ValueTask<(IArchiveEntry CoverEntry, ImageFormat ImageFormat)?> FindCoverEntryInArchiveAsync(IAsyncArchive archive)
     {
         IArchiveEntry? cover;
 
         // only some comics will explicitly name their cover file
         // in many cases the cover will simply be the first image in the archive
-        foreach (var extension in _coverExtensions)
+        foreach (var extension in BaseItem.SupportedImageExtensions)
         {
-            cover = archive.Entries.FirstOrDefault(e => e.Key == "cover" + extension);
+            cover = await archive.EntriesAsync.FirstOrDefaultAsync(e => e.Key == "cover" + extension).ConfigureAwait(false);
 
             if (cover is not null)
             {
@@ -120,7 +132,9 @@ public class ComicImageProvider : IDynamicImageProvider
             }
         }
 
-        cover = archive.Entries.OrderBy(x => x.Key).FirstOrDefault(x => _coverExtensions.Contains(Path.GetExtension(x.Key), StringComparison.OrdinalIgnoreCase));
+        cover = await archive.EntriesAsync.OrderBy(x => x.Key)
+            .FirstOrDefaultAsync(x => BaseItem.SupportedImageExtensions.Contains(Path.GetExtension(x.Key), StringComparison.OrdinalIgnoreCase))
+            .ConfigureAwait(false);
 
         if (cover is not null)
         {
@@ -136,9 +150,9 @@ public class ComicImageProvider : IDynamicImageProvider
     {
         ".jpg" => ImageFormat.Jpg,
         ".jpeg" => ImageFormat.Jpg,
+        ".tbn" => ImageFormat.Jpg,
         ".png" => ImageFormat.Png,
         ".webp" => ImageFormat.Webp,
-        ".bmp" => ImageFormat.Bmp,
         ".gif" => ImageFormat.Gif,
         ".svg" => ImageFormat.Svg,
         _ => throw new ArgumentException($"unsupported extension: {extension}"),

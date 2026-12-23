@@ -47,7 +47,7 @@ namespace MediaBrowser.Controller.Entities.TV
         public int? IndexNumberEnd { get; set; }
 
         [JsonIgnore]
-        protected override bool SupportsOwnedItems => IsStacked || MediaSourceCount > 1;
+        protected override bool SupportsOwnedItems => IsStacked || LocalAlternateVersions.Length > 0 || MediaSourceCount > 1;
 
         [JsonIgnore]
         public override bool SupportsInheritedParentImages => true;
@@ -341,7 +341,7 @@ namespace MediaBrowser.Controller.Entities.TV
                             var mediaInfo = MediaEncoder.GetMediaInfo(
                                 new MediaInfoRequest
                                 {
-                                    MediaSource = GetMediaSources(false)[0],
+                                    MediaSource = GetMediaSources()[0],
                                     MediaType = DlnaProfileType.Video
                                 },
                                 CancellationToken.None).GetAwaiter().GetResult();

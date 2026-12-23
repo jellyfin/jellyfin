@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -12,7 +13,6 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Providers.Books.ComicBookInfo.Models;
 using Microsoft.Extensions.Logging;
-using SharpCompress.Archives.Zip;
 
 namespace MediaBrowser.Providers.Books.ComicBookInfo;
 
@@ -42,42 +42,41 @@ public class ComicBookInfoProvider : IComicProvider
 
         if (path is null)
         {
-            _logger.LogError("could not load comic: {Path}", info.Path);
+            _logger.LogDebug("could not load comic: {Path}", info.Path);
             return new MetadataResult<Book> { HasMetadata = false };
         }
 
         try
         {
-            Stream stream = File.OpenRead(path);
-
-            // not yet async: https://github.com/adamhathcock/sharpcompress/pull/565
+            Stream stream = AsyncFile.OpenRead(path);
             await using (stream.ConfigureAwait(false))
-            using (var archive = ZipArchive.Open(stream))
             {
-                if (!archive.IsComplete)
+                var archive = await ZipArchive.CreateAsync(stream, ZipArchiveMode.Read, false, null, cancellationToken).ConfigureAwait(false);
+                await using (archive.ConfigureAwait(false))
                 {
-                    _logger.LogError("incomplete comic archive: {Path}", info.Path);
-                    return new MetadataResult<Book> { HasMetadata = false };
+                    // ZipArchive.Comment is an empty string, not null, when the archive has no comment
+                    if (string.IsNullOrWhiteSpace(archive.Comment))
+                    {
+                        _logger.LogDebug("missing ComicBookInfo in archive comment: {Path}", info.Path);
+                        return new MetadataResult<Book> { HasMetadata = false };
+                    }
+
+                    var comicBookMetadata = JsonSerializer.Deserialize<ComicBookInfoFormat>(archive.Comment, JsonDefaults.Options);
+                    if (comicBookMetadata is null)
+                    {
+                        _logger.LogError("ComicBookInfo deserialization failure: {Path}", info.Path);
+                        return new MetadataResult<Book> { HasMetadata = false };
+                    }
+
+                    return SaveMetadata(comicBookMetadata);
                 }
-
-                var volume = archive.Volumes.First();
-
-                if (volume.Comment is null)
-                {
-                    _logger.LogInformation("missing ComicBookInfo in archive comment: {Path}", info.Path);
-                    return new MetadataResult<Book> { HasMetadata = false };
-                }
-
-                var comicBookMetadata = JsonSerializer.Deserialize<ComicBookInfoFormat>(volume.Comment, JsonDefaults.Options);
-
-                if (comicBookMetadata is null)
-                {
-                    _logger.LogError("ComicBookInfo deserialization failure: {Path}", info.Path);
-                    return new MetadataResult<Book> { HasMetadata = false };
-                }
-
-                return SaveMetadata(comicBookMetadata);
             }
+        }
+        catch (JsonException ex)
+        {
+            // the archive comment is not reserved for ComicBookInfo, so any other content is not an error
+            _logger.LogDebug("archive comment is not valid ComicBookInfo metadata: {Path}: {Message}", info.Path, ex.Message);
+            return new MetadataResult<Book> { HasMetadata = false };
         }
         catch (Exception ex)
         {
@@ -212,7 +211,7 @@ public class ComicBookInfoProvider : IComicProvider
     {
         try
         {
-            return CultureInfo.GetCultureInfo(language).DisplayName;
+            return CultureInfo.GetCultureInfo(language).TwoLetterISOLanguageName;
         }
         catch (CultureNotFoundException)
         {
