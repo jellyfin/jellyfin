@@ -65,14 +65,11 @@ jobs:
     - name: Detect Changes
       id: openapi-diff
       run: |
-        sed -i 's:allOf:oneOf:g' openapi-head/openapi.json
-        sed -i 's:allOf:oneOf:g' openapi-base/openapi.json
-
         mkdir -p /tmp/openapi-report
         mv openapi-head/openapi.json /tmp/openapi-report/head.json
         mv openapi-base/openapi.json /tmp/openapi-report/base.json
 
-        docker run -v /tmp/openapi-report:/data openapitools/openapi-diff:2.1.6 /data/base.json /data/head.json --state -l ERROR --markdown /data/openapi-report.md
+        docker run -v /tmp/openapi-report:/data tufin/oasdiff:v1.43.0 changelog /data/base.json /data/head.json -f markdown > /tmp/openapi-report/openapi-report.md
     - name: Upload Artifact
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

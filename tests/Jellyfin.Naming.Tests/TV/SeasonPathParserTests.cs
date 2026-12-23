@@ -74,6 +74,8 @@ public class SeasonPathParserTests
     [InlineData("The Wonder Years/[The.Wonder.Years.S04.1080p.PDTV.x264-JCH]", "/The Wonder Years", 4, true)]
     [InlineData("The Wonder Years/The.Wonder.Years [S04][1080p.PDTV.x264-JCH]", "/The Wonder Years", 4, true)]
     [InlineData("The Wonder Years/The Wonder Years Season 01 1080p", "/The Wonder Years", 1, true)]
+    [InlineData("/Drive/My Collection/Video A_BV1ERCpY2Es4", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Video B_BV1xoEq6eEq5", "/Drive/My Collection", null, false)]
 
     public void GetSeasonNumberFromPathTest(string path, string? parentPath, int? seasonNumber, bool isSeasonDirectory)
     {
@@ -96,6 +98,10 @@ public class SeasonPathParserTests
     [InlineData("/Drive/28 Years Later Collection/Season 01", "/Drive/28 Years Later Collection", 1, true)]
     [InlineData("/Drive/300 Collection/S01", "/Drive/300 Collection", 1, true)]
     [InlineData("/Drive/300 Collection/S1", "/Drive/300 Collection", 1, true)]
+    [InlineData("/Drive/My Collection/Video A_BV1ERCpY2Es4", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Video B_BV1xoEq6eEq5", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Season 1", "/Drive/My Collection", 1, true)]
+    [InlineData("/Drive/My Collection/S04", "/Drive/My Collection", 4, true)]
 
     public void GetSeasonNumberFromPathMixedLibraryTest(string path, string? parentPath, int? seasonNumber, bool isSeasonDirectory)
     {

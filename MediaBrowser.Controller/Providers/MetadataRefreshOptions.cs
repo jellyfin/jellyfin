@@ -49,7 +49,7 @@ namespace MediaBrowser.Controller.Providers
         public bool ReplaceAllMetadata { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether all existing trickplay images should be overwritten
+        /// Gets or sets a value indicating whether all existing trick play images should be overwritten
         /// when paired with MetadataRefreshMode=FullRefresh.
         /// </summary>
         public bool RegenerateTrickplay { get; set; }
