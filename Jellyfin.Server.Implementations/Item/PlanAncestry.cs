@@ -25,15 +25,13 @@ internal sealed class PlanAncestry
     private readonly Dictionary<Guid, Node> _nodes;
     private readonly HashSet<Guid> _libraryIds;
     private readonly HashSet<Guid> _rootIds;
-    private readonly IReadOnlyList<Guid> _planLibraryIds;
 
-    private PlanAncestry(Dictionary<Guid, PersistenceOperation> operations, Dictionary<Guid, Node> nodes, HashSet<Guid> libraryIds, HashSet<Guid> rootIds, IReadOnlyList<Guid> planLibraryIds)
+    private PlanAncestry(Dictionary<Guid, PersistenceOperation> operations, Dictionary<Guid, Node> nodes, HashSet<Guid> libraryIds, HashSet<Guid> rootIds)
     {
         _operations = operations;
         _nodes = nodes;
         _libraryIds = libraryIds;
         _rootIds = rootIds;
-        _planLibraryIds = planLibraryIds;
     }
 
     /// <summary>
@@ -41,9 +39,8 @@ internal sealed class PlanAncestry
     /// </summary>
     /// <param name="context">The database context.</param>
     /// <param name="operations">The operations that save an item, each item once.</param>
-    /// <param name="planLibraryIds">The IDs of the libraries that the plan is about.</param>
     /// <returns>The rows, in the same order.</returns>
-    public static IReadOnlyList<ItemRow> GetRows(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations, IReadOnlyList<Guid> planLibraryIds)
+    public static IReadOnlyList<ItemRow> GetRows(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations)
     {
         var operationsById = operations.ToDictionary(o => o.ItemId);
         var storedIds = operations
@@ -80,7 +77,7 @@ internal sealed class PlanAncestry
             .Concat(operations.Where(o => o.Item is AggregateFolder).Select(o => o.ItemId))
             .ToHashSet();
 
-        var ancestry = new PlanAncestry(operationsById, nodes, libraryIds, rootIds, planLibraryIds);
+        var ancestry = new PlanAncestry(operationsById, nodes, libraryIds, rootIds);
         return operations.Select(ancestry.CreateRow).ToList();
     }
 
@@ -113,19 +110,19 @@ internal sealed class PlanAncestry
         var item = operation.Item!;
         _nodes[id] = new Node([], null, item.Tags);
 
-        node = CreateNode(item);
+        node = CreateNode(item, operation.LibraryIds);
         _nodes[id] = node;
         return node;
     }
 
-    private Node CreateNode(BaseItem item)
+    private Node CreateNode(BaseItem item, IReadOnlyList<Guid> itemLibraryIds)
     {
         if (!item.ParentId.Equals(Guid.Empty))
         {
             // The folder of the library can have been stored before the library was, so it does not always know that.
             var parent = GetNode(item.ParentId);
             var parentIds = parent?.AncestorIds ?? [];
-            var missingIds = _planLibraryIds.Where(l => !parentIds.Contains(l) && !l.Equals(item.ParentId)).ToList();
+            var missingIds = itemLibraryIds.Where(l => !parentIds.Contains(l) && !l.Equals(item.ParentId)).ToList();
 
             // Without a season folder, the season of an episode is not its parent.
             Guid[] seasonIds = item is Episode episode && !episode.SeasonId.Equals(Guid.Empty) && !episode.SeasonId.Equals(item.ParentId) && !parentIds.Contains(episode.SeasonId)

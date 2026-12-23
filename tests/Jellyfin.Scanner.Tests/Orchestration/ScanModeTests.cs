@@ -361,7 +361,7 @@ public class ScanModeTests
 
         var result = Assert.Single(host.Plans.Results);
         Assert.Equal([person.Id], result.Updated);
-        Assert.Empty(result.Plan.LibraryIds);
+        Assert.Empty(Assert.Single(result.Plan.Operations).LibraryIds);
         Assert.NotEqual(default, host.GetItems().OfType<Person>().Single().DateLastRefreshed);
     }
 

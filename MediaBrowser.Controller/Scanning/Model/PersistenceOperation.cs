@@ -41,6 +41,12 @@ public sealed record PersistenceOperation
     public Guid? ParentId { get; init; }
 
     /// <summary>
+    /// Gets the IDs of the libraries that the item is in. There is more than one if libraries share a folder. An item is also in the
+    /// libraries of its parent, so this can be empty if they are the same.
+    /// </summary>
+    public IReadOnlyList<Guid> LibraryIds { get; init; } = [];
+
+    /// <summary>
     /// Gets the previous path, for <see cref="PersistenceOperationKind.Move"/>.
     /// </summary>
     public string? PreviousPath { get; init; }

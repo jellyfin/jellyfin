@@ -326,7 +326,7 @@ public sealed partial class BaseItemRepository
             {
                 if (saves.Count > 0)
                 {
-                    SaveItems(context, saves, plan.LibraryIds);
+                    SaveItems(context, saves);
                     context.ChangeTracker.Clear();
                     cancellationToken.ThrowIfCancellationRequested();
                 }
@@ -518,10 +518,10 @@ public sealed partial class BaseItemRepository
                 .ToDictionary(e => (e.ItemId, e.StartPositionTicks), e => (e.ImagePath, e.ImageDateModified));
     }
 
-    private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations, IReadOnlyList<Guid> libraryIds)
+    private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations)
     {
         // The plan says what happens to versions that a video no longer has.
-        new ItemWriter(context, _appHost, _logger).Save(PlanAncestry.GetRows(context, operations, libraryIds));
+        new ItemWriter(context, _appHost, _logger).Save(PlanAncestry.GetRows(context, operations));
         context.ChangeTracker.Clear();
 
         // The stored streams of a file that was not probed are still right.

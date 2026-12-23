@@ -93,7 +93,6 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         return ValueTask.FromResult(new PersistencePlan
         {
             LibraryId = input.LibraryId,
-            LibraryIds = GetLibraryIds(input.LibraryId, state),
             CorrelationId = request.CorrelationId,
             SubtreeRoot = input.SubtreeRoot,
             Operations = operations,
@@ -124,16 +123,17 @@ internal sealed class PersistencePlanner : IPersistencePlanner
                 ReplacementId = state.GetReplacement(i.Id)?.Id
             });
 
-    private static List<PersistenceOperation> CreateOperations(PlanState state)
+    private List<PersistenceOperation> CreateOperations(PlanState state)
     {
         var date = DateTime.UtcNow;
+        var libraries = _libraryManager.GetUserRootFolder().Children.OfType<ICollectionFolder>().ToList();
         var saves = state.Items
             .Where(i => i.IsWritten && (i.Stored is null || ChangeComparer.HasChanged(i)))
             .OrderBy(GetLevel)
             .Select(i =>
             {
                 i.Item.DateLastSaved = date;
-                return CreateSave(i);
+                return CreateSave(i, GetLibraryIds(i, libraries, state.Input.LibraryId));
             });
         return saves.Concat(CreateDeletes(state)).ToList();
     }
@@ -145,7 +145,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             : item.Item.ExtraType is not null ? 3
             : item.Item.IsFolder ? 0 : 1;
 
-    private static PersistenceOperation CreateSave(PlanItem item)
+    private static PersistenceOperation CreateSave(PlanItem item, IReadOnlyList<Guid> libraryIds)
     {
         var hasMoved = item.Stored is not null && !string.Equals(item.StoredPath, item.Item.Path, StringComparison.Ordinal);
         var reason = (item.Source?.UpdateType ?? ItemUpdateType.None) & ~ItemUpdateType.None;
@@ -157,6 +157,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             Previous = item.Stored,
             Source = item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
             ParentId = item.Item.ParentId.Equals(Guid.Empty) ? null : item.Item.ParentId,
+            LibraryIds = libraryIds,
             PreviousPath = hasMoved ? item.StoredPath : null,
             ReplacementId = item.Replacement?.Id,
             UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
@@ -175,19 +176,17 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private LibraryOptions GetLibraryOptions(Guid libraryId)
         => !libraryId.Equals(Guid.Empty) && _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
 
-    private List<Guid> GetLibraryIds(Guid libraryId, PlanState state)
+    // This has to be asked for each item. Libraries can share some of their folders, and a plan can change an item of another library,
+    // such as a version that a user has linked. When a library is removed, everything that is said to be in it is deleted.
+    private List<Guid> GetLibraryIds(PlanItem item, IReadOnlyList<ICollectionFolder> libraries, Guid scannedId)
     {
-        var path = state.Items.Find(i => i.IsWritten && !string.IsNullOrEmpty(i.Item.Path))?.Item.Path;
-        return _libraryManager.GetUserRootFolder().Children
-            .OfType<ICollectionFolder>()
-            .Where(l => path is not null && l.PhysicalLocations.Any(p => _fileSystem.ContainsSubPath(p, path)))
-            .Select(l => l.Id)
-            .Append(libraryId)
+        var path = item.Item.Path;
+        var ids = libraries
+            .Where(l => !string.IsNullOrEmpty(path) && l.PhysicalLocations.Any(p => _fileSystem.ContainsSubPath(p, path)))
+            .Select(l => l.Id);
 
-            // People, genres and the like are in no library.
-            .Where(id => !id.Equals(Guid.Empty))
-            .Distinct()
-            .ToList();
+        // People, genres and the like are in no library.
+        return (item.Source is null || scannedId.Equals(Guid.Empty) ? ids : ids.Append(scannedId)).Distinct().ToList();
     }
 
     private void LoadStored(PlanState state)

@@ -188,7 +188,6 @@ internal sealed class PersistenceHost : IAsyncDisposable
             Plan = new PersistencePlan
             {
                 LibraryId = LibraryId,
-                LibraryIds = items.SelectMany(r => r.Plan.LibraryIds).Distinct().ToList(),
                 CorrelationId = request.CorrelationId,
                 SubtreeRoot = items.Count == 1 ? items[0].Plan.SubtreeRoot : null,
                 Operations = items.SelectMany(r => r.Plan.Operations).ToList(),

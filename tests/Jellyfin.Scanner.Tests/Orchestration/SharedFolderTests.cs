@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,7 +15,8 @@ namespace Jellyfin.Scanner.Tests.Orchestration;
 
 /// <summary>
 /// A second library with a folder of the first one: the same folder, or one inside it. Like on the rest of the server, the folder
-/// has the type of the first library that has its top folder, whichever of them is scanned.
+/// has the type of the first library that has its top folder, whichever of them is scanned. What is only in one of the libraries
+/// stays out of the other.
 /// </summary>
 [Collection(ServerHostTests.Name)]
 public class SharedFolderTests
@@ -71,6 +73,72 @@ public class SharedFolderTests
 
         Assert.IsType<Movie>(Assert.Single(host.GetItems(), i => i.Path == host.GetPath(New)));
     }
+
+    // The first library also has a folder of its own. Small folders are stored together, and either of them can come first.
+    [Theory]
+    [InlineData("A shared folder")]
+    [InlineData("Shared folder")]
+    public async Task RemovedLibrary_LeavesWhatIsOnlyInTheOther(string sharedFolder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Film));
+        var shared = GetFolder(host, sharedFolder);
+        var sharedFilm = Path.Combine(shared, "Shared (2002)", "Shared (2002).mkv");
+        host.FileSystem.AddFile(sharedFilm, 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Shared.mblink"), shared);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), shared);
+        host.FileSystem.AddFile(Path.Combine(_views, "Second", "movies.collection"));
+        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+
+        await ScanAsync(host, new ScanRequest());
+
+        Assert.Single(host.Plans.Results, r => r.Inserted.Count > 0);
+        var film = host.GetItem<Movie>(Film).Id;
+        Assert.Equal(new[] { host.GetPath(Film), sharedFilm }.Order(StringComparer.Ordinal), GetMovies(host, "First"));
+        Assert.Equal([sharedFilm], GetMovies(host, "Second"));
+
+        host.FileSystem.Remove(Path.Combine(_views, "Second"));
+        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+
+        Assert.Equal(film, host.GetItem<Movie>(Film).Id);
+    }
+
+    // The plan for one library then changes an item of the other one.
+    [Fact]
+    public async Task LinkedVersionOfAnotherLibrary_StaysThere()
+    {
+        const string Version = "Film (2000)/Film (2000) - 4K.mkv";
+        await using var host = await CreateAsync(CollectionType.movies);
+        var other = GetFolder(host, "Other");
+        host.FileSystem.AddFile(Path.Combine(other, Version), 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), other);
+        host.FileSystem.AddFile(Path.Combine(_views, "Second", "movies.collection"));
+        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+        host.AddFile(New);
+        await ScanAsync(host, new ScanRequest());
+
+        // What VideosController does if a user merges two versions.
+        var primary = host.GetItem<Movie>(Film);
+        var version = host.GetItems().OfType<Movie>().Single(m => m.Path == Path.Combine(other, Version));
+        version.SetPrimaryVersionId(primary.Id);
+        primary.LinkedAlternateVersions = [new LinkedChild { ItemId = version.Id, Type = LinkedChildType.LinkedAlternateVersion }];
+        host.Save(version, primary);
+
+        host.Remove(Film);
+        await ScanAsync(host, new ScanRequest());
+
+        Assert.Null(host.GetItems().OfType<Movie>().Single(m => m.Id.Equals(version.Id)).PrimaryVersionId);
+        Assert.Equal([host.GetPath(New)], GetMovies(host, "First"));
+        Assert.Equal([version.Path], GetMovies(host, "Second"));
+    }
+
+    // Next to the folder of the first library.
+    private static string GetFolder(PersistenceHost host, string name) => Path.Combine(Path.GetDirectoryName(host.Library.RootPath)!, name);
+
+    private static List<string> GetMovies(PersistenceHost host, string library)
+        => host.LibraryManager.GetItemList(new InternalItemsQuery { AncestorIds = [GetLibraryId(host, library)], IncludeItemTypes = [BaseItemKind.Movie] })
+            .Select(i => i.Path)
+            .Order(StringComparer.Ordinal)
+            .ToList();
 
     private static async Task<PersistenceHost> CreateAsync(CollectionType? type)
     {

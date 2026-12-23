@@ -45,13 +45,13 @@ internal static class SingleItemPlan
                 Item = item,
                 Source = enriched,
                 ParentId = item.ParentId.Equals(Guid.Empty) ? null : item.ParentId,
+                LibraryIds = libraryIds,
                 UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
             }
         ];
         return new PersistencePlan
         {
             LibraryId = libraryId,
-            LibraryIds = libraryIds,
             CorrelationId = request.CorrelationId,
             Operations = operations,
             FollowUpJobs = FollowUpJobs.Create(operations, options, request)

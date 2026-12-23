@@ -733,7 +733,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         => new() { Id = id ?? Guid.NewGuid(), Name = name, Path = $"/media/movies/{name}.mkv", ParentId = _root.Id };
 
     private PersistencePlan CreatePlan(IReadOnlyList<PersistenceOperation> operations)
-        => new() { LibraryId = _library.Id, LibraryIds = [_library.Id], Operations = operations };
+        => new() { LibraryId = _library.Id, Operations = operations.Select(o => o with { LibraryIds = [_library.Id] }).ToList() };
 
     private Task ApplyAsync(params PersistenceOperation[] operations) => _repository.ApplyPersistencePlanAsync(CreatePlan(operations), CancellationToken.None);
 
