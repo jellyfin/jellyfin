@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,9 +37,14 @@ internal sealed class LyricsHandler : ItemJobHandler<AudioItem>
     public override string JobType => PostProcessingJobTypes.Lyrics;
 
     /// <inheritdoc />
+    protected override bool IsWanted(AudioItem item, LibraryOptions options)
+        => item is not AudioBook
+            && _lyricManager.GetSupportedProviders(item).Any(p => !options.DisabledLyricFetchers.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
+
+    /// <inheritdoc />
     protected override async ValueTask<PostProcessingJobOutcome> HandleAsync(AudioItem item, LibraryOptions options, PostProcessingJob job, CancellationToken cancellationToken)
     {
-        if (item is AudioBook || item.GetMediaStreams().Any(s => s.Type == MediaStreamType.Lyric))
+        if (item.GetMediaStreams().Any(s => s.Type == MediaStreamType.Lyric))
         {
             return PostProcessingJobOutcome.Skipped;
         }

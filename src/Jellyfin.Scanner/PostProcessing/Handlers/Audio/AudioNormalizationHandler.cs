@@ -53,13 +53,11 @@ internal sealed class AudioNormalizationHandler : ItemJobHandler<BaseItem>
     public override string JobType => PostProcessingJobTypes.AudioNormalization;
 
     /// <inheritdoc />
+    protected override bool IsWanted(BaseItem item, LibraryOptions options) => options.EnableLUFSScan;
+
+    /// <inheritdoc />
     protected override async ValueTask<PostProcessingJobOutcome> HandleAsync(BaseItem item, LibraryOptions options, PostProcessingJob job, CancellationToken cancellationToken)
     {
-        if (!options.EnableLUFSScan)
-        {
-            return PostProcessingJobOutcome.Skipped;
-        }
-
         // Jobs of scans are for files that are new or were modified, so what was measured before is out of date.
         var isModified = job.CorrelationId is not null;
         var paths = GetPaths(item);

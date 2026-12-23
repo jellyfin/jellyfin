@@ -6,10 +6,12 @@ using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.PostProcessing.Handlers.Audio;
 using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Lyrics;
+using MediaBrowser.Model.Providers;
 using Moq;
 using Xunit;
 
@@ -30,6 +32,7 @@ public class AudioHandlerTests
     {
         await using var host = await CreateAsync();
         var song = host.Library.GetItem<Audio>(First);
+        host.Lyrics.Setup(l => l.GetSupportedProviders(It.IsAny<BaseItem>())).Returns([new LyricProviderInfo { Name = "P", Id = "p" }]);
         host.Lyrics.Setup(l => l.SearchLyricsAsync(It.IsAny<LyricSearchRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
         // Nothing found.
@@ -47,7 +50,7 @@ public class AudioHandlerTests
         host.Lyrics.Invocations.Clear();
         host.Streams.Add(new MediaStream { Type = MediaStreamType.Lyric });
         Assert.Equal(PostProcessingJobOutcome.Skipped, await HandleAsync(host, PostProcessingJobTypes.Lyrics, song));
-        host.Lyrics.VerifyNoOtherCalls();
+        host.Lyrics.Verify(l => l.SearchLyricsAsync(It.IsAny<LyricSearchRequest>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

@@ -45,9 +45,12 @@ internal sealed class KeyframesHandler : ItemJobHandler<Video>
     public override string JobType => PostProcessingJobTypes.Keyframes;
 
     /// <inheritdoc />
+    protected override bool IsWanted(Video item, LibraryOptions options) => item is { VideoType: VideoType.VideoFile, IsPlaceHolder: false };
+
+    /// <inheritdoc />
     protected override ValueTask<PostProcessingJobOutcome> HandleAsync(Video item, LibraryOptions options, PostProcessingJob job, CancellationToken cancellationToken)
     {
-        if (item is not { VideoType: VideoType.VideoFile, IsPlaceHolder: false } || _keyframeManager.GetKeyframeData(item.Id).Count > 0)
+        if (_keyframeManager.GetKeyframeData(item.Id).Count > 0)
         {
             return ValueTask.FromResult(PostProcessingJobOutcome.Skipped);
         }

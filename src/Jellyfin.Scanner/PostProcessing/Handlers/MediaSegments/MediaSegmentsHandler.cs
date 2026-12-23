@@ -37,15 +37,16 @@ internal sealed class MediaSegmentsHandler : ItemJobHandler<BaseItem>
     public override string JobType => PostProcessingJobTypes.MediaSegments;
 
     /// <inheritdoc />
+    protected override bool IsWanted(BaseItem item, LibraryOptions options)
+        => item is Episode or Movie or AudioItem
+            && _mediaSegmentManager.GetSupportedProviders(item).Any(p => !options.DisabledMediaSegmentProviders.Contains(p.Name, StringComparer.OrdinalIgnoreCase));
+
+    /// <inheritdoc />
+    protected override bool IsAvailable(BaseItem item) => item.IsFileProtocol && FileExists(item.Path);
+
+    /// <inheritdoc />
     protected override async ValueTask<PostProcessingJobOutcome> HandleAsync(BaseItem item, LibraryOptions options, PostProcessingJob job, CancellationToken cancellationToken)
     {
-        if (item is not (Episode or Movie or AudioItem)
-            || !FileExists(item.Path)
-            || _mediaSegmentManager.GetSupportedProviders(item).All(p => options.DisabledMediaSegmentProviders.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
-        {
-            return PostProcessingJobOutcome.Skipped;
-        }
-
         // The providers get the segments that exist and decide whether there is something to do.
         await _mediaSegmentManager.RunSegmentPluginProviders(item, options, false, cancellationToken).ConfigureAwait(false);
         return PostProcessingJobOutcome.Completed;

@@ -68,13 +68,13 @@ internal sealed class SubtitlesHandler : ItemJobHandler<Video>
     public override string JobType => PostProcessingJobTypes.Subtitles;
 
     /// <inheritdoc />
+    protected override bool IsWanted(Video item, LibraryOptions options)
+        => item is { VideoType: VideoType.VideoFile, IsPlaceHolder: false }
+            && (_configurationManager.GetEncodingOptions().EnableSubtitleExtraction || options.SubtitleDownloadLanguages is { Length: > 0 });
+
+    /// <inheritdoc />
     protected override async ValueTask<PostProcessingJobOutcome> HandleAsync(Video item, LibraryOptions options, PostProcessingJob job, CancellationToken cancellationToken)
     {
-        if (item is not { VideoType: VideoType.VideoFile, IsPlaceHolder: false })
-        {
-            return PostProcessingJobOutcome.Skipped;
-        }
-
         var hasExtracted = await ExtractAsync(item, cancellationToken).ConfigureAwait(false);
         var hasDownloaded = await DownloadAsync(item, options, cancellationToken).ConfigureAwait(false);
         return hasExtracted || hasDownloaded ? PostProcessingJobOutcome.Completed : PostProcessingJobOutcome.Skipped;
