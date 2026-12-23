@@ -98,10 +98,7 @@ namespace MediaBrowser.Controller.Entities
 
         public static string GetPath(string name, bool normalizeName)
         {
-            // Trim the period at the end because windows will have a hard time with that
-            var validFilename = normalizeName ?
-                FileSystem.GetValidFilename(name).Trim().TrimEnd('.') :
-                name;
+            var validFilename = normalizeName ? GetItemByNameFolderName(name) : name;
 
             string subFolderPrefix = null;
 
@@ -116,9 +113,9 @@ namespace MediaBrowser.Controller.Entities
 
             var path = ConfigurationManager.ApplicationPaths.PeoplePath;
 
-            return string.IsNullOrEmpty(subFolderPrefix) ?
-                System.IO.Path.Combine(path, validFilename) :
-                System.IO.Path.Combine(path, subFolderPrefix, validFilename);
+            return string.IsNullOrEmpty(subFolderPrefix)
+                ? System.IO.Path.Combine(path, validFilename)
+                : System.IO.Path.Combine(path, subFolderPrefix, validFilename);
         }
 
         private string GetRebasedPath()

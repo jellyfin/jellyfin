@@ -142,7 +142,10 @@ public static class StreamingHelpers
         {
             var liveStreamInfo = await mediaSourceManager.GetLiveStreamWithDirectStreamProvider(streamingRequest.LiveStreamId, cancellationToken).ConfigureAwait(false);
             mediaSource = liveStreamInfo.Item1;
+
+#pragma warning disable CS0618
             state.DirectStreamProvider = liveStreamInfo.Item2;
+#pragma warning disable CS0618
 
             // The requested live stream is no longer open. This commonly happens when a client keeps
             // polling the HLS playlist (e.g. live.m3u8) after the stream was disposed because its
@@ -180,8 +183,8 @@ public static class StreamingHelpers
 
         if (string.IsNullOrEmpty(containerInternal))
         {
-            containerInternal = streamingRequest.Static ?
-                StreamBuilder.NormalizeMediaSourceFormatIntoSingleContainer(state.InputContainer, null, DlnaProfileType.Audio)
+            containerInternal = streamingRequest.Static
+                ? StreamBuilder.NormalizeMediaSourceFormatIntoSingleContainer(state.InputContainer, null, DlnaProfileType.Audio)
                 : GetOutputFileExtension(state, mediaSource);
         }
 
@@ -196,11 +199,6 @@ public static class StreamingHelpers
         else
         {
             state.OutputAudioBitrate = encodingHelper.GetAudioBitrateParam(streamingRequest.AudioBitRate, streamingRequest.AudioCodec, state.AudioStream, state.OutputAudioChannels) ?? 0;
-        }
-
-        if (outputAudioCodec.StartsWith("pcm_", StringComparison.Ordinal))
-        {
-            containerInternal = ".pcm";
         }
 
         if (state.VideoRequest is not null)

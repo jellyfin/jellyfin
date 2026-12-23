@@ -217,24 +217,7 @@ namespace Emby.Naming.Video
             for (var i = 0; i < videos.Count; i++)
             {
                 var video = videos[i];
-                var episodeResult = _episodePathParser.Parse(video.Files[0].Path, false);
-                string? key = null;
-                if (episodeResult.Success)
-                {
-                    if (episodeResult.IsByDate
-                        && episodeResult.Year.HasValue
-                        && episodeResult.Month.HasValue
-                        && episodeResult.Day.HasValue)
-                    {
-                        key = FormattableString.Invariant(
-                            $"D{episodeResult.Year.Value}{episodeResult.Month.Value:D2}{episodeResult.Day.Value:D2}");
-                    }
-                    else if (episodeResult.EpisodeNumber.HasValue)
-                    {
-                        key = FormattableString.Invariant(
-                            $"S{episodeResult.SeasonNumber ?? 0}E{episodeResult.EpisodeNumber.Value}");
-                    }
-                }
+                var key = GetEpisodeVersionKey(video.Files[0].Path);
 
                 if (key is null)
                 {
@@ -265,6 +248,29 @@ namespace Emby.Naming.Video
             return result;
         }
 
+        private string? GetEpisodeVersionKey(string path)
+        {
+            // Optimistic expressions are guesses, so they are not consulted here: merging is destructive,
+            // a file collapsed into the alternate versions of another one is no longer an episode of its own.
+            var episodeResult = _episodePathParser.Parse(path, false, isOptimistic: false, fillExtendedInfo: false);
+            if (!episodeResult.Success)
+            {
+                return null;
+            }
+
+            if (episodeResult.IsByDate)
+            {
+                return episodeResult.Year.HasValue && episodeResult.Month.HasValue && episodeResult.Day.HasValue
+                    ? FormattableString.Invariant(
+                        $"D{episodeResult.Year.Value}{episodeResult.Month.Value:D2}{episodeResult.Day.Value:D2}")
+                    : null;
+            }
+
+            return episodeResult.SeasonNumber.HasValue && episodeResult.EpisodeNumber.HasValue
+                ? FormattableString.Invariant($"S{episodeResult.SeasonNumber.Value}E{episodeResult.EpisodeNumber.Value}")
+                : null;
+        }
+
         private static VideoInfo OrganizeAlternateVersions(
             List<VideoInfo> videos,
             VideoInfo? primaryOverride = null,
@@ -273,9 +279,9 @@ namespace Emby.Naming.Video
             if (videos.Count > 1)
             {
                 var groups = videos
-                    .Select(x => (filename: x.Files[0].FileNameWithoutExtension.ToString(), value: x))
-                    .Select(x => (x.filename, resolutionMatch: ResolutionRegex().Match(x.filename), x.value))
-                    .GroupBy(x => x.resolutionMatch.Success)
+                    .Select(x => (FileName: x.Files[0].FileNameWithoutExtension.ToString(), Value: x))
+                    .Select(x => (x.FileName, ResolutionMatch: ResolutionRegex().Match(x.FileName), x.Value))
+                    .GroupBy(x => x.ResolutionMatch.Success)
                     .ToList();
 
                 videos = [];
@@ -285,13 +291,13 @@ namespace Emby.Naming.Video
                     if (group.Key)
                     {
                         videos.InsertRange(0, group
-                            .OrderByDescending(x => x.resolutionMatch.Value, _numericOrdinalComparer)
-                            .ThenBy(x => x.filename, _numericOrdinalComparer)
-                            .Select(x => x.value));
+                            .OrderByDescending(x => x.ResolutionMatch.Value, _numericOrdinalComparer)
+                            .ThenBy(x => x.FileName, _numericOrdinalComparer)
+                            .Select(x => x.Value));
                     }
                     else
                     {
-                        videos.AddRange(group.OrderBy(x => x.filename, _numericOrdinalComparer).Select(x => x.value));
+                        videos.AddRange(group.OrderBy(x => x.FileName, _numericOrdinalComparer).Select(x => x.Value));
                     }
                 }
             }
