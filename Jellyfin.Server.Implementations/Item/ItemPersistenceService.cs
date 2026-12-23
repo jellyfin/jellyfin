@@ -286,11 +286,14 @@ public class ItemPersistenceService : IItemPersistenceService
                     AudioStreamIndex = winner.AudioStreamIndex,
                     IsFavorite = winner.IsFavorite,
                     LastPlayedDate = winner.LastPlayedDate,
+                    LastSkippedDate = winner.LastSkippedDate,
                     Likes = winner.Likes,
+                    PartiallyPlayed = winner.PartiallyPlayed,
                     PlaybackPositionTicks = winner.PlaybackPositionTicks,
                     PlayCount = winner.PlayCount,
                     Played = winner.Played,
                     Rating = winner.Rating,
+                    SkipCount = winner.SkipCount,
                     SubtitleStreamIndex = winner.SubtitleStreamIndex
                 });
             }
