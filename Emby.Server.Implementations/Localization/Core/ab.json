@@ -1,3 +1,15 @@
 {
-    "AppDeviceValues": "Апп: {0}, Априбор: {1}"
+    "AppDeviceValues": "Апп: {0}, Априбор: {1}",
+    "Artists": "Артистцәа",
+    "Books": "Ашәҟәқәа",
+    "Collections": "Аколлекциақәа",
+    "Default": "Астандарт",
+    "Favorites": "Афаворитқәа",
+    "Folders": "Аԥапкақәа",
+    "Genres": "Ажанрқәа",
+    "HeaderContinueWatching": "Иацҵа абнара",
+    "Movies": "Афильмқәа",
+    "MusicVideos": "Амузыка клипқәа",
+    "Photos": "Асахьақәа",
+    "Shows": "Ашоуқәа"
 }
