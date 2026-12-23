@@ -129,7 +129,11 @@ internal sealed class ChangeDetector
         => !knownFile.IsPartOfOtherItem
             && (FileDates.IsRefreshDue(knownFile.DateLastRefreshedUtc, context.LibraryOptions.AutomaticRefreshIntervalDays)
                 || file.SidecarsLastModifiedUtc > knownFile.DateLastSavedUtc
-                || knownFile.ImagePaths.Any(p => !file.SidecarPaths.Contains(p, IdentityKey.PathComparer) && !_fileSystem.FileExists(p)));
+                || knownFile.ImagePaths.Any(p => !IsFound(p, file) && !_fileSystem.FileExists(p)));
+
+    // The image can be the file itself.
+    private static bool IsFound(string path, ScannedFile file)
+        => IdentityKey.PathComparer.Equals(path, file.Path) || file.SidecarPaths.Contains(path, IdentityKey.PathComparer);
 
     // Subtitles, audio tracks and lyrics are streams of the item, but not part of the file. A renamed one keeps its dates, so only the
     // paths tell that it is new. For a subtitle made of several files, it depends on which of them are there what is recorded.

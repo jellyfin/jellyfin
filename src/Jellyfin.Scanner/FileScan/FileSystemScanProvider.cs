@@ -277,7 +277,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         if (!isRoot)
         {
             content.ContainerMetadata.AddRange(FindContainerMetadata(files).Select(f => f.FullName));
-            ReadDisc(folder, files, content);
+            ReadDisc(folder, files, content, context);
         }
 
         foreach (var file in files.Where(f => HasExtension(f, _mediaExtensions)))
@@ -341,7 +341,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
     }
 
     // A DVD or BluRay structure is one media item, represented by the folder that contains it.
-    private void ReadDisc(FileSystemMetadata folder, List<FileSystemMetadata> files, FolderContent content)
+    private void ReadDisc(FileSystemMetadata folder, List<FileSystemMetadata> files, FolderContent content, ScanContext context)
     {
         var isDisc = false;
         foreach (var subfolder in content.Subfolders.ToArray())
@@ -352,7 +352,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
                 continue;
             }
 
-            var discFiles = _fileSystem.GetFiles(subfolder.FullName).ToList();
+            var discFiles = ListFolder(subfolder.FullName, context).Where(f => !f.IsDirectory).ToList();
             if (isDvd && !discFiles.Any(f => HasExtension(f, [DiscFolder.DvdVideoExtension])))
             {
                 continue;

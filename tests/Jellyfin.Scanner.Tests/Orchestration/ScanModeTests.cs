@@ -470,6 +470,29 @@ public class ScanModeTests
         Assert.True(host.GetItem<Series>("Other").HasImage(ImageType.Primary));
     }
 
+    // The folder of the series is listed before those of its seasons.
+    [Fact]
+    public async Task SeriesImageThatArrivesDuringAScan_IsNoticedByTheNext()
+    {
+        await using var host = await PersistenceHost.CreateAsync(CreateShows(), AddLocalImages);
+        await host.ScanAsync();
+
+        host.FileSystem.Listing = path =>
+        {
+            if (path == host.GetPath("Show/Season 1"))
+            {
+                host.FileSystem.Listing = null;
+                Touch(host, "Show/poster.jpg");
+            }
+        };
+        await host.ScanAsync();
+        Assert.Null(host.FileSystem.Listing);
+
+        await host.ScanAsync();
+        Assert.True(host.GetItem<Series>("Show").HasImage(ImageType.Primary));
+        Assert.True((await host.ScanAsync())[0].Plan.IsEmpty);
+    }
+
     [Fact]
     public async Task OldMetadata_IsRefreshedAfterTheIntervalOfTheLibrary()
     {
