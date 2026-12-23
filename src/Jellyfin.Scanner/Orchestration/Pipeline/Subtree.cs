@@ -50,4 +50,17 @@ internal sealed class Subtree
     public static IEnumerable<Subtree> Create(Guid libraryId, IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items, RemovedFiles removedFiles)
         => SubtreeDivider.Divide(containers, items, i => i.Source, removedFiles.GetAll())
             .Select(parts => new Subtree { LibraryId = libraryId, Parts = parts, RemovedFiles = removedFiles });
+
+    /// <summary>
+    /// Creates the subtrees for stored items, which can be from several libraries.
+    /// </summary>
+    /// <param name="containers">The containers.</param>
+    /// <param name="items">The other items.</param>
+    /// <returns>The subtrees, one library after the other.</returns>
+    public static IEnumerable<Subtree> Create(IReadOnlyCollection<ScanItem> containers, IReadOnlyCollection<ScanItem> items)
+        => containers.Concat(items).Select(i => i.Context.Root.LibraryId).Distinct().ToList().SelectMany(id => Create(
+            id,
+            containers.Where(c => c.Context.Root.LibraryId.Equals(id)).ToList(),
+            items.Where(i => i.Context.Root.LibraryId.Equals(id)).ToList(),
+            new RemovedFiles()));
 }

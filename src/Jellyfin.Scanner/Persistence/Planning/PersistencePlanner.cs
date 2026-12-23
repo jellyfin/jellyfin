@@ -90,6 +90,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _deletions.Plan(state);
 
         var operations = CreateOperations(state);
+        var outdatedIds = state.Items.Where(i => i.IsOutdated).Select(i => i.Id).ToList();
         return ValueTask.FromResult(new PersistencePlan
         {
             LibraryId = input.LibraryId,
@@ -100,8 +101,10 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             CheckedItems = input.Containers.Concat(input.Items)
                 .Where(i => i.Source.ExistingItemId is not null && i.Item.DateLastRefreshed >= input.StartedUtc)
                 .Select(i => i.Source.ExistingItemId!.Value)
+                .Except(outdatedIds)
                 .ToList(),
             CheckedUtc = input.StartedUtc.GetValueOrDefault(),
+            OutdatedItems = outdatedIds,
             FollowUpJobs = FollowUpJobs.Create(operations, GetLibraryOptions(input.LibraryId), request)
         });
     }
@@ -155,7 +158,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             ItemId = item.Id,
             Item = item.Item,
             Previous = item.Stored,
-            Source = item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
+            Source = item.IsOutdated ? null : item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
             ParentId = item.Item.ParentId.Equals(Guid.Empty) ? null : item.Item.ParentId,
             LibraryIds = libraryIds,
             PreviousPath = hasMoved ? item.StoredPath : null,
@@ -207,6 +210,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
             if (stored.Find(i => i.GetType() == item.Item.GetType() && state.FindStored(i.Id) is null) is { } same)
             {
                 state.SetStored(item, same);
+                item.KeepNewerItem(same);
             }
             else if (item.Container is null)
             {

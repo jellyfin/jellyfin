@@ -47,6 +47,12 @@ public sealed record PersistencePlan
     public DateTime CheckedUtc { get; init; }
 
     /// <summary>
+    /// Gets the stored items that somebody else has saved since Stage 3 loaded them, for example a user who edited them. What Stage 3
+    /// changed is not in the plan, because it would undo that. These items have to go through Stage 3 again.
+    /// </summary>
+    public IReadOnlyList<Guid> OutdatedItems { get; init; } = [];
+
+    /// <summary>
     /// Gets the post-processing jobs to enqueue once the plan has been committed.
     /// </summary>
     public IReadOnlyList<PostProcessingJob> FollowUpJobs { get; init; } = [];

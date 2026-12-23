@@ -24,12 +24,16 @@ internal sealed class ScanPipeline : IScanRunner
     // Enough to keep Stage 3 busy while a large subtree waits for its last item.
     private const int MaxWaitingSubtrees = 8;
 
+    // Somebody who edits an item needs longer than a refresh of it, so more than one is rare. It must not go on forever, though.
+    private const int MaxAttemptsForOutdatedItems = 3;
+
     private readonly FileSource _fileSource;
     private readonly StoredItemSource _storedItemSource;
     private readonly SubtreeEnricher _enricher;
     private readonly SubtreeWriter _writer;
     private readonly MetadataSaveQueue _savers;
     private readonly UnreadLists _unreadLists;
+    private readonly OutdatedItems _outdatedItems;
     private readonly NewNameRefresher _newNames;
     private readonly RefreshReporter _refreshReporter;
     private readonly FileScanScopeFactory _scopes;
@@ -48,6 +52,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="writer">Stage 4.</param>
     /// <param name="savers">Writes metadata files.</param>
     /// <param name="unreadLists">Has the playlists and box sets that are read at the end.</param>
+    /// <param name="outdatedItems">Reads items again that somebody else has saved.</param>
     /// <param name="newNames">Refreshes new genres, studios and artists.</param>
     /// <param name="refreshReporter">Tells the dashboard about the progress.</param>
     /// <param name="scopes">Creates the cache of a scan.</param>
@@ -63,6 +68,7 @@ internal sealed class ScanPipeline : IScanRunner
         SubtreeWriter writer,
         MetadataSaveQueue savers,
         UnreadLists unreadLists,
+        OutdatedItems outdatedItems,
         NewNameRefresher newNames,
         RefreshReporter refreshReporter,
         FileScanScopeFactory scopes,
@@ -78,6 +84,7 @@ internal sealed class ScanPipeline : IScanRunner
         _writer = writer;
         _savers = savers;
         _unreadLists = unreadLists;
+        _outdatedItems = outdatedItems;
         _newNames = newNames;
         _refreshReporter = refreshReporter;
         _scopes = scopes;
@@ -157,6 +164,18 @@ internal sealed class ScanPipeline : IScanRunner
 
             // Stages 3 and 4 for the playlists and box sets whose items had to be stored first.
             await RunStagesAsync(_unreadLists.Take(run).ToAsyncEnumerable(), run, cancellationToken).ConfigureAwait(false);
+
+            // Stages 3 and 4 again for what somebody else has saved in between.
+            for (var attempt = 0; attempt < MaxAttemptsForOutdatedItems && !run.OutdatedItems.IsEmpty; attempt++)
+            {
+                await RunStagesAsync(_outdatedItems.Take(run).ToAsyncEnumerable(), run, cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var item in run.OutdatedItems)
+            {
+                _logger.LogWarning("{Path} is saved by somebody else all the time, so it was not refreshed", item.Source.Item.Path ?? item.Source.Item.Name);
+            }
+
             await CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             return (ScanStatus.Completed, null);
         }

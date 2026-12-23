@@ -57,6 +57,7 @@ internal sealed class SubtreeWriter : IDisposable
             await foreach (var result in _persister.WriteAsync(input, run.Request, cancellationToken).ConfigureAwait(false))
             {
                 AddTotals(result, run);
+                AddOutdatedItems(result, source, run);
                 savedItems += result.Inserted.Count + result.Updated.Count + result.Moved.Count;
                 queuedJobs += result.QueuedJobs;
             }
@@ -95,6 +96,19 @@ internal sealed class SubtreeWriter : IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _gate.Dispose();
+
+    private static void AddOutdatedItems(PersistenceResult result, Subtree source, ScanRun run)
+    {
+        if (!result.Committed || result.Plan.OutdatedItems.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var item in source.Parts.SelectMany(p => p.Containers.Concat(p.Items)).Where(i => i.Source.ExistingItemId is { } id && result.Plan.OutdatedItems.Contains(id)))
+        {
+            run.OutdatedItems.Enqueue(item);
+        }
+    }
 
     private static void AddTotals(PersistenceResult result, ScanRun run)
     {

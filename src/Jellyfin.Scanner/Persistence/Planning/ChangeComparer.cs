@@ -17,6 +17,11 @@ internal static class ChangeComparer
     /// <returns><c>true</c> if it differs from what is stored.</returns>
     public static bool HasChanged(PlanItem planItem)
     {
+        if (planItem.IsOutdated)
+        {
+            return planItem.IsChanged;
+        }
+
         if (planItem.IsChanged || planItem.Source is { MetadataChanged: true } or { ImagesChanged: true } or { WasFileModified: true } or { WasProbed: true })
         {
             return true;

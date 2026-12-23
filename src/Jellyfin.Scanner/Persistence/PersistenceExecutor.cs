@@ -65,7 +65,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        if (plan.IsEmpty && plan.CheckedItems.Count == 0)
+        if (plan.IsEmpty && plan.CheckedItems.Count + plan.OutdatedItems.Count == 0)
         {
             return new PersistenceResult { Plan = plan, Committed = true };
         }

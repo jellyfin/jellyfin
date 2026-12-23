@@ -63,17 +63,10 @@ internal sealed class StoredItemSource : ISubtreeSource
         var (containers, items) = _storedItems.Read(_storedItems.AddDescendants(run.Request.ItemIds), GetContext);
 
         run.Progress.AddSearchedLibrary(containers.Count + items.Count);
-        foreach (var libraryId in containers.Concat(items).Select(i => i.Context.Root.LibraryId).Distinct().ToList())
+        foreach (var subtree in Subtree.Create(containers, items))
         {
-            foreach (var subtree in Subtree.Create(
-                libraryId,
-                containers.Where(i => i.Context.Root.LibraryId.Equals(libraryId)).ToList(),
-                items.Where(i => i.Context.Root.LibraryId.Equals(libraryId)).ToList(),
-                new RemovedFiles()))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return subtree;
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return subtree;
         }
 
         ScanContext GetContext(BaseItem item)

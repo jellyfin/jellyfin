@@ -105,6 +105,11 @@ internal sealed class PlanItem
     public bool IsDropped { get; set; }
 
     /// <summary>
+    /// Gets a value indicating whether somebody else has saved the item since Stage 3 loaded it.
+    /// </summary>
+    public bool IsOutdated { get; private set; }
+
+    /// <summary>
     /// Gets or sets the item that takes over the playlist entries and user data of this one, which stays.
     /// </summary>
     public PlanItem? Replacement { get; set; }
@@ -155,6 +160,21 @@ internal sealed class PlanItem
         StoredContainerIds = GetContainerIds(stored);
         WasOwned = !stored.OwnerId.Equals(Guid.Empty);
         _id = stored.Id;
+    }
+
+    /// <summary>
+    /// Leaves the item as it is stored if somebody else has saved it since Stage 3 loaded it. The result of Stage 3 does not have what
+    /// they changed.
+    /// </summary>
+    /// <param name="stored">The item as it is stored now.</param>
+    public void KeepNewerItem(BaseItem stored)
+    {
+        // A new item can turn out to be stored as well, but was never loaded.
+        if (Source?.Source.ExistingItemId is { } id && id.Equals(stored.Id) && Item.DateLastSaved != stored.DateLastSaved)
+        {
+            Item = stored;
+            IsOutdated = true;
+        }
     }
 
     /// <summary>

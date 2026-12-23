@@ -55,6 +55,11 @@ internal sealed class ScanRun
     public ConcurrentQueue<(BaseItem List, ScanContext Context)> UnreadLists { get; } = new();
 
     /// <summary>
+    /// Gets the items that Stage 4 did not write, because somebody else has saved them since Stage 3 loaded them.
+    /// </summary>
+    public ConcurrentQueue<ScanItem> OutdatedItems { get; } = new();
+
+    /// <summary>
     /// Gets or sets a value indicating whether everything that a playlist or box set can name is stored.
     /// </summary>
     public bool IsEverythingStored { get; set; }
