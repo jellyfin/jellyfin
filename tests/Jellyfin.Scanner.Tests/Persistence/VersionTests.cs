@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Persistence.Deletion;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -13,8 +14,10 @@ using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using MediaBrowser.Providers.MediaInfo;
 using Microsoft.Extensions.DependencyInjection;
@@ -228,6 +231,91 @@ public class VersionTests
         Assert.Equal(primary.Id, GetCollectedId(host));
         Assert.True(host.IsPlayed(primary));
         Assert.True(host.IsPlayed(version));
+    }
+
+    // The version that stays is an item of its own from then on, also if the other one becomes a version of something else.
+    [Theory]
+    [InlineData(First, Second, "Abc (1990)/Abc (1990).mkv")]
+    [InlineData(First, Second, "Zed (1990)/Zed (1990).mkv")]
+    [InlineData(First, Second, "Alien (1979)/Alien (1979) - 4K.mkv")]
+    [InlineData("Show/Season 1/Show S01E01 - A.mkv", "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 2/Show S02E05.mkv")]
+    public async Task PrimaryMovedAway_LeavesTheOtherVersions(string first, string second, string target)
+    {
+        var third = second.Replace("- B", "- C", StringComparison.Ordinal);
+        await using var host = await CreateAsync(first == First ? CollectionType.movies : CollectionType.tvshows, first, second, third, Unrelated);
+        var (movedId, leftId) = (GetVideo(host, first).Id, GetVideo(host, second).Id);
+
+        host.Move(first, target);
+        await host.ScanAsync();
+
+        var left = GetVideo(host, second);
+        Assert.Equal((leftId, null, Guid.Empty), (left.Id, left.PrimaryVersionId, left.OwnerId));
+        Assert.Equal([host.GetPath(third)], left.LocalAlternateVersions);
+        Assert.Equal((leftId, leftId), (GetVideo(host, third).PrimaryVersionId, GetVideo(host, third).OwnerId));
+        var moved = GetVideo(host, target);
+        Assert.Equal((movedId, 0), (moved.Id, moved.LocalAlternateVersions.Length));
+        Assert.NotEqual(leftId, moved.PrimaryVersionId);
+        AssertLinksMatchVersions(host);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(First, Second, "Abc (1990)/Abc (1990).mkv")]
+    [InlineData(First, Second, "Zed (1990)/Zed (1990).mkv")]
+    [InlineData(First, Second, "Alien (1979)/Alien (1979) - 4K.mkv")]
+    [InlineData("Show/Season 1/Show S01E01 - A.mkv", "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 2/Show S02E05.mkv")]
+    public async Task VersionMovedAway_IsNoLongerListed(string first, string second, string target)
+    {
+        var third = second.Replace("- B", "- C", StringComparison.Ordinal);
+        await using var host = await CreateAsync(first == First ? CollectionType.movies : CollectionType.tvshows, first, second, third, Unrelated);
+        var movedId = GetVideo(host, second).Id;
+
+        host.Move(second, target);
+        await host.ScanAsync();
+
+        Assert.Equal([host.GetPath(third)], GetVideo(host, first).LocalAlternateVersions);
+        var moved = GetVideo(host, target);
+        Assert.Equal(movedId, moved.Id);
+        Assert.NotEqual(GetVideo(host, first).Id, moved.PrimaryVersionId);
+        AssertLinksMatchVersions(host);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    // The trailer stays next to the version that is left, so it belongs to that one.
+    [Fact]
+    public async Task PrimaryMovedAway_LeavesItsTrailer()
+    {
+        await using var host = await CreateAsync(First, Second, "Dune (1984)/Dune (1984)-trailer.mkv");
+
+        host.Move(First, "Zed (1990)/Zed (1990).mkv");
+        await host.ScanAsync();
+
+        Assert.Equal(host.GetItem<Movie>(Second).Id, Assert.Single(host.GetItems().OfType<Trailer>()).OwnerId);
+    }
+
+    // The server keeps a downloaded poster in a folder of the item, which is deleted together with it.
+    [Theory]
+    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.Full)]
+    public async Task RemovedPrimary_LeavesThePosterToTheVersion(ScanMode mode)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", CollectionType.movies, First + "\n" + Second), s =>
+        {
+            AddProbe(s);
+            s.AddSingleton<IEnrichmentInterceptor, PosterDownloader>();
+        });
+        host.AddFile(Second, 1001);
+        host.GetService<ItemFileCleaner>().DeleteFolder = host.FileSystem.Remove;
+        await host.ScanAsync();
+        var folders = GetMovies(host).Select(m => (Id: m.Id.ToString("N"), Poster: m.GetImagePath(ImageType.Primary, 0))).ToList();
+        Assert.All(folders, f => Assert.Contains(f.Id, f.Poster, StringComparison.Ordinal));
+
+        host.Remove(First);
+        await host.ScanAsync(mode);
+
+        var poster = host.GetItem<Movie>(Second).GetImagePath(ImageType.Primary, 0);
+        Assert.True(host.FileSystem.FileExists(poster), poster);
+        Assert.False(host.FileSystem.FileExists(folders[0].Poster));
     }
 
     // A playlist can have the same movie several times.
@@ -465,6 +553,16 @@ public class VersionTests
 
     private static Movie[] GetMovies(PersistenceHost host) => host.GetItems().OfType<Movie>().OrderBy(m => m.Path, StringComparer.Ordinal).ToArray();
 
+    // The database has the versions twice: as a list of paths and as links.
+    private static void AssertLinksMatchVersions(PersistenceHost host)
+    {
+        using var context = host.CreateDbContext();
+        var links = context.LinkedChildren.Where(l => l.ChildType == Jellyfin.Database.Implementations.Entities.LinkedChildType.LocalAlternateVersion).Select(l => new { l.ParentId, l.ChildId }).ToList();
+        Assert.Equal(
+            host.GetItems().OfType<Video>().Where(v => v.PrimaryVersionId is not null).Select(v => (v.PrimaryVersionId!.Value, v.Id)).Order(),
+            links.Select(l => (l.ParentId, l.ChildId)).Order());
+    }
+
     private static Video GetVideo(PersistenceHost host, string file) => host.GetItems().OfType<Video>().Single(v => v.Path == host.GetPath(file));
 
     private static void AddToCollection(PersistenceHost host, BaseItem item)
@@ -529,5 +627,28 @@ public class VersionTests
         });
         services.AddSingleton(encoder.Object);
         services.AddSingleton<IMetadataProvider, ProbeProvider>();
+    }
+
+    /// <summary>
+    /// Does what Stage 3 does with the poster that a provider has for a movie.
+    /// </summary>
+    private sealed class PosterDownloader(IFileSystem fileSystem) : IEnrichmentInterceptor
+    {
+        public string Name => "Posters";
+
+        public int Order => 0;
+
+        public ValueTask<EnrichedItem> InterceptAsync(EnrichedItem item, ScanContext context, EnrichmentOptions options, CancellationToken cancellationToken)
+        {
+            if (item.Item is not Movie movie || movie.HasImage(ImageType.Primary))
+            {
+                return ValueTask.FromResult(item);
+            }
+
+            var path = System.IO.Path.Combine(movie.GetInternalMetadataPath(), "poster.jpg");
+            ((InMemoryFileSystem)fileSystem).AddFile(path, 10);
+            movie.ImageInfos = [new ItemImageInfo { Path = path, Type = ImageType.Primary }];
+            return ValueTask.FromResult(item with { Images = movie.ImageInfos, ImagesChanged = true });
+        }
     }
 }

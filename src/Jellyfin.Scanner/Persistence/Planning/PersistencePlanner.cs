@@ -151,18 +151,17 @@ internal sealed class PersistencePlanner : IPersistencePlanner
 
     private static PersistenceOperation CreateSave(PlanItem item, IReadOnlyList<Guid> libraryIds)
     {
-        var hasMoved = item.Stored is not null && !string.Equals(item.StoredPath, item.Item.Path, StringComparison.Ordinal);
         var reason = (item.Source?.UpdateType ?? ItemUpdateType.None) & ~ItemUpdateType.None;
         return new PersistenceOperation
         {
-            Kind = item.Stored is null ? PersistenceOperationKind.Insert : hasMoved ? PersistenceOperationKind.Move : PersistenceOperationKind.Update,
+            Kind = item.Stored is null ? PersistenceOperationKind.Insert : item.HasMoved ? PersistenceOperationKind.Move : PersistenceOperationKind.Update,
             ItemId = item.Id,
             Item = item.Item,
             Previous = item.Stored,
             Source = item.IsOutdated ? null : item.Source is null || ReferenceEquals(item.Source.Item, item.Item) ? item.Source : item.Source with { Item = item.Item },
             ParentId = item.Item.ParentId.Equals(Guid.Empty) ? null : item.Item.ParentId,
             LibraryIds = libraryIds,
-            PreviousPath = hasMoved ? item.StoredPath : null,
+            PreviousPath = item.HasMoved ? item.StoredPath : null,
             ReplacementId = item.Replacement?.Id,
             UpdateReason = reason == 0 ? ItemUpdateType.MetadataImport : reason
         };

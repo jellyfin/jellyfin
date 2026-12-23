@@ -311,6 +311,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<VersionPlanner>();
         services.AddSingleton<DeletionPlanner>();
         services.AddSingleton<ItemFileCleaner>();
+        services.AddSingleton<VersionImages>();
         services.AddSingleton<UserDataKeyReader>();
         services.AddSingleton<UserDataHeirFinder>();
         services.AddSingleton<LibraryEventPublisher>();

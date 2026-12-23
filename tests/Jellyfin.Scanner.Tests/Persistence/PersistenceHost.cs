@@ -71,6 +71,11 @@ internal sealed class PersistenceHost : IAsyncDisposable
             services.AddSingleton(new AudioTagReader(_ => new Track(), NullLogger<AudioTagReader>.Instance));
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
+        GetService<VersionImages>().CopyFile = (source, destination) =>
+        {
+            var file = FileSystem.GetFileInfo(source);
+            FileSystem.AddFile(destination, file.Length, file.LastWriteTimeUtc);
+        };
 
         // They do not change, and would be in the way of what a test looks for in the plans and events.
         GetService<ScanLibraries>().UpdateLibraryFolders = _ => Task.CompletedTask;

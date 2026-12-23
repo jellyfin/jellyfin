@@ -25,6 +25,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     private readonly UserDataKeyReader _userDataKeys;
     private readonly LibraryEventPublisher _events;
     private readonly ItemFileCleaner _files;
+    private readonly VersionImages _images;
     private readonly MetadataSaveQueue _savers;
     private readonly ILogger<PersistenceExecutor> _logger;
     private readonly IPostProcessingQueue? _postProcessing;
@@ -37,6 +38,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     /// <param name="userDataKeys">Reads the keys of user data.</param>
     /// <param name="events">Raises the events.</param>
     /// <param name="files">Deletes the files of deleted items.</param>
+    /// <param name="images">Copies the images of versions.</param>
     /// <param name="savers">Writes metadata files.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="postProcessing">The queue of Stage 5, if there is one.</param>
@@ -46,6 +48,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
         UserDataKeyReader userDataKeys,
         LibraryEventPublisher events,
         ItemFileCleaner files,
+        VersionImages images,
         MetadataSaveQueue savers,
         ILogger<PersistenceExecutor> logger,
         IPostProcessingQueue? postProcessing = null)
@@ -55,6 +58,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
         _userDataKeys = userDataKeys;
         _events = events;
         _files = files;
+        _images = images;
         _savers = savers;
         _logger = logger;
         _postProcessing = postProcessing;
@@ -79,6 +83,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
                 await _externalDataManager.DeleteExternalItemDataAsync(operation.Item!, cancellationToken).ConfigureAwait(false);
             }
 
+            _images.Copy(plan);
             plan = _userDataKeys.AddKeys(plan);
             reroutedIds = await _itemRepository.ApplyPersistencePlanAsync(plan, cancellationToken).ConfigureAwait(false);
         }

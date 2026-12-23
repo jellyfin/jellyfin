@@ -62,7 +62,7 @@ internal sealed class VersionPlanner
     }
 
     /// <summary>
-    /// Connects the versions and parts with their video, and keeps versions together whose main one is gone.
+    /// Connects the versions and parts with their video, and keeps versions together whose main one is gone or was moved away.
     /// </summary>
     /// <param name="state">The state of the plan. The IDs of the items have to be final.</param>
     public void Update(PlanState state)
@@ -74,16 +74,21 @@ internal sealed class VersionPlanner
 
         var gone = state.Removed.Values.Concat(state.Deleted).OfType<Video>().Where(v => v.ExtraType is null).ToList();
         var demoted = state.Items.Where(i => i is { Primary: not null, IsPart: false, IsWritten: true, WasOwned: false, Stored: not null }).ToList();
+        var moved = state.Items.Where(i => i is { IsPart: false, IsWritten: true, HasMoved: true, Item: Video { ExtraType: null } } && (i.HadVersions || i.StoredPrimaryId is not null)).ToList();
         var previousPrimaries = gone.Where(v => IsPrimary(v)).Concat(demoted.Select(i => (Video)i.Stored!)).ToList();
-        if (gone.Count == 0 && demoted.Count == 0)
+        if (gone.Count == 0 && demoted.Count == 0 && moved.Count == 0)
         {
             return;
         }
 
-        var owned = _storedItems.GetOwned(previousPrimaries.Select(v => v.Id)).ToLookup(i => i.OwnerId);
+        var owned = _storedItems.GetOwned(previousPrimaries.Select(v => v.Id).Concat(moved.Where(i => i.HadVersions).Select(i => i.Id))).ToLookup(i => i.OwnerId);
         var others = _storedItems.GetByIds(
             previousPrimaries.SelectMany(v => v.LinkedAlternateVersions.Select(l => l.ItemId ?? Guid.Empty))
-                .Concat(gone.Where(v => !IsPrimary(v)).Select(GetPrimaryId)));
+                .Concat(gone.Where(v => !IsPrimary(v)).Select(GetPrimaryId))
+                .Concat(moved.Select(i => i.StoredPrimaryId).OfType<Guid>()));
+
+        // Before the others, because what stays behind does not go where the moved one goes.
+        SeparateMoved(state, moved, owned, others);
 
         foreach (var item in demoted)
         {
@@ -155,31 +160,72 @@ internal sealed class VersionPlanner
         item.Set(video.PresentationUniqueKey, video.CreatePresentationUniqueKey(), v => video.PresentationUniqueKey = v);
     }
 
+    // A file that was moved to another folder is no longer a version of what is still in the old one. The scan did not look at those that
+    // stay there, because they did not change.
+    private static void SeparateMoved(PlanState state, IEnumerable<PlanItem> moved, ILookup<Guid, BaseItem> owned, Dictionary<Guid, BaseItem> others)
+    {
+        // These can turn up somewhere else as well. Until then, they are not left behind.
+        var missingIds = state.Input.RemovedFiles.Concat(state.Input.MovableFiles).Select(f => f.KnownItemId).OfType<Guid>().ToHashSet();
+        foreach (var item in moved)
+        {
+            if (item.StoredPrimaryId is { } primaryId)
+            {
+                if (item.Primary?.Id.Equals(primaryId) != true && !missingIds.Contains(primaryId))
+                {
+                    RemoveFromPrimary(state, primaryId, item.Id, item.StoredPath, others);
+                }
+
+                continue;
+            }
+
+            var left = owned[item.Id].Where(i => !missingIds.Contains(i.Id) && !state.IsGone(i.Id) && state.FindStored(i.Id) is null).ToList();
+            if (left.Where(i => IsLocalVersion(i, item.Id)).MinBy(i => i.Path, IdentityKey.PathComparer) is { } first)
+            {
+                MoveGroup(state, item.Id, [], left, Promote(state, first));
+            }
+        }
+    }
+
+    private static PlanItem Promote(PlanState state, BaseItem version)
+    {
+        var item = state.GetOrAdd(version);
+        item.Set(item.Item.OwnerId, Guid.Empty, v => item.Item.OwnerId = v);
+        SetPrimary(item, null);
+        return item;
+    }
+
     private static void RemoveFromPrimary(PlanState state, Video video, Dictionary<Guid, BaseItem> stored)
     {
-        var primaryId = GetPrimaryId(video);
+        if (RemoveFromPrimary(state, GetPrimaryId(video), video.Id, video.Path, stored) is { } primary)
+        {
+            DeleteRemoved(state, video, primary.Target);
+        }
+    }
+
+    private static PlanItem? RemoveFromPrimary(PlanState state, Guid primaryId, Guid id, string? path, Dictionary<Guid, BaseItem> stored)
+    {
         var primary = state.FindStored(primaryId)
             ?? state.GetReplacement(primaryId)
             ?? (!state.IsGone(primaryId) && stored.TryGetValue(primaryId, out var item) ? state.GetOrAdd(item) : null);
         if (primary?.Item is not Video primaryVideo)
         {
-            return;
+            return null;
         }
 
         // If the video itself was found by the scan, it already has the right files.
         if (primary.Source is null)
         {
-            SetPaths(primary, primaryVideo.LocalAlternateVersions, p => p != video.Path, v => primaryVideo.LocalAlternateVersions = v);
-            SetPaths(primary, primaryVideo.AdditionalParts, p => p != video.Path, v => primaryVideo.AdditionalParts = v);
+            SetPaths(primary, primaryVideo.LocalAlternateVersions, p => p != path, v => primaryVideo.LocalAlternateVersions = v);
+            SetPaths(primary, primaryVideo.AdditionalParts, p => p != path, v => primaryVideo.AdditionalParts = v);
         }
 
-        if (primaryVideo.LinkedAlternateVersions.Any(l => l.ItemId.Equals(video.Id)))
+        if (primaryVideo.LinkedAlternateVersions.Any(l => l.ItemId.Equals(id)))
         {
-            primaryVideo.LinkedAlternateVersions = primaryVideo.LinkedAlternateVersions.Where(l => !l.ItemId.Equals(video.Id)).ToArray();
+            primaryVideo.LinkedAlternateVersions = primaryVideo.LinkedAlternateVersions.Where(l => !l.ItemId.Equals(id)).ToArray();
             primary.IsChanged = true;
         }
 
-        DeleteRemoved(state, video, primary.Target);
+        return primary;
     }
 
     private static void SetPaths(PlanItem item, string[] current, Func<string, bool> isKept, Action<string[]> setValue)
@@ -230,15 +276,7 @@ internal sealed class VersionPlanner
             return (planned.Primary ?? planned).Target;
         }
 
-        if (versions.Count == 0)
-        {
-            return null;
-        }
-
-        var first = state.GetOrAdd(versions[0]);
-        first.Set(first.Item.OwnerId, Guid.Empty, v => first.Item.OwnerId = v);
-        SetPrimary(first, null);
-        return first;
+        return versions.Count == 0 ? null : Promote(state, versions[0]);
     }
 
     // Moves everything that belongs to a video over to another one.

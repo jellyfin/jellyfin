@@ -65,6 +65,21 @@ internal sealed class PlanItem
     public bool WasOwned { get; private set; }
 
     /// <summary>
+    /// Gets the ID of the main video that the item was stored as a version of, if any.
+    /// </summary>
+    public Guid? StoredPrimaryId { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the item was stored as the main video of others.
+    /// </summary>
+    public bool HadVersions { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the file is somewhere else than what is stored says.
+    /// </summary>
+    public bool HasMoved => Stored is not null && !string.Equals(StoredPath, Item.Path, StringComparison.Ordinal);
+
+    /// <summary>
     /// Gets the ID that the earlier stages gave the item, and by which other items refer to it.
     /// </summary>
     public Guid OriginalId { get; }
@@ -171,6 +186,8 @@ internal sealed class PlanItem
         StoredParentId = stored.ParentId;
         StoredContainerIds = GetContainerIds(stored);
         WasOwned = !stored.OwnerId.Equals(Guid.Empty);
+        StoredPrimaryId = (stored as Video)?.PrimaryVersionId;
+        HadVersions = stored is Video { LocalAlternateVersions.Length: > 0 };
         _id = stored.Id;
     }
 
