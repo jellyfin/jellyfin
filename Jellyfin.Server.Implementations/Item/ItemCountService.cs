@@ -218,8 +218,8 @@ public class ItemCountService : IItemCountService
         var seriesTypeName = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Series];
         var episodeRollUp = RollsUpEpisodes(kind, relatedItemKinds)
                 && Array.Exists(grouped, g => string.Equals(g.Type, seriesTypeName, StringComparison.Ordinal))
-            ? CountEpisodesOfLinkedSeries(related, keyedLinks)
-            : null;
+                    ? CountEpisodesOfLinkedSeries(related, keyedLinks)
+                    : null;
 
         foreach (var group in grouped.GroupBy(g => g.Key))
         {

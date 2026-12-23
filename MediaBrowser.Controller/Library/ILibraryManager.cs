@@ -686,8 +686,6 @@ namespace MediaBrowser.Controller.Library
         /// <returns>QueryResult&lt;BaseItem&gt;.</returns>
         QueryResult<BaseItem> QueryItems(InternalItemsQuery query);
 
-        string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem = null);
-
         /// <summary>
         /// Converts the image to local.
         /// </summary>

@@ -217,7 +217,11 @@ namespace MediaBrowser.Controller.Entities
         [JsonIgnore]
         public virtual string Name
         {
-            get => _name;
+            get
+            {
+                return _name;
+            }
+
             set
             {
                 _name = value;
@@ -542,7 +546,11 @@ namespace MediaBrowser.Controller.Entities
         [JsonIgnore]
         public string ForcedSortName
         {
-            get => _forcedSortName;
+            get
+            {
+                return _forcedSortName;
+            }
+
             set
             {
                 _forcedSortName = value;
@@ -575,7 +583,10 @@ namespace MediaBrowser.Controller.Entities
                 return _sortName;
             }
 
-            set => _sortName = value;
+            set
+            {
+                _sortName = value;
+            }
         }
 
         [JsonIgnore]
@@ -1251,7 +1262,7 @@ namespace MediaBrowser.Controller.Entities
             return false;
         }
 
-        public virtual IReadOnlyList<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
+        public virtual IReadOnlyList<MediaSourceInfo> GetMediaSources()
         {
             if (SourceType == SourceType.Channel)
             {
@@ -1266,7 +1277,7 @@ namespace MediaBrowser.Controller.Entities
 
             var list = GetAllItemsForMediaSources().ToList();
             var commonPrefix = GetCommonNamePrefix(list);
-            var result = list.Select(i => GetVersionInfo(enablePathSubstitution, i.Item, i.MediaSourceType, commonPrefix)).ToList();
+            var result = list.Select(i => GetVersionInfo(i.Item, i.MediaSourceType, commonPrefix)).ToList();
 
             if (IsActiveRecording())
             {
@@ -1292,7 +1303,7 @@ namespace MediaBrowser.Controller.Entities
             return Enumerable.Empty<(BaseItem, MediaSourceType)>();
         }
 
-        private MediaSourceInfo GetVersionInfo(bool enablePathSubstitution, BaseItem item, MediaSourceType type, string commonPrefix = null)
+        private MediaSourceInfo GetVersionInfo(BaseItem item, MediaSourceType type, string commonPrefix = null)
         {
             ArgumentNullException.ThrowIfNull(item);
 
@@ -1306,7 +1317,7 @@ namespace MediaBrowser.Controller.Entities
                 MediaStreams = MediaSourceManager.GetMediaStreams(item.Id),
                 MediaAttachments = MediaSourceManager.GetMediaAttachments(item.Id),
                 Name = GetMediaSourceName(item, commonPrefix),
-                Path = enablePathSubstitution ? GetMappedPath(item, itemPath, protocol) : itemPath,
+                Path = itemPath,
                 RunTimeTicks = item.RunTimeTicks,
                 Container = item.Container,
                 Size = item.Size,
@@ -2870,16 +2881,6 @@ namespace MediaBrowser.Controller.Entities
             }
 
             return hasChanges;
-        }
-
-        protected static string GetMappedPath(BaseItem item, string path, MediaProtocol? protocol)
-        {
-            if (protocol == MediaProtocol.File)
-            {
-                return LibraryManager.GetPathAfterNetworkSubstitution(path, item);
-            }
-
-            return path;
         }
 
         public virtual void FillUserDataDtoValues(

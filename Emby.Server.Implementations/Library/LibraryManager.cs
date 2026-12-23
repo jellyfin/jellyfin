@@ -751,7 +751,7 @@ namespace Emby.Server.Implementations.Library
                 list.Add(_pathManager.GetChapterImageFolderPath(video));
 
                 // Subtitles and attachments
-                foreach (var mediaSource in item.GetMediaSources(false))
+                foreach (var mediaSource in item.GetMediaSources())
                 {
                     var subtitleFolder = _pathManager.GetSubtitleFolderPath(mediaSource.Id);
                     if (subtitleFolder is not null)
@@ -3278,8 +3278,8 @@ namespace Emby.Server.Implementations.Library
             // List.Find is more performant than FirstOrDefault due to enumerator allocation
             return GetCollectionFolders(item)
                 .Find(folder => folder is CollectionFolder) is CollectionFolder collectionFolder2
-                ? collectionFolder2.GetLibraryOptions()
-                : new LibraryOptions();
+                    ? collectionFolder2.GetLibraryOptions()
+                    : new LibraryOptions();
         }
 
         public CollectionType? GetContentType(BaseItem item)
@@ -4013,19 +4013,6 @@ namespace Emby.Server.Implementations.Library
             ExtraType.Short => "NameExtraShort",
             _ => "NameExtraUnknown"
         };
-
-        public string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem)
-        {
-            foreach (var map in _configurationManager.Configuration.PathSubstitutions)
-            {
-                if (path.TryReplaceSubPath(map.From, map.To, out var newPath))
-                {
-                    return newPath;
-                }
-            }
-
-            return path;
-        }
 
         public IReadOnlyList<PersonInfo> GetPeople(InternalPeopleQuery query)
         {
