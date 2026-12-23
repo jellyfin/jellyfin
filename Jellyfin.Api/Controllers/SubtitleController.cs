@@ -364,7 +364,7 @@ public class SubtitleController : BaseJellyfinApiController
             return NotFound();
         }
 
-        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, false, CancellationToken.None).ConfigureAwait(false);
+        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, CancellationToken.None).ConfigureAwait(false);
 
         var runtime = mediaSource.RunTimeTicks ?? -1;
 
@@ -503,7 +503,7 @@ public class SubtitleController : BaseJellyfinApiController
         }
 
         var idString = id.ToString("N", CultureInfo.InvariantCulture);
-        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item, false)
+        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item)
             .FirstOrDefault(i => string.Equals(i.Id, mediaSourceId ?? idString, StringComparison.OrdinalIgnoreCase));
 
         var subtitleStream = mediaSource?.MediaStreams

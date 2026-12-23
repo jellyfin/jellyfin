@@ -218,8 +218,6 @@ public class ServerConfiguration : BaseApplicationConfiguration
 
     public int ImageExtractionTimeoutMs { get; set; }
 
-    public PathSubstitution[] PathSubstitutions { get; set; } = Array.Empty<PathSubstitution>();
-
     /// <summary>
     /// Gets or sets a value indicating whether slow server responses should be logged as a warning.
     /// </summary>
