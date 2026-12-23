@@ -7,7 +7,9 @@ The staged library scanner. It finds the media files of a library, works out wha
 - [Refreshing a single item](#refreshing-a-single-item)
 - [Progress](#progress)
 - [Settings](#settings)
+- [When post-processing runs](#when-post-processing-runs)
 - [Excluding files and folders](#excluding-files-and-folders)
+- [Rules for the code](#rules-for-the-code)
 - [Extending it from a plugin](#extending-it-from-a-plugin)
 - [Deprecated and removed plugin interfaces](#deprecated-and-removed-plugin-interfaces)
 
@@ -22,13 +24,23 @@ The staged library scanner. It finds the media files of a library, works out wha
 | 4. Persistence | Plans all database changes of a part of the library and writes them in one go | `Persistence` |
 | 5. Post-processing | Runs slow work such as trickplay images from a queue that survives a restart | `PostProcessing` |
 
-At the end of a `Full` or `Incremental` scan, new genres, studios, and artists without a folder get their metadata and images. This has to wait until everything is stored, because the image of a genre is made from the images of its items.
+`Orchestration` connects the stages, decides how much runs at once, and queues scan requests. Each library is only scanned once at a time, but different libraries can be scanned at the same time. `Identity` is not a stage: several of them use it to find out whether something is stored already.
+
+Stages 1 to 2.5 go through a whole library first, because what a file is can depend on the files around it. Then the library is divided into transactions. A series or an artist is never split, and small parts share a transaction. While one is written, Stage 3 already works on the next ones. If a transaction fails, its parts are stored one by one, so that one broken item does not keep the others out.
+
+Some things have to wait until everything else is stored. They come at the end of a scan, in this order:
+
+1. Playlists and box sets in a library folder are read, because their files can name anything in any library.
+2. Genres, studios, people and artists that nothing uses any more are deleted, and automatic collections are updated.
+3. New genres, studios, and artists without a folder get their metadata and images. The image of a genre is made from the images of its items. This only happens in `Full` and `Incremental` scans that may ask online providers.
+
+An album is refreshed as a whole when one of its songs is new or changed, because its runtime, artists and genres come from the songs. A deleted song only counts the next time.
 
 A folder whose name contains `[boxset]`, or that holds a `collection.xml`, is a box set. If there is media in it, the box set contains that media. If not, it is a box set of its own, with the items that its `collection.xml` lists.
 
 The other versions and additional parts of a video are items of their own, but they go through the stages together with it. Stage 3 probes each new or changed file among them, and Stage 4 gives them the metadata of the main video. If one cannot be read, it is stored without streams and tried again in the next scan.
 
-`Orchestration` connects the stages. It also queues scan requests, so that each library is only scanned once at a time. `Identity` is not a stage: several of them use it to find out whether something is stored already.
+### Modes
 
 A request has one of these modes:
 
@@ -36,9 +48,22 @@ A request has one of these modes:
 | --- | --- |
 | `Full` | Every file in the requested libraries, changed or not |
 | `Incremental` | Only new, changed and removed files in the requested libraries |
-| `Path` | Only the given paths |
+| `Path` | Only the given paths. The library monitor uses this for changed files |
 | `MetadataOnly` | No files. The given items get their metadata again |
 | `ImagesOnly` | No files. The given items get their images again |
+
+A `Path` scan costs about as much as what is in the path, not as much as the library. It only reads the files in the path from the database, but all folders of the library, because a series can have been moved from anywhere. At the end, it only checks the names and collections of the items that it has changed or deleted.
+
+### Files that can be a movie or an episode
+
+In a library with mixed content, a name such as `8x10.mkv` can be that of a movie or of an episode. The scanner looks at these, in this order, until one is clearly ahead:
+
+1. What the file is stored as, unless that was only a guess.
+2. The name. `S01E01` is always an episode.
+3. The other videos in the folder. Episodes rarely come alone. Other versions, parts and extras of the same video do not count.
+4. The online providers of the library: whether they know a movie or a series with that name.
+
+If it is still not clear, the file is stored as what is most likely. No metadata file is written for it, and each scan tries to decide again.
 
 ## How items are recognised
 
@@ -59,6 +84,16 @@ A moved or renamed file keeps its item, and with it the ID, the watched state, a
 - Provider IDs that are about something else do not count, such as the album ID of a track. Neither does `0`.
 - The provider ID of an episode only counts together with its season and episode number, because some metadata files give all episodes the ID of the series. An episode that gets another number and another file at the same time is therefore a new item.
 - People, genres and studios are found by their name. The case does not matter by default, but accents do. For artists, accents and punctuation do not matter either.
+
+### Watched state of deleted items
+
+If an item is deleted, what users did with it is kept, such as the watched state. It goes to an item with the same user data key, such as another file of the same movie or episode. The scanner looks for one in this order:
+
+1. The version that takes the place of a deleted one.
+2. What is left in the same folder.
+3. What the same scan has added anywhere.
+
+Other copies do not get anything, because the user can have done something else with them. If there is no such item, the state is kept for one that is added later. Only the scheduled task that cleans up user data deletes it, if it is older than 90 days. That task has no trigger by default.
 
 ### IDs
 
@@ -83,7 +118,7 @@ An architecture test fails if a stage creates an ID itself, or compares items wi
 
 A refresh of something that is made from files goes through the scan queue: `MetadataOnly` for an item, with a `Path` scan before it for a folder, and a scan of the whole library for a library.
 
-Some things are not made from files, so no scan finds them: user views, channels, Live TV, and the libraries themselves. `IItemRefresher` refreshes one such item right away, with the same enrichment and persistence stages. It also probes an item that is about to be played, because that cannot wait for a scan.
+Some things are not made from files, so no scan finds them: user views, channels, Live TV, and the libraries themselves. `IItemRefresher` refreshes one such item right away, with Stages 3 and 4. It does not wait for running scans. It also probes an item that is about to be played, because that cannot wait for a scan.
 
 | To do this | Call |
 | --- | --- |
@@ -103,7 +138,7 @@ Some things are not made from files, so no scan finds them: user views, channels
 
 All of them need an administrator. A `POST` to one of the two `Refresh` addresses starts a refresh. It answers right away, before it is done.
 
-- `State` is `Idle`, `Queued` or `Running`.
+- `State` is `Idle`, `Waiting` (for another scan), `Stopping` or `Running`.
 - Each scan has its mode, stage, percentage and start time. It also has the number of files found and identified, of items enriched and stored, and of post-processing jobs queued.
 - The stages run at the same time for different items, so `Stage` is the furthest one that has started.
 - An item is also `Running` while its whole library is scanned, even if nobody asked for a refresh of the item itself.
@@ -120,9 +155,9 @@ A value of zero or less means the default.
 | --- | --- | --- |
 | `FileScanMaxDegreeOfParallelism` | 1 | Folders of one library that are listed at once. Libraries are scanned one after another |
 | `IdentificationMaxDegreeOfParallelism` | 0 (number of processors) | Files that are identified at once |
-| `EnrichmentMaxDegreeOfParallelism` | 4 | Items that get metadata at once |
-| `MetadataProviderLimits` | none | Requests to single online providers |
-| `PersistenceMaxDegreeOfParallelism` | 1 | Nothing yet. There is always exactly one writer |
+| `EnrichmentMaxDegreeOfParallelism` | 4 | Items that get metadata at once, in all running scans together. This includes online searches for files that can be a movie or an episode |
+| `MetadataProviderLimits` | none | Requests to single online providers, including those for lists of images and for the images themselves |
+| `PersistenceMaxDegreeOfParallelism` | 1 | Nothing yet. All scans together write one transaction after the other |
 | `PostProcessingMaxDegreeOfParallelism` | 1 | Post-processing jobs of all types together |
 | `PostProcessingJobLimits` | 1 for each type | Post-processing jobs of single types |
 
@@ -130,7 +165,7 @@ When to change them:
 
 - **Several disks:** raise `FileScanMaxDegreeOfParallelism` if the folders of a library are on different disks. On a single hard disk, a higher value usually makes the scan slower.
 - **A provider rejects requests:** add a limit for that provider rather than lowering `EnrichmentMaxDegreeOfParallelism`, which slows down everything else too.
-- **Faster post-processing:** raise `PostProcessingMaxDegreeOfParallelism`. To run several jobs of the same type at once, raise the limit of that type as well.
+- **Faster post-processing:** raise `PostProcessingMaxDegreeOfParallelism`. To run several jobs of the same type at once, raise the limit of that type as well. This does not help while the jobs [wait for their time](#when-post-processing-runs).
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -156,6 +191,24 @@ In a provider limit, a `MaxDegreeOfParallelism` of zero means no limit. The job 
 
 One more setting matters during a scan. `KeepLibraryMonitorRunning` (default `true`) keeps watching for file changes while a scan runs. Set it to `false` if a network share cannot handle both at once.
 
+`LibraryScanFanoutConcurrency` in the server's own configuration has no effect any more. It is only still there so that the API does not change. Use the settings above instead.
+
+## When post-processing runs
+
+No job starts while a scan is running. After that, it depends on the triggers of the scheduled task that does the same work:
+
+| Trigger of the task | When the jobs run | Default of |
+| --- | --- | --- |
+| Interval | At any time | `Subtitles`, `Lyrics`, `AudioNormalization`, `MediaSegments` |
+| Time of the day with a time limit | From then until the limit. A job that is still running then stops, and starts again the next time | `ChapterImages` (02:00, four hours) |
+| Time of the day without a time limit, or the start of the server | When the task has started | `Trickplay` (03:00) |
+| None | Only when somebody starts the task | `Keyframes` |
+
+- If the library has `ExtractChapterImagesDuringLibraryScan` or `ExtractTrickplayImagesDuringLibraryScan` set, these jobs run right after the scan, whatever the trigger.
+- Job types of plugins have no task and run at any time.
+- Jobs only make what is missing. To make trickplay images again, refresh the item with `FullRefresh` and `regenerateTrickplay`. If the task has no trigger, this waits until somebody starts it.
+- A job that fails is tried up to five times, after 5 minutes at first and then after four times as long each time. Then the scheduled task does not ask for it again for seven days.
+
 ## Excluding files and folders
 
 A file or folder is left out as soon as one rule excludes it. Nothing inside an excluded folder is looked at.
@@ -176,6 +229,8 @@ These always apply, whatever the case of the name:
 
 The full list is in [BuiltInPatternIgnoreRule.cs](FileScan/Ignore/BuiltInPatternIgnoreRule.cs).
 
+Stage 2 also leaves out a video with the word `sample` anywhere in its name, such as `Movie-sample.mkv`, but only if there is another video in the folder. Alone, it is taken for a video with that word in its title. In a library with mixed content, the episodes in the folder of a series are always kept.
+
 ### `.ignore` files
 
 Put a file named `.ignore` into a library folder to exclude things in that folder and below it.
@@ -194,6 +249,38 @@ Unsorted/
 # All ISO images
 *.iso
 ```
+
+An administrator can get all rules, and the `.ignore` files of each library, from `GET /System/Scans/Exclusions`.
+
+## Rules for the code
+
+Each stage only does its own work. Architecture tests in `tests/Jellyfin.Scanner.Tests/Architecture` fail if one of these rules is broken:
+
+| Rule | Because |
+| --- | --- |
+| A folder only uses those before it: `Configuration`, `Interception`, `Threading`, `Identity`, `FileScan`, `Identification`, `Aggregation`, `Enrichment`, `Persistence`, `PostProcessing`, `Orchestration` | A stage must not depend on what happens to its result |
+| Stages 1 to 3 do not write to the database. They only use the services that are listed in `ScannerArchitectureRules` | Two stages that write at the same time can overwrite each other |
+| Stages do not start parallel work. `Orchestration` does that | Only it knows what else is running |
+| Stage 1 does not ask for the type of the library | It finds files. What they are is up to Stage 2, and for files next to them, such as subtitles, up to Stage 3. Stage 1 only knows whether images in the library are photos |
+| Stage 2.5 does not look at file extensions | Stage 2 has done that |
+| `Orchestration` does not make plans or use the database. It only announces the start and end of a scan to it, and has the libraries themselves updated | It passes on what the stages return |
+| Only `Identity` creates IDs, and nothing compares items with `BaseItem.Equals` | See [How items are recognised](#how-items-are-recognised) |
+
+If a stage needs a new service, a test fails until the service is added to the list. Only add it if it cannot write to the database, start a scan or do the work of another stage. Some methods of `ILibraryManager` create items although their name does not say so, such as `GetNamedView`.
+
+The tests read the compiled code. They do not see a task that is started and never awaited, or a write that is hidden behind an allowed service. For the latter, `StageWriteTests` runs Stages 1 to 3 on several libraries and checks that the database stays the same.
+
+What a scan finds is only written by the `PersistenceExecutor` of Stage 4. These write something else, and do it themselves:
+
+| Class | What it writes |
+| --- | --- |
+| `LibraryFolderUpdater` | The libraries, before a scan starts. Everything in a scan refers to them |
+| `CollectionAggregator` | Automatic collections, through the collection manager |
+| `TmdbMissingEpisodeAggregator` | Missing episodes. A scheduled task uses the same code without a scan |
+| `MetadataSaveQueue` | The date of an item after its metadata file was written |
+| Handlers of Stage 5 | Their own results |
+
+The two aggregators run at the end of a scan, while no other scan can write.
 
 ## Extending it from a plugin
 
@@ -214,12 +301,23 @@ There are two kinds. Some interfaces do a part of the work of a stage. The inter
 
 A plugin's `IContainerResolver`, `IMetadataEnricher` or `IPostProcessingJobHandler` replaces the built-in one for the same container, item or job. Use the interceptor to change only a part of the result.
 
+An `IFileClassificationProvider` returns one of these for a file:
+
+| Result | Meaning |
+| --- | --- |
+| `null` | It does not know the file, and the next one is asked |
+| One or more candidates | What the file can be. The next one is asked as well, unless `IsConclusive` is set. If no candidate is clearly ahead at the end, [Stage 3 decides](#files-that-can-be-a-movie-or-an-episode) |
+| `IdentificationResult.NotAnItem` | The file belongs to another one, such as the second part of a movie. An item that it already has is not deleted because of that |
+| `IdentificationResult.Excluded` | The file does not belong in the library, such as a sample. An item that it already has is deleted |
+
 About interceptors:
 
 - They run in the order of `Order`, and each sees the changes of those before it.
 - If one fails, the error is logged and the scan goes on without its change.
 - The first two can return `null` to leave a file out of the scan. If the file is already in the library, its item stays as it is.
+- An `IIdentificationInterceptor` that adds a candidate has to set its `VideoType`, `IsoType` and `IsShortcut` as well. For the candidates of classifiers, the scanner works them out from the path.
 - `IEnrichmentInterceptor` has to set `MetadataChanged` or `ImagesChanged` after a change. Otherwise the item may not be stored.
+- `IPersistenceInterceptor` gets the stored version of an item in `Previous` if the plan updates or moves it. It must not change that one.
 - They are called for many items at once, so they must be thread safe, and the scan waits for them.
 
 The scanner creates all of these, so a class that needs `ILibraryScanner` has to ask for `Lazy<ILibraryScanner>`.
@@ -229,12 +327,18 @@ To run something after a scan, implement `IScanAggregator.CompleteScanAsync`:
 - It is called once everything is stored, in the order of `Order`. If one aggregator fails, the others still run.
 - It can return a plan with changes to the library, or `null`.
 - It can refresh single items with `IProviderManager.RefreshSingleItem`.
-- It is also called after `Path` scans, which run whenever the library monitor finds a change. To leave those out, check `result.Request.Mode`.
+- It is also called after `Path` scans, which run whenever the library monitor finds a change. To leave those out, check `result.Request.Mode`. If it has to run then too, only look at what the scan has changed. `AggregateSubtreeAsync` gets every plan for that. Going through the whole library would take longer than the scan.
 - The next scan of the same library waits for it. Slow work on single items belongs in an `IPostProcessingJobHandler`.
 
 `LibraryPosterAggregator` and `DatabaseStatisticsAggregator` in `Emby.Server.Implementations` are short examples.
 
-Existing metadata, image and NFO providers keep working without changes.
+An `IPostProcessingJobHandler` can have a job type of its own. Queue its jobs with `IPostProcessingQueue.EnqueueAsync`. If `ReplaceExisting` is set, somebody has asked to make again what is already there.
+
+### Metadata, image and NFO providers
+
+Existing providers keep working without changes, unless they expect the item in the database. A provider is asked before a new item is stored, so `ILibraryManager.GetItemById` does not find it yet. The containers of the item, such as its series and season, are found.
+
+`ItemLookupInfo.IsAutomated` is always `true`, also if somebody has started the refresh.
 
 ### Recognising items
 
@@ -295,6 +399,7 @@ These are gone. A plugin that uses one of them has to be changed and built again
 | `Folder.ReleaseCachedChildren` | Nothing. A scan does not load the children of folders |
 | `Folder.LimitedConcurrencyLibraryScheduler`, `ILimitedConcurrencyLibraryScheduler`, `LimitedConcurrencyLibraryScheduler` | The `MaxDegreeOfParallelism` [settings](#settings) of the stages |
 | `FileData` | `IDirectoryService` |
+| `ProbeProvider.FetchAsync`, `FetchVideoInfo`, `FetchAudioInfo` | `ProbeProvider.ProbeAsync` with an `IProbeResultSink`, which gets the streams, chapters, attachments and people. Nothing is written to the database |
 | `LinkedChildComparer` | Nothing |
 
 These are still there, but have other parameters:
@@ -302,6 +407,7 @@ These are still there, but have other parameters:
 | Member | Now |
 | --- | --- |
 | `ILibraryManager.ValidateTopLibraryFolders` | Without `removeRoot`. A library whose folder is gone is always removed |
+| `ProbeProvider` | The constructor is without the managers and repositories for chapters, subtitles, attachments and streams. The class is no longer an `ICustomMetadataProvider` |
 | `ILibraryManager.AddParts`, `IProviderManager.AddParts` | Without resolvers, ignore rules, post-scan tasks and metadata services. Only the server calls them |
 
 `ILibraryManager` and `IItemRepository` have new members, which a plugin class that implements one of them has to add.
