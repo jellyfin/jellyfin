@@ -102,7 +102,6 @@ namespace Jellyfin.Server.Filters
                     {
                         "MessageType", new OpenApiSchema
                         {
-                            Enum = Enum.GetValues<SessionMessageType>().Select(type => (JsonNode)JsonValue.Create(type.ToString())!).ToList(),
                             AllOf = new List<IOpenApiSchema>
                             {
                                 new OpenApiSchemaReference(nameof(SessionMessageType), null, null)
