@@ -20,6 +20,11 @@ internal sealed class UnchangedSiblings
     private bool _needsRefresh;
 
     /// <summary>
+    /// Gets the folders with new or changed files.
+    /// </summary>
+    public HashSet<string> ChangedFolders { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Adds a file. Those of a folder come one after the other.
     /// </summary>
     /// <param name="file">The file.</param>
@@ -40,6 +45,7 @@ internal sealed class UnchangedSiblings
         else
         {
             _isChanged = true;
+            ChangedFolders.Add(folder);
         }
     }
 

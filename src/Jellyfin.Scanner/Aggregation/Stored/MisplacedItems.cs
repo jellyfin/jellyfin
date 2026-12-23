@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Jellyfin.Scanner.Aggregation.Containers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 
@@ -15,14 +16,17 @@ namespace Jellyfin.Scanner.Aggregation.Stored;
 internal sealed class MisplacedItems
 {
     private readonly LibraryStructures _structures;
+    private readonly CarrierFactory _carriers;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MisplacedItems"/> class.
     /// </summary>
     /// <param name="structures">The structure of the libraries.</param>
-    public MisplacedItems(LibraryStructures structures)
+    /// <param name="carriers">Knows what the folder of a file is about.</param>
+    public MisplacedItems(LibraryStructures structures, CarrierFactory carriers)
     {
         _structures = structures;
+        _carriers = carriers;
     }
 
     /// <summary>
@@ -47,7 +51,18 @@ internal sealed class MisplacedItems
     }
 
     /// <summary>
-    /// Checks whether the item of a file is in another folder than it would be if the file was new, or belongs to one that is gone.
+    /// Gets a function that finds the items of files that were loaded.
+    /// </summary>
+    /// <param name="context">The scan context.</param>
+    /// <returns>The function. It returns <c>null</c> if there is no item.</returns>
+    public Func<string, KnownItem?> GetFinder(ScanContext context)
+    {
+        var structure = _structures.Get(context);
+        return path => structure.FindFile(path) ?? structure.FindOwnedFile(path);
+    }
+
+    /// <summary>
+    /// Checks whether the item of a file is in another container than it would be if the file was new, or belongs to one that is gone.
     /// </summary>
     /// <param name="result">What the file is.</param>
     /// <param name="isRemoved">Tells whether the file of an item is gone.</param>
@@ -65,13 +80,36 @@ internal sealed class MisplacedItems
             return false;
         }
 
-        // An extra has an owner, not a folder.
-        if (!item.OwnerId.Equals(Guid.Empty) || candidate.Kind == MediaKind.Extra)
+        // An extra has an owner, not a folder. Stage 4 decides which version of a video that is.
+        if (candidate.Kind == MediaKind.Extra)
         {
-            return isRemoved(item.OwnerId);
+            return item.OwnerId.Equals(Guid.Empty)
+                || isRemoved(item.OwnerId)
+                || (structure.Find(item.OwnerId) is { IsVersion: false } owner && !IsSamePath(owner, candidate.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)));
         }
 
-        var foundPath = candidate.Containers.LastOrDefault(c => !string.IsNullOrEmpty(c.Path))?.Path;
-        return IdentityKey.FromOptionalPath(structure.GetParent(item)?.Path) != IdentityKey.FromOptionalPath(foundPath);
+        // What belonged to another item is one of its own now.
+        if (!item.OwnerId.Equals(Guid.Empty))
+        {
+            return true;
+        }
+
+        return !IsSame(structure.GetParent(item), ContainerPaths.FindParent(result.File.Path, candidate.Containers))
+            || (candidate.Kind == MediaKind.Episode && !IsInSeason(item, candidate, structure))
+            || item.IsInMixedFolder != _carriers.IsInMixedFolder(result.File, candidate, context);
+    }
+
+    private static bool IsSame(KnownItem? stored, ContainerKey? found)
+        => IsSamePath(stored, found) && (found is null || ContainerTypes.GetKind(stored!.Type) == found.Kind);
+
+    private static bool IsSamePath(KnownItem? stored, ContainerKey? found)
+        => IdentityKey.FromOptionalPath(stored?.Path) == IdentityKey.FromOptionalPath(found?.Path);
+
+    // An episode does not have to be in the folder of its season or series.
+    private static bool IsInSeason(KnownItem item, IdentificationCandidate candidate, LibraryStructure structure)
+    {
+        var season = structure.Find(item.SeasonId);
+        return IsSamePath(season, candidate.Containers.LastOrDefault(c => c.Kind == ContainerKind.Season))
+            && (season is null || IsSamePath(structure.Find(season.ParentId), candidate.Containers.FirstOrDefault(c => c.Kind == ContainerKind.Series)));
     }
 }

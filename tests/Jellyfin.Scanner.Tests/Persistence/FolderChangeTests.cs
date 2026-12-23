@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Tests.Baseline;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Scanning.Model;
+using Xunit;
+
+namespace Jellyfin.Scanner.Tests.Persistence;
+
+/// <summary>
+/// A file that comes or goes can turn the folders above it into something else. The files in them that did not change have to follow.
+/// </summary>
+[Collection(ServerHostTests.Name)]
+public class FolderChangeTests
+{
+    /// <summary>
+    /// Gets a library, its files, and the change: <c>+</c> for a new file, <c>-</c> for a deleted one.
+    /// </summary>
+    public static TheoryData<CollectionType?, string, string> Changes { get; } = new()
+    {
+        { CollectionType.music, "Artist/song.mp3", "+Artist/Album/1.mp3" },
+        { CollectionType.music, "Artist/song.mp3 | Artist/Album/1.mp3", "-Artist/Album/1.mp3" },
+        { CollectionType.music, "Artist/CD1/1.mp3 | Artist/CD2/1.mp3", "+Artist/Bonus/1.mp3" },
+        { CollectionType.music, "Artist/CD1/1.mp3 | Artist/CD2/1.mp3 | Artist/Bonus/1.mp3", "-Artist/Bonus/1.mp3" },
+        { CollectionType.music, "Artist/Album/CD1/1.mp3 | Artist/Album/CD2/1.mp3", "+Artist/Album/Bonus/1.mp3" },
+        { CollectionType.music, "Artist/1.mp3", "+Artist/artist.nfo" },
+        { CollectionType.movies, "A/A.mkv", "+A/Second/B.mkv" },
+        { CollectionType.movies, "A/A.mkv | A/Second/B.mkv", "-A/Second/B.mkv" },
+        { CollectionType.movies, "A/A.mkv | A/Subtitles/A.srt", "+A/Second/B.mkv" },
+        { CollectionType.movies, "A/A.mkv | A/Subtitles/A.srt | A/Second/B.mkv", "-A/Second/B.mkv" },
+        { CollectionType.movies, "A/A.mkv | A/Subtitles/A.srt", "+A/Deep/Second/B.mkv" },
+        { CollectionType.homevideos, "A/a.mp4", "+A/B/b.mp4" },
+        { CollectionType.homevideos, "A/a.mp4", "+A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/a.mp4 | A/IMG_1.jpg", "-A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/a.mp4 | A/b.mp4", "+A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/a.mp4 | A/b.mp4 | A/IMG_1.jpg", "-A/IMG_1.jpg" },
+        { CollectionType.musicvideos, "Artist/a.mp4", "+Artist/B/b.mp4" },
+        { null, "Show/B.mkv", "+Show/Season 1/Show S01E01.mkv" },
+        { null, "Show/B.mkv | Show/Season 1/Show S01E01.mkv", "-Show/Season 1/Show S01E01.mkv" },
+        { null, "Show/Part/B.mkv", "+Show/tvshow.nfo" },
+        { null, "Show/Old/Show S01E01.mkv", "+Show/Season 2/Show S02E01.mkv" },
+        { null, "Show S01E01.mkv", "+Show/Season 1/Show S01E02.mkv" },
+        { null, "Show S01E01.mkv | Show/Season 1/Show S01E02.mkv", "-Show/Season 1/Show S01E02.mkv" },
+        { CollectionType.tvshows, "Show/Show S01E01.mkv", "+Show/Season 2/Show S02E01.mkv" },
+        { CollectionType.tvshows, "Show/Show S01E01.mkv", "+Show/Season 1/Show S01E02.mkv" },
+        { CollectionType.tvshows, "Show/Show S01E01.mkv | Show/Season 1/Show S01E02.mkv", "-Show/Season 1/Show S01E02.mkv" },
+        { CollectionType.tvshows, "Show/Extras 1/Show S01E01.mkv", "+Show/Extras 1/season.nfo" },
+        { null, "Show/B.mkv | Show/trailers/T.mkv", "+Show/Season 1/Show S01E01.mkv" },
+        { null, "Show/B.mkv | Show/trailers/T.mkv | Show/Season 1/Show S01E01.mkv", "-Show/Season 1/Show S01E01.mkv" },
+        { CollectionType.movies, "A/A.mkv | A/trailers/T.mkv", "+A/Second/B.mkv" },
+        { CollectionType.books, "Author/Book.epub", "+Author/Other/Second.epub" },
+        { CollectionType.books, "Author/Book/a.mp3", "+Author/Book/Part/b.mp3" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task UnchangedFiles_FollowTheirFolder(CollectionType? type, string files, string change)
+    {
+        var before = files.Split(" | ");
+        var changed = change[1..];
+        await using var expected = await CreateAsync(type, change[0] == '+' ? [.. before, changed] : before.Where(f => f != changed));
+        await using var host = await CreateAsync(type, before);
+        var ids = host.GetItems().Where(i => !i.IsFolder).Select(i => (i.GetType(), i.Path, i.Id)).ToHashSet();
+
+        Change(host, change);
+        await host.ScanAsync();
+
+        Assert.Equal(Describe(expected), Describe(host));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        Assert.Empty(host.Errors);
+        Assert.All(host.GetItems().Where(i => ids.Any(o => o.Item1 == i.GetType() && o.Path == i.Path)), i => Assert.Contains((i.GetType(), i.Path, i.Id), ids));
+    }
+
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public async Task UnchangedFiles_FollowTheirFolder_InATargetedScan(CollectionType? type, string files, string change)
+    {
+        var before = files.Split(" | ");
+        var changed = change[1..];
+        await using var expected = await CreateAsync(type, change[0] == '+' ? [.. before, changed] : before.Where(f => f != changed));
+        await using var host = await CreateAsync(type, before);
+
+        Change(host, change);
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(changed)] });
+
+        Assert.Equal(Describe(expected), Describe(host));
+        Assert.Empty(host.Errors);
+    }
+
+    private static void Change(PersistenceHost host, string change)
+    {
+        if (change[0] == '+')
+        {
+            Add(host, change[1..], 4321);
+            if (change.EndsWith(".nfo", StringComparison.Ordinal))
+            {
+                host.FileSystem.AddFile(host.GetPath(change[1..]), 100, DateTime.UtcNow.AddMinutes(1));
+            }
+        }
+        else
+        {
+            host.Remove(change[1..]);
+            var folder = Path.GetDirectoryName(host.GetPath(change[1..]))!;
+            if (!host.FileSystem.GetFileSystemEntryPaths(folder).Any())
+            {
+                host.FileSystem.Remove(folder);
+            }
+        }
+    }
+
+    private static void Add(PersistenceHost host, string file, long length)
+    {
+        if (file.EndsWith(".nfo", StringComparison.Ordinal))
+        {
+            host.AddText(file, $"<{Path.GetFileNameWithoutExtension(file)}></{Path.GetFileNameWithoutExtension(file)}>");
+        }
+        else
+        {
+            host.AddFile(file, length);
+        }
+    }
+
+    private static List<string> Describe(PersistenceHost host)
+    {
+        var items = host.GetItems().Where(i => i.Path is not null || i is Series or Season).ToList();
+        return items.Select(i => $"{GetName(i)} in {GetName(items.Find(p => p.Id.Equals(i.ParentId)))}{(i.ExtraType is null ? null : $" for {GetName(items.Find(o => o.Id.Equals(i.OwnerId)))}")}{(i is Episode e ? $" of {GetName(items.Find(s => s.Id.Equals(e.SeriesId)))}, {GetName(items.Find(s => s.Id.Equals(e.SeasonId)))}" : null)}{(i.IsInMixedFolder ? ", mixed" : null)}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        string? GetName(BaseItem? item) => item is null ? null : $"{item.GetType().Name} {item.Path?[host.Library.RootPath.Length..] ?? item.Name}";
+    }
+
+    private static async Task<PersistenceHost> CreateAsync(CollectionType? type, IEnumerable<string> files)
+    {
+        var list = files.ToList();
+        var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, string.Join('\n', list)));
+        foreach (var (file, index) in list.Select((f, i) => (f, i)))
+        {
+            Add(host, file, 1000 + index);
+        }
+
+        await host.ScanAsync();
+        return host;
+    }
+}

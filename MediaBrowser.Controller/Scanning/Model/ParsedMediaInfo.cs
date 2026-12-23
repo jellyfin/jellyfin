@@ -103,6 +103,12 @@ public sealed record ParsedMediaInfo
     public bool IsShortcut { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the file is a video without other media in its folder or below it, apart from its own versions,
+    /// parts and extras. What is in the folder is then about the video, such as a <c>poster.jpg</c>.
+    /// </summary>
+    public bool IsAloneInFolder { get; init; }
+
+    /// <summary>
     /// Gets the additional parts of a stacked file, in order. The scanned file is the first part.
     /// </summary>
     public IReadOnlyList<string> AdditionalParts { get; init; } = [];

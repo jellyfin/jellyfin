@@ -38,6 +38,11 @@ internal sealed class VideoFolder
     public IReadOnlyList<VideoItem> Items { get; }
 
     /// <summary>
+    /// Gets the paths of the samples.
+    /// </summary>
+    public IReadOnlySet<string> Samples => _samples;
+
+    /// <summary>
     /// Gets the video that the whole folder stands for, if there is one.
     /// </summary>
     public VideoItem? SingleItem => Items is [{ HasOwnFolder: true } item] ? item : null;

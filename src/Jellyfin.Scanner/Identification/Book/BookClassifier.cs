@@ -58,7 +58,7 @@ internal sealed class BookClassifier : IFileClassificationProvider
                     Kind = MediaKind.Book,
                     Info = new ParsedMediaInfo
                     {
-                        Name = parsed.Name,
+                        Name = string.IsNullOrEmpty(parsed.Name) && isFolderNamedAfterBook ? folder!.Name : parsed.Name,
                         Year = parsed.Year,
                         IndexNumber = parsed.Index,
                         ParentIndexNumber = parsed.ParentIndex,

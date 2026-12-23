@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using Jellyfin.Scanner.Aggregation.Containers;
 using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
@@ -45,6 +46,9 @@ internal sealed class LibraryStructure
 
     private volatile bool _hasAllFiles;
 
+    // The folders of which everything was loaded.
+    private readonly ConcurrentDictionary<string, bool> _loadedFolders = new(IdentityKey.PathComparer);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructure"/> class.
     /// </summary>
@@ -70,12 +74,17 @@ internal sealed class LibraryStructure
     }
 
     /// <summary>
+    /// Gets a value indicating whether the library has no files yet.
+    /// </summary>
+    public bool IsEmpty => _hasAllFiles && _files.All(f => f.ById.Count == 0);
+
+    /// <summary>
     /// Loads the files of a folder, unless they are there already.
     /// </summary>
     /// <param name="scope">The folder, or <c>null</c> for the whole library.</param>
     public void LoadFiles(FolderScope? scope)
     {
-        if (!_hasAllFiles)
+        if (!_hasAllFiles && (scope is null || !IsLoaded(scope.Path)))
         {
             _filesByScope.Get(
                 scope ?? _wholeLibrary,
@@ -83,6 +92,11 @@ internal sealed class LibraryStructure
                 {
                     var files = Add(_items.GetFiles(_libraryId, scope));
                     _hasAllFiles |= scope is null;
+                    if (scope is { IncludesSubfolders: true })
+                    {
+                        _loadedFolders[scope.Path] = true;
+                    }
+
                     return files;
                 });
         }
@@ -122,6 +136,20 @@ internal sealed class LibraryStructure
     public KnownItem? FindFile(string path) => _files.SelectMany(f => f.ByPath[path]).Where(i => i.OwnerId.Equals(Guid.Empty)).MaxBy(i => i.DateCreated);
 
     /// <summary>
+    /// Finds the item of an extra or a part that was loaded.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <returns>The item, or <c>null</c> if there is none.</returns>
+    public KnownItem? FindOwnedFile(string path)
+        => _files.SelectMany(f => f.ByPath[path]).Where(i => !i.IsVersion && !i.OwnerId.Equals(Guid.Empty)).MaxBy(i => i.DateCreated);
+
+    /// <summary>
+    /// Gets the files that were loaded, without the versions of other ones.
+    /// </summary>
+    /// <returns>The items of the files.</returns>
+    public IEnumerable<KnownItem> GetFiles() => _files.SelectMany(f => f.ById.Values).Where(i => !i.IsVersion && !string.IsNullOrEmpty(i.Path));
+
+    /// <summary>
     /// Gets the files of the extras and parts of an item that were loaded. If the item is deleted, one of its versions takes its place, which Stage 4
     /// takes care of.
     /// </summary>
@@ -136,6 +164,14 @@ internal sealed class LibraryStructure
     /// <param name="path">The path.</param>
     /// <returns>The item that was added last, or <c>null</c> if there is none.</returns>
     public KnownItem? FindFolder(Type type, string path) => _foldersByPath[(type.FullName!, IdentityKey.FromPath(path))].MaxBy(i => i.DateCreated);
+
+    /// <summary>
+    /// Gets what a folder is stored as. There can be more than one item for it, until those that are no longer needed are deleted.
+    /// </summary>
+    /// <param name="path">The path.</param>
+    /// <returns>The kinds. Empty if the folder is not stored.</returns>
+    public HashSet<ContainerKind> GetFolderKinds(string path)
+        => ContainerTypes.All.Select(t => FindFolder(t, path)).OfType<KnownItem>().Select(f => ContainerTypes.GetKind(f.Type)).ToHashSet();
 
     /// <summary>
     /// Gets the folders of the library that have a type.
@@ -175,6 +211,19 @@ internal sealed class LibraryStructure
         => _positions.TryGetValue(folder.ItemId, out var position)
             ? _folders.Get(position / FoldersPerQuery, LoadFolders).GetValueOrDefault(folder.ItemId)
             : null;
+
+    private bool IsLoaded(string? path)
+    {
+        for (; !_loadedFolders.IsEmpty && !string.IsNullOrEmpty(path); path = System.IO.Path.GetDirectoryName(path))
+        {
+            if (_loadedFolders.ContainsKey(path))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static InternalItemsQuery CreateQuery(Guid[] ids)
         => new()

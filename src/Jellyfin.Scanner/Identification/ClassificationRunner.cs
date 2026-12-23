@@ -166,6 +166,7 @@ internal sealed class ClassificationRunner
             StubType = second.StubType ?? first.StubType,
             VideoType = second.VideoType ?? first.VideoType,
             IsoType = second.IsoType ?? first.IsoType,
+            IsAloneInFolder = second.IsAloneInFolder || first.IsAloneInFolder,
             AdditionalParts = second.AdditionalParts.Count > 0 ? second.AdditionalParts : first.AdditionalParts,
             AlternateVersions = second.AlternateVersions.Count > 0 ? second.AlternateVersions : first.AlternateVersions,
             OtherFiles = second.OtherFiles.Count > 0 ? second.OtherFiles : first.OtherFiles,

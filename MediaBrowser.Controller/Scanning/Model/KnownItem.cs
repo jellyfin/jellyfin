@@ -38,6 +38,11 @@ public sealed record KnownItem(Guid ItemId, string Type, string? Path, Guid Pare
     public bool IsFolder { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the folder that the item is in is about more than the item.
+    /// </summary>
+    public bool IsInMixedFolder { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the item is in the library that was asked for. Always <c>false</c> if none was.
     /// </summary>
     public bool IsInLibrary { get; init; }

@@ -62,7 +62,7 @@ internal sealed class SidecarHintReader
     /// Reads the NFO file of a video.
     /// </summary>
     /// <param name="file">The video.</param>
-    /// <param name="hasOwnFolder">Whether the folder of the video exists only for it, so that <c>movie.nfo</c> is about it.</param>
+    /// <param name="hasOwnFolder">Whether the folder of the video has no other media, so that <c>movie.nfo</c> is about it.</param>
     /// <returns>The hints, or <c>null</c> if there is no NFO file or nothing in it.</returns>
     public SidecarHints? ReadNfo(ScannedFile file, bool hasOwnFolder)
     {

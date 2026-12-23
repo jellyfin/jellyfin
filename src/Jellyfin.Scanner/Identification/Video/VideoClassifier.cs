@@ -98,7 +98,7 @@ internal sealed class VideoClassifier : IFileClassificationProvider
         var folderPath = Path.GetDirectoryName(item.Path)!;
 
         // The name of a folder with several videos says nothing about a single one of them.
-        return item.HasOwnFolder && !item.IsDirectory && !FolderReader.IsRoot(folderPath, context)
+        return (item.HasOwnFolder || item.IsAlone) && !item.IsDirectory && !FolderReader.IsRoot(folderPath, context)
             ? PathProviderIds.Read(Path.GetFileName(folderPath), fileName)
             : PathProviderIds.Read(fileName);
     }

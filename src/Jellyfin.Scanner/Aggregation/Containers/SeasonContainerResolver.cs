@@ -1,10 +1,13 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using Emby.Naming.TV;
+using Jellyfin.Scanner.Identification;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 
 namespace Jellyfin.Scanner.Aggregation.Containers;
@@ -53,6 +56,15 @@ internal sealed class SeasonContainerResolver : ContainerResolver<Season>
     {
         var item = base.Create(key, source, parent, hints, context);
         item.IndexNumber = GetNumber(key) ?? hints.IndexNumber;
+        if (key.Path is not null)
+        {
+            // An IMDb ID can only be that of the series, because seasons have none.
+            foreach (var (provider, id) in PathProviderIds.Read(key.Name).Where(i => i.Key != nameof(MetadataProvider.Imdb)))
+            {
+                item.TrySetProviderId(provider, id);
+            }
+        }
+
         return item;
     }
 

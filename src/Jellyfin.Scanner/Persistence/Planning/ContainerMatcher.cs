@@ -103,7 +103,7 @@ internal sealed class ContainerMatcher
                 {
                     Merge(item, other);
                 }
-                else if (matches.Find(c => CanMerge(item.Item, c)) is { } stored)
+                else if (matches.Find(c => CanMerge(item.Item, state.FindStored(c.Id)?.Item ?? c)) is { } stored)
                 {
                     Merge(item, state.GetOrAdd(stored).Target);
                 }

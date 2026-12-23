@@ -135,6 +135,64 @@ public class SharedFolderTests
         Assert.Empty(own.Except(host.GetItems().Select(i => i.Id)));
     }
 
+    // Series are only grouped if they are in the same libraries, so the second library makes one series into two.
+    [Theory]
+    [InlineData("A shared folder", true, true, ScanMode.Incremental)]
+    [InlineData("A shared folder", true, false, ScanMode.Incremental)]
+    [InlineData("Shared folder", true, true, ScanMode.Incremental)]
+    [InlineData("Shared folder", false, true, ScanMode.Incremental)]
+    [InlineData("A shared folder", true, true, ScanMode.Full)]
+    [InlineData("A shared folder", false, true, ScanMode.Full)]
+    [InlineData("A shared folder", false, false, ScanMode.Full)]
+    [InlineData("Shared folder", false, false, ScanMode.Full)]
+    public async Task RemovedLibrary_LeavesTheOtherFolderOfAGroupedSeries(string sharedFolder, bool hasNewEpisode, bool hasNewSharedEpisode, ScanMode mode)
+    {
+        const string Series = "Firefly [tvdbid=1]";
+        const string SharedSeries = "Firefly (2002) [tvdbid=1]";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.tvshows, Series + "/Season 1/Firefly S01E01.mkv"));
+        var shared = GetFolder(host, sharedFolder);
+        host.FileSystem.AddFile(Path.Combine(shared, SharedSeries, "Season 2", "Firefly S02E01.mkv"), 700);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Shared.mblink"), shared);
+        await UpdateLibrariesAsync();
+        await ScanAsync(host, new ScanRequest());
+        Assert.Single(host.GetItems().OfType<Series>());
+        var first = host.GetItem<Episode>(Series + "/Season 1/Firefly S01E01.mkv").Id;
+
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), shared);
+        host.FileSystem.AddFile(Path.Combine(_views, "Second", "tvshows.collection"));
+        if (hasNewEpisode)
+        {
+            host.AddFile(Series + "/Season 1/Firefly S01E02.mkv", 900);
+        }
+
+        if (hasNewSharedEpisode)
+        {
+            host.FileSystem.AddFile(Path.Combine(shared, SharedSeries, "Season 2", "Firefly S02E02.mkv"), 800);
+        }
+
+        await UpdateLibrariesAsync();
+        await ScanAsync(host, new ScanRequest { Mode = mode });
+        host.FileSystem.Remove(Path.Combine(_views, "Second"));
+        await UpdateLibrariesAsync();
+
+        var items = host.GetItems();
+        var episodes = items.OfType<Episode>().Where(e => e.ParentIndexNumber == 1).ToList();
+        Assert.Equal(hasNewEpisode ? 2 : 1, episodes.Count);
+        Assert.Contains(episodes, e => e.Id.Equals(first));
+        Assert.All(episodes, e => Assert.Equal(2, items.Count(i => i.Id.Equals(e.SeriesId) || i.Id.Equals(e.SeasonId))));
+
+        async Task UpdateLibrariesAsync()
+        {
+            await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+            foreach (var library in host.LibraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>())
+            {
+                var options = host.LibraryManager.GetLibraryOptions(library);
+                options.EnableAutomaticSeriesGrouping = true;
+                library.UpdateLibraryOptions(options);
+            }
+        }
+    }
+
     // The plan for one library then changes an item of the other one.
     [Fact]
     public async Task LinkedVersionOfAnotherLibrary_StaysThere()

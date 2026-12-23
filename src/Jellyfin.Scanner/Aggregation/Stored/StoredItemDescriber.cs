@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using Jellyfin.Scanner.Aggregation.Containers;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.Audio;
-using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Scanning.Model;
@@ -62,16 +61,7 @@ internal static class StoredItemDescriber
         => string.IsNullOrEmpty(item.Path) ? ContainerKey.FromNames(kind, item.Id.ToString("N", CultureInfo.InvariantCulture)) : ContainerKey.FromPath(kind, item.Path);
 
     private static ContainerKind GetKind(BaseItem item)
-        => item switch
-        {
-            Series => ContainerKind.Series,
-            Season => ContainerKind.Season,
-            MusicArtist => ContainerKind.MusicArtist,
-            MusicAlbum => ContainerKind.MusicAlbum,
-            BoxSet => ContainerKind.BoxSet,
-            PhotoAlbum => ContainerKind.PhotoAlbum,
-            _ => ContainerKind.Folder
-        };
+        => ContainerTypes.GetKind(item.GetType().FullName!);
 
     private static List<ContainerInfo> GetContainers(BaseItem item, Dictionary<Guid, BaseItem> stored)
     {

@@ -17,9 +17,15 @@ internal sealed record VideoItem(string Path, string Name)
     public bool IsDirectory { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the folder of the video exists only for it.
+    /// Gets a value indicating whether the folder of the video exists only for it, so that it is no container.
     /// </summary>
     public bool HasOwnFolder { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether there is no other media in the folder of the video or below it. The folder can still be a container,
+    /// because it has a subfolder.
+    /// </summary>
+    public bool IsAlone { get; init; }
 
     /// <summary>
     /// Gets the production year.
@@ -68,6 +74,7 @@ internal sealed record VideoItem(string Path, string Name)
             Video3DFormat = Video3DFormat,
             IsStub = IsStub,
             StubType = StubType,
+            IsAloneInFolder = IsAlone,
             AdditionalParts = AdditionalParts,
             AlternateVersions = AlternateVersions,
             OtherFiles = OtherFiles

@@ -274,6 +274,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ExistingContainerFinder>();
         services.AddSingleton<LibraryStructures>();
         services.AddSingleton<MisplacedItems>();
+        services.AddSingleton<ChangedFolders>();
     }
 
     private static void AddEnrichment(IServiceCollection services)

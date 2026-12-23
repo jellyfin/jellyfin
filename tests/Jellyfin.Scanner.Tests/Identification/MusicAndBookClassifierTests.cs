@@ -131,7 +131,7 @@ public class MusicAndBookClassifierTests
                 "Book | Emma (1815).pdf | Emma | Year: 1815",
                 "Book | Frank Herbert/Dune (1965).epub | Dune | Year: 1965 | Series: Frank Herbert | In: Folder(Frank Herbert)",
                 "Book | Frank Herbert/Messiah/Messiah.epub | Messiah | In: Folder(Frank Herbert)",
-                "Book | Saga #12 (2013)/file.cbz | file | Year: 2013 | Series: Saga | Index: 12",
+                "Book | Saga #12 (2013)/file.cbz | Saga #12 (2013) | Year: 2013 | Series: Saga | Index: 12",
                 "Book | Saga/Saga #1 (2012).cbz | Saga #1 (2012) | Year: 2012 | Series: Saga | Index: 1 | In: Folder(Saga)",
                 "Book | Saga/Saga #2 (2012).cbz | Saga #2 (2012) | Year: 2012 | Series: Saga | Index: 2 | In: Folder(Saga)"
             ],

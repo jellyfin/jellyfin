@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -46,6 +47,7 @@ internal sealed class FileSource : ISubtreeSource
     private readonly OutdatedFolders _outdatedFolders;
     private readonly NeighbourWalker _neighbourWalker;
     private readonly MisplacedItems _misplacedItems;
+    private readonly ChangedFolders _changedFolders;
     private readonly StoredItemReader _storedItems;
     private readonly LibraryStructures _structures;
     private readonly InterceptorChain<IFileScanInterceptor> _fileInterceptors;
@@ -68,6 +70,7 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="outdatedFolders">Finds containers whose own metadata changed.</param>
     /// <param name="neighbourWalker">Finds unchanged files that changes around them can affect.</param>
     /// <param name="misplacedItems">Tells whether they do.</param>
+    /// <param name="changedFolders">Finds unchanged files whose folders can be something else now.</param>
     /// <param name="storedItems">Loads those containers.</param>
     /// <param name="structures">The structure of the libraries.</param>
     /// <param name="fileInterceptors">The interceptors of Stage 1.</param>
@@ -87,6 +90,7 @@ internal sealed class FileSource : ISubtreeSource
         OutdatedFolders outdatedFolders,
         NeighbourWalker neighbourWalker,
         MisplacedItems misplacedItems,
+        ChangedFolders changedFolders,
         StoredItemReader storedItems,
         LibraryStructures structures,
         InterceptorChain<IFileScanInterceptor> fileInterceptors,
@@ -106,6 +110,7 @@ internal sealed class FileSource : ISubtreeSource
         _outdatedFolders = outdatedFolders;
         _neighbourWalker = neighbourWalker;
         _misplacedItems = misplacedItems;
+        _changedFolders = changedFolders;
         _storedItems = storedItems;
         _structures = structures;
         _fileInterceptors = fileInterceptors;
@@ -239,17 +244,15 @@ internal sealed class FileSource : ISubtreeSource
             neighbours.AddRange(remaining.Select(f => (f, removed.Key)));
         }
 
-        foundPaths.UnionWith(items.Select(i => i.Source.Item.Path));
-        await Parallel.ForEachAsync(
-            neighbours.Where(n => !foundPaths.Contains(n.File.Path)).DistinctBy(n => n.File.Path),
-            CreateOptions(ScanStage.Identification),
-            async (file, token) =>
-            {
-                if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } result && _misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
-                {
-                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
-                }
-            }).ConfigureAwait(false);
+        var unchanged = new ConcurrentQueue<IdentificationResult>();
+        await UpdateMisplacedAsync(neighbours).ConfigureAwait(false);
+
+        // And on what is in the folders above it, which a change further down can turn into something else.
+        var outdatedIds = await _outdatedFolders.FindAsync(library.Id, contexts, cancellationToken).ConfigureAwait(false);
+        var changedFolders = siblings.Values.SelectMany(s => s.ChangedFolders).Concat(removedFiles.GetAll().Select(f => Path.GetDirectoryName(f.Path)!)).ToList();
+        var nearbyFiles = _changedFolders.GetNearbyFiles(changedFolders, outdatedIds, removedFiles.Contains, GetResults(), contexts);
+        await UpdateMisplacedAsync(await WalkAsync(nearbyFiles).ConfigureAwait(false)).ConfigureAwait(false);
+        await UpdateMisplacedAsync(await WalkAsync(_changedFolders.GetFilesOfChanged(GetResults(), contexts)).ConfigureAwait(false)).ConfigureAwait(false);
 
         var containers = GetContainers(items, run.Scope);
         for (var i = 0; i < containers.Count; i++)
@@ -257,7 +260,6 @@ internal sealed class FileSource : ISubtreeSource
             containers[i] = new ScanItem(await InterceptAsync(containers[i].Source, containers[i].Context, cancellationToken).ConfigureAwait(false), containers[i].Context);
         }
 
-        var outdatedIds = await _outdatedFolders.FindAsync(library.Id, contexts, cancellationToken).ConfigureAwait(false);
         // A box set without media is a folder to the server, but the scan finds it as a file.
         var foundIds = containers.Select(c => c.Source.Item.Id).Concat(items.Select(i => i.Source.ExistingItemId).OfType<Guid>()).ToHashSet();
         containers.AddRange(_storedItems.Read(outdatedIds.Where(id => !foundIds.Contains(id)), i => GetContext(i.Path, contexts)).Containers);
@@ -273,6 +275,44 @@ internal sealed class FileSource : ISubtreeSource
                 run.Progress.AddIdentified();
                 items.Enqueue(new ScanItem(item, context));
             }
+        }
+
+        List<IdentificationResult> GetResults() => items.Select(i => i.Source.Identification).OfType<IdentificationResult>().Concat(unchanged).ToList();
+
+        async Task<List<(ScannedFile File, ScanContext Context)>> WalkAsync(IReadOnlyList<string> paths)
+        {
+            var result = new List<(ScannedFile File, ScanContext Context)>();
+            foreach (var group in paths.GroupBy(p => GetContext(p, contexts)))
+            {
+                var found = await _neighbourWalker.WalkAsync(group, group.Key.Root, run, cancellationToken).ConfigureAwait(false);
+                result.AddRange(found.Select(f => (f, group.Key)));
+            }
+
+            return result;
+        }
+
+        async Task UpdateMisplacedAsync(IEnumerable<(ScannedFile File, ScanContext Context)> candidates)
+        {
+            foundPaths.UnionWith(items.Select(i => i.Source.Item.Path));
+            await Parallel.ForEachAsync(
+                candidates.Where(n => !foundPaths.Contains(n.File.Path)).DistinctBy(n => n.File.Path),
+                CreateOptions(ScanStage.Identification),
+                async (file, token) =>
+                {
+                    if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is not { } result)
+                    {
+                        return;
+                    }
+
+                    if (_misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
+                    {
+                        await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        unchanged.Enqueue(result);
+                    }
+                }).ConfigureAwait(false);
         }
 
         ParallelOptions CreateOptions(ScanStage stage) => new() { MaxDegreeOfParallelism = options.GetMaxDegreeOfParallelism(stage), CancellationToken = cancellation.Token };

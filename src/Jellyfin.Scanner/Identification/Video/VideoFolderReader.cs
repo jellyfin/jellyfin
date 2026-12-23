@@ -7,6 +7,7 @@ using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Photo;
 using Jellyfin.Scanner.Identification.Tv;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -24,6 +25,7 @@ internal sealed partial class VideoFolderReader
     private readonly VideoListResolver _videoListResolver;
     private readonly FolderReader _folders;
     private readonly EpisodeNameParser _episodeNames;
+    private readonly PhotoRules _photos;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoFolderReader"/> class.
@@ -32,12 +34,19 @@ internal sealed partial class VideoFolderReader
     /// <param name="videoListResolver">The video list resolver.</param>
     /// <param name="folders">The folder reader.</param>
     /// <param name="episodeNames">The episode name parser.</param>
-    public VideoFolderReader(NamingOptions namingOptions, VideoListResolver videoListResolver, FolderReader folders, EpisodeNameParser episodeNames)
+    /// <param name="photos">The photo rules.</param>
+    public VideoFolderReader(
+        NamingOptions namingOptions,
+        VideoListResolver videoListResolver,
+        FolderReader folders,
+        EpisodeNameParser episodeNames,
+        PhotoRules photos)
     {
         _namingOptions = namingOptions;
         _videoListResolver = videoListResolver;
         _folders = folders;
         _episodeNames = episodeNames;
+        _photos = photos;
     }
 
     /// <summary>
@@ -114,7 +123,31 @@ internal sealed partial class VideoFolderReader
         return _cache.GetOrCreate(
             context,
             $"{kind}:{isInSeries}:{isInKnownSeries}:{path}",
-            () => Create(_folders.Read(path, context), kind, isInSeries, isInKnownSeries, context));
+            () =>
+            {
+                var listing = _folders.Read(path, context);
+                var folder = Create(listing, kind, isInSeries, isInKnownSeries, context);
+                return folder.Items is [{ IsDirectory: false } item] && IsAlone(item, folder.Kind, listing, context)
+                    ? new VideoFolder(folder.Kind, [item with { IsAlone = true }], folder.Samples)
+                    : folder;
+            });
+    }
+
+    // If it is alone, deleting the video deletes the folder as well, so nothing else may be in there.
+    private bool IsAlone(VideoItem item, MediaKind kind, FolderListing folder, ScanContext context)
+        => item.HasOwnFolder
+            || (!FolderReader.IsRoot(folder.Path, context)
+                && (kind is MediaKind.Movie or MediaKind.MusicVideo || (kind == MediaKind.Video && context.CollectionType is not null))
+                && !folder.Subfolders.Any(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name) && HoldsMedia(f.FullName, context)));
+
+    private bool HoldsMedia(string path, ScanContext context)
+    {
+        var folder = _folders.ReadNeighbour(path, context);
+        return folder.Files.Any(f => VideoResolver.IsVideoFile(f.FullName, _namingOptions)
+                || VideoResolver.IsStubFile(f.FullName, _namingOptions)
+                || (context.Root.HasPhotos && _photos.IsPhoto(f.FullName)))
+            || _folders.GetDiscKind(folder, context) is not null
+            || folder.Subfolders.Any(f => HoldsMedia(f.FullName, context));
     }
 
     private VideoFolder Create(FolderListing folder, MediaKind kind, bool isInSeries, bool isInKnownSeries, ScanContext context)

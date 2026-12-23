@@ -136,8 +136,14 @@ internal sealed class CarrierFactory
         }
     }
 
-    // Whether the folder has other items in it, so that a "poster.jpg" there is not about this one.
-    private bool IsInMixedFolder(ScannedFile file, IdentificationCandidate candidate, ScanContext context)
+    /// <summary>
+    /// Checks whether the folder of a file is about more than that file, so that a <c>poster.jpg</c> in there is not about this one.
+    /// </summary>
+    /// <param name="file">The file.</param>
+    /// <param name="candidate">What it is.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public bool IsInMixedFolder(ScannedFile file, IdentificationCandidate candidate, ScanContext context)
     {
         if (file.IsDirectory || candidate.Kind == MediaKind.Photo)
         {
@@ -147,7 +153,8 @@ internal sealed class CarrierFactory
         var folderPath = Path.GetDirectoryName(file.Path)!;
         if (candidate.Kind != MediaKind.Extra)
         {
-            return FolderReader.IsRoot(folderPath, context) || candidate.Containers.Any(c => string.Equals(c.Path, folderPath, StringComparison.Ordinal));
+            return FolderReader.IsRoot(folderPath, context) || candidate.Containers.Any(c =>
+                string.Equals(c.Path, folderPath, StringComparison.Ordinal) && !(c.Kind == ContainerKind.Folder && candidate.Info.IsAloneInFolder));
         }
 
         // Next to its owner an extra shares the images of the owner.

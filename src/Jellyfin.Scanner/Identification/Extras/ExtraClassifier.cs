@@ -119,7 +119,7 @@ internal sealed class ExtraClassifier : IFileClassificationProvider
         }
 
         var videos = _videos.Read(folder?.Path ?? context.Root.Path, kind, folders, context);
-        var owner = videos.SingleItem ?? videos.Items
+        var owner = (folder is not null && videos.Items is [{ } onlyVideo] ? onlyVideo : null) ?? videos.Items
             .Where(v => IsNamedAfter(extraName, extraYear, v))
             .MaxBy(v => Path.GetFileNameWithoutExtension(v.Path).Length);
 
