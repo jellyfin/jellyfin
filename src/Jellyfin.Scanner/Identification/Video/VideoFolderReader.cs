@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Emby.Naming.Common;
 using Emby.Naming.Video;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.Identification.Folders;
 using Jellyfin.Scanner.Identification.Photo;
 using Jellyfin.Scanner.Identification.Tv;
@@ -137,6 +138,7 @@ internal sealed partial class VideoFolderReader
     private bool IsAlone(VideoItem item, MediaKind kind, FolderListing folder, ScanContext context)
         => item.HasOwnFolder
             || (!FolderReader.IsRoot(folder.Path, context)
+                && !BoxSetFolder.IsBoxSet(folder.Name, folder.Files)
                 && (kind is MediaKind.Movie or MediaKind.MusicVideo || (kind == MediaKind.Video && context.CollectionType is not null))
                 && !folder.Subfolders.Any(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name) && HoldsMedia(f.FullName, context)));
 
@@ -192,7 +194,8 @@ internal sealed partial class VideoFolderReader
                 return new VideoFolder(kind, FindMultiDiscVideo(subfolders, context) is { } multiDisc ? [multiDisc] : [], samples);
             }
 
-            if (items.Count == 1 && subfolders.Count == 0 && kind is MediaKind.Movie or MediaKind.MusicVideo)
+            // The folder of a box set is about the box set, even if there is only one movie in it so far.
+            if (items.Count == 1 && subfolders.Count == 0 && !BoxSetFolder.IsBoxSet(folder.Name, folder.Files) && kind is MediaKind.Movie or MediaKind.MusicVideo)
             {
                 return new VideoFolder(
                     kind,

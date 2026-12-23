@@ -46,7 +46,12 @@ internal sealed class FolderContent
     /// <summary>
     /// Gets a value indicating whether there is neither media in the folder nor a subfolder that could hold any.
     /// </summary>
-    public bool IsEmpty => _media.Count == 0 && _photos.Count == 0 && Subfolders.Count == 0;
+    public bool IsEmpty => HasNoMedia && Subfolders.Count == 0;
+
+    /// <summary>
+    /// Gets a value indicating whether there is no media directly in the folder.
+    /// </summary>
+    public bool HasNoMedia => _media.Count == 0 && _photos.Count == 0;
 
     /// <summary>
     /// Gets the names of all files in the folder, sidecars and others included.

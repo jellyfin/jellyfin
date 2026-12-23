@@ -13,7 +13,7 @@ namespace Jellyfin.Scanner.Identification.Folders;
 internal sealed class BoxSetFolderRule : IFolderRule
 {
     /// <inheritdoc />
-    public int Order => 60;
+    public int Order => 45;
 
     /// <inheritdoc />
     public LibraryFolder? Classify(

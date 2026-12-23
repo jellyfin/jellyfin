@@ -44,10 +44,10 @@ internal sealed class LibraryStructure
     // Only needed once there is a new folder.
     private readonly Lazy<IdentityIndex<KnownItem>> _identities;
 
-    private volatile bool _hasAllFiles;
-
     // The folders of which everything was loaded.
     private readonly ConcurrentDictionary<string, bool> _loadedFolders = new(IdentityKey.PathComparer);
+
+    private volatile bool _hasAllFiles;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructure"/> class.

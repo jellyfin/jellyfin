@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
 
@@ -83,10 +84,11 @@ internal sealed class DeletionPlanner
         state.Delete(container);
     }
 
-    // A container without items whose folder still has something in it stays, because the user put that there.
+    // A container without items whose folder still has something in it stays, because the user put that there. A box set does not need
+    // anything in its folder: what it lists can be anywhere.
     private HashSet<Guid> GetAbandonedIds(IEnumerable<BaseItem> containers)
     {
-        var contents = containers.DistinctBy(c => c.Id).ToDictionary(
+        var contents = containers.Where(c => c is not BoxSet || string.IsNullOrEmpty(c.Path) || !_fileSystem.DirectoryExists(c.Path)).DistinctBy(c => c.Id).ToDictionary(
             c => c.Id,
             c => string.IsNullOrEmpty(c.Path) || !_fileSystem.DirectoryExists(c.Path) ? [] : _fileSystem.GetFileSystemEntryPaths(c.Path).ToList());
         var stored = _storedItems.GetByPaths(contents.Values.SelectMany(p => p));

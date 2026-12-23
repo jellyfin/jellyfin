@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
@@ -23,6 +25,7 @@ internal sealed class EmptyContainerAggregator : IScanAggregator
     private readonly IItemRepository _itemRepository;
     private readonly IFileSystem _fileSystem;
     private readonly DeletionPlanner _deletions;
+    private readonly IFileComparer _files;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="EmptyContainerAggregator"/> class.
@@ -31,12 +34,19 @@ internal sealed class EmptyContainerAggregator : IScanAggregator
     /// <param name="itemRepository">The item repository.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="deletions">Plans deletions.</param>
-    public EmptyContainerAggregator(ILibraryManager libraryManager, IItemRepository itemRepository, IFileSystem fileSystem, DeletionPlanner deletions)
+    /// <param name="files">Tells which library folders can be read.</param>
+    public EmptyContainerAggregator(
+        ILibraryManager libraryManager,
+        IItemRepository itemRepository,
+        IFileSystem fileSystem,
+        DeletionPlanner deletions,
+        IFileComparer files)
     {
         _libraryManager = libraryManager;
         _itemRepository = itemRepository;
         _fileSystem = fileSystem;
         _deletions = deletions;
+        _files = files;
     }
 
     /// <inheritdoc />
@@ -57,11 +67,13 @@ internal sealed class EmptyContainerAggregator : IScanAggregator
         var operations = new List<PersistenceOperation>();
         if (result.Status == ScanStatus.Completed)
         {
+            // Like in Stage 1: the folder that a drive is mounted on can still be there without the drive, but then it is empty.
+            var directoryService = new DirectoryService(_fileSystem);
             foreach (var library in _libraryManager.GetVirtualFolders())
             {
                 if (Guid.TryParse(library.ItemId, out var id) && (result.Request.LibraryIds.Count == 0 || result.Request.LibraryIds.Contains(id)))
                 {
-                    var roots = library.Locations.Where(IsReachable).ToList();
+                    var roots = library.Locations.Where(l => _files.IsRootAccessible(l, directoryService)).ToList();
                     var containers = _itemRepository.GetEmptyFolders(id).Where(c => string.IsNullOrEmpty(c.Path) || roots.Exists(r => _fileSystem.ContainsSubPath(r, c.Path)));
                     operations.AddRange(PersistencePlanner.CreateDeletes(_deletions.PlanAbandoned(id, containers)));
                 }
@@ -72,7 +84,4 @@ internal sealed class EmptyContainerAggregator : IScanAggregator
             ? null
             : new PersistencePlan { LibraryId = Guid.Empty, CorrelationId = result.Request.CorrelationId, Operations = operations });
     }
-
-    // Like in Stage 1: the folder that a drive is mounted on can still be there without the drive, but then it is empty.
-    private bool IsReachable(string path) => _fileSystem.DirectoryExists(path) && _fileSystem.GetFileSystemEntryPaths(path).Any();
 }

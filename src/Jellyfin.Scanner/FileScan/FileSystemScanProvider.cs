@@ -160,6 +160,8 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
             if (!isRoot && BoxSetFolder.IsBoxSet(folder.Name, content.FileNames))
             {
+                // Without the subfolders, the walk does not come across what is in them.
+                hasMedia = hasMedia || (!root.IsRecursive && content.Subfolders.Exists(f => HoldsMedia(f, context)));
                 boxSets.Push(new OpenBoxSet(folder, content, containerMetadata) { HasMedia = hasMedia });
             }
         }
@@ -167,6 +169,21 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         foreach (var file in LeaveBoxSets(boxSets, null, root.LibraryId))
         {
             yield return file;
+        }
+    }
+
+    private bool HoldsMedia(FileSystemMetadata folder, ScanContext context)
+    {
+        try
+        {
+            var content = ReadFolder(folder, false, context);
+            return !content.HasNoMedia || content.Subfolders.Exists(f => HoldsMedia(f, context));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It can have some.
+            _logger.LogWarning(ex, "Unable to read {Path}", folder.FullName);
+            return true;
         }
     }
 

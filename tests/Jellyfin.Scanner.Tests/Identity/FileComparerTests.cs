@@ -77,4 +77,19 @@ public class FileComparerTests
     }
 
     private bool IsFolderGone(string? path) => _files.IsFolderGone(path, [_root], new DirectoryService(_fileSystem));
+
+    [Theory]
+    [InlineData("Shows", true, false)]
+    [InlineData("collections", true, true)]
+    [InlineData("collections", false, false)]
+    public void IsRootAccessible_EmptyFolder_IsOnlyFineForTheCollections(string name, bool exists, bool expected)
+    {
+        var path = Path.Combine(FixtureLibrary.MemoryRoot, "data", name);
+        if (exists)
+        {
+            _fileSystem.AddDirectory(path);
+        }
+
+        Assert.Equal(expected, _files.IsRootAccessible(path, new DirectoryService(_fileSystem)));
+    }
 }

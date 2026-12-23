@@ -12,6 +12,9 @@ namespace Jellyfin.Scanner.Identity;
 /// </summary>
 internal sealed class FileComparer : IFileComparer
 {
+    // The folder that the server itself has for collections. It is not on a drive that can be missing, and is empty without any.
+    private const string CollectionsFolderName = "collections";
+
     // File systems and the database store times with different precision. A key cannot have a tolerance: of three dates, the
     // first two and the last two can be close enough, but not the first and the last.
     private static readonly TimeSpan _dateTolerance = TimeSpan.FromSeconds(1);
@@ -59,7 +62,9 @@ internal sealed class FileComparer : IFileComparer
 
         try
         {
-            return directoryService.IsAccessible(path);
+            return directoryService.IsAccessible(path)
+                || (string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)), CollectionsFolderName, StringComparison.OrdinalIgnoreCase)
+                    && _fileSystem.DirectoryExists(path));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

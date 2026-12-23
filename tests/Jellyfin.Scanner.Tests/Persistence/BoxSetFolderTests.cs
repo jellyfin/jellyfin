@@ -119,6 +119,103 @@ public class BoxSetFolderTests
         Assert.Contains(host.GetItem<Movie>(Movie).ParentId, host.GetItems().OfType<Folder>().Where(f => f.ParentId.Equals(boxSet.Id)).Select(f => f.Id));
     }
 
+    /// <summary>
+    /// The library monitor only has the folder of the changed file scanned, without its subfolders.
+    /// </summary>
+    /// <param name="changed">The changed file.</param>
+    /// <param name="movie">The movie in the box set.</param>
+    /// <returns>A task.</returns>
+    [Theory]
+    [InlineData("Set [boxset]/collection.xml", "Set [boxset]/A (2000)/A (2000).mkv")]
+    [InlineData("Set [boxset]/poster.jpg", "Set [boxset]/A (2000)/A (2000).mkv")]
+    [InlineData("Set [boxset]/poster.jpg", "Set [boxset]/Discs/A (2000)/A (2000).mkv")]
+    [InlineData("Set [boxset]/A (2000)/poster.jpg", "Set [boxset]/A (2000)/A (2000).mkv")]
+    public async Task ChangedFileInTheFolder_LeavesOneBoxSet(string changed, string movie)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "Set [boxset]/collection.xml\n" + movie));
+        await host.ScanAsync();
+        var id = host.GetItems().OfType<BoxSet>().Single().Id;
+        var parentId = host.GetItem<Movie>(movie).ParentId;
+
+        host.FileSystem.AddFile(host.GetPath(changed), 2048, System.DateTime.UtcNow.AddMinutes(1));
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(changed)] });
+
+        Assert.Equal(id, Assert.Single(host.GetItems().OfType<BoxSet>()).Id);
+        Assert.Equal(parentId, host.GetItem<Movie>(movie).ParentId);
+        Assert.Empty(host.Errors);
+    }
+
+    [Theory]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Incremental)]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Full)]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Path)]
+    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.Incremental)]
+    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.Path)]
+    public async Task LastMovieDeleted_KeepsTheBoxSet(string movie, string deleted, ScanMode mode)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "B (2000)/B (2000).mkv\n" + movie));
+        await host.ScanAsync();
+        var id = host.GetItems().OfType<BoxSet>().Single().Id;
+
+        host.Remove(deleted);
+        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.Path ? [host.GetPath(deleted)] : [] });
+
+        Assert.Equal(id, Assert.Single(host.GetItems().OfType<BoxSet>()).Id);
+        Assert.Single(host.GetItems().OfType<Movie>());
+        await host.ScanAsync();
+        Assert.Equal(id, Assert.Single(host.GetItems().OfType<BoxSet>()).Id);
+
+        host.Remove("Set [boxset]");
+        await host.ScanAsync();
+        Assert.Empty(host.GetItems().OfType<BoxSet>());
+    }
+
+    [Theory]
+    [InlineData(CollectionType.movies, "Set [boxset]/A (2000).mkv")]
+    [InlineData(null, "Set [boxset]/A (2000).mkv")]
+    [InlineData(CollectionType.movies, "Set/collection.xml\nSet/A (2000).mkv")]
+    [InlineData(CollectionType.movies, "Set [boxset]/A (2000).mkv\nSet [boxset]/A (2000)-trailer.mkv")]
+    [InlineData(CollectionType.movies, "Set [boxset]/A (2000).mkv\nSet [boxset]/B (2001).mkv")]
+    public async Task MovieDirectlyInTheFolder_IsInTheBoxSet(CollectionType? type, string files)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", type, files));
+
+        await host.ScanAsync();
+
+        var boxSet = Assert.Single(host.GetItems().OfType<BoxSet>());
+        Assert.Equal("Set", boxSet.Name);
+        var movie = host.GetItems().OfType<Movie>().OrderBy(m => m.Path).First();
+        Assert.Equal(("A", 2000, boxSet.Id, true), (movie.Name, movie.ProductionYear, movie.ParentId, movie.IsInMixedFolder));
+    }
+
+    [Theory]
+    [InlineData("One [boxset]/collection.xml\nTwo [boxset]/collection.xml", 1)]
+    [InlineData("One [boxset]/collection.xml", 0)]
+    public async Task DeletedCollection_IsRemoved(string files, int left)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("collections", CollectionType.boxsets, files));
+        await host.ScanAsync();
+        Assert.Equal(left + 1, host.GetItems().OfType<BoxSet>().Count());
+
+        host.Remove("One [boxset]");
+        await host.ScanAsync();
+
+        Assert.Equal(left, host.GetItems().OfType<BoxSet>().Count());
+    }
+
+    // An unmounted network share is an empty folder as well.
+    [Fact]
+    public async Task EmptyLibraryFolder_KeepsTheItems()
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "One [boxset]/collection.xml"));
+        await host.ScanAsync();
+
+        host.Remove("One [boxset]");
+        await host.ScanAsync();
+
+        Assert.Single(host.GetItems().OfType<BoxSet>());
+    }
+
     [Fact]
     public async Task CollectionMadeThroughTheApi_StaysAsItIs()
     {
