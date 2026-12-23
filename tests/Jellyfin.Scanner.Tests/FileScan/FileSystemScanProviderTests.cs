@@ -12,6 +12,7 @@ using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.IO;
@@ -356,6 +357,25 @@ public class FileSystemScanProviderTests
             files
                 .Select(f => $"{Path.GetFileName(f.Path)}: {string.Join(", ", f.ContainerMetadataPaths.Select(p => Path.GetRelativePath(_root, p).Replace(Path.DirectorySeparatorChar, '/')))}".TrimEnd())
                 .Order(StringComparer.Ordinal));
+    }
+
+    // The walk does not come through the folders above the one it starts in.
+    [Theory]
+    [InlineData("tvshow.nfo")]
+    [InlineData("TVShow.nfo")]
+    [InlineData("Season.nfo")]
+    [InlineData("artist.NFO")]
+    [InlineData("Album.nfo")]
+    [InlineData("Collection.xml")]
+    public async Task ScanAsync_StartPath_HasTheContainerMetadataOfTheWholeLibrary(string name)
+    {
+        var fileSystem = CreateFileSystem(_root, [$"A/{name}", $"A/B/{name}", "A/B/C/File.mkv", name]);
+        var library = ScanContextFactory.Create(fileSystem, _root);
+        var folder = new ScanContext(library.Request, library.Root with { StartPath = Path.Combine(_root, "A", "B", "C") }, library.Scope, new DirectoryService(fileSystem));
+
+        var expected = Assert.Single(await ScanAsync(fileSystem, library)).ContainerMetadataPaths;
+        Assert.Equal([Path.Combine(_root, "A", "B", name), Path.Combine(_root, "A", name)], expected);
+        Assert.Equal(expected, Assert.Single(await ScanAsync(fileSystem, folder)).ContainerMetadataPaths);
     }
 
     [Fact]

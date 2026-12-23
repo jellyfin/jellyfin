@@ -21,8 +21,8 @@ namespace Jellyfin.Scanner.FileScan;
 /// </summary>
 /// <remarks>
 /// Folders are read one at a time, when the consumer asks for more files, and all files of one folder are yielded
-/// together. The walk reads through <see cref="IFileSystem"/> and not through <see cref="ScanContext.DirectoryService"/>,
-/// because the latter keeps every listing in memory and reports a folder that disappeared as an empty one.
+/// together. The walk lists them through <see cref="ScanContext.DirectoryService"/>, because the next stages need the same
+/// folders. It keeps the listings in memory, but starts over once there are too many of them.
 /// </remarks>
 internal sealed class FileSystemScanProvider : IFileScanProvider
 {
@@ -99,6 +99,9 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
 
     private static bool HasName(FileSystemMetadata entry, string name)
         => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<FileSystemMetadata> FindContainerMetadata(IEnumerable<FileSystemMetadata> files)
+        => files.Where(f => _containerMetadataFiles.Contains(f.Name, StringComparer.OrdinalIgnoreCase));
 
     private IEnumerable<ScannedFile> Scan(LibraryScanRoot root, ScanContext context, CancellationToken cancellationToken)
     {
@@ -240,8 +243,9 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         // The walk itself adds those of the first folder.
         var containerMetadata = folders
             .Skip(1)
-            .SelectMany(f => _containerMetadataFiles.Select(name => Path.Join(f.FullName, name)))
-            .Where(_fileSystem.FileExists)
+            .SelectMany(f => FindContainerMetadata(ListFolder(f.FullName, context).Where(e => !e.IsDirectory)))
+            .Where(f => !_ignoreRules.ShouldIgnore(f, context))
+            .Select(f => f.FullName)
             .ToList();
         return (folders[0], containerMetadata);
     }
@@ -272,9 +276,7 @@ internal sealed class FileSystemScanProvider : IFileScanProvider
         var content = new FolderContent(subfolders, hasOwnSidecars: !isRoot) { FileNames = files.Select(f => f.Name).ToList() };
         if (!isRoot)
         {
-            content.ContainerMetadata.AddRange(files
-                .Where(f => _containerMetadataFiles.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
-                .Select(f => f.FullName));
+            content.ContainerMetadata.AddRange(FindContainerMetadata(files).Select(f => f.FullName));
             ReadDisc(folder, files, content);
         }
 

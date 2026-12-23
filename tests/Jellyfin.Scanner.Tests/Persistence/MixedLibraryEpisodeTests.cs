@@ -101,6 +101,41 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(["Firefly [-] > 1 [-] > 1", "Movie Films/Seven (1995)/Seven (1995).mkv"], Describe(host));
     }
 
+    [Theory]
+    [InlineData("tvshow.nfo")]
+    [InlineData("TVShow.nfo")]
+    public async Task SeriesNfo_IsFoundByAScanOfOneFolder(string name)
+    {
+        await using var host = await CreateAsync($"Firefly/{name}", "Firefly/Unaired/Pilot.mkv");
+        await host.ScanAsync();
+
+        host.AddFile("Firefly/Unaired/Serenity.mkv", 5555);
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Firefly/Unaired")] });
+
+        Assert.Equal(2, host.GetItems().OfType<Episode>().Count());
+        Assert.Equal("Alien (1979)", Assert.Single(host.GetItems().OfType<Movie>()).Name);
+    }
+
+    // Nobody can tell then what is in it.
+    [Fact]
+    public async Task FolderBelowOneThatCannotBeRead_KeepsItsEpisodes()
+    {
+        await using var host = await CreateAsync("Firefly/tvshow.nfo", "Firefly/Unaired/Pilot.mkv", "Firefly/Unaired/Serenity.mkv");
+        await host.ScanAsync();
+        var ids = host.GetItems().OfType<Episode>().Select(i => i.Id).Order().ToList();
+        Assert.Equal(2, ids.Count);
+
+        host.FileSystem.MakeUnreadable(host.GetPath("Firefly"));
+        host.Remove("Firefly/Unaired/Serenity.mkv");
+
+        // It logs that it cannot read the folder, which the host does not allow.
+        var request = new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Firefly/Unaired")] };
+        Assert.Equal(ScanStatus.Completed, (await host.Scanner.RunAsync(request, null, CancellationToken.None)).Status);
+
+        Assert.Contains(host.GetItems().OfType<Episode>(), e => e.Path == host.GetPath("Firefly/Unaired/Pilot.mkv") && ids.Contains(e.Id));
+        Assert.Equal("Alien (1979)", Assert.Single(host.GetItems().OfType<Movie>()).Name);
+    }
+
     // A season has a series around it, but not every folder that has one in it is that series.
     [Theory]
     [InlineData("Films/Aliens (1986).mkv | Films/Seven (1995).mkv | Films/Book One/Firefly S01E01.mkv | Films/Book One/season.nfo", "Firefly [-] > 1 [-] > 1 | Movie Films/Aliens (1986).mkv | Movie Films/Seven (1995).mkv")]
