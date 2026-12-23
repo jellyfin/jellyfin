@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Api.Models.StreamingDtos;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Streaming;
 using MediaBrowser.Model.IO;
@@ -162,7 +161,7 @@ public static class HlsHelpers
                 if (start >= 0)
                 {
                     start += UriAttribute.Length;
-                    var end = line.IndexOf('"', start);
+                    var end = line.IndexOf('"', start, StringComparison.Ordinal);
                     if (end > start)
                     {
                         lines[index] = string.Concat(line.AsSpan(0, start), AuthenticateSegmentUri(line[start..end], playlistPath, token), line.AsSpan(end));

@@ -99,11 +99,16 @@ public class HlsSegmentController : BaseJellyfinApiController
     /// <summary>
     /// Stops an active encoding.
     /// </summary>
+    /// <remarks>
+    /// This is the only operation of this controller published in the API spec. The HLS segment routes are
+    /// only fetched by players following a playlist, while stopping an encode is called directly by clients.
+    /// </remarks>
     /// <param name="deviceId">The device id of the client requesting. Used to stop encoding processes when needed.</param>
     /// <param name="playSessionId">The play session id.</param>
     /// <response code="204">Encoding stopped successfully.</response>
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpDelete("Videos/ActiveEncodings")]
+    [ApiExplorerSettings(IgnoreApi = false)]
     [Authorize]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult StopEncodingProcess(
@@ -195,10 +200,9 @@ public class HlsSegmentController : BaseJellyfinApiController
 
         if (string.IsNullOrWhiteSpace(job.PlaySessionId))
         {
-            return User.GetIsApiKey() && User.GetUserId().Equals(Guid.Empty)
-                && job.UserId.Equals(Guid.Empty) && job.ItemId.Equals(itemId)
-                ? GetFileResult(path, playlistPath, job)
-                : NotFound("Hls segment not found.");
+            var canReadJob = User.GetIsApiKey() && User.GetUserId().Equals(Guid.Empty)
+                && job.UserId.Equals(Guid.Empty) && job.ItemId.Equals(itemId);
+            return canReadJob ? GetFileResult(path, playlistPath, job) : NotFound("Hls segment not found.");
         }
 
         _videoPlaybackHelper.VerifyPlaySession(HttpContext, job.PlaySessionId);

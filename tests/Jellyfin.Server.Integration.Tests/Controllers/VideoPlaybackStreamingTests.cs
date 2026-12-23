@@ -592,6 +592,16 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
         {
             var audioOnly = item is Audio;
             var audioStream = new MediaStream { Index = audioOnly ? 0 : 1, Type = MediaStreamType.Audio, Codec = "aac", SampleRate = 48_000, Channels = 2, BitRate = 128_000 };
+            var videoStream = new MediaStream
+            {
+                Index = 0,
+                Type = MediaStreamType.Video,
+                Codec = "h264",
+                Width = 16,
+                Height = 16,
+                BitRate = 100_000,
+                RealFrameRate = 24
+            };
             return new MediaSourceInfo
             {
                 Id = item.Id.ToString("N", CultureInfo.InvariantCulture),
@@ -604,13 +614,7 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
                 SupportsDirectStream = true,
                 SupportsTranscoding = true,
                 DefaultAudioStreamIndex = audioStream.Index,
-                MediaStreams = audioOnly
-                    ? [audioStream]
-                    :
-                    [
-                        new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264", Width = 16, Height = 16, BitRate = 100_000, RealFrameRate = 24 },
-                        audioStream
-                    ]
+                MediaStreams = audioOnly ? [audioStream] : [videoStream, audioStream]
             };
         }
     }

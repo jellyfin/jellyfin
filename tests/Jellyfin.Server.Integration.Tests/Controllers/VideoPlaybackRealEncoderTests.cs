@@ -298,7 +298,7 @@ public sealed class VideoPlaybackRealEncoderTests : IClassFixture<VideoPlaybackR
         var segments = new List<Uri>();
         for (var index = 0; index < lines.Length; index++)
         {
-            if (!string.IsNullOrWhiteSpace(lines[index]) && !lines[index].StartsWith('#'))
+            if (!string.IsNullOrWhiteSpace(lines[index]) && !lines[index].StartsWith('#', StringComparison.Ordinal))
             {
                 segments.Add(new Uri(playlistResponse.RequestMessage!.RequestUri!, lines[index].Trim()));
                 lines[index] = $"segment-{segments.Count - 1}.ts";

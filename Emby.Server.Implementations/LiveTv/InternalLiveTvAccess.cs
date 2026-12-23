@@ -89,7 +89,7 @@ public sealed class InternalLiveTvAccess : IInternalLiveTvAccess
     private static bool HasLiteralPath(string address, string path)
     {
         var authorityStart = address.IndexOf("://", StringComparison.Ordinal) + 3;
-        var pathStart = address.IndexOf('/', authorityStart);
+        var pathStart = address.IndexOf('/', authorityStart, StringComparison.Ordinal);
         return pathStart >= authorityStart
             && address.AsSpan(pathStart).SequenceEqual(path.AsSpan());
     }
