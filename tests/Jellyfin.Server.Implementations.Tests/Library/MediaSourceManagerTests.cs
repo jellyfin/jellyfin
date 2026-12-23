@@ -151,6 +151,31 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             Assert.Equal(expectedIndex, mediaInfo.DefaultAudioStreamIndex);
         }
 
+        [Fact]
+        public void SetDefaultAudioStreamIndex_VariantPreference_MatchesBaseCodeTrack()
+        {
+            _mockLocalizationManager
+                .Setup(m => m.FindLanguageInfo("pt-br"))
+                .Returns(new CultureDto("pt-br", "Portuguese (Brazil)", "pt-br", ["pt-br", "por"]));
+
+            var mediaInfo = new MediaSourceInfo
+            {
+                MediaStreams = new MediaStream[]
+                {
+                    new() { Index = 0, Type = MediaStreamType.Video, IsDefault = true },
+                    new() { Index = 1, Type = MediaStreamType.Audio, Language = "eng", IsDefault = true },
+                    new() { Index = 2, Type = MediaStreamType.Audio, Language = "por", IsDefault = false }
+                }
+            };
+
+            _user.AudioLanguagePreference = "pt-br";
+            _user.PlayDefaultAudioTrack = false;
+
+            _mediaSourceManager.SetDefaultAudioAndSubtitleStreamIndices(_item, mediaInfo, _user);
+
+            Assert.Equal(2, mediaInfo.DefaultAudioStreamIndex);
+        }
+
         [Theory]
         // A remembered full track must not survive a switch to "only forced" (it falls through to
         // the forced track here); a remembered forced track and "off" still must.
@@ -228,7 +253,7 @@ namespace Jellyfin.Server.Implementations.Tests.Library
                 [alt2.Id] = new UserItemData { Key = "alt2", PlaybackPositionTicks = 20, LastPlayedDate = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc) }
             });
 
-            var sources = _mediaSourceManager.GetStaticMediaSources(primary, false, _user);
+            var sources = _mediaSourceManager.GetStaticMediaSources(primary, _user);
 
             // The most recently played version is the default source, so resuming plays the right file.
             // Per-user positions live in each version's UserData, not on the source.
@@ -244,7 +269,7 @@ namespace Jellyfin.Server.Implementations.Tests.Library
                 [alt2.Id] = new UserItemData { Key = "alt2", PlaybackPositionTicks = 20, LastPlayedDate = new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc) }
             });
 
-            var sources = _mediaSourceManager.GetStaticMediaSources(alt1, false, _user);
+            var sources = _mediaSourceManager.GetStaticMediaSources(alt1, _user);
 
             // An explicitly opened version keeps its own source first, even when a sibling was
             // played more recently.
@@ -258,7 +283,7 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             var (primary, _, _) = SetupVersionGroup();
             SetupUserDataBatch([]);
 
-            var sources = _mediaSourceManager.GetStaticMediaSources(primary, false, _user);
+            var sources = _mediaSourceManager.GetStaticMediaSources(primary, _user);
 
             Assert.Equal(primary.Id.ToString("N"), sources[0].Id);
         }
@@ -268,7 +293,7 @@ namespace Jellyfin.Server.Implementations.Tests.Library
         {
             // A container queued by mistake is a bad request, not a server fault.
             Assert.Throws<ArgumentException>(
-                () => _mediaSourceManager.GetStaticMediaSources(new MusicArtist { Id = Guid.NewGuid() }, false, _user));
+                () => _mediaSourceManager.GetStaticMediaSources(new MusicArtist { Id = Guid.NewGuid() }, _user));
         }
 
         [Fact]
@@ -276,7 +301,7 @@ namespace Jellyfin.Server.Implementations.Tests.Library
         {
             var (primary, _, _) = SetupVersionGroup();
 
-            var sources = _mediaSourceManager.GetStaticMediaSources(primary, false);
+            var sources = _mediaSourceManager.GetStaticMediaSources(primary);
 
             Assert.Equal(primary.Id.ToString("N"), sources[0].Id);
             _mockUserDataManager.Verify(x => x.GetUserDataBatch(It.IsAny<IReadOnlyList<BaseItem>>(), It.IsAny<User>()), Times.Never);

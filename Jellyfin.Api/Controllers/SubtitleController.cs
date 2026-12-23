@@ -12,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
 using Jellyfin.Api.Extensions;
-using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.SubtitleDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
@@ -227,7 +226,7 @@ public class SubtitleController : BaseJellyfinApiController
         [FromQuery] long? endPositionTicks,
         [FromQuery] bool copyTimestamps = false,
         [FromQuery] bool addVttTimeMap = false,
-        [FromQuery][Range(typeof(long), "0", "9223372036854775807")] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts,
+        [FromQuery] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts,
         [FromQuery] long startPositionTicks = 0)
     {
         // Set parameters to route value if not provided via query.
@@ -317,7 +316,7 @@ public class SubtitleController : BaseJellyfinApiController
         [FromQuery] long? endPositionTicks,
         [FromQuery] bool copyTimestamps = false,
         [FromQuery] bool addVttTimeMap = false,
-        [FromQuery][Range(typeof(long), "0", "9223372036854775807")] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts)
+        [FromQuery] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts)
     {
         return GetSubtitle(
             routeItemId,
@@ -357,7 +356,7 @@ public class SubtitleController : BaseJellyfinApiController
         [FromRoute, Required] int index,
         [FromRoute, Required] string mediaSourceId,
         [FromQuery, Required] int segmentLength,
-        [FromQuery][Range(typeof(long), "0", "9223372036854775807")] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts)
+        [FromQuery] long vttTimestampMapMpegts = DefaultVttTimestampMapMpegts)
     {
         var item = _libraryManager.GetItemById<Video>(itemId, User.GetUserId());
         if (item is null)
@@ -365,7 +364,7 @@ public class SubtitleController : BaseJellyfinApiController
             return NotFound();
         }
 
-        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, false, CancellationToken.None).ConfigureAwait(false);
+        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, CancellationToken.None).ConfigureAwait(false);
 
         var runtime = mediaSource.RunTimeTicks ?? -1;
 
@@ -504,7 +503,7 @@ public class SubtitleController : BaseJellyfinApiController
         }
 
         var idString = id.ToString("N", CultureInfo.InvariantCulture);
-        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item, false)
+        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item)
             .FirstOrDefault(i => string.Equals(i.Id, mediaSourceId ?? idString, StringComparison.OrdinalIgnoreCase));
 
         var subtitleStream = mediaSource?.MediaStreams

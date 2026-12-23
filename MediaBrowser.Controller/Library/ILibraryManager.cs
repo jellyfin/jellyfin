@@ -649,8 +649,6 @@ namespace MediaBrowser.Controller.Library
         /// <returns>QueryResult&lt;BaseItem&gt;.</returns>
         QueryResult<BaseItem> QueryItems(InternalItemsQuery query);
 
-        string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem = null);
-
         /// <summary>
         /// Converts the image to local.
         /// </summary>
@@ -849,6 +847,20 @@ namespace MediaBrowser.Controller.Library
         /// <param name="query">The query filter.</param>
         /// <returns>Aggregated filter values.</returns>
         QueryFiltersLegacy GetQueryFiltersLegacy(InternalItemsQuery query);
+
+        /// <summary>
+        /// Gets the distinct, sorted production years of the matching items.
+        /// </summary>
+        /// <param name="query">The query filter.</param>
+        /// <returns>The production years.</returns>
+        IReadOnlyList<int> GetYears(InternalItemsQuery query);
+
+        /// <summary>
+        /// Gets the distinct, sorted official ratings of the matching items.
+        /// </summary>
+        /// <param name="query">The query filter.</param>
+        /// <returns>The official ratings.</returns>
+        IReadOnlyList<string> GetOfficialRatings(InternalItemsQuery query);
 
         /// <summary>
         /// Gets a list of all distinct tags of the matching items.
