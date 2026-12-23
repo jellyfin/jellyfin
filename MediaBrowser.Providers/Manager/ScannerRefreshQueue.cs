@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -93,7 +92,11 @@ internal sealed class ScannerRefreshQueue : IDisposable
             }
 
             await RefreshLibraryItemAsync(item, options, cancellationToken).ConfigureAwait(false);
-            await Task.WhenAll(CreateRequests(item, options, priority).Select(_scanner.Value.QueueScan)).ConfigureAwait(false);
+            foreach (var request in CreateRequests(item, options, priority))
+            {
+                // They build on each other, and the scanner would run a search for files and a refresh at the same time.
+                await _scanner.Value.QueueScan(request).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

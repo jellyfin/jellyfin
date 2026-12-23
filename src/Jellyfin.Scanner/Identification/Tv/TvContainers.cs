@@ -18,19 +18,23 @@ namespace Jellyfin.Scanner.Identification.Tv;
 /// </remarks>
 internal sealed class TvContainers
 {
-    private readonly FolderCache<Dictionary<string, string>> _seriesFolders = new();
+    private readonly FolderCache<ILookup<string, string>> _foldersByName = new();
+    private readonly FolderCache<string> _seriesFolders = new();
     private readonly EpisodeNameParser _episodeNames;
     private readonly FolderReader _folders;
+    private readonly TvFolderRule _folderRule;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TvContainers"/> class.
     /// </summary>
     /// <param name="episodeNames">The episode name parser.</param>
     /// <param name="folders">The folder reader.</param>
-    public TvContainers(EpisodeNameParser episodeNames, FolderReader folders)
+    /// <param name="folderRule">Recognises the folders of series.</param>
+    public TvContainers(EpisodeNameParser episodeNames, FolderReader folders, TvFolderRule folderRule)
     {
         _episodeNames = episodeNames;
         _folders = folders;
+        _folderRule = folderRule;
     }
 
     /// <summary>
@@ -84,24 +88,21 @@ internal sealed class TvContainers
     // Other episodes of the same series can lie in a proper series folder.
     private string? FindSeriesFolder(string seriesName, ScanContext context)
     {
-        var folders = _seriesFolders.GetOrCreate(
+        // A movie and a series can have the same name.
+        var path = _seriesFolders.GetOrCreate(
+            context,
+            seriesName.ToUpperInvariant(),
+            () => GetFoldersByName(context)[seriesName].FirstOrDefault(f => _folderRule.HoldsEpisodes(f, context)) ?? string.Empty);
+        return path.Length == 0 ? null : path;
+    }
+
+    private ILookup<string, string> GetFoldersByName(ScanContext context)
+        => _foldersByName.GetOrCreate(
             context,
             context.Root.Path,
-            () =>
-            {
-                var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var folder in _folders.ReadNeighbour(context.Root.Path, context).Subfolders)
-                {
-                    if (_episodeNames.GetSeriesName(folder.FullName) is { } name
-                        && _episodeNames.ParseStrictly(folder.FullName, true) is null)
-                    {
-                        result.TryAdd(name, folder.FullName);
-                    }
-                }
-
-                return result;
-            });
-
-        return folders.GetValueOrDefault(seriesName);
-    }
+            () => _folders.ReadNeighbour(context.Root.Path, context).Subfolders
+                .Where(f => _episodeNames.ParseStrictly(f.FullName, true) is null)
+                .Select(f => (Name: _episodeNames.GetSeriesName(f.FullName), Path: f.FullName))
+                .Where(f => f.Name is not null)
+                .ToLookup(f => f.Name!, f => f.Path, StringComparer.OrdinalIgnoreCase));
 }

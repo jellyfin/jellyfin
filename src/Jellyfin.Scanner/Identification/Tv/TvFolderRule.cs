@@ -72,6 +72,27 @@ internal sealed class TvFolderRule : IFolderRule
             : null;
     }
 
+    /// <summary>
+    /// Checks whether a folder that is named like a series is one, for an episode that lies somewhere else. Without a content type, it can
+    /// just as well be that of a movie.
+    /// </summary>
+    /// <param name="path">The path of a folder directly in the library.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns><c>true</c> if it has episodes in it. There can also be something else next to them.</returns>
+    public bool HoldsEpisodes(string path, ScanContext context)
+    {
+        if (context.CollectionType == CollectionType.tvshows)
+        {
+            return true;
+        }
+
+        var folder = _folders.ReadNeighbour(path, context);
+        return Classify(folder, [], folder.Files.Select(f => f.FullName).ToList(), context) is { Kind: ContainerKind.Series }
+            || GetEpisodes(folder).Any(e => e is not null)
+            || folder.Subfolders.Any(f => _episodeNames.ParseStrictly(f.FullName, true) is not null)
+            || folder.Files.Any(f => string.Equals(f.Extension, ".nfo", StringComparison.OrdinalIgnoreCase) && _sidecars.Read(f.FullName)?.RootElement == "episodedetails");
+    }
+
     // A single file of this kind must not turn a folder of movies or series into a series. The first of those ends the search, so
     // it does not have to look through thousands of them.
     private bool HoldsOnlyFoldersWithSeasonMetadata(FolderListing folder, ScanContext context)

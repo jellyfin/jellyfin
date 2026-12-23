@@ -254,7 +254,8 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<SidecarHintReader>();
         services.AddSingleton<AudioTagReader>();
 
-        services.AddSingleton<IFolderRule, TvFolderRule>();
+        services.AddSingleton<TvFolderRule>();
+        services.AddSingleton<IFolderRule>(p => p.GetRequiredService<TvFolderRule>());
         services.AddSingleton<IFolderRule, MusicFolderRule>();
         services.AddSingleton<IFolderRule, PhotoFolderRule>();
         services.AddSingleton<IFolderRule, BookFolderRule>();

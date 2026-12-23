@@ -106,6 +106,36 @@ public class RefreshDuringScanTests
         Assert.DoesNotContain(host.GetItems(), i => i.Id.Equals(id));
     }
 
+    // The refresh includes what is new in the folder. So it is only next to other scans, not next to its own search.
+    [Fact]
+    public async Task QueuedRefreshOfASeries_LooksForNewFilesFirst()
+    {
+        await using var host = await CreateAsync(CollectionType.tvshows, Episode);
+        host.AddFile(NewEpisode);
+        _isSlow = i => i is EpisodeInfo { IndexNumber: 2 };
+        var modes = new ConcurrentQueue<ScanMode>();
+        var isDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Scanner.ScanCompleted += (_, e) =>
+        {
+            modes.Enqueue(e.Result.Request.Mode);
+            if (modes.Count == 2)
+            {
+                isDone.SetResult();
+            }
+        };
+
+        host.GetService<IProviderManager>().QueueRefresh(
+            host.GetItem<Series>("Show").Id,
+            new MetadataRefreshOptions(new DirectoryService(host.FileSystem)) { MetadataRefreshMode = MetadataRefreshMode.FullRefresh },
+            RefreshPriority.High);
+        await _hasStarted.Task.WaitAsync(_timeout, TestContext.Current.CancellationToken);
+
+        Assert.Equal([ScanMode.Path], host.Scanner.GetScans().Select(s => s.Request.Mode));
+        _mayGoOn.SetResult();
+        await isDone.Task.WaitAsync(_timeout, TestContext.Current.CancellationToken);
+        Assert.Equal([ScanMode.Path, ScanMode.MetadataOnly], modes);
+    }
+
     private static bool IsNamed(ItemLookupInfo info, string name) => info.Name.StartsWith(name, StringComparison.Ordinal);
 
     private static Task IdentifyAsync(PersistenceHost host, Guid id, string tmdbId)

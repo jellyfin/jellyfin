@@ -256,6 +256,43 @@ public class MixedLibraryEpisodeTests
     }
 
     [Theory]
+    [InlineData(EpisodeNfo, "Firefly [Firefly] > 1 [-] > 1 | Firefly [Firefly] > 1 [-] > 2")]
+    [InlineData("<movie><title>Firefly</title></movie>", "Firefly [-] > 1 [-] > 2 | Movie Firefly/Serenity.mkv")]
+    public async Task EpisodeOutsideOfItsSeriesFolder_JoinsAnEpisodeThatOnlyItsNfoTells(string content, string expected)
+    {
+        await using var host = await CreateAsync("Firefly/Serenity.mkv", "Firefly S01E02.mkv");
+        host.AddText("Firefly/Serenity.nfo", content);
+
+        await host.ScanAsync();
+
+        Assert.Equal(expected.Split(" | "), Describe(host));
+    }
+
+    // An episode next to the folder of its series belongs there. The folder of a movie with that name is something else: the series would
+    // have its images and its year, and would be deleted together with it.
+    [Theory]
+    [InlineData("Fargo (1996)/Fargo (1996).mkv | Fargo S01E01.mkv", "Fargo [-] > 1 [-] > 1 | Movie Fargo (1996)/Fargo (1996).mkv")]
+    [InlineData("Fargo (1996)/Fargo (1996).mkv | Fargo (1996)/Fargo (1996) - 4K.mkv | Downloads/Fargo S01E01.mkv | Downloads/Lost S01E01.mkv", "Fargo [-] > 1 [-] > 1 | Lost [-] > 1 [-] > 1 | Movie Fargo (1996)/Fargo (1996).mkv")]
+    [InlineData("Fargo (1996)/Fargo (1996).mkv | Fargo S01E01/Fargo S01E01.mkv", "Fargo [-] > 1 [-] > 1 | Movie Fargo (1996)/Fargo (1996).mkv")]
+    [InlineData("Fargo (1996)/Fargo (1996).mkv | Fargo (2014)/Season 2/Fargo S02E01.mkv | Fargo S01E01.mkv", "Fargo [Fargo (2014)] > 1 [-] > 1 | Fargo [Fargo (2014)] > 2 [Fargo (2014)/Season 2] > 1 | Movie Fargo (1996)/Fargo (1996).mkv")]
+    [InlineData("Fargo/Season 2/Fargo S02E01.mkv | Fargo S01E01.mkv", "Fargo [Fargo] > 1 [-] > 1 | Fargo [Fargo] > 2 [Fargo/Season 2] > 1")]
+    [InlineData("Fargo/Season 1/Fargo S01E02.mkv | Fargo S01E01.mkv", "Fargo [Fargo] > 1 [Fargo/Season 1] > 1 | Fargo [Fargo] > 1 [Fargo/Season 1] > 2")]
+    [InlineData("Fargo/Fargo S01E02.mkv | Fargo S01E01.mkv", "Fargo [Fargo] > 1 [-] > 1 | Fargo [Fargo] > 1 [-] > 2")]
+    [InlineData("Fargo/Fargo S01E02/Fargo S01E02.mkv | Fargo S01E01.mkv", "Fargo [Fargo] > 1 [-] > 1 | Fargo [Fargo] > 1 [-] > 2")]
+    public async Task EpisodeOutsideOfItsSeriesFolder_OnlyJoinsAFolderWithEpisodes(string files, string expected)
+    {
+        await using var host = await CreateAsync(files.Split(" | "));
+
+        await host.ScanAsync();
+
+        Assert.Equal(expected.Split(" | "), Describe(host));
+        Assert.All(host.GetItems().OfType<Series>().Where(s => s.Path is null), s => Assert.Null(s.ProductionYear));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        await host.ScanAsync(ScanMode.Full);
+        Assert.Equal(expected.Split(" | "), Describe(host));
+    }
+
+    [Theory]
     [InlineData("Firefly", "Firefly")]
     [InlineData("Downloads", "-")]
     public async Task NextEpisode_JoinsTheFirst(string folder, string seriesFolder)
