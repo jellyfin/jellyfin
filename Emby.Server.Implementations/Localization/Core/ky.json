@@ -1,1 +1,14 @@
-{}
+{
+    "Artists": "Аткаруучулар",
+    "Books": "Китептер",
+    "Collections": "Коллекциялар",
+    "Default": "Демейки",
+    "Favorites": "Тандалмалар",
+    "Folders": "Папкалар",
+    "Genres": "Жанрлар",
+    "HeaderContinueWatching": "Көрүүнү улантуу",
+    "Movies": "Тасмалар",
+    "MusicVideos": "Музыкалык клиптер",
+    "Photos": "Сүрөттөр",
+    "Shows": "Тамaшалар"
+}
