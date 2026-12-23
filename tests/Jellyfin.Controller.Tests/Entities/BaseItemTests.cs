@@ -21,7 +21,6 @@ using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
-using MediaBrowser.Model.Querying;
 using Moq;
 using Xunit;
 
@@ -89,6 +88,28 @@ public class BaseItemTests
         video.SetPrimaryVersionId(null);
         Assert.Null(video.PrimaryVersionId);
         Assert.Equal(video.Id.ToString("N", CultureInfo.InvariantCulture), video.PresentationUniqueKey);
+    }
+
+    [Theory]
+    [InlineData(float.NaN, null)]
+    [InlineData(float.PositiveInfinity, null)]
+    [InlineData(float.NegativeInfinity, null)]
+    [InlineData(-3.5f, -3.5f)]
+    [InlineData(null, null)]
+    public void RatingsAndGains_KeepOnlyFiniteValues(float? value, float? expected)
+    {
+        var item = new Video
+        {
+            CommunityRating = value,
+            CriticRating = value,
+            LUFS = value,
+            NormalizationGain = value
+        };
+
+        Assert.Equal(expected, item.CommunityRating);
+        Assert.Equal(expected, item.CriticRating);
+        Assert.Equal(expected, item.LUFS);
+        Assert.Equal(expected, item.NormalizationGain);
     }
 
     [Fact]
@@ -567,10 +588,10 @@ public class BaseItemTests
 
         // Resuming the 1080p alternate must default to the 1080p source, not the higher-resolution
         // 2160p primary that the width ordering would otherwise place first.
-        Assert.Equal(alt1.Id.ToString("N"), alt1.GetMediaSources(false)[0].Id);
+        Assert.Equal(alt1.Id.ToString("N"), alt1.GetMediaSources()[0].Id);
 
         // Opening the primary still defaults to the primary's own (here highest-resolution) source.
-        Assert.Equal(primary.Id.ToString("N"), primary.GetMediaSources(false)[0].Id);
+        Assert.Equal(primary.Id.ToString("N"), primary.GetMediaSources()[0].Id);
     }
 
     [Fact]

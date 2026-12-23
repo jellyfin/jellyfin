@@ -86,9 +86,9 @@ namespace MediaBrowser.Common.Configuration
         string VirtualDataPath { get; }
 
         /// <summary>
-        /// Gets the path used for storing trickplay files.
+        /// Gets the path used for storing trick play files.
         /// </summary>
-        /// <value>The trickplay path.</value>
+        /// <value>The trick play path.</value>
         string TrickplayPath { get; }
 
         /// <summary>

@@ -385,7 +385,7 @@ namespace Emby.Server.Implementations.Session
 
         private Task<MediaSourceInfo> GetMediaSource(BaseItem item, string mediaSourceId, string liveStreamId)
         {
-            return _mediaSourceManager.GetMediaSource(item, mediaSourceId, liveStreamId, false, CancellationToken.None);
+            return _mediaSourceManager.GetMediaSource(item, mediaSourceId, liveStreamId, CancellationToken.None);
         }
 
         /// <summary>
@@ -1888,7 +1888,7 @@ namespace Emby.Server.Implementations.Session
         {
             CheckDisposed();
 
-            _logger.LogInformation("Logging out access token {0}", device.AccessToken);
+            _logger.LogInformation("Logging out {0} ({1}) for user {2}", device.DeviceName, device.DeviceId, device.UserId);
 
             await _deviceManager.DeleteDevice(device).ConfigureAwait(false);
 
