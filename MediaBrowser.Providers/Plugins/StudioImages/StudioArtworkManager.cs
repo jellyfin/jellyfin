@@ -368,7 +368,7 @@ public static class StudioArtworkManager
             return etag is not null || lastModified is not null;
         }
 
-        if (stored.StartsWith('@'))
+        if (stored.StartsWith('@', StringComparison.Ordinal))
         {
             if (DateTimeOffset.TryParse(stored[1..], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))
             {
