@@ -160,10 +160,29 @@ public class MetadataMergerTests
     [Fact]
     public async Task RunProviders_Cancelled_Throws()
     {
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = CreateRemote("cancelled", null, _ =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException();
+        });
+
         await Assert.ThrowsAsync<OperationCanceledException>(
-            () => RunAsync(new Movie(), CreateRemote("cancelled", null, _ => throw new OperationCanceledException()), CreateRemote("remote", new Movie())));
+            () => RunCancellableAsync(_merger, new Movie(), [cancelled, CreateRemote("remote", new Movie())], cancellation.Token));
 
         Assert.Equal(["cancelled"], _calls);
+    }
+
+    // A web request that takes too long throws the same exception.
+    [Fact]
+    public async Task RunProviders_Timeout_IsAFailureOfTheProvider()
+    {
+        var item = new Movie();
+
+        var result = await RunAsync(item, CreateRemote("slow", null, _ => throw new TaskCanceledException()), CreateRemote("remote", new Movie { Overview = "new" }));
+
+        Assert.Equal((1, "new"), (result.Failures, item.Overview));
+        Assert.Equal(["slow", "remote"], _calls);
     }
 
     [Fact]
@@ -182,6 +201,9 @@ public class MetadataMergerTests
     private Task<RefreshResult> RunAsync(Movie item, params IMetadataProvider[] providers) => RunAsync(_merger, item, providers);
 
     private static Task<RefreshResult> RunAsync(MetadataMerger<Movie, MovieInfo> merger, Movie item, params IMetadataProvider[] providers)
+        => RunCancellableAsync(merger, item, providers, TestContext.Current.CancellationToken);
+
+    private static Task<RefreshResult> RunCancellableAsync(MetadataMerger<Movie, MovieInfo> merger, Movie item, IMetadataProvider[] providers, CancellationToken cancellationToken)
         => merger.RunProvidersAsync(
             new MetadataResult<Movie> { Item = item },
             new MovieInfo(),
@@ -189,7 +211,7 @@ public class MetadataMergerTests
             providers,
             new ItemImageProvider(NullLogger.Instance, Mock.Of<IProviderManager>(), Mock.Of<IFileSystem>()),
             isSavingMetadata: false,
-            CancellationToken.None);
+            cancellationToken);
 
     private string Select(MetadataRefreshOptions options, bool isFirstRefresh, bool requiresRefresh, string? changed = null)
     {

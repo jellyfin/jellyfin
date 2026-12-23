@@ -248,7 +248,7 @@ namespace MediaBrowser.Providers.Manager
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
@@ -343,7 +343,7 @@ namespace MediaBrowser.Providers.Manager
                 var listWithNoLangFirst = list.OrderByDescending(i => string.IsNullOrEmpty(i.Language));
                 await DownloadMultiImages(item, ImageType.Backdrop, refreshOptions, backdropLimit, provider, result, listWithNoLangFirst, minWidth, cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }

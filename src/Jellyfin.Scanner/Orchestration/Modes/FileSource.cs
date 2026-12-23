@@ -333,7 +333,7 @@ internal sealed class FileSource : ISubtreeSource
                     : null;
         }
 #pragma warning disable CA1031 // One file must not stop the scan.
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
             _logger.LogError(ex, "Unable to identify {Path}, leaving it as it is", file.Path);
@@ -359,7 +359,7 @@ internal sealed class FileSource : ISubtreeSource
                 : null;
         }
 #pragma warning disable CA1031 // One file must not stop the scan.
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
             _logger.LogError(ex, "Unable to find out where {Path} belongs, leaving it as it is", result.File.Path);

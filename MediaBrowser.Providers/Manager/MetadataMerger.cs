@@ -234,7 +234,7 @@ public class MetadataMerger<TItemType, TIdType>
 
                     _logger.LogDebug("{Provider} returned no metadata for {Item}", providerName, logName);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -314,7 +314,7 @@ public class MetadataMerger<TItemType, TIdType>
         {
             refreshResult.UpdateType |= await provider.FetchAsync(item, options, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -390,7 +390,7 @@ public class MetadataMerger<TItemType, TIdType>
                     _logger.LogDebug("{Provider} returned no metadata for {Item}", providerName, logName);
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }

@@ -86,7 +86,7 @@ internal sealed class EnrichmentRunner
             _logger.LogWarning("Nothing can enrich {Type} {Path}", item.Item.GetType().Name, item.Item.Path ?? item.Item.Name);
         }
 #pragma warning disable CA1031 // A single broken item or plugin must not stop the scan.
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
             _logger.LogError(ex, "Unable to enrich {Path}", item.Item.Path ?? item.Item.Name);

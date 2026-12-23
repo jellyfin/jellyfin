@@ -264,7 +264,7 @@ public class EnrichmentTests
         using var host = new EnrichmentHost();
         var runner = new EnrichmentRunner([CreateEnricher(new OperationCanceledException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.Library.Object, host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
 
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await runner.EnrichAsync(item, host.CreateContext(), host.CreateOptions(), CancellationToken.None));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await runner.EnrichAsync(item, host.CreateContext(), host.CreateOptions(), new CancellationToken(true)));
     }
 
     [Fact]

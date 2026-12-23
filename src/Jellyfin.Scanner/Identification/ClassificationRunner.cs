@@ -73,7 +73,7 @@ internal sealed class ClassificationRunner
                 return null;
             }
 #pragma warning disable CA1031 // A broken plugin must not stop the scan.
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
             {
                 _logger.LogError(ex, "Classifier {Classifier} failed for {Path}", classifier.Name, file.Path);

@@ -101,7 +101,7 @@ internal sealed class CollectionAggregator : IScanAggregator
             {
                 await AddAsync(name, movieIds, boxSets.OfType<BoxSet>().FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal))).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error updating collection {CollectionName}", name);
             }

@@ -122,7 +122,7 @@ internal sealed class OnlineCheck : IAmbiguityCheck
             return results.Any(r => IsMatch(r, name, year));
         }
 #pragma warning disable CA1031 // A provider that is down or broken must not stop the scan.
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
 #pragma warning restore CA1031
         {
             // Not asked again in this scan.

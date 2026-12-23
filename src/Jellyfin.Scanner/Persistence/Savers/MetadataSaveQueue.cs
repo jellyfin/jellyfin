@@ -102,7 +102,7 @@ internal sealed class MetadataSaveQueue
                     await _libraryManager.RunMetadataSavers(item, reason).ConfigureAwait(false);
                     savedIds.Add(id);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
                     _logger.LogError(ex, "Error saving the metadata of {Path}", item.Path ?? item.Name);
                 }

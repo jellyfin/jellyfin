@@ -113,8 +113,16 @@ public class ClassificationRunnerTests
 
     [Fact]
     public async Task Cancellation_IsNotSwallowed()
-        => await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-            await RunAsync(new FakeClassifier(1, "Cancelled", _calls, (_, _) => throw new OperationCanceledException())));
+    {
+        using var cancellation = new CancellationTokenSource();
+        var runner = CreateRunner(new FakeClassifier(1, "Cancelled", _calls, (_, _) =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException();
+        }));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await runner.ClassifyAsync(File(), CreateContext(), cancellation.Token));
+    }
 
     [Fact]
     public async Task NothingRecognised_IsNull()

@@ -58,7 +58,7 @@ internal sealed class PersistenceRunner
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogError(ex, "Error planning {Container} in library {LibraryId}", input.SubtreeRoot, input.LibraryId);
             return new PersistenceResult
@@ -90,7 +90,7 @@ internal sealed class PersistenceRunner
                     results.Add(await _writer.WriteAsync(plan, cancellationToken).ConfigureAwait(false));
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogError(ex, "Error in {Aggregator}", aggregator.Name);
             }
