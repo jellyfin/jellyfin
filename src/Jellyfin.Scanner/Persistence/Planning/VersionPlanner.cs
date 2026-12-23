@@ -94,7 +94,9 @@ internal sealed class VersionPlanner
             MoveGroup(state, item.Id, GetLinked(state, linked, others), owned[item.Id], item.Replacement);
         }
 
-        foreach (var video in gone)
+        // What takes the place of a main video also gets what pointed to its versions that are gone as well.
+        var successors = FindSuccessors(state, gone);
+        foreach (var video in gone.OrderBy(v => IsPrimary(v) ? 0 : 1))
         {
             if (!IsPrimary(video))
             {
@@ -103,12 +105,25 @@ internal sealed class VersionPlanner
             }
 
             var linked = GetLinked(state, video.LinkedAlternateVersions, others);
-            var replacement = state.GetReplacement(video.Id) ?? FindNewPrimary(state, video, linked, owned[video.Id]);
+            var replacement = state.GetReplacement(video.Id) ?? GetSuccessor(video) ?? FindNewPrimary(state, video, linked, owned[video.Id]);
             if (replacement is not null)
             {
                 MoveGroup(state, video.Id, linked, owned[video.Id], replacement);
                 DeleteRemoved(state, video, replacement);
             }
+        }
+
+        PlanItem? GetSuccessor(Video video)
+        {
+            if (!successors.TryGetValue(video.Id, out var stored))
+            {
+                return null;
+            }
+
+            // Only an item that is saved gets the user data of the one it replaces.
+            var successor = state.GetOrAdd(stored).Target;
+            successor.IsChanged = true;
+            return successor;
         }
     }
 
@@ -144,6 +159,7 @@ internal sealed class VersionPlanner
     {
         var primaryId = GetPrimaryId(video);
         var primary = state.FindStored(primaryId)
+            ?? state.GetReplacement(primaryId)
             ?? (!state.IsGone(primaryId) && stored.TryGetValue(primaryId, out var item) ? state.GetOrAdd(item) : null);
         if (primary?.Item is not Video primaryVideo)
         {
@@ -173,6 +189,31 @@ internal sealed class VersionPlanner
             setValue(current.Where(isKept).ToArray());
             item.IsChanged = true;
         }
+    }
+
+    // A video is only deleted at the end of its library, because its file could turn up somewhere else. If the scan has found its other
+    // versions, they were stored with another main one by then. The video still lists them, which tells what has taken its place.
+    private Dictionary<Guid, BaseItem> FindSuccessors(PlanState state, IEnumerable<Video> gone)
+    {
+        var primaries = gone.Where(v => IsPrimary(v) && v.LocalAlternateVersions.Length > 0).ToList();
+        var versions = _storedItems.GetByPaths(primaries.SelectMany(v => v.LocalAlternateVersions));
+        var successorIds = new Dictionary<Guid, Guid>();
+        foreach (var primary in primaries)
+        {
+            var version = primary.LocalAlternateVersions
+                .SelectMany(p => versions[p])
+                .OfType<Video>()
+                .FirstOrDefault(v => v.ExtraType is null && !state.IsGone(v.Id) && !IsLocalVersion(v, primary.Id));
+            if (version is not null)
+            {
+                successorIds[primary.Id] = version.PrimaryVersionId ?? version.Id;
+            }
+        }
+
+        var successors = _storedItems.GetByIds(successorIds.Values);
+        return successorIds
+            .Where(s => !state.IsGone(s.Value) && successors.ContainsKey(s.Value))
+            .ToDictionary(s => s.Key, s => successors[s.Value]);
     }
 
     // A version that the scan found again knows best which one is the main one now. Otherwise the first one takes over.

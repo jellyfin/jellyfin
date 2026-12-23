@@ -8,6 +8,7 @@ using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning.Model;
 using Xunit;
 
@@ -102,6 +103,38 @@ public class SharedFolderTests
         Assert.Equal(film, host.GetItem<Movie>(Film).Id);
     }
 
+    // Without its own folder, a season is in the libraries of its series, and a series only in the one that was scanned.
+    [Theory]
+    [InlineData("A shared folder", "Dark/Season 1/Dark S01E01.mkv", "Firefly/Season 1/Firefly S01E01.mkv", 3)]
+    [InlineData("Shared folder", "Dark/Season 1/Dark S01E01.mkv", "Firefly/Season 1/Firefly S01E01.mkv", 3)]
+    [InlineData("A shared folder", "Dark/Dark S01E01.mkv", "Firefly/Firefly S01E01.mkv", 3)]
+    [InlineData("Shared folder", "Dark/Dark S01E01.mkv", "Firefly/Firefly S01E01.mkv", 3)]
+    [InlineData("A shared folder", "Dark S01E01.mkv", "Firefly S01E01.mkv", 1)]
+    [InlineData("Shared folder", "Dark S01E01.mkv", "Firefly S01E01.mkv", 1)]
+    public async Task RemovedLibrary_LeavesTheSeriesOfTheOther(string sharedFolder, string sharedFile, string file, int sharedCount)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.tvshows, file));
+        var shared = GetFolder(host, sharedFolder);
+        host.FileSystem.AddFile(Path.Combine(shared, sharedFile), 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Shared.mblink"), shared);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), shared);
+        host.FileSystem.AddFile(Path.Combine(_views, "Second", "tvshows.collection"));
+        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+
+        await ScanAsync(host, new ScanRequest());
+
+        var episode = host.GetItem<Episode>(file);
+        Guid[] own = [episode.SeriesId, episode.SeasonId, episode.Id];
+        Assert.Equal(6, GetItemIds(host, "First").Count);
+        Assert.Equal(sharedCount, GetItemIds(host, "Second").Count);
+        Assert.Empty(GetItemIds(host, "Second").Intersect(own));
+
+        host.FileSystem.Remove(Path.Combine(_views, "Second"));
+        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+
+        Assert.Empty(own.Except(host.GetItems().Select(i => i.Id)));
+    }
+
     // The plan for one library then changes an item of the other one.
     [Fact]
     public async Task LinkedVersionOfAnotherLibrary_StaysThere()
@@ -139,6 +172,9 @@ public class SharedFolderTests
             .Select(i => i.Path)
             .Order(StringComparer.Ordinal)
             .ToList();
+
+    private static IReadOnlyList<Guid> GetItemIds(PersistenceHost host, string library)
+        => host.LibraryManager.GetItemIds(new InternalItemsQuery { AncestorIds = [GetLibraryId(host, library)], GroupByPresentationUniqueKey = false });
 
     private static async Task<PersistenceHost> CreateAsync(CollectionType? type)
     {

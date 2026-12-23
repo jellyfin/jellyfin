@@ -140,6 +140,75 @@ public class VersionTests
         Assert.Equal(primary.Id, GetCollectedId(host));
     }
 
+    // The remaining version is stored as the main one before the scan has looked for the deleted file everywhere.
+    [Theory]
+    [InlineData(ScanMode.Incremental, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
+    [InlineData(ScanMode.Full, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
+    [InlineData(ScanMode.Full, Second)]
+    [InlineData(ScanMode.Full, Second, null, Third)]
+    [InlineData(ScanMode.Incremental, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
+    [InlineData(ScanMode.Full, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
+    [InlineData(ScanMode.Full, "Show/Season 1/Show S01E01 - B.mkv")]
+    public async Task RemovedPrimary_IsReplacedByWhatWasStoredBefore(ScanMode mode, string version, string? added = null, params string[] others)
+    {
+        var first = version.Replace("- B", "- A", StringComparison.Ordinal);
+        await using var host = await CreateAsync(version == Second ? CollectionType.movies : CollectionType.tvshows, [first, version, .. others]);
+        AddToCollection(host, GetVideo(host, first));
+        await host.SetPlayedAsync(GetVideo(host, first));
+
+        host.Remove(first);
+        if (added is not null)
+        {
+            host.AddFile(added, 4711);
+        }
+
+        await host.ScanAsync(mode);
+
+        var primary = GetVideo(host, added ?? version);
+        Assert.Equal((null, Guid.Empty), (primary.PrimaryVersionId, primary.OwnerId));
+        Assert.All(host.GetItems().OfType<Video>().Where(v => !v.Id.Equals(primary.Id)), v => Assert.Equal((primary.Id, primary.Id), (v.PrimaryVersionId, v.OwnerId)));
+        Assert.Equal(primary.Id, GetCollectedId(host));
+        Assert.True(host.IsPlayed(primary));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.Full)]
+    public async Task RemovedPrimaryAndVersion_AreReplacedByTheLastOne(ScanMode mode)
+    {
+        await using var host = await CreateAsync(First, Second, Third, Unrelated);
+        AddLinks<Playlist>(host, First, Unrelated, Second);
+
+        host.Remove(First);
+        host.Remove(Second);
+        await host.ScanAsync(mode);
+
+        Assert.Equal([Third, Unrelated, Third], GetLinks(host, host.GetItems().OfType<Playlist>().Single()));
+    }
+
+    // A user linked it by hand. It was never the main one, so it does not become that now.
+    [Theory]
+    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.Full)]
+    public async Task RemovedPrimary_LeavesLinkedVersionToTheLocalOne(ScanMode mode)
+    {
+        await using var host = await CreateAsync(First, Second, Unrelated);
+        var primary = host.GetItem<Movie>(First);
+        var linked = host.GetItem<Movie>(Unrelated);
+        linked.SetPrimaryVersionId(primary.Id);
+        primary.LinkedAlternateVersions = [new LinkedChild { ItemId = linked.Id, Type = LinkedChildType.LinkedAlternateVersion }];
+        host.Save(linked, primary);
+
+        host.Remove(First);
+        await host.ScanAsync(mode);
+
+        var local = host.GetItem<Movie>(Second);
+        Assert.Null(local.PrimaryVersionId);
+        Assert.Equal(local.Id, host.GetItem<Movie>(Unrelated).PrimaryVersionId);
+        Assert.Equal(linked.Id, Assert.Single(local.LinkedAlternateVersions).ItemId);
+    }
+
     [Fact]
     public async Task MovieThatBecomesVersion_GivesEverythingToNewPrimary()
     {
@@ -395,6 +464,8 @@ public class VersionTests
         => host.GetService<IMediaStreamRepository>().GetMediaStreams(new MediaStreamQuery { ItemId = item.Id });
 
     private static Movie[] GetMovies(PersistenceHost host) => host.GetItems().OfType<Movie>().OrderBy(m => m.Path, StringComparer.Ordinal).ToArray();
+
+    private static Video GetVideo(PersistenceHost host, string file) => host.GetItems().OfType<Video>().Single(v => v.Path == host.GetPath(file));
 
     private static void AddToCollection(PersistenceHost host, BaseItem item)
         => host.Save(new BoxSet { Id = Guid.NewGuid(), Name = "List", LinkedChildren = [new LinkedChild { ItemId = item.Id, Type = LinkedChildType.Manual }] });
