@@ -12,7 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
 using Jellyfin.Api.Extensions;
-using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.SubtitleDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
@@ -376,7 +375,7 @@ public class SubtitleController : BaseJellyfinApiController
             return NotFound();
         }
 
-        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, false, CancellationToken.None).ConfigureAwait(false);
+        var mediaSource = await _mediaSourceManager.GetMediaSource(item, mediaSourceId, null, CancellationToken.None).ConfigureAwait(false);
 
         var runtime = mediaSource.RunTimeTicks ?? -1;
 
@@ -509,7 +508,7 @@ public class SubtitleController : BaseJellyfinApiController
     private async Task<string?> GetGraphicalSubtitlePath(BaseItem item, string? mediaSourceId, int index)
     {
         var idString = item.Id.ToString("N", CultureInfo.InvariantCulture);
-        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item, false)
+        var mediaSource = _mediaSourceManager.GetStaticMediaSources(item)
             .FirstOrDefault(i => string.Equals(i.Id, mediaSourceId ?? idString, StringComparison.OrdinalIgnoreCase));
 
         var subtitleStream = mediaSource?.MediaStreams
