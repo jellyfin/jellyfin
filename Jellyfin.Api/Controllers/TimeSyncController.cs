@@ -9,6 +9,7 @@ namespace Jellyfin.Api.Controllers;
 /// The time sync controller.
 /// </summary>
 [Route("")]
+[Tags("System")]
 public class TimeSyncController : BaseJellyfinApiController
 {
     /// <summary>
@@ -18,6 +19,7 @@ public class TimeSyncController : BaseJellyfinApiController
     /// <returns>An <see cref="UtcTimeResponse"/> to sync the client and server time.</returns>
     [HttpGet("GetUtcTime")]
     [ProducesResponseType(statusCode: StatusCodes.Status200OK)]
+    [Obsolete("Use GetSystemTime")]
     public ActionResult<UtcTimeResponse> GetUtcTime()
     {
         // Important to keep the following line at the beginning

@@ -1,8 +1,9 @@
+using System;
 using System.ComponentModel.DataAnnotations;
-using System.Linq;
 using System.Threading.Tasks;
-using Jellyfin.Api.Constants;
 using Jellyfin.Api.Models.StartupDtos;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Configuration;
@@ -19,6 +20,9 @@ namespace Jellyfin.Api.Controllers;
 [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
 public class StartupController : BaseJellyfinApiController
 {
+    // only exists for backwards compatibility on the user endpoints
+    private const string DefaultUsername = "jellyfin";
+
     private readonly IServerConfigurationManager _config;
     private readonly IUserManager _userManager;
 
@@ -40,6 +44,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("Complete")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use CreateUser")]
     public ActionResult CompleteWizard()
     {
         _config.Configuration.IsStartupWizardCompleted = true;
@@ -54,10 +59,12 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>An <see cref="OkResult"/> containing the initial startup wizard configuration.</returns>
     [HttpGet("Configuration")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Obsolete("Use GetConfiguration")]
     public ActionResult<StartupConfigurationDto> GetStartupConfiguration()
     {
         return new StartupConfigurationDto
         {
+            ServerName = _config.Configuration.ServerName,
             UICulture = _config.Configuration.UICulture,
             MetadataCountryCode = _config.Configuration.MetadataCountryCode,
             PreferredMetadataLanguage = _config.Configuration.PreferredMetadataLanguage
@@ -72,8 +79,10 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("Configuration")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use UpdateConfiguration")]
     public ActionResult UpdateInitialConfiguration([FromBody, Required] StartupConfigurationDto startupConfiguration)
     {
+        _config.Configuration.ServerName = startupConfiguration.ServerName ?? string.Empty;
         _config.Configuration.UICulture = startupConfiguration.UICulture ?? string.Empty;
         _config.Configuration.MetadataCountryCode = startupConfiguration.MetadataCountryCode ?? string.Empty;
         _config.Configuration.PreferredMetadataLanguage = startupConfiguration.PreferredMetadataLanguage ?? string.Empty;
@@ -89,6 +98,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("RemoteAccess")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use UpdateNamedConfiguration")]
     public ActionResult SetRemoteAccess([FromBody, Required] StartupRemoteAccessDto startupRemoteAccessDto)
     {
         NetworkConfiguration settings = _config.GetNetworkConfiguration();
@@ -105,15 +115,12 @@ public class StartupController : BaseJellyfinApiController
     [HttpGet("User")]
     [HttpGet("FirstUser", Name = "GetFirstUser_2")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Obsolete("Use CreateUser")]
     public async Task<StartupUserDto> GetFirstUser()
     {
-        // TODO: Remove this method when startup wizard no longer requires an existing user.
-        await _userManager.InitializeAsync().ConfigureAwait(false);
-        var user = _userManager.Users.First();
         return new StartupUserDto
         {
-            Name = user.Username,
-            Password = user.Password
+            Name = _userManager.GetFirstUser()?.Username ?? DefaultUsername
         };
     }
 
@@ -128,24 +135,29 @@ public class StartupController : BaseJellyfinApiController
     /// </returns>
     [HttpPost("User")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use CreateUser")]
     public async Task<ActionResult> UpdateStartupUser([FromBody] StartupUserDto startupUserDto)
     {
-        var user = _userManager.Users.First();
+        var user = _userManager.GetUserByName(startupUserDto.Name ?? DefaultUsername);
+        if (user is not null)
+        {
+            return Forbid();
+        }
+
         if (string.IsNullOrWhiteSpace(startupUserDto.Password))
         {
             return BadRequest("Password must not be empty");
         }
 
-        if (startupUserDto.Name is not null)
-        {
-            user.Username = startupUserDto.Name;
-        }
-
+        user = await _userManager.CreateUserAsync(startupUserDto.Name ?? DefaultUsername).ConfigureAwait(false);
+        user.SetPermission(PermissionKind.EnableContentDeletion, true);
+        user.SetPermission(PermissionKind.EnableRemoteControlOfOtherUsers, true);
+        user.SetPermission(PermissionKind.IsAdministrator, true);
         await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
 
         if (!string.IsNullOrEmpty(startupUserDto.Password))
         {
-            await _userManager.ChangePassword(user, startupUserDto.Password).ConfigureAwait(false);
+            await _userManager.ChangePassword(user.Id, startupUserDto.Password).ConfigureAwait(false);
         }
 
         return NoContent();

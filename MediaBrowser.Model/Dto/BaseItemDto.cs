@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using Jellyfin.Data.Enums;
-using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Library;
@@ -550,7 +550,7 @@ namespace MediaBrowser.Model.Dto
         /// Gets or sets the parent primary image item identifier.
         /// </summary>
         /// <value>The parent primary image item identifier.</value>
-        public string ParentPrimaryImageItemId { get; set; }
+        public Guid? ParentPrimaryImageItemId { get; set; }
 
         /// <summary>
         /// Gets or sets the parent primary image tag.
@@ -565,10 +565,10 @@ namespace MediaBrowser.Model.Dto
         public List<ChapterInfo> Chapters { get; set; }
 
         /// <summary>
-        /// Gets or sets the trickplay manifest.
+        /// Gets or sets the trick play manifest.
         /// </summary>
-        /// <value>The trickplay manifest.</value>
-        public Dictionary<string, Dictionary<int, TrickplayInfo>> Trickplay { get; set; }
+        /// <value>The trick play manifest.</value>
+        public Dictionary<string, Dictionary<int, TrickplayInfoDto>> Trickplay { get; set; }
 
         /// <summary>
         /// Gets or sets the type of the location.
@@ -586,6 +586,7 @@ namespace MediaBrowser.Model.Dto
         /// Gets or sets the type of the media.
         /// </summary>
         /// <value>The type of the media.</value>
+        [DefaultValue(MediaType.Unknown)]
         public MediaType MediaType { get; set; }
 
         /// <summary>
@@ -728,6 +729,12 @@ namespace MediaBrowser.Model.Dto
         public ChannelType? ChannelType { get; set; }
 
         /// <summary>
+        /// Gets or sets the number of streams currently open on the channel, including playback and active recordings.
+        /// </summary>
+        /// <value>The number of streams currently open on the channel.</value>
+        public int? ActiveStreamCount { get; set; }
+
+        /// <summary>
         /// Gets or sets the audio.
         /// </summary>
         /// <value>The audio.</value>
@@ -788,9 +795,17 @@ namespace MediaBrowser.Model.Dto
         public float? NormalizationGain { get; set; }
 
         /// <summary>
+        /// Gets or sets the gain required for audio normalization. This field is inherited from music album normalization gain.
+        /// </summary>
+        /// <value>The gain required for audio normalization.</value>
+        public float? AlbumNormalizationGain { get; set; }
+
+        /// <summary>
         /// Gets or sets the current program.
         /// </summary>
         /// <value>The current program.</value>
         public BaseItemDto CurrentProgram { get; set; }
+
+        public string OriginalLanguage { get; set; }
     }
 }

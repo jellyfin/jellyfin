@@ -14,8 +14,6 @@ namespace MediaBrowser.Controller.Authentication
 
         Task<ProviderAuthenticationResult> Authenticate(string username, string password);
 
-        bool HasPassword(User user);
-
         Task ChangePassword(User user, string newPassword);
     }
 
@@ -27,12 +25,5 @@ namespace MediaBrowser.Controller.Authentication
     public interface IHasNewUserPolicy
     {
         UserPolicy GetNewUserPolicy();
-    }
-
-    public class ProviderAuthenticationResult
-    {
-        public required string Username { get; set; }
-
-        public string? DisplayName { get; set; }
     }
 }

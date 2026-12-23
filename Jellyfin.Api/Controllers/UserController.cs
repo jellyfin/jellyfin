@@ -167,40 +167,6 @@ public class UserController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Authenticates a user.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="pw">The password as plain text.</param>
-    /// <response code="200">User authenticated.</response>
-    /// <response code="403">Sha1-hashed password only is not allowed.</response>
-    /// <response code="404">User not found.</response>
-    /// <returns>A <see cref="Task"/> containing an <see cref="AuthenticationResult"/>.</returns>
-    [HttpPost("{userId}/Authenticate")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [Obsolete("Authenticate with username instead")]
-    public async Task<ActionResult<AuthenticationResult>> AuthenticateUser(
-        [FromRoute, Required] Guid userId,
-        [FromQuery, Required] string pw)
-    {
-        var user = _userManager.GetUserById(userId);
-
-        if (user is null)
-        {
-            return NotFound("User not found");
-        }
-
-        AuthenticateUserByName request = new AuthenticateUserByName
-        {
-            Username = user.Username,
-            Pw = pw
-        };
-        return await AuthenticateUserByName(request).ConfigureAwait(false);
-    }
-
-    /// <summary>
     /// Authenticates a user by name.
     /// </summary>
     /// <param name="request">The <see cref="AuthenticateUserByName"/> request.</param>
@@ -208,6 +174,7 @@ public class UserController : BaseJellyfinApiController
     /// <returns>A <see cref="Task"/> containing an <see cref="AuthenticationRequest"/> with information about the new session.</returns>
     [HttpPost("AuthenticateByName")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Tags("Authentication")]
     public async Task<ActionResult<AuthenticationResult>> AuthenticateUserByName([FromBody, Required] AuthenticateUserByName request)
     {
         var auth = await _authContext.GetAuthorizationInfo(Request).ConfigureAwait(false);
@@ -243,6 +210,7 @@ public class UserController : BaseJellyfinApiController
     /// <returns>A <see cref="Task"/> containing an <see cref="AuthenticationRequest"/> with information about the new session.</returns>
     [HttpPost("AuthenticateWithQuickConnect")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Tags("Authentication")]
     public ActionResult<AuthenticationResult> AuthenticateWithQuickConnect([FromBody, Required] QuickConnectDto request)
     {
         try
@@ -254,6 +222,59 @@ public class UserController : BaseJellyfinApiController
             // rethrow adding IP address to message
             throw new SecurityException($"[{HttpContext.GetNormalizedRemoteIP()}] {e.Message}", e);
         }
+    }
+
+    /// <summary>
+    /// Registers a new user account.
+    /// </summary>
+    /// <param name="createUserDto">Request body containing information for a new user account.</param>
+    /// <response code="204">Successfully registered the user account.</response>
+    /// <response code="400">Passwords are required for administrator accounts.</response>
+    /// <response code="403">An account with that username already exists.</response>
+    /// <returns>
+    /// A <see cref="Task" /> that represents asynchronous user registration. It contains a <see cref="NoContentResult"/> to indicate success.
+    /// </returns>
+    [HttpPost("Create")]
+    [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult> CreateUser([FromBody, Required] CreateUserDto createUserDto)
+    {
+        var user = _userManager.GetUserByName(createUserDto.Username);
+        if (user is not null)
+        {
+            return Forbid();
+        }
+
+        if (!_config.Configuration.IsStartupWizardCompleted && createUserDto.Policy?.IsAdministrator != true && _userManager.GetUsers().ToList().Count == 0)
+        {
+            return BadRequest("initial user account must be registered as an administrator");
+        }
+
+        if (createUserDto.Policy?.IsAdministrator == true && string.IsNullOrEmpty(createUserDto.Password))
+        {
+            return BadRequest("password is required for administrators");
+        }
+
+        user = await _userManager.CreateUserAsync(createUserDto.Username).ConfigureAwait(false);
+        if (createUserDto.Policy is not null)
+        {
+            await _userManager.UpdatePolicyAsync(user.Id, createUserDto.Policy).ConfigureAwait(false);
+        }
+
+        if (!string.IsNullOrEmpty(createUserDto.Password))
+        {
+            await _userManager.ChangePassword(user.Id, createUserDto.Password).ConfigureAwait(false);
+        }
+
+        if (!_config.Configuration.IsStartupWizardCompleted)
+        {
+            _config.Configuration.IsStartupWizardCompleted = true;
+            _config.SaveConfiguration();
+        }
+
+        return NoContent();
     }
 
     /// <summary>
@@ -281,14 +302,14 @@ public class UserController : BaseJellyfinApiController
             return NotFound();
         }
 
-        if (!RequestHelpers.AssertCanUpdateUser(User, user, true))
+        if (!RequestHelpers.AssertCanUpdateUser(User, user))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "User is not allowed to update the password.");
         }
 
         if (request.ResetPassword)
         {
-            await _userManager.ResetPassword(user).ConfigureAwait(false);
+            await _userManager.ResetPassword(user.Id).ConfigureAwait(false);
         }
         else
         {
@@ -306,7 +327,7 @@ public class UserController : BaseJellyfinApiController
                 }
             }
 
-            await _userManager.ChangePassword(user, request.NewPw ?? string.Empty).ConfigureAwait(false);
+            await _userManager.ChangePassword(user.Id, request.NewPw ?? string.Empty).ConfigureAwait(false);
 
             var currentToken = User.GetToken();
 
@@ -314,50 +335,6 @@ public class UserController : BaseJellyfinApiController
         }
 
         return NoContent();
-    }
-
-    /// <summary>
-    /// Updates a user's password.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="request">The <see cref="UpdateUserPassword"/> request.</param>
-    /// <response code="204">Password successfully reset.</response>
-    /// <response code="403">User is not allowed to update the password.</response>
-    /// <response code="404">User not found.</response>
-    /// <returns>A <see cref="NoContentResult"/> indicating success or a <see cref="ForbidResult"/> or a <see cref="NotFoundResult"/> on failure.</returns>
-    [HttpPost("{userId}/Password")]
-    [Authorize]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public Task<ActionResult> UpdateUserPasswordLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromBody, Required] UpdateUserPassword request)
-        => UpdateUserPassword(userId, request);
-
-    /// <summary>
-    /// Updates a user's easy password.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="request">The <see cref="UpdateUserEasyPassword"/> request.</param>
-    /// <response code="204">Password successfully reset.</response>
-    /// <response code="403">User is not allowed to update the password.</response>
-    /// <response code="404">User not found.</response>
-    /// <returns>A <see cref="NoContentResult"/> indicating success or a <see cref="ForbidResult"/> or a <see cref="NotFoundResult"/> on failure.</returns>
-    [HttpPost("{userId}/EasyPassword")]
-    [Obsolete("Use Quick Connect instead")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    [Authorize]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult UpdateUserEasyPassword(
-        [FromRoute, Required] Guid userId,
-        [FromBody, Required] UpdateUserEasyPassword request)
-    {
-        return Forbid();
     }
 
     /// <summary>
@@ -385,41 +362,20 @@ public class UserController : BaseJellyfinApiController
             return NotFound();
         }
 
-        if (!RequestHelpers.AssertCanUpdateUser(User, user, true))
+        if (!RequestHelpers.AssertCanUpdateUser(User, user))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "User update not allowed.");
         }
 
         if (!string.Equals(user.Username, updateUser.Name, StringComparison.Ordinal))
         {
-            await _userManager.RenameUser(user, updateUser.Name).ConfigureAwait(false);
+            await _userManager.RenameUser(user.Id, user.Username, updateUser.Name).ConfigureAwait(false);
         }
 
         await _userManager.UpdateConfigurationAsync(requestUserId, updateUser.Configuration).ConfigureAwait(false);
 
         return NoContent();
     }
-
-    /// <summary>
-    /// Updates a user.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="updateUser">The updated user model.</param>
-    /// <response code="204">User updated.</response>
-    /// <response code="400">User information was not supplied.</response>
-    /// <response code="403">User update forbidden.</response>
-    /// <returns>A <see cref="NoContentResult"/> indicating success or a <see cref="BadRequestResult"/> or a <see cref="ForbidResult"/> on failure.</returns>
-    [HttpPost("{userId}")]
-    [Authorize]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public Task<ActionResult> UpdateUserLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromBody, Required] UserDto updateUser)
-        => UpdateUser(userId, updateUser);
 
     /// <summary>
     /// Updates a user policy.
@@ -448,7 +404,7 @@ public class UserController : BaseJellyfinApiController
         // If removing admin access
         if (!newPolicy.IsAdministrator && user.HasPermission(PermissionKind.IsAdministrator))
         {
-            if (_userManager.Users.Count(i => i.HasPermission(PermissionKind.IsAdministrator)) == 1)
+            if (_userManager.GetUsers().Count(i => i.HasPermission(PermissionKind.IsAdministrator)) == 1)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, "There must be at least one user in the system with administrative access.");
             }
@@ -469,7 +425,7 @@ public class UserController : BaseJellyfinApiController
         // If disabling
         if (newPolicy.IsDisabled && !user.HasPermission(PermissionKind.IsDisabled))
         {
-            if (_userManager.Users.Count(i => !i.HasPermission(PermissionKind.IsDisabled)) == 1)
+            if (_userManager.GetUsers().Count(i => !i.HasPermission(PermissionKind.IsDisabled)) == 1)
             {
                 return StatusCode(StatusCodes.Status403Forbidden, "There must be at least one enabled user in the system.");
             }
@@ -506,7 +462,7 @@ public class UserController : BaseJellyfinApiController
             return NotFound();
         }
 
-        if (!RequestHelpers.AssertCanUpdateUser(User, user, true))
+        if (!RequestHelpers.AssertCanUpdateUser(User, user))
         {
             return StatusCode(StatusCodes.Status403Forbidden, "User configuration update not allowed");
         }
@@ -544,6 +500,7 @@ public class UserController : BaseJellyfinApiController
     [HttpPost("New")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Obsolete("Use CreateUser")]
     public async Task<ActionResult<UserDto>> CreateUserByName([FromBody, Required] CreateUserByName request)
     {
         var newUser = await _userManager.CreateUserAsync(request.Name).ConfigureAwait(false);
@@ -551,7 +508,7 @@ public class UserController : BaseJellyfinApiController
         // no need to authenticate password for new user
         if (request.Password is not null)
         {
-            await _userManager.ChangePassword(newUser, request.Password).ConfigureAwait(false);
+            await _userManager.ChangePassword(newUser.Id, request.Password).ConfigureAwait(false);
         }
 
         var result = _userManager.GetUserDto(newUser, HttpContext.GetNormalizedRemoteIP().ToString());
@@ -567,6 +524,7 @@ public class UserController : BaseJellyfinApiController
     /// <returns>A <see cref="Task"/> containing a <see cref="ForgotPasswordResult"/>.</returns>
     [HttpPost("ForgotPassword")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Tags("Authentication")]
     public async Task<ActionResult<ForgotPasswordResult>> ForgotPassword([FromBody, Required] ForgotPasswordDto forgotPasswordRequest)
     {
         var ip = HttpContext.GetNormalizedRemoteIP();
@@ -591,6 +549,7 @@ public class UserController : BaseJellyfinApiController
     /// <returns>A <see cref="Task"/> containing a <see cref="PinRedeemResult"/>.</returns>
     [HttpPost("ForgotPassword/Pin")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Tags("Authentication")]
     public async Task<ActionResult<PinRedeemResult>> ForgotPasswordPin([FromBody, Required] ForgotPasswordPinDto forgotPasswordPinRequest)
     {
         var result = await _userManager.RedeemPasswordResetPin(forgotPasswordPinRequest.Pin).ConfigureAwait(false);
@@ -626,7 +585,7 @@ public class UserController : BaseJellyfinApiController
 
     private IEnumerable<UserDto> Get(bool? isHidden, bool? isDisabled, bool filterByDevice, bool filterByNetwork)
     {
-        var users = _userManager.Users;
+        var users = _userManager.GetUsers();
 
         if (isDisabled.HasValue)
         {

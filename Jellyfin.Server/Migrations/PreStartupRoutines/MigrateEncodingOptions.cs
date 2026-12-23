@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Serialization;
 using Emby.Server.Implementations;
@@ -10,7 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Server.Migrations.PreStartupRoutines;
 
 /// <inheritdoc />
-public class MigrateEncodingOptions : IMigrationRoutine
+[JellyfinMigration("2025-04-20T03:00:00", nameof(MigrateEncodingOptions), "A8E61960-7726-4450-8F3D-82C12DAABBCB", Stage = Stages.JellyfinMigrationStageTypes.PreInitialisation)]
+public class MigrateEncodingOptions : IAsyncMigrationRoutine
 {
     private readonly ServerApplicationPaths _applicationPaths;
     private readonly ILogger<MigrateEncodingOptions> _logger;
@@ -27,16 +30,7 @@ public class MigrateEncodingOptions : IMigrationRoutine
     }
 
     /// <inheritdoc />
-    public Guid Id => Guid.Parse("A8E61960-7726-4450-8F3D-82C12DAABBCB");
-
-    /// <inheritdoc />
-    public string Name => nameof(MigrateEncodingOptions);
-
-    /// <inheritdoc />
-    public bool PerformOnNewInstall => false;
-
-    /// <inheritdoc />
-    public void Perform()
+    public Task PerformAsync(CancellationToken cancellationToken)
     {
         string path = Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "encoding.xml");
         var oldSerializer = new XmlSerializer(typeof(OldEncodingOptions), new XmlRootAttribute("EncodingOptions"));
@@ -58,7 +52,7 @@ public class MigrateEncodingOptions : IMigrationRoutine
 
         if (oldConfig is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var hardwareAccelerationType = HardwareAccelerationType.none;
@@ -85,8 +79,8 @@ public class MigrateEncodingOptions : IMigrationRoutine
             tonemappingRange = parsedTonemappingRange;
         }
 
-        var encoderPreset = EncoderPreset.superfast;
-        if (Enum.TryParse<EncoderPreset>(oldConfig.TonemappingRange, true, out var parsedEncoderPreset))
+        var encoderPreset = EncoderPreset.auto;
+        if (Enum.TryParse<EncoderPreset>(oldConfig.EncoderPreset, true, out var parsedEncoderPreset))
         {
             encoderPreset = parsedEncoderPreset;
         }
@@ -149,6 +143,8 @@ public class MigrateEncodingOptions : IMigrationRoutine
         var xmlWriterSettings = new XmlWriterSettings { Indent = true };
         using var xmlWriter = XmlWriter.Create(path, xmlWriterSettings);
         newSerializer.Serialize(xmlWriter, encodingOptions);
+
+        return Task.CompletedTask;
     }
 
 #pragma warning disable

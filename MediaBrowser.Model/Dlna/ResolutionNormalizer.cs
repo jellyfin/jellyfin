@@ -43,14 +43,19 @@ namespace MediaBrowser.Model.Dlna
                 }
             }
 
-            var referenceBitrate = h264EquivalentOutputBitrate * (30.0f / (targetFps ?? 30.0f));
+            // Our reference bitrate is based on SDR h264 at 30fps
+            var referenceFps = targetFps > 0 ? targetFps.Value : 30.0f;
+            var referenceScale = referenceFps <= 30.0f
+                ? 30.0f / referenceFps
+                : 1.0f / MathF.Sqrt(referenceFps / 30.0f);
+            var referenceBitrate = h264EquivalentOutputBitrate * referenceScale;
 
             if (isHdr)
             {
                 referenceBitrate *= 0.8f;
             }
 
-            var resolutionConfig = GetResolutionConfiguration(Convert.ToInt32(referenceBitrate));
+            var resolutionConfig = GetResolutionConfiguration(referenceBitrate);
 
             if (resolutionConfig is null)
             {
@@ -72,7 +77,7 @@ namespace MediaBrowser.Model.Dlna
             };
         }
 
-        private static ResolutionConfiguration GetResolutionConfiguration(int outputBitrate)
+        private static ResolutionConfiguration GetResolutionConfiguration(float outputBitrate)
         {
             return _configurations.FirstOrDefault(config => outputBitrate <= config.MaxBitrate);
         }

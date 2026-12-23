@@ -23,7 +23,7 @@ public class TrickplayImagesTask : IScheduledTask
     private readonly ILogger<TrickplayImagesTask> _logger;
     private readonly ILibraryManager _libraryManager;
     private readonly ILocalizationManager _localization;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayImagesTask"/> class.
@@ -31,17 +31,17 @@ public class TrickplayImagesTask : IScheduledTask
     /// <param name="logger">The logger.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="localization">The localization manager.</param>
-    /// <param name="trickplayManager">The trickplay manager.</param>
+    /// <param name="trickPlayManager">The trick play manager.</param>
     public TrickplayImagesTask(
         ILogger<TrickplayImagesTask> logger,
         ILibraryManager libraryManager,
         ILocalizationManager localization,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickPlayManager)
     {
         _libraryManager = libraryManager;
         _logger = logger;
         _localization = localization;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
     }
 
     /// <inheritdoc />
@@ -51,7 +51,7 @@ public class TrickplayImagesTask : IScheduledTask
     public string Description => _localization.GetLocalizedString("TaskRefreshTrickplayImagesDescription");
 
     /// <inheritdoc />
-    public string Key => "RefreshTrickplayImages";
+    public string Key => "RefreshTrickPlayImages";
 
     /// <inheritdoc />
     public string Category => _localization.GetLocalizedString("TasksLibraryCategory");
@@ -59,14 +59,14 @@ public class TrickplayImagesTask : IScheduledTask
     /// <inheritdoc />
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
-        return new[]
-        {
+        return
+        [
             new TaskTriggerInfo
             {
                 Type = TaskTriggerInfoType.DailyTrigger,
                 TimeOfDayTicks = TimeSpan.FromHours(3).Ticks
             }
-        };
+        ];
     }
 
     /// <inheritdoc />
@@ -74,11 +74,12 @@ public class TrickplayImagesTask : IScheduledTask
     {
         var query = new InternalItemsQuery
         {
-            MediaTypes = new[] { MediaType.Video },
-            SourceTypes = new[] { SourceType.Library },
+            MediaTypes = [MediaType.Video],
+            SourceTypes = [SourceType.Library],
             IsVirtualItem = false,
             IsFolder = false,
             Recursive = true,
+            IncludeOwnedItems = true,
             Limit = QueryPageLimit
         };
 
@@ -99,11 +100,11 @@ public class TrickplayImagesTask : IScheduledTask
                 try
                 {
                     var libraryOptions = _libraryManager.GetLibraryOptions(video);
-                    await _trickplayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, cancellationToken).ConfigureAwait(false);
+                    await _trickPlayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error creating trickplay files for {ItemName}", video.Name);
+                    _logger.LogError(ex, "Error creating trick play files for {ItemName}", video.Name);
                 }
 
                 numComplete++;

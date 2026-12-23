@@ -86,9 +86,28 @@ namespace MediaBrowser.Common.Configuration
         string VirtualDataPath { get; }
 
         /// <summary>
-        /// Gets the path used for storing trickplay files.
+        /// Gets the path used for storing trick play files.
         /// </summary>
-        /// <value>The trickplay path.</value>
+        /// <value>The trick play path.</value>
         string TrickplayPath { get; }
+
+        /// <summary>
+        /// Gets the path used for storing backup archives.
+        /// </summary>
+        /// <value>The backup path.</value>
+        string BackupPath { get; }
+
+        /// <summary>
+        /// Checks and creates all known base paths.
+        /// </summary>
+        void MakeSanityCheckOrThrow();
+
+        /// <summary>
+        /// Checks and creates the given path and adds it with a marker file if non existent.
+        /// </summary>
+        /// <param name="path">The path to check.</param>
+        /// <param name="markerName">The common marker file name.</param>
+        /// <param name="recursive">Check for other settings paths recursively.</param>
+        void CreateAndCheckMarker(string path, string markerName, bool recursive = false);
     }
 }

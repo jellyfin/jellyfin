@@ -40,6 +40,8 @@ public class MediaStreamInfo
 
     public bool IsExternal { get; set; }
 
+    public bool IsOriginal { get; set; }
+
     public int? Height { get; set; }
 
     public int? Width { get; set; }
@@ -99,4 +101,6 @@ public class MediaStreamInfo
     public int? Rotation { get; set; }
 
     public string? KeyFrames { get; set; }
+
+    public bool? Hdr10PlusPresentFlag { get; set; }
 }

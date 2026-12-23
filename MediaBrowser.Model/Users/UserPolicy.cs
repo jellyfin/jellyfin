@@ -43,8 +43,6 @@ namespace MediaBrowser.Model.Users
             AllowedTags = Array.Empty<string>();
             BlockUnratedItems = Array.Empty<UnratedItem>();
 
-            EnableUserPreferenceAccess = true;
-
             AccessSchedules = Array.Empty<AccessSchedule>();
 
             LoginAttemptsBeforeLockout = -1;
@@ -111,10 +109,13 @@ namespace MediaBrowser.Model.Users
         /// <value>The max parental rating.</value>
         public int? MaxParentalRating { get; set; }
 
+        public int? MaxParentalSubRating { get; set; }
+
         public string[] BlockedTags { get; set; }
 
         public string[] AllowedTags { get; set; }
 
+        [Obsolete("Deprecated Feature")]
         public bool EnableUserPreferenceAccess { get; set; }
 
         public AccessSchedule[] AccessSchedules { get; set; }
@@ -185,7 +186,7 @@ namespace MediaBrowser.Model.Users
         [Required(AllowEmptyStrings = false)]
         public string AuthenticationProviderId { get; set; }
 
-        [Required(AllowEmptyStrings= false)]
+        [Required(AllowEmptyStrings = false)]
         public string PasswordResetProviderId { get; set; }
 
         /// <summary>

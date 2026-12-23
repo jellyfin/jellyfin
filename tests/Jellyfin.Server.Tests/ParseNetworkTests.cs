@@ -3,7 +3,6 @@ using System.Linq;
 using System.Net;
 using Jellyfin.Networking.Manager;
 using Jellyfin.Server.Extensions;
-using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
@@ -11,7 +10,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using IConfigurationManager = MediaBrowser.Common.Configuration.IConfigurationManager;
-using IPNetwork = Microsoft.AspNetCore.HttpOverrides.IPNetwork;
 
 namespace Jellyfin.Server.Tests
 {
@@ -24,8 +22,8 @@ namespace Jellyfin.Server.Tests
                 true,
                 true,
                 new string[] { "192.168.t", "127.0.0.1", "::1", "1234.1232.12.1234" },
-                new IPAddress[] { IPAddress.Loopback },
-                new IPNetwork[] { new IPNetwork(IPAddress.IPv6Loopback, 128) });
+                new IPAddress[] { IPAddress.Loopback, IPAddress.IPv6Loopback },
+                Array.Empty<IPNetwork>());
 
             data.Add(
                 true,
@@ -38,8 +36,8 @@ namespace Jellyfin.Server.Tests
                 true,
                 true,
                 new string[] { "::1" },
-                Array.Empty<IPAddress>(),
-                new IPNetwork[] { new IPNetwork(IPAddress.IPv6Loopback, 128) });
+                new IPAddress[] { IPAddress.IPv6Loopback },
+                Array.Empty<IPNetwork>());
 
             data.Add(
                 false,
@@ -59,15 +57,15 @@ namespace Jellyfin.Server.Tests
                 false,
                 true,
                 new string[] { "localhost" },
-                Array.Empty<IPAddress>(),
-                new IPNetwork[] { new IPNetwork(IPAddress.IPv6Loopback, 128) });
+                new IPAddress[] { IPAddress.IPv6Loopback },
+                Array.Empty<IPNetwork>());
 
             data.Add(
                 true,
                 true,
                 new string[] { "localhost" },
-                new IPAddress[] { IPAddress.Loopback },
-                new IPNetwork[] { new IPNetwork(IPAddress.IPv6Loopback, 128) });
+                new IPAddress[] { IPAddress.Loopback, IPAddress.IPv6Loopback },
+                Array.Empty<IPNetwork>());
             return data;
         }
 
@@ -87,7 +85,7 @@ namespace Jellyfin.Server.Tests
 
             // Need this here as ::1 and 127.0.0.1 are in them by default.
             options.KnownProxies.Clear();
-            options.KnownNetworks.Clear();
+            options.KnownIPNetworks.Clear();
 
             ApiServiceCollectionExtensions.AddProxyAddresses(settings, hostList, options);
 
@@ -97,10 +95,10 @@ namespace Jellyfin.Server.Tests
                 Assert.True(options.KnownProxies.Contains(item));
             }
 
-            Assert.Equal(knownNetworks.Length, options.KnownNetworks.Count);
+            Assert.Equal(knownNetworks.Length, options.KnownIPNetworks.Count);
             foreach (var item in knownNetworks)
             {
-                Assert.NotNull(options.KnownNetworks.FirstOrDefault(x => x.Prefix.Equals(item.Prefix) && x.PrefixLength == item.PrefixLength));
+                Assert.NotEqual(default, options.KnownIPNetworks.FirstOrDefault(x => x.BaseAddress.Equals(item.BaseAddress) && x.PrefixLength == item.PrefixLength));
             }
         }
 

@@ -33,7 +33,8 @@ namespace MediaBrowser.LocalMetadata.Images
             "poster",
             "cover",
             "jacket",
-            "default"
+            "default",
+            "albumart"
         };
 
         private static readonly string[] _personImageFileNames =
@@ -83,7 +84,7 @@ namespace MediaBrowser.LocalMetadata.Images
             if (item.SupportsLocalMetadata)
             {
                 // Episode has its own provider
-                if (item is Episode || item is Audio || item is Photo)
+                if (item is Episode || (item is Audio && item is not AudioBook) || item is Photo)
                 {
                     return false;
                 }

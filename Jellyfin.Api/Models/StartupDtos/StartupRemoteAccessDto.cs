@@ -6,6 +6,7 @@ namespace Jellyfin.Api.Models.StartupDtos;
 /// <summary>
 /// Startup remote access dto.
 /// </summary>
+[Obsolete("Use NetworkConfiguration")]
 public class StartupRemoteAccessDto
 {
     /// <summary>
@@ -13,11 +14,4 @@ public class StartupRemoteAccessDto
     /// </summary>
     [Required]
     public bool EnableRemoteAccess { get; set; }
-
-    /// <summary>
-    /// Gets or sets a value indicating whether enable automatic port mapping.
-    /// </summary>
-    [Required]
-    [Obsolete("No longer supported")]
-    public bool EnableAutomaticPortMapping { get; set; }
 }

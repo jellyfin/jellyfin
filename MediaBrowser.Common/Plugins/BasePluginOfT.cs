@@ -115,7 +115,10 @@ namespace MediaBrowser.Common.Plugins
                 return _configuration;
             }
 
-            protected set => _configuration = value;
+            protected set
+            {
+                _configuration = value;
+            }
         }
 
         /// <summary>
@@ -145,10 +148,7 @@ namespace MediaBrowser.Common.Plugins
             lock (_configurationSaveLock)
             {
                 var folder = Path.GetDirectoryName(ConfigurationFilePath);
-                if (!Directory.Exists(folder))
-                {
-                    Directory.CreateDirectory(folder);
-                }
+                Directory.CreateDirectory(folder);
 
                 XmlSerializer.SerializeToFile(config, ConfigurationFilePath);
             }

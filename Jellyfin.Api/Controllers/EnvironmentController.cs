@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
-using Jellyfin.Api.Constants;
 using Jellyfin.Api.Models.EnvironmentDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Extensions;
@@ -54,7 +53,7 @@ public class EnvironmentController : BaseJellyfinApiController
         [FromQuery] bool includeDirectories = false)
     {
         if (path.StartsWith(UncStartPrefix, StringComparison.OrdinalIgnoreCase)
-            && path.LastIndexOf(UncSeparator) == 1)
+            && path.LastIndexOf(UncSeparator, StringComparison.Ordinal) == 1)
         {
             return Array.Empty<FileSystemEntryInfo>();
         }
@@ -129,20 +128,6 @@ public class EnvironmentController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets network paths.
-    /// </summary>
-    /// <response code="200">Empty array returned.</response>
-    /// <returns>List of entries.</returns>
-    [Obsolete("This endpoint is obsolete.")]
-    [HttpGet("NetworkShares")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IEnumerable<FileSystemEntryInfo>> GetNetworkShares()
-    {
-        _logger.LogWarning("Obsolete endpoint accessed: /Environment/NetworkShares");
-        return Array.Empty<FileSystemEntryInfo>();
-    }
-
-    /// <summary>
     /// Gets available drives from the server's file system.
     /// </summary>
     /// <response code="200">List of entries returned.</response>
@@ -167,7 +152,7 @@ public class EnvironmentController : BaseJellyfinApiController
         if (string.IsNullOrEmpty(parent))
         {
             // Check if unc share
-            var index = path.LastIndexOf(UncSeparator);
+            var index = path.LastIndexOf(UncSeparator, StringComparison.Ordinal);
 
             if (index != -1 && path[0] == UncSeparator)
             {

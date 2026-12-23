@@ -178,6 +178,11 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public int LibraryUpdateDuration { get; set; } = 30;
 
     /// <summary>
+    /// Gets or sets the maximum amount of items to cache.
+    /// </summary>
+    public int CacheSize { get; set; } = Environment.ProcessorCount * 100;
+
+    /// <summary>
     /// Gets or sets the image saving convention.
     /// </summary>
     /// <value>The image saving convention.</value>
@@ -199,7 +204,9 @@ public class ServerConfiguration : BaseApplicationConfiguration
 
     public bool EnableFolderView { get; set; } = false;
 
-    public bool EnableGroupingIntoCollections { get; set; } = false;
+    public bool EnableGroupingMoviesIntoCollections { get; set; } = false;
+
+    public bool EnableGroupingShowsIntoCollections { get; set; } = false;
 
     public bool DisplaySpecialsWithinSeasons { get; set; } = true;
 
@@ -210,8 +217,6 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public bool EnableExternalContentInSuggestions { get; set; } = true;
 
     public int ImageExtractionTimeoutMs { get; set; }
-
-    public PathSubstitution[] PathSubstitutions { get; set; } = Array.Empty<PathSubstitution>();
 
     /// <summary>
     /// Gets or sets a value indicating whether slow server responses should be logged as a warning.
@@ -272,13 +277,18 @@ public class ServerConfiguration : BaseApplicationConfiguration
     public CastReceiverApplication[] CastReceiverApplications { get; set; } = Array.Empty<CastReceiverApplication>();
 
     /// <summary>
-    /// Gets or sets the trickplay options.
+    /// Gets or sets the trick play options.
     /// </summary>
-    /// <value>The trickplay options.</value>
+    /// <value>The trick play options.</value>
     public TrickplayOptions TrickplayOptions { get; set; } = new TrickplayOptions();
 
     /// <summary>
     /// Gets or sets a value indicating whether old authorization methods are allowed.
     /// </summary>
-    public bool EnableLegacyAuthorization { get; set; } = true;
+    public bool EnableLegacyAuthorization { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether obsolete endpoints are allowed.
+    /// </summary>
+    public bool EnableObsoleteEndpoints { get; set; } = true;
 }
