@@ -329,6 +329,25 @@ Instead, a stage connects the library manager with the cache of the scan, `FileS
 
 Only `EnrichmentRunner` and `PlanWriter` do this. The cache is not connected while a plan is written and its events are raised, because their listeners have to get what is stored.
 
+### Files that are only read once
+
+Listing folders and opening files is slow on a network share. So a stage passes on what it has read, and the next ones do not read it again:
+
+| What | Read by | Where the next stages get it |
+| --- | --- | --- |
+| What is in a folder | Stage 1 | `ScanContext.DirectoryService` |
+| Size and dates of a file | Stage 1 | `ScannedFile`. For other versions and parts of a video, Stage 2 copies them to `ParsedVideoFile` |
+| Tags of a song, text of an NFO file | Stage 2 | `FileScanScope`, with `TakeContentFromCurrent` |
+
+Keep these in mind when you use them:
+
+- `DirectoryService` lists a folder that does not exist as an empty one. Ask the file system before you conclude that something is gone. Otherwise a network share that drops out during a scan loses its items.
+- Store the size and dates that a file had before it was read. If it changes in the meantime, for example because it is still being copied, only the old ones let the next scan notice that.
+- There is not always room for the tags and texts: all of them together can take 32 MB. Always be able to open the file yourself. `TakeContentFromCurrent` also takes the content out, so only the first caller gets it.
+- Call `CheckContentOfCurrent` with the current date of the file before you take its content. If somebody has edited the file since Stage 2 read it, the content is dropped.
+
+What nobody has taken is released once the library is stored.
+
 ## Extending it from a plugin
 
 Implement one of these interfaces from `MediaBrowser.Controller.Scanning` in a public class. The server finds it and creates one instance, with its dependencies injected.
@@ -347,6 +366,13 @@ There are two kinds. Some interfaces do a part of the work of a stage. The inter
 `IItemIdentityProvider` belongs to no single stage. It says what identifies an item. See [Recognising items](#recognising-items).
 
 A plugin's `IContainerResolver`, `IMetadataEnricher` or `IPostProcessingJobHandler` replaces the built-in one for the same container, item or job. Use the interceptor to change only a part of the result.
+
+An `IFileScanProvider` should set these for each file it finds. They are in the listing of the folder anyway:
+
+| Property | If it is missing |
+| --- | --- |
+| `Size`, `LastModifiedUtc` | The file counts as changed in every scan, so it is identified and gets its metadata again each time |
+| `CreatedUtc` | The file system is asked again for each new file |
 
 An `IFileClassificationProvider` returns one of these for a file:
 
