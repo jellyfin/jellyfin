@@ -116,6 +116,7 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         const string ancestorIndexMigration = "20261024092111_CoverAncestorIdsParentIndex";
         const string videoLimitMigration = "20261117101651_AddMaxActiveVideoStreams";
         const string mediaSegmentsIndexMigration = "20261216191938_AddMediaSegmentsItemIdTypeIndex";
+        const string audioTrackingMigration = "20261222121211_AddAudioSkipAndPartialPlayTracking";
         // Seed completed code migrations without applying the pending database migration.
         WriteServerConfiguration(wizardCompleted: false);
         var service = CreateService();
@@ -175,8 +176,8 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         Assert.Equal(historyBefore, historyAfter.Take(historyBefore.Length));
         Assert.Equal(
             ancestorIndexAlreadyUpgraded
-                ? [videoLimitMigration, mediaSegmentsIndexMigration]
-                : new[] { ancestorIndexMigration, videoLimitMigration, mediaSegmentsIndexMigration },
+                ? [videoLimitMigration, mediaSegmentsIndexMigration, audioTrackingMigration]
+                : new[] { ancestorIndexMigration, videoLimitMigration, mediaSegmentsIndexMigration, audioTrackingMigration },
             historyAfter.Skip(historyBefore.Length).Select(row => row.MigrationId));
 
         await using (var context = await CreateDbContextAsync())
