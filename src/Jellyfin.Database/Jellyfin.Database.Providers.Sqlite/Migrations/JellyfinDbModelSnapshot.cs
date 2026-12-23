@@ -948,6 +948,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<bool?>("IsAvc")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsCommentary")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IsDefault")
                         .HasColumnType("INTEGER");
 
