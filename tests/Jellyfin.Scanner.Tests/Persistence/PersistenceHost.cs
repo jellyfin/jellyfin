@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -71,7 +72,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
                 return Plans;
             });
             services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
-            services.AddSingleton(new AudioTagReader(_ => new Track(), NullLogger<AudioTagReader>.Instance));
+            services.AddSingleton(new AudioTagReader(OpenTrack, NullLogger<AudioTagReader>.Instance));
             services.AddSingleton(p => new VideoTypeReader(p.GetRequiredService<FolderReader>(), DiscImages.GetValueOrDefault, NullLogger<VideoTypeReader>.Instance));
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
@@ -117,6 +118,11 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public ILibraryScanner Scanner => GetService<ILibraryScanner>();
 
     public Mock<IImageEncoder> ImageEncoder { get; } = new();
+
+    /// <summary>
+    /// Gets the files that Stage 2 has opened to read their tags.
+    /// </summary>
+    public ConcurrentQueue<string> OpenedSongs { get; } = new();
 
     /// <summary>
     /// Gets what is in the images of discs, by path.
@@ -367,6 +373,12 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public IReadOnlyList<string> GetSnapshot() => LibrarySnapshot.Create(LibraryManager, _library);
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    private Track OpenTrack(string path)
+    {
+        OpenedSongs.Enqueue(path);
+        return new Track();
+    }
 
     // The library manager also measures the images, for which it looks for them on the disk.
     private static MetadataSaveQueue CreateSaveQueue(IServiceProvider services)

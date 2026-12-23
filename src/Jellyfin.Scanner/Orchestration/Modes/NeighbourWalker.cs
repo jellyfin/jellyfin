@@ -44,7 +44,7 @@ internal sealed class NeighbourWalker
     public async Task<IReadOnlyList<ScannedFile>> WalkAsync(IEnumerable<ScannedFile> removedFiles, LibraryScanRoot root, ScanRun run, CancellationToken cancellationToken)
     {
         var (folders, findItem) = _misplacedItems.GetAffected(removedFiles.ToList(), run.CreateContext(root));
-        return await WalkAsync(folders, findItem, root, run, cancellationToken).ConfigureAwait(false);
+        return (await WalkAsync(folders, findItem, root, run, cancellationToken).ConfigureAwait(false)).Where(f => f.KnownItemId is not null).ToList();
     }
 
     /// <summary>
@@ -58,10 +58,20 @@ internal sealed class NeighbourWalker
     public async Task<IReadOnlyList<ScannedFile>> WalkAsync(IEnumerable<string> paths, LibraryScanRoot root, ScanRun run, CancellationToken cancellationToken)
     {
         var wanted = paths.ToHashSet(IdentityKey.PathComparer);
-        var findItem = _misplacedItems.GetFinder(run.CreateContext(root));
-        var folders = wanted.Select(p => Path.GetDirectoryName(p)!).Distinct(IdentityKey.PathComparer);
-        return await WalkAsync(folders, p => wanted.Contains(p) ? findItem(p) : null, root, run, cancellationToken).ConfigureAwait(false);
+        var folders = wanted.Select(p => Path.GetDirectoryName(p)!).Distinct(IdentityKey.PathComparer).ToList();
+        return (await WalkFoldersAsync(folders, root, run, cancellationToken).ConfigureAwait(false)).Where(f => f.KnownItemId is not null && wanted.Contains(f.Path)).ToList();
     }
+
+    /// <summary>
+    /// Gets the files in folders, wherever the scan looks for changes.
+    /// </summary>
+    /// <param name="folders">The paths of the folders. Their subfolders are left out.</param>
+    /// <param name="root">The library root.</param>
+    /// <param name="run">The scan.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The files. Those without an item are new.</returns>
+    public Task<IReadOnlyList<ScannedFile>> WalkFoldersAsync(IReadOnlyCollection<string> folders, LibraryScanRoot root, ScanRun run, CancellationToken cancellationToken)
+        => WalkAsync(folders, _misplacedItems.GetFinder(folders, run.CreateContext(root)), root, run, cancellationToken);
 
     private async Task<IReadOnlyList<ScannedFile>> WalkAsync(
         IEnumerable<string> folders,
@@ -70,19 +80,18 @@ internal sealed class NeighbourWalker
         ScanRun run,
         CancellationToken cancellationToken)
     {
-        var neighbours = new List<ScannedFile>();
+        var files = new List<ScannedFile>();
         foreach (var folder in folders.Where(_fileSystem.DirectoryExists))
         {
             var context = run.CreateContext(root with { StartPath = folder, IsRecursive = false });
             await foreach (var file in _walker.WalkAsync(context, cancellationToken).ConfigureAwait(false))
             {
-                if (findItem(file.Path) is { } item)
-                {
-                    neighbours.Add(file with { ChangeKind = FileChangeKind.Unchanged, KnownItemId = item.ItemId });
-                }
+                files.Add(findItem(file.Path) is { } item
+                    ? file with { ChangeKind = FileChangeKind.Unchanged, KnownItemId = item.ItemId }
+                    : file with { ChangeKind = FileChangeKind.New });
             }
         }
 
-        return neighbours;
+        return files;
     }
 }

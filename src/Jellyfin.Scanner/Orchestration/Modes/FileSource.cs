@@ -13,6 +13,7 @@ using Jellyfin.Scanner.Configuration;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Identification.Extras;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Queue;
@@ -43,6 +44,7 @@ internal sealed class FileSource : ISubtreeSource
     private readonly ChangeDetector _changeDetector;
     private readonly ClassificationRunner _classifier;
     private readonly AmbiguityResolver _ambiguityResolver;
+    private readonly ExtrasFolders _extrasFolders;
     private readonly IdentifiedItemBuilder _builder;
     private readonly OutdatedFolders _outdatedFolders;
     private readonly NeighbourWalker _neighbourWalker;
@@ -66,6 +68,7 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="changeDetector">Compares the files with the database.</param>
     /// <param name="classifier">Stage 2.</param>
     /// <param name="ambiguityResolver">Decides about files that can be more than one thing.</param>
+    /// <param name="extrasFolders">Knows which folders hold extras.</param>
     /// <param name="builder">Stage 2.5.</param>
     /// <param name="outdatedFolders">Finds containers whose own metadata changed.</param>
     /// <param name="neighbourWalker">Finds unchanged files that changes around them can affect.</param>
@@ -86,6 +89,7 @@ internal sealed class FileSource : ISubtreeSource
         ChangeDetector changeDetector,
         ClassificationRunner classifier,
         AmbiguityResolver ambiguityResolver,
+        ExtrasFolders extrasFolders,
         IdentifiedItemBuilder builder,
         OutdatedFolders outdatedFolders,
         NeighbourWalker neighbourWalker,
@@ -106,6 +110,7 @@ internal sealed class FileSource : ISubtreeSource
         _changeDetector = changeDetector;
         _classifier = classifier;
         _ambiguityResolver = ambiguityResolver;
+        _extrasFolders = extrasFolders;
         _builder = builder;
         _outdatedFolders = outdatedFolders;
         _neighbourWalker = neighbourWalker;
@@ -236,6 +241,18 @@ internal sealed class FileSource : ISubtreeSource
                 }
             }).ConfigureAwait(false);
 
+        // An extra is left out until there is something it belongs to. A scan of a few folders does not come across it then.
+        await Parallel.ForEachAsync(
+            await WalkExtrasAsync().ConfigureAwait(false),
+            CreateOptions(ScanStage.Identification),
+            async (file, token) =>
+            {
+                if (await ClassifyAsync(file.File, file.Context, removedFiles, token).ConfigureAwait(false) is { } result)
+                {
+                    await AddAsync(result, file.Context, token).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+
         // What a file is can also depend on the number of files next to it.
         var neighbours = contexts.SelectMany(c => siblings[c].GetAll().Select(f => (File: f, Context: c))).ToList();
         foreach (var removed in removedFiles.GetAll().GroupBy(f => GetContext(f.Path, contexts)))
@@ -291,6 +308,34 @@ internal sealed class FileSource : ISubtreeSource
             return result;
         }
 
+        // Only those without an item. The others can have an owner that is not loaded.
+        async Task<List<(ScannedFile File, ScanContext Context)>> WalkExtrasAsync()
+        {
+            var result = new List<(ScannedFile File, ScanContext Context)>();
+            var knownPaths = items.Select(i => i.Source.Item.Path).ToHashSet(IdentityKey.PathComparer);
+            foreach (var group in items.Where(i => i.Context.Root.StartPath is not null).GroupBy(i => i.Context))
+            {
+                var root = group.Key.Root;
+                var folders = group
+                    .SelectMany(i => GetNewFolders(i.Source))
+                    .Distinct(IdentityKey.PathComparer)
+                    .SelectMany(f => _extrasFolders.Find(f, group.Key))
+                    .Where(f => !root.IsRecursive || !_fileSystem.ContainsSubPath(root.StartPath!, f))
+                    .ToList();
+                var files = await _neighbourWalker.WalkFoldersAsync(folders, root, run, cancellationToken).ConfigureAwait(false);
+                foreach (var found in files.Where(f => f.KnownItemId is null && knownPaths.Add(f.Path)))
+                {
+                    if (await _fileInterceptors.ChangeAsync(found, (i, f) => i.InterceptAsync(f, group.Key, cancellationToken), cancellationToken).ConfigureAwait(false) is { } file)
+                    {
+                        run.Progress.AddFile();
+                        result.Add((file, group.Key));
+                    }
+                }
+            }
+
+            return result;
+        }
+
         async Task UpdateMisplacedAsync(IEnumerable<(ScannedFile File, ScanContext Context)> candidates)
         {
             foundPaths.UnionWith(items.Select(i => i.Source.Item.Path));
@@ -299,18 +344,19 @@ internal sealed class FileSource : ISubtreeSource
                 CreateOptions(ScanStage.Identification),
                 async (file, token) =>
                 {
-                    if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is not { } result)
+                    if (await ClassifyAsync(file.File, file.Context, removedFiles, token).ConfigureAwait(false) is not { } result)
                     {
                         return;
                     }
 
-                    if (_misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
-                    {
-                        await AddAsync(result, file.Context, token).ConfigureAwait(false);
-                    }
-                    else
+                    if (!_misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
                     {
                         unchanged.Enqueue(result);
+                    }
+                    else if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } changed)
+                    {
+                        // Only now it is worth to open the file, for example for the tags of a song.
+                        await AddAsync(changed, file.Context, token).ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);
         }
@@ -329,6 +375,20 @@ internal sealed class FileSource : ISubtreeSource
                 await cancellation.CancelAsync().ConfigureAwait(false);
                 throw;
             }
+        }
+    }
+
+    // Where extras of a new item or of a new container around it can be.
+    private static IEnumerable<string> GetNewFolders(IdentifiedItem item)
+    {
+        if (item is { ExistingItemId: null, File: { } file })
+        {
+            yield return file.IsDirectory ? file.Path : Path.GetDirectoryName(file.Path)!;
+        }
+
+        foreach (var container in item.Containers.Where(c => c.IsNew && c.Key.Path is not null))
+        {
+            yield return container.Key.Path!;
         }
     }
 

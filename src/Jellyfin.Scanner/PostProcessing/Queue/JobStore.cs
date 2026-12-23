@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
@@ -21,6 +22,9 @@ namespace Jellyfin.Scanner.PostProcessing.Queue;
 internal sealed class JobStore : IDisposable
 {
     private const int BatchSize = 500;
+
+    // Counting reads all jobs, and reading them in the order of the index takes several times as long. So this must not look like its condition.
+    private static readonly Expression<Func<PostProcessingJobEntity, bool>> _isUnfinished = j => j.State < PostProcessingJobState.Abandoned;
 
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly TimeProvider _timeProvider;
@@ -73,7 +77,9 @@ internal sealed class JobStore : IDisposable
             {
                 while (true)
                 {
+                    // The index with the order of the jobs has the same condition.
                     job = await GetReady(context, filter)
+                        .Where(j => j.State != PostProcessingJobState.Abandoned)
                         .OrderByDescending(j => j.Priority)
                         .ThenBy(j => j.DateCreated)
                         .FirstOrDefaultAsync(cancellationToken)
@@ -118,7 +124,7 @@ internal sealed class JobStore : IDisposable
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            return await GetReady(context, filter).CountAsync(cancellationToken).ConfigureAwait(false);
+            return await GetReady(context, filter).CountAsync(_isUnfinished, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -134,7 +140,8 @@ internal sealed class JobStore : IDisposable
         await using (context.ConfigureAwait(false))
         {
             return await context.PostProcessingJobs
-                .CountAsync(j => j.State != PostProcessingJobState.Abandoned && (jobType == null || j.JobType == jobType), cancellationToken)
+                .Where(j => jobType == null || j.JobType == jobType)
+                .CountAsync(_isUnfinished, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
@@ -193,8 +200,7 @@ internal sealed class JobStore : IDisposable
 
     private static IQueryable<PostProcessingJobEntity> GetReady(JellyfinDbContext context, JobFilter filter)
         => context.PostProcessingJobs
-            .Where(j => j.State != PostProcessingJobState.Abandoned
-                && (j.NotBefore == null || j.NotBefore <= filter.Now)
+            .Where(j => (j.NotBefore == null || j.NotBefore <= filter.Now)
                 && (filter.OpenTypes.Contains(j.JobType) || (j.IgnoresSchedule && filter.ClosedTypes.Contains(j.JobType)))
                 && !filter.RunningIds.Contains(j.Id));
 

@@ -181,6 +181,33 @@ public class ConfigurationController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Gets library scanner configuration.
+    /// </summary>
+    /// <response code="200">Library scanner configuration returned.</response>
+    /// <returns>Library scanner configuration.</returns>
+    [HttpGet("Configuration/Scanner")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<ScannerOptionsDto> GetScannerConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<ScannerOptions>("scanner"));
+    }
+
+    /// <summary>
+    /// Updates library scanner configuration.
+    /// </summary>
+    /// <param name="configuration">Library scanner configuration.</param>
+    /// <response code="204">Library scanner configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/Scanner")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateScannerConfiguration([FromBody, Required] ScannerOptionsDto configuration)
+    {
+        _configurationManager.SaveConfiguration("scanner", ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
     /// Gets live TV configuration.
     /// </summary>
     /// <response code="200">Live TV configuration returned.</response>

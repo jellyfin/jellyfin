@@ -18,7 +18,9 @@ public class PostProcessingJobConfiguration : IEntityTypeConfiguration<PostProce
         builder.HasOne(e => e.Item).WithMany().HasForeignKey(e => e.ItemId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(e => new { e.ItemId, e.JobType }).IsUnique();
 
-        // The order in which jobs run.
-        builder.HasIndex(e => new { e.State, e.Priority, e.DateCreated });
+        // The order in which jobs run, without those that were given up. So the first one that fits is the next one.
+        builder.HasIndex(e => new { e.Priority, e.DateCreated })
+            .IsDescending(true, false)
+            .HasFilter("\"State\" <> 4");
     }
 }

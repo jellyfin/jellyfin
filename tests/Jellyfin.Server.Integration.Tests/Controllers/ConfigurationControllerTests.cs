@@ -64,7 +64,42 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.Equal(18, body["h264Crf"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task ScannerConfiguration_IsReadAndReplaced()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        await PostConfiguration(client, "scanner", """
+            {
+                "FileScanMaxDegreeOfParallelism": 2,
+                "IdentificationMaxDegreeOfParallelism": 3,
+                "EnrichmentMaxDegreeOfParallelism": 5,
+                "PersistenceMaxDegreeOfParallelism": 6,
+                "PostProcessingMaxDegreeOfParallelism": 7,
+                "KeepLibraryMonitorRunning": false,
+                "MetadataProviderLimits": [{"ProviderName":"TheMovieDb","MaxDegreeOfParallelism":1,"MinimumIntervalMilliseconds":9}],
+                "PostProcessingJobLimits": [{"JobType":"Trickplay","MaxDegreeOfParallelism":8}]
+            }
+            """);
+
+        var body = await GetConfiguration(client, "scanner");
+        Assert.Equal((2, 3, 5), (body.FileScanMaxDegreeOfParallelism, body.IdentificationMaxDegreeOfParallelism, body.EnrichmentMaxDegreeOfParallelism));
+        Assert.Equal((6, 7, false), (body.PersistenceMaxDegreeOfParallelism, body.PostProcessingMaxDegreeOfParallelism, body.KeepLibraryMonitorRunning));
+        var limit = Assert.Single(body.MetadataProviderLimits);
+        Assert.Equal(("TheMovieDb", 1, 9), (limit.ProviderName, limit.MaxDegreeOfParallelism, limit.MinimumIntervalMilliseconds));
+        Assert.Equal(("Trickplay", 8), (Assert.Single(body.PostProcessingJobLimits).JobType, body.PostProcessingJobLimits[0].MaxDegreeOfParallelism));
+
+        // Whatever is not sent gets its default.
+        await PostConfiguration(client, "scanner", "{}");
+        body = await GetConfiguration(client, "scanner");
+        Assert.Equal((new ScannerOptions().EnrichmentMaxDegreeOfParallelism, true), (body.EnrichmentMaxDegreeOfParallelism, body.KeepLibraryMonitorRunning));
+        Assert.Empty(body.MetadataProviderLimits);
+    }
+
     [Theory]
+    [InlineData("scanner", """{"MetadataProviderLimits":null}""")]
+    [InlineData("scanner", """{"PostProcessingJobLimits":null}""")]
     [InlineData("encoding", "null")]
     [InlineData("encoding", """{"H264Crf":null}""")]
     [InlineData("network", """{"InternalHttpPort":"invalid"}""")]
@@ -95,6 +130,13 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
     private static string GetUrl(string key)
     {
         return string.IsNullOrEmpty(key) ? "/System/Configuration" : "/System/Configuration/" + key;
+    }
+
+    private static async Task<ScannerOptions> GetConfiguration(HttpClient client, string key)
+    {
+        using var response = await client.GetAsync(GetUrl(key), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return JsonSerializer.Deserialize<ScannerOptions>(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), JsonDefaults.Options)!;
     }
 
     private async Task PostConfiguration(HttpClient client, string key, string json)

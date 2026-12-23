@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Enums;
@@ -67,6 +69,33 @@ public class QueueTests
         Assert.Equal([running, waiting], host.Handlers[0].Jobs.Select(j => j.ItemId));
         Assert.Equal([2, 1], host.Handlers[0].Jobs.Select(j => j.Attempts));
         Assert.Empty(host.GetStored());
+    }
+
+    // The first scan of a large library leaves several jobs for each item, and after each job the next one is looked for.
+    [Fact]
+    public async Task NextJob_IsFoundWithoutReadingAll()
+    {
+        await using var host = new QueueHost();
+        await host.EnqueueAsync(host.AddItem());
+        await host.RunAsync();
+
+        // The values do not matter for how the database looks for it.
+        var query = Regex.Replace(host.Queries.Queries.First(q => q.Contains("ORDER BY", StringComparison.Ordinal) && q.Contains("\"PostProcessingJobs\"", StringComparison.Ordinal)), "@\\w+", "NULL");
+        using var context = host.CreateDbContext();
+        await context.Database.OpenConnectionAsync(TestContext.Current.CancellationToken);
+        using var command = context.Database.GetDbConnection().CreateCommand();
+#pragma warning disable CA2100 // This is what the server itself has just sent.
+        command.CommandText = "EXPLAIN QUERY PLAN " + query;
+#pragma warning restore CA2100
+        using var reader = await command.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+        var plan = new List<string>();
+        while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+        {
+            plan.Add(reader.GetString(3));
+        }
+
+        Assert.Contains(plan, l => l.Contains("USING INDEX IX_PostProcessingJobs", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, l => l.Contains("TEMP B-TREE", StringComparison.Ordinal));
     }
 
     [Fact]

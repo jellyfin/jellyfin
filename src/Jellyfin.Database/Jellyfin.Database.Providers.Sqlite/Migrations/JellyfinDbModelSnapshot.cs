@@ -1144,7 +1144,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.HasIndex("ItemId", "JobType")
                         .IsUnique();
 
-                    b.HasIndex("State", "Priority", "DateCreated");
+                    b.HasIndex("Priority", "DateCreated")
+                        .IsDescending(true, false)
+                        .HasFilter("\"State\" <> 4");
 
                     b.ToTable("PostProcessingJobs");
 

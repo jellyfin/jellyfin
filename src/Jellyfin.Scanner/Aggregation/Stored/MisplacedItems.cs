@@ -51,13 +51,21 @@ internal sealed class MisplacedItems
     }
 
     /// <summary>
-    /// Gets a function that finds the items of files that were loaded.
+    /// Gets a function that finds the items of files in some folders, and of all others that were loaded.
     /// </summary>
+    /// <param name="folders">The paths of the folders.</param>
     /// <param name="context">The scan context.</param>
     /// <returns>The function. It returns <c>null</c> if there is no item.</returns>
-    public Func<string, KnownItem?> GetFinder(ScanContext context)
+    public Func<string, KnownItem?> GetFinder(IEnumerable<string> folders, ScanContext context)
     {
+        ArgumentNullException.ThrowIfNull(folders);
+
         var structure = _structures.Get(context);
+        foreach (var folder in folders)
+        {
+            structure.LoadFiles(new FolderScope(folder, false));
+        }
+
         return path => structure.FindFile(path) ?? structure.FindOwnedFile(path);
     }
 

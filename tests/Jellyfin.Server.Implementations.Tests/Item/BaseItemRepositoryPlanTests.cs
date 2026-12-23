@@ -628,6 +628,19 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         string[] GetUsed(BaseItemKind kind, params string[] names) => _repository.GetUsedNames(kind, names).Order(StringComparer.Ordinal).ToArray();
     }
 
+    // The scan of a few folders asks about everybody who was credited in the changed files.
+    [Theory]
+    [InlineData(BaseItemKind.Genre)]
+    [InlineData(BaseItemKind.Person)]
+    public async Task UsedNames_CanBeAnyNumber(BaseItemKind kind)
+    {
+        var movie = CreateMovie("a");
+        movie.Genres = ["Name 7"];
+        await ApplyAsync(Save(movie, CreateSource(movie, "Name 7") with { People = [new PersonInfo { Name = "Name 7", Type = PersonKind.Actor }] }));
+
+        Assert.Equal(["Name 7"], _repository.GetUsedNames(kind, Enumerable.Range(0, 60000).Select(i => "Name " + i).ToList()));
+    }
+
     [Fact]
     public async Task MoviesOfCollection_AreFoundByTheExactName()
     {

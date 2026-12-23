@@ -399,6 +399,46 @@ public static class ConfigurationMapper
     }
 
     /// <summary>
+    /// Maps a <see cref="ScannerOptions"/> to a <see cref="ScannerOptionsDto"/>.
+    /// </summary>
+    /// <param name="options">The <see cref="ScannerOptions"/>.</param>
+    /// <returns>The <see cref="ScannerOptionsDto"/>.</returns>
+    public static ScannerOptionsDto MapToDto(ScannerOptions options)
+    {
+        return new ScannerOptionsDto
+        {
+            FileScanMaxDegreeOfParallelism = options.FileScanMaxDegreeOfParallelism,
+            IdentificationMaxDegreeOfParallelism = options.IdentificationMaxDegreeOfParallelism,
+            EnrichmentMaxDegreeOfParallelism = options.EnrichmentMaxDegreeOfParallelism,
+            MetadataProviderLimits = options.MetadataProviderLimits,
+            PersistenceMaxDegreeOfParallelism = options.PersistenceMaxDegreeOfParallelism,
+            PostProcessingMaxDegreeOfParallelism = options.PostProcessingMaxDegreeOfParallelism,
+            PostProcessingJobLimits = options.PostProcessingJobLimits,
+            KeepLibraryMonitorRunning = options.KeepLibraryMonitorRunning,
+        };
+    }
+
+    /// <summary>
+    /// Maps a <see cref="ScannerOptionsDto"/> to a <see cref="ScannerOptions"/>.
+    /// </summary>
+    /// <param name="dto">The <see cref="ScannerOptionsDto"/>.</param>
+    /// <returns>The <see cref="ScannerOptions"/>.</returns>
+    public static ScannerOptions MapToInternal(ScannerOptionsDto dto)
+    {
+        return new ScannerOptions
+        {
+            FileScanMaxDegreeOfParallelism = dto.FileScanMaxDegreeOfParallelism,
+            IdentificationMaxDegreeOfParallelism = dto.IdentificationMaxDegreeOfParallelism,
+            EnrichmentMaxDegreeOfParallelism = dto.EnrichmentMaxDegreeOfParallelism,
+            MetadataProviderLimits = dto.MetadataProviderLimits,
+            PersistenceMaxDegreeOfParallelism = dto.PersistenceMaxDegreeOfParallelism,
+            PostProcessingMaxDegreeOfParallelism = dto.PostProcessingMaxDegreeOfParallelism,
+            PostProcessingJobLimits = dto.PostProcessingJobLimits,
+            KeepLibraryMonitorRunning = dto.KeepLibraryMonitorRunning,
+        };
+    }
+
+    /// <summary>
     /// Maps a <see cref="LiveTvOptions"/> to a <see cref="LiveTvOptionsDto"/>.
     /// </summary>
     /// <param name="config">The <see cref="LiveTvOptions"/>.</param>

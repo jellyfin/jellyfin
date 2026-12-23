@@ -62,6 +62,37 @@ public class AlbumTests
         Assert.Equal(5 * TimeSpan.TicksPerMinute, host.GetItem<MusicArtist>("Band").RunTimeTicks);
     }
 
+    // The scan finds these files as new ones every time, because they have no item. Opening all songs next to them is slow on a network share.
+    [Theory]
+    [InlineData("Band/Album/cover.txt")]
+    [InlineData("Band/Album/Album.cue")]
+    [InlineData("Band/Album/Bonus.mkv")]
+    [InlineData("Band/Bonus.mkv")]
+    public async Task FileWithoutItem_LeavesTheSongsClosed(string file)
+    {
+        await using var host = await CreateAsync("Band/Album/1.mp3");
+        AddSong(host, "Band/Album/2.mp3", 2, "Band", "Rock");
+        host.AddFile(file, 777);
+        await host.ScanAsync();
+        host.OpenedSongs.Clear();
+
+        await host.ScanAsync();
+
+        Assert.Empty(host.OpenedSongs);
+    }
+
+    [Fact]
+    public async Task NewSong_IsTheOnlyOneThatIsOpened()
+    {
+        await using var host = await CreateAsync("Band/Album/1.mp3");
+        host.OpenedSongs.Clear();
+
+        AddSong(host, "Band/Album/2.mp3", 2, "Band", "Rock");
+        await host.ScanAsync();
+
+        Assert.Equal([host.GetPath("Band/Album/2.mp3")], host.OpenedSongs);
+    }
+
     /// <summary>
     /// What an NFO file says about the album comes before what the songs say, also when only a song has changed.
     /// </summary>

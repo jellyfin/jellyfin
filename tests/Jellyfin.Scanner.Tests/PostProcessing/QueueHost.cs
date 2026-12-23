@@ -10,6 +10,7 @@ using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.PostProcessing.Queue;
+using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
@@ -49,7 +50,7 @@ internal sealed class QueueHost : IAsyncDisposable
         var connectionString = $"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
-        _dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(connectionString).AddInterceptors(new ClaimInterceptor(this)).Options;
+        _dbOptions = new DbContextOptionsBuilder<JellyfinDbContext>().UseSqlite(connectionString).AddInterceptors(new ClaimInterceptor(this), Queries).Options;
         using var context = CreateDbContext();
         context.Database.EnsureCreated();
 
@@ -73,6 +74,11 @@ internal sealed class QueueHost : IAsyncDisposable
     public Mock<ILibraryManager> LibraryManager { get; } = new();
 
     public Mock<ILibraryScanner> Scanner { get; } = new();
+
+    /// <summary>
+    /// Gets what was read from the database.
+    /// </summary>
+    public QueryCounter Queries { get; } = new();
 
     public IPostProcessingQueue Queue { get; private set; } = null!;
 

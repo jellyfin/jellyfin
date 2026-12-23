@@ -240,14 +240,12 @@ public sealed partial class BaseItemRepository
             // There is no clean name for people. The database only knows the lower case of ASCII letters, so the exact name comes first.
             var exactNames = names.Select(n => n.Trim()).Distinct().ToList();
             var lowerNames = exactNames.Select(n => n.ToLowerInvariant()).Distinct().ToList();
-            return context.Peoples
-                .AsNoTracking()
-#pragma warning disable CA1304, CA1311, CA1862 // The database does that.
-                .Where(p => exactNames.Contains(p.Name.Trim()) || lowerNames.Contains(p.Name.Trim().ToLower()))
-#pragma warning restore CA1304, CA1311, CA1862
-                .Where(p => p.BaseItems!.Any())
+            var credited = context.Peoples.AsNoTracking().Where(p => p.BaseItems!.Any());
+            return credited.WhereOneOrMany(exactNames, p => p.Name.Trim())
                 .Select(p => p.Name)
-                .Distinct()
+#pragma warning disable CA1304, CA1311 // The database does that.
+                .Union(credited.WhereOneOrMany(lowerNames, p => p.Name.Trim().ToLower()).Select(p => p.Name))
+#pragma warning restore CA1304, CA1311
                 .ToList();
         }
 

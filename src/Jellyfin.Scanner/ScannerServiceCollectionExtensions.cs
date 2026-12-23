@@ -18,6 +18,7 @@ using Jellyfin.Scanner.FileScan.Ignore;
 using Jellyfin.Scanner.FileScan.Subtitles;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Book;
+using Jellyfin.Scanner.Identification.Extras;
 using Jellyfin.Scanner.Identification.Folders;
 using Jellyfin.Scanner.Identification.Music;
 using Jellyfin.Scanner.Identification.Photo;
@@ -261,6 +262,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<IFolderRule, BookFolderRule>();
         services.AddSingleton<IFolderRule, VideoFolderRule>();
         services.AddSingleton<IFolderRule, BoxSetFolderRule>();
+        services.AddSingleton<ExtrasFolders>();
     }
 
     private static void AddAggregation(IServiceCollection services)
