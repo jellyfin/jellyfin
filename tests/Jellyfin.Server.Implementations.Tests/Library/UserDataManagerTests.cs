@@ -9,6 +9,7 @@ using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
@@ -22,6 +23,8 @@ namespace Jellyfin.Server.Implementations.Tests.Library;
 
 public sealed class UserDataManagerTests : IDisposable
 {
+    private const long ThreeMinuteSongTicks = 3L * 60 * TimeSpan.TicksPerSecond;
+
     private readonly SqliteConnection _connection;
     private readonly DbContextOptions<JellyfinDbContext> _dbOptions;
     private readonly UserDataManager _userDataManager;
@@ -68,6 +71,24 @@ public sealed class UserDataManagerTests : IDisposable
             new NoLockBehavior(NullLogger<NoLockBehavior>.Instance));
     }
 
+    private static UserDataManager CreateManager(int minAudioResumePct = 10, int maxAudioResumePct = 90)
+    {
+        var config = new ServerConfiguration
+        {
+            MinAudioResumePct = minAudioResumePct,
+            MaxAudioResumePct = maxAudioResumePct
+        };
+        var configManager = new Mock<IServerConfigurationManager>();
+        configManager.Setup(m => m.Configuration).Returns(config);
+
+        return new UserDataManager(
+            configManager.Object,
+            Mock.Of<IDbContextFactory<JellyfinDbContext>>());
+    }
+
+    private static long PercentToTicks(long runtimeTicks, int pct)
+        => (long)(runtimeTicks * (pct / 100.0));
+
     private AudioBook CreateAudioBook()
     {
         // GetUserDataKeys(): ["Author-Series-0001Book Title", "<item id N>"]
@@ -92,6 +113,118 @@ public sealed class UserDataManagerTests : IDisposable
             CustomDataKey = key,
             PlaybackPositionTicks = positionTicks
         };
+    }
+
+    [Theory]
+    [InlineData(0, false)] // not started
+    [InlineData(5, false)] // skipped, not played
+    [InlineData(9, false)] // skipped, not played
+    [InlineData(10, true)] // partially played
+    [InlineData(50, true)] // partially played
+    [InlineData(90, true)] // partially played
+    [InlineData(91, false)] // fully played, flag cleared
+    [InlineData(100, false)] // fully played, flag cleared
+    public void UpdatePlayState_Audio_SetsPartiallyPlayedCorrectly(int positionPct, bool expectedPartiallyPlayed)
+    {
+        var manager = CreateManager(minAudioResumePct: 10, maxAudioResumePct: 90);
+        var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
+        var data = new UserItemData { Key = string.Empty };
+
+        manager.UpdatePlayState(item, data, PercentToTicks(ThreeMinuteSongTicks, positionPct));
+
+        Assert.Equal(expectedPartiallyPlayed, data.PartiallyPlayed);
+    }
+
+    [Fact]
+    public void UpdatePlayState_Audio_FullyPlayed_ClearsPartiallyPlayed()
+    {
+        var manager = CreateManager();
+        var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
+        var data = new UserItemData { Key = string.Empty, PartiallyPlayed = true };
+
+        manager.UpdatePlayState(item, data, PercentToTicks(ThreeMinuteSongTicks, 95));
+
+        Assert.False(data.PartiallyPlayed);
+        Assert.True(data.Played);
+    }
+
+    [Fact]
+    public void UpdatePlayState_AudioBook_PartiallyPlayedIsNeverSet()
+    {
+        var manager = CreateManager(minAudioResumePct: 80, maxAudioResumePct: 95);
+
+        const long sixtyMinuteTicks = 60L * 60 * TimeSpan.TicksPerSecond;
+        var thirtyMinuteTicks = 30L * 60 * TimeSpan.TicksPerSecond;
+
+        var item = new AudioBook { RunTimeTicks = sixtyMinuteTicks };
+        var data = new UserItemData { Key = string.Empty };
+
+        manager.UpdatePlayState(item, data, thirtyMinuteTicks);
+
+        Assert.False(data.PartiallyPlayed);
+    }
+
+    [Theory]
+    [InlineData(0, false)] // not started
+    [InlineData(5, false)] // not played
+    [InlineData(9, false)] // not played
+    [InlineData(10, false)] // partially played
+    [InlineData(50, false)] // partially played
+    [InlineData(90, false)] // partially played
+    [InlineData(91, true)] // fully played
+    [InlineData(100, true)] // fully played
+    public void UpdatePlayState_Audio_ReturnsExpectedCompletion(int positionPct, bool expectedCompletion)
+    {
+        var manager = CreateManager(minAudioResumePct: 10, maxAudioResumePct: 90);
+        var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
+        var data = new UserItemData { Key = string.Empty };
+        var result = manager.UpdatePlayState(item, data, PercentToTicks(ThreeMinuteSongTicks, positionPct));
+        Assert.Equal(expectedCompletion, result);
+        Assert.Equal(expectedCompletion, data.Played);
+    }
+
+    [Fact]
+    public void UpdatePlayState_Audio_FullyPlayed_ResetsPositionToZero()
+    {
+        var manager = CreateManager();
+        var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
+        var data = new UserItemData { Key = string.Empty };
+
+        manager.UpdatePlayState(item, data, PercentToTicks(ThreeMinuteSongTicks, 95));
+
+        Assert.Equal(0, data.PlaybackPositionTicks);
+        Assert.True(data.Played);
+    }
+
+    [Fact]
+    public void UpdatePlayState_Audio_NeverSetsSkipCount()
+    {
+        var manager = CreateManager();
+        var item = new Audio { RunTimeTicks = ThreeMinuteSongTicks };
+        var data = new UserItemData { Key = string.Empty, SkipCount = 3 };
+
+        manager.UpdatePlayState(item, data, PercentToTicks(ThreeMinuteSongTicks, 2));
+
+        Assert.Equal(3, data.SkipCount); // unchanged
+    }
+
+    [Fact]
+    public void UpdatePlayState_AudioBook_IsNotAffectedByAudioThresholds()
+    {
+        var manager = CreateManager(minAudioResumePct: 80, maxAudioResumePct: 95);
+
+        const long sixtyMinuteTicks = 60L * 60 * TimeSpan.TicksPerSecond;
+        var thirtyMinuteTicks = 30L * 60 * TimeSpan.TicksPerSecond;
+
+        var item = new AudioBook { RunTimeTicks = sixtyMinuteTicks };
+        var data = new UserItemData { Key = string.Empty };
+
+        var result = manager.UpdatePlayState(item, data, thirtyMinuteTicks);
+
+        Assert.False(result);
+        Assert.False(data.Played);
+        Assert.Equal(thirtyMinuteTicks, data.PlaybackPositionTicks);
+        Assert.Equal(0, data.SkipCount);
     }
 
     [Fact]
@@ -252,5 +385,80 @@ public sealed class UserDataManagerTests : IDisposable
     {
         var item = CreateAudioBook();
         Assert.Throws<ArgumentNullException>(() => _userDataManager.GetUserData(null!, item));
+    }
+
+    [Fact]
+    public void SaveUserData_AudioPlayAndSkipFields_ArePersisted()
+    {
+        var item = CreateAudioBook();
+        var currentKey = item.GetUserDataKeys()[0];
+        var skippedDate = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            ctx.SaveChanges();
+        }
+
+        _userDataManager.SaveUserData(
+            _user,
+            item,
+            new UserItemData
+            {
+                Key = currentKey,
+                PartiallyPlayed = true,
+                SkipCount = 3,
+                LastSkippedDate = skippedDate
+            },
+            UserDataSaveReason.UpdateUserRating,
+            CancellationToken.None);
+
+        using (var ctx = CreateDbContext())
+        {
+            var row = ctx.UserData.Single(e => e.ItemId.Equals(item.Id) && e.CustomDataKey == currentKey);
+
+            Assert.True(row.PartiallyPlayed);
+            Assert.Equal(3, row.SkipCount);
+            Assert.Equal(skippedDate, row.LastSkippedDate);
+        }
+    }
+
+    [Fact]
+    public void SaveUserData_AudioPlayAndSkipFields_AreSyncedToRetiredKeyRows()
+    {
+        var item = CreateAudioBook();
+        var retiredKey = "Author-Old Album-0001Old File Name";
+        var skippedDate = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            ctx.UserData.Add(CreateUserDataRow(item, retiredKey, 0));
+            ctx.SaveChanges();
+        }
+
+        _userDataManager.SaveUserData(
+            _user,
+            item,
+            new UserItemData
+            {
+                Key = item.GetUserDataKeys()[0],
+                PartiallyPlayed = true,
+                SkipCount = 3,
+                LastSkippedDate = skippedDate
+            },
+            UserDataSaveReason.UpdateUserRating,
+            CancellationToken.None);
+
+        using (var ctx = CreateDbContext())
+        {
+            var retiredRow = ctx.UserData.Single(e => e.ItemId.Equals(item.Id) && e.CustomDataKey == retiredKey);
+
+            Assert.True(retiredRow.PartiallyPlayed);
+            Assert.Equal(3, retiredRow.SkipCount);
+            Assert.Equal(skippedDate, retiredRow.LastSkippedDate);
+        }
     }
 }
