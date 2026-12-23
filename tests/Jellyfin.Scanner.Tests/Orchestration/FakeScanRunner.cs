@@ -105,5 +105,11 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
 
     public void End(ScanRequest request, ScanStatus status = ScanStatus.Completed) => _running[request.CorrelationId].SetResult(status);
 
+    /// <summary>
+    /// Ends everything that runs. A refresh can have started next to a scan at any time.
+    /// </summary>
+    /// <returns>The number of scans that were ended.</returns>
+    public int EndAll() => _running.Values.Count(r => r.TrySetResult(ScanStatus.Completed));
+
     public void Dispose() => _lock.Dispose();
 }

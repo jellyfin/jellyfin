@@ -29,6 +29,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private readonly ReferenceUpdater _references;
     private readonly VersionPlanner _versions;
     private readonly DeletionPlanner _deletions;
+    private readonly NewestMediaUpdater _newestMedia;
     private readonly UserDataHeirFinder _heirs;
 
     /// <summary>
@@ -43,6 +44,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     /// <param name="references">Updates references between items.</param>
     /// <param name="versions">Plans versions and parts.</param>
     /// <param name="deletions">Plans deletions.</param>
+    /// <param name="newestMedia">Updates the date of the newest episode.</param>
     /// <param name="heirs">Finds what gets the user data of deleted items.</param>
     public PersistencePlanner(
         ILibraryManager libraryManager,
@@ -54,6 +56,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         ReferenceUpdater references,
         VersionPlanner versions,
         DeletionPlanner deletions,
+        NewestMediaUpdater newestMedia,
         UserDataHeirFinder heirs)
     {
         _libraryManager = libraryManager;
@@ -65,6 +68,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _references = references;
         _versions = versions;
         _deletions = deletions;
+        _newestMedia = newestMedia;
         _heirs = heirs;
     }
 
@@ -89,6 +93,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _references.Update(state);
         _versions.Update(state);
         _deletions.Plan(state);
+        _newestMedia.Update(state, request.Mode == ScanMode.Full);
 
         var operations = CreateOperations(state);
         var outdatedIds = state.Items.Where(i => i.NeedsRepeat).Select(i => i.Id).ToList();

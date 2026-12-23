@@ -50,8 +50,14 @@ internal sealed class SeasonEnricher : MetadataEnricher<Season, SeasonInfo>
         changes |= Update(item.SeriesPresentationUniqueKey, item.FindSeriesPresentationUniqueKey(), v => item.SeriesPresentationUniqueKey = v);
         changes |= Update(item.SeriesId, item.FindSeriesId(), v => item.SeriesId = v);
 
-        // A scan only comes across a season because there is a file in it, so it is not one of missing episodes only.
-        changes |= Update(item.IsVirtualItem, false, v => item.IsVirtualItem = v);
+        // A season of missing episodes only is virtual. A scan comes across a season because there is a file in it, which is not enriched
+        // yet. In a refresh, it can be any season.
+        if (item.IsVirtualItem && (!run.IsRefreshOfStoredItem || !string.IsNullOrEmpty(item.Path) || GetChildren(item, run).Any(e => !e.IsVirtualItem)))
+        {
+            item.IsVirtualItem = false;
+            changes |= ItemUpdateType.MetadataImport;
+        }
+
         return changes;
     }
 }

@@ -93,14 +93,15 @@ internal abstract class MetadataEnricher<TItem, TLookup> : MetadataMerger<TItem,
         changes |= localImages.UpdateType;
 
         var wasFileModified = UpdateFileDates(target);
+        run.WasFileModified = wasFileModified;
         if (wasFileModified)
         {
             changes |= ItemUpdateType.MetadataImport;
         }
 
         // The runtime is only the sum of what is in the item. Everything else can also be from somewhere else, such as an NFO file,
-        // which is only read again if the item itself is refreshed.
-        var isUpdated = run.IsFullRefresh || changes > ItemUpdateType.None;
+        // which is only read again if the item itself is refreshed. Or somebody has changed what is in it, such as a playlist.
+        var isUpdated = run.IsFullRefresh || run.RefreshOptions.ForceSave || changes > ItemUpdateType.None;
         if ((isUpdated || run.HasChangedContent) && GetChildren(target, run) is { } children)
         {
             if (target is Folder folder)

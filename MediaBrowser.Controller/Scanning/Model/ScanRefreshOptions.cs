@@ -50,6 +50,12 @@ public sealed record ScanRefreshOptions
     public bool EnableRemoteProviders { get; init; } = true;
 
     /// <summary>
+    /// Gets a value indicating whether somebody has changed what is in the item, such as the songs of a playlist. Then everything that the
+    /// item takes over from there is worked out again, such as the runtime and the genres.
+    /// </summary>
+    public bool ForceSave { get; init; }
+
+    /// <summary>
     /// Gets the search result that somebody has chosen for the item in <see cref="ScanRequest.ItemIds"/>, if any.
     /// </summary>
     public RemoteSearchResult? SearchResult { get; init; }
@@ -70,6 +76,7 @@ public sealed record ScanRefreshOptions
             ReplaceAllMetadata = options.ReplaceAllMetadata,
             ReplaceAllImages = options.ReplaceAllImages,
             RegenerateTrickplay = options.RegenerateTrickplay,
+            ForceSave = options.ForceSave,
             SearchResult = options.SearchResult
         };
     }

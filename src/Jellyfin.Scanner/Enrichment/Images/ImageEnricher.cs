@@ -121,8 +121,12 @@ internal sealed class ImageEnricher
     {
         // Online images do not change on their own, so once the item has its images only a full refresh looks again.
         var runsAll = run.IsFirstRefresh || run.RefreshOptions.ImageRefreshMode == MetadataRefreshMode.FullRefresh;
+        var pickedProvider = run.RefreshOptions.SearchResult?.SearchProviderName;
         var selected = providers
             .Where(p => p is not ILocalImageProvider && (runsAll || (p is IHasItemChangeMonitor monitor && hasChanged(monitor))))
+
+            // Whoever identifies an item has seen the image of that provider.
+            .OrderBy(p => !string.IsNullOrEmpty(pickedProvider) && string.Equals(p.Name, pickedProvider, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .Select(p => probe.WasProbed && p is IStreamImageProvider extractor ? new ScanImageExtractor(extractor, probe) : p)
             .Select(p => p is IRemoteImageProvider remote && _throttle.IsLimited(p.Name) ? new LimitedImageProvider(remote, _throttle) : p)
             .ToList();

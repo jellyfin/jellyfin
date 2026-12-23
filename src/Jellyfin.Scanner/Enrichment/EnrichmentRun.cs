@@ -36,6 +36,7 @@ internal sealed class EnrichmentRun
             ReplaceAllMetadata = refresh.ReplaceAllMetadata,
             ReplaceAllImages = refresh.ReplaceAllImages,
             RegenerateTrickplay = refresh.RegenerateTrickplay,
+            ForceSave = refresh.ForceSave,
             EnableRemoteContentProbe = options.AllowRemoteProbe,
             RemoveOldMetadata = refresh.ReplaceAllMetadata,
 
@@ -85,6 +86,11 @@ internal sealed class EnrichmentRun
     public bool RequiresRefresh { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the file is another one than the stored one. In a refresh, only this stage looks at it.
+    /// </summary>
+    public bool WasFileModified { get; set; }
+
+    /// <summary>
     /// Gets a value indicating whether a refresh of everything was requested.
     /// </summary>
     public bool IsForced => RefreshOptions.ReplaceAllMetadata || RefreshOptions.MetadataRefreshMode == MetadataRefreshMode.FullRefresh;
@@ -97,5 +103,10 @@ internal sealed class EnrichmentRun
     /// <summary>
     /// Gets a value indicating whether the file is not stored as it is now.
     /// </summary>
-    public bool IsFileNewOrChanged => Source.File is { ChangeKind: not FileChangeKind.Unchanged };
+    public bool IsFileNewOrChanged => WasFileModified || Source.File is { ChangeKind: not FileChangeKind.Unchanged };
+
+    /// <summary>
+    /// Gets a value indicating whether the item was loaded from the database for a refresh, and not found by a scan of files.
+    /// </summary>
+    public bool IsRefreshOfStoredItem => Context.Request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
 }

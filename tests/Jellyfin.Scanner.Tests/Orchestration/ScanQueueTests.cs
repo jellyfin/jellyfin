@@ -501,20 +501,16 @@ public sealed class ScanQueueTests : IDisposable
     // Ends a scan and all that wait, and counts those.
     private async Task<int> RunAllAsync(ScanRequest running)
     {
-        var count = _runner.Started.Count;
-        var before = count;
         _runner.End(running);
-        while (_queue.IsRunning)
+        var count = 0;
+        for (var i = 0; _queue.IsRunning; i++)
         {
-            if (_runner.Started.Count > count)
-            {
-                _runner.End(_runner.Started[count++]);
-            }
-
+            Assert.True(i < 6000, "The queue does not get empty.");
+            count += _runner.EndAll();
             await Task.Delay(5);
         }
 
-        return count - before;
+        return count;
     }
 
     private sealed class SynchronousProgress(Action<double> report) : IProgress<double>

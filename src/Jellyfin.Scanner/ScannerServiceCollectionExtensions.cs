@@ -310,6 +310,7 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<ReferenceUpdater>();
         services.AddSingleton<VersionPlanner>();
         services.AddSingleton<DeletionPlanner>();
+        services.AddSingleton<NewestMediaUpdater>();
         services.AddSingleton<ItemFileCleaner>();
         services.AddSingleton<VersionImages>();
         services.AddSingleton<UserDataKeyReader>();
