@@ -27,6 +27,7 @@ namespace Jellyfin.LiveTv.Guide;
 public class GuideManager : IGuideManager
 {
     private const int MaxGuideDays = 14;
+    private const int ProgramDeleteBatchSize = 1000;
     private const string EtagKey = "ProgramEtag";
     private const string ExternalServiceTag = "ExternalServiceId";
 
@@ -112,8 +113,8 @@ public class GuideManager : IGuideManager
             ? 0
             : 1.0 / _liveTvManager.Services.Count;
 
-        var newChannelIdList = new List<Guid>();
-        var newProgramIdList = new List<Guid>();
+        var currentChannelIds = new HashSet<Guid>();
+        var currentProgramIds = new HashSet<Guid>();
 
         var cleanDatabase = true;
 
@@ -129,8 +130,8 @@ public class GuideManager : IGuideManager
 
                 var (channelIds, programIds, hasErrors) = await RefreshChannelsInternal(service, innerProgress, cancellationToken).ConfigureAwait(false);
 
-                newChannelIdList.AddRange(channelIds);
-                newProgramIdList.AddRange(programIds);
+                currentChannelIds.UnionWith(channelIds);
+                currentProgramIds.UnionWith(programIds);
 
                 // The channels that failed did not report any programs, so cleaning the database
                 // would delete every program they provide instead of keeping the previous ones.
@@ -155,8 +156,8 @@ public class GuideManager : IGuideManager
 
         if (cleanDatabase)
         {
-            CleanDatabase(newChannelIdList.ToArray(), [BaseItemKind.LiveTvChannel], progress, cancellationToken);
-            CleanDatabase(newProgramIdList.ToArray(), [BaseItemKind.LiveTvProgram], progress, cancellationToken);
+            CleanDatabase(currentChannelIds, BaseItemKind.LiveTvChannel, progress, cancellationToken);
+            CleanDatabase(currentProgramIds, BaseItemKind.LiveTvProgram, progress, cancellationToken);
         }
 
         var coreService = _liveTvManager.Services.OfType<DefaultLiveTvService>().FirstOrDefault();
@@ -343,31 +344,30 @@ public class GuideManager : IGuideManager
         return (channels, programIds, hasErrors);
     }
 
-    private void CleanDatabase(Guid[] currentIdList, BaseItemKind[] validTypes, IProgress<double> progress, CancellationToken cancellationToken)
+    internal void CleanDatabase(HashSet<Guid> currentIds, BaseItemKind itemType, IProgress<double> progress, CancellationToken cancellationToken)
     {
-        var list = _itemRepo.GetItemIdsList(new InternalItemsQuery
+        var itemIds = _itemRepo.GetItemIdsList(new InternalItemsQuery
         {
-            IncludeItemTypes = validTypes,
+            IncludeItemTypes = [itemType],
             DtoOptions = new DtoOptions(false)
         });
 
-        var numComplete = 0;
-
-        foreach (var itemId in list)
+        var expiredPrograms = new List<BaseItem>();
+        for (var i = 0; i < itemIds.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            if (itemId.IsEmpty())
-            {
-                // Somehow some invalid data got into the db. It probably predates the boundary checking
-                continue;
-            }
-
-            if (!currentIdList.Contains(itemId))
+            var itemId = itemIds[i];
+            if (!itemId.IsEmpty() && !currentIds.Contains(itemId))
             {
                 var item = _libraryManager.GetItemById(itemId);
 
-                if (item is not null)
+                // Programs are virtual items without children. Channels still require the regular deletion path.
+                if (item is LiveTvProgram)
+                {
+                    expiredPrograms.Add(item);
+                }
+                else if (item is not null)
                 {
                     _libraryManager.DeleteItem(
                         item,
@@ -380,10 +380,14 @@ public class GuideManager : IGuideManager
                 }
             }
 
-            numComplete++;
-            double percent = numComplete / (double)list.Count;
+            if (expiredPrograms.Count == ProgramDeleteBatchSize || (i == itemIds.Count - 1 && expiredPrograms.Count > 0))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _libraryManager.DeleteItemsUnsafeFast(expiredPrograms, deleteSourceFiles: false);
+                expiredPrograms.Clear();
+            }
 
-            progress.Report(100 * percent);
+            progress.Report(100d * (i + 1) / itemIds.Count);
         }
     }
 
