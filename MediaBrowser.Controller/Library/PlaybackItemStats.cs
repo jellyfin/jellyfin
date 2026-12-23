@@ -12,8 +12,8 @@ namespace MediaBrowser.Controller.Library;
 /// sort, and folder count in the item queries reads the projected columns instead, because none of
 /// them can afford an aggregate over a table holding one row per play.
 /// </remarks>
-/// <param name="PlayCount">The number of recorded sessions.</param>
-/// <param name="LastPlayedDate">When the most recent session began, or <c>null</c> if there are none.</param>
+/// <param name="PlayCount">The number of recorded sessions that count as a play. A song only counts once played to the end.</param>
+/// <param name="LastPlayedDate">When the most recent session that was no skip began, or <c>null</c> if there are none.</param>
 /// <param name="HasCompletion">Whether any recorded session reached completion.</param>
 public readonly record struct PlaybackItemStats(int PlayCount, DateTime? LastPlayedDate, bool HasCompletion)
 {

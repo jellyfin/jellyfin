@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Item;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
@@ -28,6 +30,7 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
     private static readonly TimeSpan _pendingTransferTtl = TimeSpan.FromHours(12);
 
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
+    private readonly IServerConfigurationManager _config;
 
     // Network bytes measured during delivery, accumulated per play session until the session is recorded.
     private readonly ConcurrentDictionary<string, (long Bytes, DateTime LastUpdatedUtc)> _pendingTransferredBytes = new(StringComparer.Ordinal);
@@ -40,10 +43,12 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
     /// Initializes a new instance of the <see cref="PlaybackHistoryManager"/> class.
     /// </summary>
     /// <param name="dbProvider">The database context factory.</param>
+    /// <param name="config">The server configuration manager.</param>
     /// <param name="logger">The logger.</param>
-    public PlaybackHistoryManager(IDbContextFactory<JellyfinDbContext> dbProvider, ILogger<PlaybackHistoryManager> logger)
+    public PlaybackHistoryManager(IDbContextFactory<JellyfinDbContext> dbProvider, IServerConfigurationManager config, ILogger<PlaybackHistoryManager> logger)
     {
         _dbProvider = dbProvider;
+        _config = config;
         _logger = logger;
     }
 
@@ -195,14 +200,14 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
             // keeps them out of the maximum, since SQL MAX ignores nulls. Reporting the sentinel would
             // date a play to 1970 and drop the item into the wrong end of every date-played sort.
             var unknownDate = UserPlaybackHistory.UnknownDate;
-            var stats = await dbContext.UserPlaybackHistory
-                .AsNoTracking()
-                .Where(h => h.UserId.Equals(userId) && identityIds.Contains(h.PlaybackItemId))
+            var stats = await ClassifyPlays(dbContext.UserPlaybackHistory
+                    .AsNoTracking()
+                    .Where(h => h.UserId.Equals(userId) && identityIds.Contains(h.PlaybackItemId)))
                 .GroupBy(_ => 1)
                 .Select(g => new
                 {
-                    PlayCount = g.Count(),
-                    LastPlayedDate = g.Max(h => h.DateStarted == unknownDate ? (DateTime?)null : h.DateStarted),
+                    PlayCount = g.Count(h => h.CountsAsPlay),
+                    LastPlayedDate = g.Max(h => !h.DatesItem || h.DateStarted == unknownDate ? (DateTime?)null : h.DateStarted),
                     HasCompletion = g.Any(h => h.PlayedToCompletion)
                 })
                 .SingleOrDefaultAsync(cancellationToken)
@@ -224,15 +229,14 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
             // One aggregate per (user, logical item), then spread across every data key that identity
             // answers to. A key set is what links history to user data - the same link the runtime path
             // uses - so an item that was removed and re-added under a new id still lands on its row.
-            var aggregates = await dbContext.UserPlaybackHistory
-                .AsNoTracking()
+            var aggregates = await ClassifyPlays(dbContext.UserPlaybackHistory.AsNoTracking())
                 .GroupBy(h => new { h.UserId, h.PlaybackItemId })
                 .Select(g => new
                 {
                     g.Key.UserId,
                     g.Key.PlaybackItemId,
-                    PlayCount = g.Count(),
-                    LastPlayedDate = g.Max(h => h.DateStarted == unknownDate ? (DateTime?)null : h.DateStarted),
+                    PlayCount = g.Count(h => h.CountsAsPlay),
+                    LastPlayedDate = g.Max(h => !h.DatesItem || h.DateStarted == unknownDate ? (DateTime?)null : h.DateStarted),
                     HasCompletion = g.Any(h => h.PlayedToCompletion)
                 })
                 .ToListAsync(cancellationToken)
@@ -942,6 +946,39 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
             .ToList();
     }
 
+    /// <summary>
+    /// Tags each recorded session with whether it counts as a play and whether it dates the item.
+    /// </summary>
+    /// <remarks>
+    /// The history keeps every recorded session, but not every session is a play. A song (an
+    /// audiobook is no song) only counts once it was listened to the end, the same rule the song
+    /// skip tracking works against, and a song stopped before the minimum resume percentage is a
+    /// skip that does not date it either. Imported sessions always count: they stand for plays the
+    /// previous play count had already counted, and only the last of them carries a completion.
+    /// Everything else counts every recorded session.
+    /// </remarks>
+    private IQueryable<ClassifiedPlay> ClassifyPlays(IQueryable<UserPlaybackHistory> history)
+    {
+        const string Song = nameof(BaseItemKind.Audio);
+        var imported = PlaybackHistorySource.Imported;
+        var minAudioResumePct = _config.Configuration.MinAudioResumePct;
+
+        return history.Select(h => new ClassifiedPlay
+        {
+            UserId = h.UserId,
+            PlaybackItemId = h.PlaybackItemId,
+            DateStarted = h.DateStarted,
+            PlayedToCompletion = h.PlayedToCompletion,
+            CountsAsPlay = h.PlaybackItem!.MediaType != Song || h.PlayedToCompletion || h.Source == imported,
+            DatesItem = h.PlaybackItem!.MediaType != Song
+                || h.PlayedToCompletion
+                || h.Source == imported
+                || h.RunTimeTicks == null
+                || h.RunTimeTicks <= 0
+                || h.StopPositionTicks * 100 >= h.RunTimeTicks * minAudioResumePct
+        });
+    }
+
     private static DateTime BucketStart(DateTime date, PlaybackStatsInterval interval)
     {
         switch (interval)
@@ -970,4 +1007,22 @@ public class PlaybackHistoryManager : IPlaybackHistoryManager
         int? Channels,
         string? Language,
         int Count);
+
+    /// <summary>
+    /// A recorded session as the play count projection sees it.
+    /// </summary>
+    private sealed class ClassifiedPlay
+    {
+        public Guid UserId { get; init; }
+
+        public Guid PlaybackItemId { get; init; }
+
+        public DateTime DateStarted { get; init; }
+
+        public bool PlayedToCompletion { get; init; }
+
+        public bool CountsAsPlay { get; init; }
+
+        public bool DatesItem { get; init; }
+    }
 }

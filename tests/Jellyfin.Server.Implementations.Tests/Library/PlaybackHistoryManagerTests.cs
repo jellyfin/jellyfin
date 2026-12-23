@@ -9,10 +9,13 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
@@ -53,7 +56,11 @@ public sealed class PlaybackHistoryManagerTests : IDisposable
         factory.Setup(f => f.CreateDbContext()).Returns(CreateDbContext);
         factory.Setup(f => f.CreateDbContextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(CreateDbContext);
 
-        _manager = new PlaybackHistoryManager(factory.Object, NullLogger<PlaybackHistoryManager>.Instance);
+        // The default configuration: a song stopped before 10% is a skip.
+        var config = new Mock<IServerConfigurationManager>();
+        config.SetupGet(c => c.Configuration).Returns(new ServerConfiguration());
+
+        _manager = new PlaybackHistoryManager(factory.Object, config.Object, NullLogger<PlaybackHistoryManager>.Instance);
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -467,6 +474,104 @@ public sealed class PlaybackHistoryManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task GetUserItemStatsAsync_Song_CountsOnlyFinishedPlays()
+    {
+        var user = CreateUser();
+        var song = CreateSong("Song");
+
+        var finished = new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var partial = new DateTime(2024, 2, 1, 12, 0, 0, DateTimeKind.Utc);
+        var skipped = new DateTime(2024, 3, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(finished, 100, true), Token);
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(partial, 50, false), Token);
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(skipped, 5, false), Token);
+
+        var stats = await _manager.GetUserItemStatsAsync(user.Id, song, Token);
+
+        // All three stay in the history, but only the finished one is a play. The partial play still
+        // dates the song; the skip, stopped before the minimum resume percentage, does not.
+        Assert.Equal(1, stats.PlayCount);
+        Assert.Equal(partial, stats.LastPlayedDate);
+        Assert.True(stats.HasCompletion);
+    }
+
+    [Fact]
+    public async Task GetUserItemStatsAsync_SongNeverFinished_HasNoPlays()
+    {
+        var user = CreateUser();
+        var song = CreateSong("Song");
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc), 50, false), Token);
+
+        var stats = await _manager.GetUserItemStatsAsync(user.Id, song, Token);
+
+        Assert.Equal(0, stats.PlayCount);
+        Assert.False(stats.HasHistory);
+    }
+
+    [Fact]
+    public async Task GetUserItemStatsAsync_SongImports_StillCount()
+    {
+        var user = CreateUser();
+        var song = CreateSong("Song");
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc), 50, false), Token);
+
+        await using (var ctx = CreateDbContext())
+        {
+            // The backfill turns a play count into one imported session per play, and only the most
+            // recent of them can say whether the song was finished.
+            var identity = await ctx.PlaybackItems.SingleAsync(Token);
+            for (var i = 0; i < 3; i++)
+            {
+                ctx.UserPlaybackHistory.Add(new UserPlaybackHistory
+                {
+                    Id = Guid.NewGuid(),
+                    UserId = user.Id,
+                    PlaybackItemId = identity.Id,
+                    DateStarted = UserPlaybackHistory.UnknownDate,
+                    DateStopped = UserPlaybackHistory.UnknownDate,
+                    PlayedToCompletion = false,
+                    Source = PlaybackHistorySource.Imported
+                });
+            }
+
+            await ctx.SaveChangesAsync(Token);
+        }
+
+        Assert.Equal(3, (await _manager.GetUserItemStatsAsync(user.Id, song, Token)).PlayCount);
+    }
+
+    [Fact]
+    public async Task GetUserItemStatsAsync_AudioBook_CountsEverySession()
+    {
+        var user = CreateUser();
+        var book = new AudioBook { Id = Guid.NewGuid(), Name = "Book" };
+        await _manager.RecordPlaybackAsync(user, book, SongInfo(new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc), 5, false), Token);
+        await _manager.RecordPlaybackAsync(user, book, SongInfo(new DateTime(2024, 2, 1, 12, 0, 0, DateTimeKind.Utc), 50, false), Token);
+
+        Assert.Equal(2, (await _manager.GetUserItemStatsAsync(user.Id, book, Token)).PlayCount);
+    }
+
+    [Fact]
+    public async Task RebuildUserDataProjectionAsync_Song_MatchesWhatPlaybackWrote()
+    {
+        var user = CreateUser();
+        var song = CreateSong("Song");
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(new DateTime(2024, 1, 1, 12, 0, 0, DateTimeKind.Utc), 100, true), Token);
+        await _manager.RecordPlaybackAsync(user, song, SongInfo(new DateTime(2024, 2, 1, 12, 0, 0, DateTimeKind.Utc), 5, false), Token);
+
+        await SeedUserDataAsync(user, song, playCount: 0, played: false, lastPlayed: null, playedOverride: null);
+        await _manager.RebuildUserDataProjectionAsync(null, Token);
+
+        var stats = await _manager.GetUserItemStatsAsync(user.Id, song, Token);
+        var row = await GetUserDataAsync(user, song);
+        Assert.Equal(1, row.PlayCount);
+        Assert.Equal(stats.PlayCount, row.PlayCount);
+        Assert.Equal(stats.LastPlayedDate, row.LastPlayedDate);
+        Assert.True(row.Played);
+    }
+
+    [Fact]
     public async Task RebuildUserDataProjectionAsync_MatchesWhatPlaybackWrote()
     {
         var user = CreateUser();
@@ -660,6 +765,25 @@ public sealed class PlaybackHistoryManagerTests : IDisposable
         RunTimeTicks = TimeSpan.FromMinutes(10).Ticks,
         PlayedToCompletion = true
     };
+
+    private static PlaybackHistoryInfo SongInfo(DateTime startedAt, int percentPlayed, bool finished)
+    {
+        var runtime = TimeSpan.FromMinutes(4).Ticks;
+        var stop = runtime * percentPlayed / 100;
+        return new PlaybackHistoryInfo
+        {
+            DateStarted = startedAt,
+            DateStopped = startedAt.AddTicks(stop),
+            StartPositionTicks = 0,
+            StopPositionTicks = stop,
+            RunTimeTicks = runtime,
+            PlayedDurationTicks = stop,
+            PlayedToCompletion = finished
+        };
+    }
+
+    private static Audio CreateSong(string name)
+        => new() { Id = Guid.NewGuid(), Name = name, Album = "Album" };
 
     private static Movie CreateMovie(string name, params (MetadataProvider Provider, string Value)[] providerIds)
     {
