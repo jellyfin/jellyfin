@@ -31,7 +31,7 @@ namespace MediaBrowser.Model.Querying
         Chapters,
 
         /// <summary>
-        /// The trickplay manifest.
+        /// The trick play manifest.
         /// </summary>
         Trickplay,
 
