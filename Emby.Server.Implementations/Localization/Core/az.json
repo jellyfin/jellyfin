@@ -15,5 +15,14 @@
     "NotificationOptionCameraImageUploaded": "Kamera şəkli yükləndi",
     "NotificationOptionInstallationFailed": "Quraşdırma uğursuzluğu",
     "NotificationOptionNewLibraryContent": "Yeni məzmun əlavə edildi",
-    "NotificationOptionPluginError": "Plugin uğursuzluğu"
+    "NotificationOptionPluginError": "Plugin uğursuzluğu",
+    "Artists": "İfaçılar",
+    "Collections": "Kolleksiyalar",
+    "Default": "Standart",
+    "Favorites": "Sevimlilər",
+    "Folders": "Qovluqlar",
+    "Genres": "Janrlar",
+    "HeaderContinueWatching": "İzləməyə davam et",
+    "Photos": "Fotolar",
+    "Shows": "Şoular"
 }
