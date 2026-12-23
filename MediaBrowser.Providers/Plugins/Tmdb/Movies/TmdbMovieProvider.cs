@@ -15,8 +15,9 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Providers;
 using TMDbLib.Objects.Find;
-using TMDbLib.Objects.General;
 using TMDbLib.Objects.Search;
+using ReleaseDatesContainer = TMDbLib.Objects.Movies.ReleaseDatesContainer;
+using ReleaseDateType = TMDbLib.Objects.Movies.ReleaseDateType;
 
 namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
 {
@@ -163,12 +164,15 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
                 // Caller provides the filename with extension stripped and NOT the parsed filename
                 var parsedName = _libraryManager.ParseName(info.Name);
                 var cleanedName = TmdbUtils.CleanName(parsedName.Name);
+                var searchYear = info.Year ?? parsedName.Year ?? 0;
 
-                var searchResults = await _tmdbClientManager.SearchMovieAsync(cleanedName, info.Year ?? parsedName.Year ?? 0, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken).ConfigureAwait(false);
+                var searchResults = await _tmdbClientManager.SearchMovieAsync(cleanedName, searchYear, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken).ConfigureAwait(false);
 
-                if (searchResults?.Count > 0)
+                var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
+
+                if (match is not null)
                 {
-                    tmdbId = searchResults[0].Id;
+                    tmdbId = match.Id;
                 }
             }
 
@@ -220,22 +224,20 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
 
             movie.CommunityRating = Convert.ToSingle(movieResult.VoteAverage);
 
-            if (movieResult.Releases?.Countries is not null)
+            if (movieResult.ReleaseDates?.Results is not null)
             {
-                var releases = movieResult.Releases.Countries.Where(i => !string.IsNullOrWhiteSpace(i.Certification)).ToList();
+                var ourCertification = GetCertification(movieResult.ReleaseDates.Results, info.MetadataCountryCode);
 
-                var ourRelease = releases.FirstOrDefault(c => string.Equals(c.Iso_3166_1, info.MetadataCountryCode, StringComparison.OrdinalIgnoreCase));
-
-                if (ourRelease?.Certification is not null)
+                if (ourCertification is not null)
                 {
-                    movie.OfficialRating = TmdbUtils.BuildParentalRating(info.MetadataCountryCode, ourRelease.Certification);
+                    movie.OfficialRating = TmdbUtils.BuildParentalRating(info.MetadataCountryCode, ourCertification);
                 }
                 else
                 {
-                    var usRelease = releases.FirstOrDefault(c => string.Equals(c.Iso_3166_1, "US", StringComparison.OrdinalIgnoreCase));
-                    if (usRelease?.Certification is not null)
+                    var usCertification = GetCertification(movieResult.ReleaseDates.Results, "US");
+                    if (usCertification is not null)
                     {
-                        movie.OfficialRating = usRelease.Certification;
+                        movie.OfficialRating = usCertification;
                     }
                 }
             }
@@ -387,6 +389,18 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
             }
 
             return metadataResult;
+        }
+
+        private static string? GetCertification(IEnumerable<ReleaseDatesContainer> releases, string? countryCode)
+        {
+            var certified = releases
+                .FirstOrDefault(r => string.Equals(r.Iso_3166_1, countryCode, StringComparison.OrdinalIgnoreCase))?
+                .ReleaseDates?
+                .Where(r => !string.IsNullOrWhiteSpace(r.Certification))
+                .ToArray();
+
+            // A country lists one entry per release type; the theatrical one carries the rating that applies.
+            return (certified?.FirstOrDefault(r => r.Type == ReleaseDateType.Theatrical) ?? certified?.FirstOrDefault())?.Certification;
         }
 
         /// <inheritdoc />

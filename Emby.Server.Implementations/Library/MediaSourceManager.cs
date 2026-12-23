@@ -23,7 +23,6 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
@@ -174,10 +173,13 @@ namespace Emby.Server.Implementations.Library
             });
         }
 
-        public async Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, bool enablePathSubstitution, CancellationToken cancellationToken)
+        public async Task<IReadOnlyList<MediaSourceInfo>> GetPlaybackMediaSources(BaseItem item, User user, bool allowMediaProbe, bool ignoreSymlinks, CancellationToken cancellationToken)
         {
-            var mediaSources = GetStaticMediaSources(item, enablePathSubstitution, user);
-            ResolveSymlinkPaths(mediaSources, enablePathSubstitution);
+            var mediaSources = GetStaticMediaSources(item, user);
+            if (!ignoreSymlinks)
+            {
+                ResolveSymlinkPaths(mediaSources);
+            }
 
             // If file is strm or main media stream is missing, force a metadata refresh with remote probing
             if (allowMediaProbe && mediaSources[0].Type != MediaSourceType.Placeholder
@@ -193,8 +195,11 @@ namespace Emby.Server.Implementations.Library
                     },
                     cancellationToken).ConfigureAwait(false);
 
-                mediaSources = GetStaticMediaSources(item, enablePathSubstitution, user);
-                ResolveSymlinkPaths(mediaSources, enablePathSubstitution);
+                mediaSources = GetStaticMediaSources(item, user);
+                if (!ignoreSymlinks)
+                {
+                    ResolveSymlinkPaths(mediaSources);
+                }
             }
 
             var dynamicMediaSources = await GetDynamicMediaSources(item, cancellationToken).ConfigureAwait(false);
@@ -333,16 +338,9 @@ namespace Emby.Server.Implementations.Library
 
         /// <summary>
         /// Resolves symlinked file paths on the supplied sources to the real on-disk target.
-        /// Skipped when <paramref name="enablePathSubstitution"/> is set because the path may
-        /// already have been rewritten to a UNC/URL meant for the client to consume directly.
         /// </summary>
-        private static void ResolveSymlinkPaths(IReadOnlyList<MediaSourceInfo> sources, bool enablePathSubstitution)
+        private static void ResolveSymlinkPaths(IReadOnlyList<MediaSourceInfo> sources)
         {
-            if (enablePathSubstitution)
-            {
-                return;
-            }
-
             foreach (var source in sources)
             {
                 if (source.Protocol == MediaProtocol.File
@@ -368,25 +366,31 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
-        public async Task<MediaSourceInfo> GetMediaSource(BaseItem item, string mediaSourceId, string liveStreamId, bool enablePathSubstitution, CancellationToken cancellationToken)
+        public async Task<MediaSourceInfo> GetMediaSource(BaseItem item, string mediaSourceId, string liveStreamId, CancellationToken cancellationToken)
         {
             if (!string.IsNullOrEmpty(liveStreamId))
             {
                 return await GetLiveStream(liveStreamId, cancellationToken).ConfigureAwait(false);
             }
 
-            var sources = await GetPlaybackMediaSources(item, null, false, enablePathSubstitution, cancellationToken).ConfigureAwait(false);
+            var sources = await GetPlaybackMediaSources(item, null, false, false, cancellationToken).ConfigureAwait(false);
 
             return sources.FirstOrDefault(i => string.Equals(i.Id, mediaSourceId, StringComparison.OrdinalIgnoreCase));
         }
 
-        public IReadOnlyList<MediaSourceInfo> GetStaticMediaSources(BaseItem item, bool enablePathSubstitution, User user = null)
+        public IReadOnlyList<MediaSourceInfo> GetStaticMediaSources(BaseItem item, User user = null)
         {
             ArgumentNullException.ThrowIfNull(item);
 
-            var hasMediaSources = (IHasMediaSources)item;
+            // Clients can ask for the sources of an item that has none (a container queued by mistake).
+            if (item is not IHasMediaSources hasMediaSources)
+            {
+                throw new ArgumentException(
+                    string.Format(CultureInfo.InvariantCulture, "{0} {1} has no media sources and cannot be played.", item.GetType().Name, item.Id),
+                    nameof(item));
+            }
 
-            var sources = hasMediaSources.GetMediaSources(enablePathSubstitution);
+            var sources = hasMediaSources.GetMediaSources();
 
             if (user is not null)
             {
@@ -475,13 +479,7 @@ namespace Emby.Server.Implementations.Library
                 return [];
             }
 
-            var culture = _localizationManager.FindLanguageInfo(language);
-            if (culture is not null)
-            {
-                return culture.Name.Contains('-', StringComparison.OrdinalIgnoreCase) ? [culture.Name] : culture.ThreeLetterISOLanguageNames;
-            }
-
-            return [language];
+            return _localizationManager.GetMediaStreamLanguageCodes(language);
         }
 
         private void SetDefaultSubtitleStreamIndex(MediaSourceInfo source, UserItemData userData, User user, bool allowRememberingSelection)
@@ -494,7 +492,12 @@ namespace Emby.Server.Implementations.Library
             {
                 var index = userData.SubtitleStreamIndex.Value;
                 // Make sure the saved index is still valid
-                if (index == -1 || source.MediaStreams.Any(i => i.Type == MediaStreamType.Subtitle && i.Index == index))
+                var savedStream = source.MediaStreams.FirstOrDefault(i => i.Type == MediaStreamType.Subtitle && i.Index == index);
+                // "Only forced" rules out full tracks entirely, so a remembered one must not resurrect them.
+                // The client reports whatever is playing, so an index remembered under another mode sticks forever otherwise.
+                if (index == -1
+                    || (savedStream is not null
+                        && (user.SubtitleMode != SubtitlePlaybackMode.OnlyForced || savedStream.IsForced)))
                 {
                     source.DefaultSubtitleStreamIndex = index;
                     return;
@@ -959,6 +962,14 @@ namespace Emby.Server.Implementations.Library
         public ILiveStream GetLiveStreamInfoByUniqueId(string uniqueId)
         {
             return _openStreams.Values.FirstOrDefault(stream => string.Equals(uniqueId, stream?.UniqueId, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<ILiveStream> GetLiveStreams(Guid channelId)
+        {
+            return _openStreams.Values
+                .Where(stream => stream.ChannelId.Equals(channelId))
+                .ToList();
         }
 
         public async Task<MediaSourceInfo> GetLiveStream(string id, CancellationToken cancellationToken)

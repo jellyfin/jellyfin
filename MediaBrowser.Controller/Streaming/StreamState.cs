@@ -37,7 +37,11 @@ public class StreamState : EncodingJobInfo, IDisposable
     /// </summary>
     public StreamingRequestDto Request
     {
-        get => (StreamingRequestDto)BaseRequest;
+        get
+        {
+            return (StreamingRequestDto)BaseRequest;
+        }
+
         set
         {
             BaseRequest = value;
@@ -53,9 +57,7 @@ public class StreamState : EncodingJobInfo, IDisposable
     /// <summary>
     /// Gets or sets the direct stream provider.
     /// </summary>
-    /// <remarks>
-    /// Deprecated.
-    /// </remarks>
+    [Obsolete("Deprecated Feature")]
     public IDirectStreamProvider? DirectStreamProvider { get; set; }
 
     /// <summary>
