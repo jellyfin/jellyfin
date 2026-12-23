@@ -114,7 +114,8 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
     {
         const string previousMigration = "20261002210711_MakeOwnerIdIndexesPartial";
         const string ancestorIndexMigration = "20261024092111_CoverAncestorIdsParentIndex";
-        const string newMigration = "20261117101651_AddMaxActiveVideoStreams";
+        const string videoLimitMigration = "20261117101651_AddMaxActiveVideoStreams";
+        const string mediaSegmentsIndexMigration = "20261216191938_AddMediaSegmentsItemIdTypeIndex";
         // Seed completed code migrations without applying the pending database migration.
         WriteServerConfiguration(wizardCompleted: false);
         var service = CreateService();
@@ -156,7 +157,7 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         var historyBefore = await GetAppliedMigrationHistoryAsync();
         Assert.Equal(32, userBefore.Count);
         Assert.DoesNotContain("MaxActiveVideoStreams", userBefore.Keys);
-        Assert.DoesNotContain(historyBefore, row => row.MigrationId == newMigration);
+        Assert.DoesNotContain(historyBefore, row => row.MigrationId == videoLimitMigration);
         WriteServerConfiguration(wizardCompleted: true);
         await service.CheckFirstTimeRunOrMigration(_paths, new StartupOptions());
 
@@ -173,15 +174,22 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         Assert.Equal(0L, Assert.IsType<long>(userAfter["MaxActiveVideoStreams"]));
         Assert.Equal(historyBefore, historyAfter.Take(historyBefore.Length));
         Assert.Equal(
-            ancestorIndexAlreadyUpgraded ? [newMigration] : new[] { ancestorIndexMigration, newMigration },
+            ancestorIndexAlreadyUpgraded
+                ? [videoLimitMigration, mediaSegmentsIndexMigration]
+                : new[] { ancestorIndexMigration, videoLimitMigration, mediaSegmentsIndexMigration },
             historyAfter.Skip(historyBefore.Length).Select(row => row.MigrationId));
 
         await using (var context = await CreateDbContextAsync())
         {
-            var indexColumns = await context.Database.SqlQueryRaw<string>(
+            var ancestorIndexColumns = await context.Database.SqlQueryRaw<string>(
                 "SELECT name AS Value FROM pragma_index_info('IX_AncestorIds_ParentItemId_ItemId') ORDER BY seqno")
                 .ToArrayAsync(TestContext.Current.CancellationToken);
-            Assert.Equal(["ParentItemId", "ItemId"], indexColumns);
+            Assert.Equal(["ParentItemId", "ItemId"], ancestorIndexColumns);
+
+            var mediaSegmentsIndexColumns = await context.Database.SqlQueryRaw<string>(
+                "SELECT name AS Value FROM pragma_index_info('IX_MediaSegments_ItemId_Type') ORDER BY seqno")
+                .ToArrayAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(["ItemId", "Type"], mediaSegmentsIndexColumns);
             Assert.False(context.Database.HasPendingModelChanges());
             await context.Database.ExecuteSqlRawAsync("UPDATE \"Users\" SET \"MaxActiveVideoStreams\" = 2;", TestContext.Current.CancellationToken);
         }

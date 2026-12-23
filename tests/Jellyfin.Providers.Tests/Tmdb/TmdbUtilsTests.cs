@@ -113,7 +113,10 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("8½", "8½")]
         [InlineData("9½ Weeks", "9½ Weeks")]
         [InlineData("  Léon: The Professional  ", "Léon The Professional")]
-        public static void CleanName_Valid_Success(string name, string expected)
+        // A lookup result may omit its name; cleaning must not throw.
+        [InlineData(null, "")]
+        [InlineData("", "")]
+        public static void CleanName_Valid_Success(string? name, string expected)
         {
             Assert.Equal(expected, TmdbUtils.CleanName(name));
         }

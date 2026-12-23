@@ -9,7 +9,7 @@ namespace MediaBrowser.Controller.IO;
 public interface IPathManager
 {
     /// <summary>
-    /// Gets the path to the trickplay image base folder.
+    /// Gets the path to the trick play image base folder.
     /// </summary>
     /// <param name="item">The item.</param>
     /// <param name="saveWithMedia">Whether or not the tile should be saved next to the media file.</param>

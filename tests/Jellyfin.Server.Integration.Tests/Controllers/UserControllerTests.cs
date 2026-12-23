@@ -33,7 +33,7 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             => httpClient.PostAsJsonAsync("Users/New", request, _jsonOptions);
 
         private Task<HttpResponseMessage> UpdateUserPassword(HttpClient httpClient, Guid userId, UpdateUserPassword request)
-            => httpClient.PostAsJsonAsync("Users/" + userId.ToString("N", CultureInfo.InvariantCulture) + "/Password", request, _jsonOptions);
+            => httpClient.PostAsJsonAsync("Users/Password?userId=" + userId.ToString("N", CultureInfo.InvariantCulture), request, _jsonOptions);
 
         [Fact]
         [Priority(-1)]
@@ -163,6 +163,25 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
 
             using var response = await UpdateUserPassword(client, _testUserId, createRequest);
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("/etc/passwd")]
+        [InlineData("two words")]
+        [Priority(-2)]
+        public async Task CreateUser_InvalidUsername_BadRequest(string username)
+        {
+            var client = _factory.CreateClient();
+
+            var user = new CreateUserDto()
+            {
+                Username = username,
+                Password = "NewPassword"
+            };
+
+            var response = await client.PostAsJsonAsync("/Users/Create", user, _jsonOptions, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         }
 
         [Fact]

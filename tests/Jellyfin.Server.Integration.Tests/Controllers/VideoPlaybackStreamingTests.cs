@@ -272,7 +272,6 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
 
     [Theory]
     [InlineData("stop")]
-    [InlineData("legacy-stop")]
     [InlineData("ping")]
     public async Task PlaybackControl_AnotherTokenCopiesDeviceHeader_CannotStopOrPingFirstPlayer(string operation)
     {
@@ -296,7 +295,6 @@ public sealed class VideoPlaybackStreamingTests : IClassFixture<VideoPlaybackStr
                     new PlaybackStopInfo { ItemId = movie.Id, PlaySessionId = original.PlaySessionId },
                     options: JsonDefaults.Options)
             },
-            "legacy-stop" => new HttpRequestMessage(HttpMethod.Delete, $"PlayingItems/{movie.Id}?playSessionId={original.PlaySessionId}"),
             _ => new HttpRequestMessage(HttpMethod.Post, $"Sessions/Playing/Ping?playSessionId={original.PlaySessionId}")
         };
 
