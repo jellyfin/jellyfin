@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Scanner.Identification.Video;
+using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
@@ -56,17 +56,6 @@ internal sealed class OtherFilesProber
     }
 
     /// <summary>
-    /// Gets how a version or a part is stored on disk.
-    /// </summary>
-    /// <param name="path">The path.</param>
-    /// <param name="primary">The video it belongs to.</param>
-    /// <returns>The type.</returns>
-    public static VideoType GetVideoType(string path, VideoItem primary)
-        => primary.VideoType is VideoType.Dvd or VideoType.BluRay ? primary.VideoType
-            : VideoTypeReader.IsDiscImage(path) ? VideoType.Iso
-            : VideoType.VideoFile;
-
-    /// <summary>
     /// Probes the files that are new or changed, or all of them if everything is refreshed.
     /// </summary>
     /// <typeparam name="TItem">The type of the item.</typeparam>
@@ -78,7 +67,7 @@ internal sealed class OtherFilesProber
         where TItem : BaseItem
     {
         if (!run.Options.AllowMediaProbe
-            || item is not VideoItem { IsPlaceHolder: false } video
+            || item is not VideoItem video
             || video.LocalAlternateVersions.Length + video.AdditionalParts.Length == 0
             || _providers.GetProviders(item, run.Options).OfType<ProbeProvider>().FirstOrDefault() is not { } provider)
         {
@@ -105,7 +94,12 @@ internal sealed class OtherFilesProber
 
     private async Task<ProbedFile?> ProbeAsync(string path, Type type, VideoItem primary, VideoItem? stored, ProbeProvider provider, EnrichmentRun run, CancellationToken cancellationToken)
     {
-        var file = Create(path, type, primary, stored);
+        var file = Create(path, type, primary, stored, run.Source);
+        if (file.IsPlaceHolder)
+        {
+            return null;
+        }
+
         try
         {
             var info = _fileSystem.GetFileSystemInfo(path);
@@ -138,7 +132,7 @@ internal sealed class OtherFilesProber
             || (!info.IsDirectory && _files.HasChanged(stored.DateModified, stored.Size, info.LastWriteTimeUtc, info.Length))
             || provider.HasChanged(stored, run.Context.DirectoryService);
 
-    private VideoItem Create(string path, Type type, VideoItem primary, VideoItem? stored)
+    private VideoItem Create(string path, Type type, VideoItem primary, VideoItem? stored, IdentifiedItem source)
     {
         var file = (VideoItem)Activator.CreateInstance(type)!;
 
@@ -148,8 +142,7 @@ internal sealed class OtherFilesProber
         file.Name = primary.Name;
         file.ParentId = primary.ParentId;
         file.IsInMixedFolder = primary.IsInMixedFolder;
-        file.VideoType = GetVideoType(path, primary);
-        file.IsShortcut = VideoTypeReader.IsShortcut(path);
+        OtherVideoFile.SetKind(file, source, stored);
 
         // The tags in the file are not used, because the metadata is that of the primary video.
         file.IsLocked = true;

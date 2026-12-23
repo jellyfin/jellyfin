@@ -120,6 +120,16 @@ public class StageIsolationTests
         Assert.NotEmpty(new ArchitectureRule("Stage 2 does", ["Jellyfin.Scanner.Identification"], ScannerArchitectureRules.IsFileIdentification).Check(_scannerTypes));
     }
 
+    // A stage that works something out again can come to another result, or forget some of the files. These two settle whether a file is a
+    // movie or an episode, see above.
+    [Fact]
+    public void LaterStages_TakeOverWhatStage2FoundOut()
+    {
+        var rule = ScannerArchitectureRules.IdentificationHelpers("Jellyfin.Scanner");
+
+        Assert.Equal(["FolderCheck", "NameCheck"], GetUsers(rule));
+    }
+
     // Files are found in the same way in every library. What they are is up to Stage 2, also if they are stored already.
     [Fact]
     public void FileScan_DoesNotKnowTheKindOfMedia()
@@ -343,6 +353,14 @@ public class StageIsolationTests
         var violations = ScannerArchitectureRules.FileIdentification(ViolationsNamespace).Check([violatingType]).ToList();
 
         Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void IdentificationHelperRule_DetectsViolation()
+    {
+        var violations = ScannerArchitectureRules.IdentificationHelpers(ViolationsNamespace).Check([typeof(IdentifyingEnricher)]).ToList();
+
+        Assert.Contains(violations, v => v.Contains(nameof(CarrierCreatingClassifier), StringComparison.Ordinal));
     }
 
     [Theory]

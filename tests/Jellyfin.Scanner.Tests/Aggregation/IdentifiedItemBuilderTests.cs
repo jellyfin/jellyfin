@@ -235,6 +235,43 @@ public class IdentifiedItemBuilderTests
         Assert.Equal(["A.mkv", "B.mkv"], items.Where(i => i.Item.IsInMixedFolder).Select(i => i.Item.Path[^5..]));
     }
 
+    // Without the word in the path, only the image itself tells. It is opened for each version and part, and only then.
+    [Theory]
+    [InlineData(IsoType.BluRay)]
+    [InlineData(IsoType.Dvd)]
+    [InlineData(null)]
+    public async Task IsoType_IsReadFromTheImage(IsoType? type)
+    {
+        var opened = new List<string>();
+        using var host = new IdentificationHost(CollectionType.movies, "Up (2009)/Up (2009).iso", "Up (2009)/Up (2009) - Extended.img", "Up (2009)/Up (2009) - Old.dvd.iso", "Up (2009)/Up (2009) - Web.mkv");
+        host.ReadImage = path =>
+        {
+            opened.Add(path);
+            return type;
+        };
+
+        var video = Assert.Single(await host.BuildAsync());
+
+        var files = video.Candidate!.Info.OtherFiles.ToDictionary(f => System.IO.Path.GetFileName(f.Path), f => (f.VideoType, f.IsoType));
+        files[System.IO.Path.GetFileName(video.Item.Path)] = (((Video)video.Item).VideoType, ((Video)video.Item).IsoType);
+        Assert.Equal((VideoType.Iso, type), files["Up (2009).iso"]);
+        Assert.Equal((VideoType.Iso, type), files["Up (2009) - Extended.img"]);
+        Assert.Equal((VideoType.Iso, IsoType.Dvd), files["Up (2009) - Old.dvd.iso"]);
+        Assert.Equal((VideoType.VideoFile, null), files["Up (2009) - Web.mkv"]);
+        Assert.Equal(["Up (2009) - Extended.img", "Up (2009).iso"], opened.Select(System.IO.Path.GetFileName).Distinct().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task BrokenImage_IsStillAVideo()
+    {
+        using var host = new IdentificationHost(CollectionType.movies, "Up.iso");
+        host.ReadImage = _ => throw new System.IO.InvalidDataException("Not a disc.");
+
+        var video = Assert.IsType<Movie>(Assert.Single(await host.BuildAsync()).Item);
+
+        Assert.Equal((VideoType.Iso, null), (video.VideoType, video.IsoType));
+    }
+
     [Theory]
     [InlineData("Up.iso", VideoType.Iso, null)]
     [InlineData("Up.dvd.iso", VideoType.Iso, IsoType.Dvd)]

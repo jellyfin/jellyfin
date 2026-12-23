@@ -113,6 +113,12 @@ public sealed record ParsedMediaInfo
     public IReadOnlyList<string> AlternateVersions { get; init; } = [];
 
     /// <summary>
+    /// Gets how the files in <see cref="AdditionalParts"/> and <see cref="AlternateVersions"/> are stored. A classifier only has to list
+    /// those that it knows something about.
+    /// </summary>
+    public IReadOnlyList<ParsedVideoFile> OtherFiles { get; init; } = [];
+
+    /// <summary>
     /// Gets the provider IDs found in the path or in sidecar files, keyed by provider name.
     /// </summary>
     public IReadOnlyDictionary<string, string> ProviderIds { get; init; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

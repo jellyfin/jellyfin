@@ -52,6 +52,11 @@ internal sealed record VideoItem(string Path, string Name)
     public IReadOnlyList<string> AlternateVersions { get; init; } = [];
 
     /// <summary>
+    /// Gets what is known about the further parts and the other versions.
+    /// </summary>
+    public IReadOnlyList<ParsedVideoFile> OtherFiles { get; init; } = [];
+
+    /// <summary>
     /// Converts what is known about the video.
     /// </summary>
     /// <returns>The parsed fields.</returns>
@@ -64,6 +69,7 @@ internal sealed record VideoItem(string Path, string Name)
             IsStub = IsStub,
             StubType = StubType,
             AdditionalParts = AdditionalParts,
-            AlternateVersions = AlternateVersions
+            AlternateVersions = AlternateVersions,
+            OtherFiles = OtherFiles
         };
 }

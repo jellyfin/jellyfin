@@ -221,7 +221,8 @@ internal sealed partial class VideoFolderReader
                 StubType = first.IsStub ? first.StubType : null,
                 Video3DFormat = GetVideo3DFormat(first.Is3D, first.Format3D),
                 AdditionalParts = video.Files.Skip(1).Select(f => f.Path).ToArray(),
-                AlternateVersions = video.AlternateVersions.Select(v => v.Files[0].Path).ToArray()
+                AlternateVersions = video.AlternateVersions.Select(v => v.Files[0].Path).ToArray(),
+                OtherFiles = video.Files.Skip(1).Concat(video.AlternateVersions.Select(v => v.Files[0])).Select(Describe).ToArray()
             });
         }
 
@@ -247,6 +248,14 @@ internal sealed partial class VideoFolderReader
             ? CreateDisc(discs[0].Path, stacks[0].Name) with { AdditionalParts = discs.Skip(1).Select(d => d.Path).ToArray() }
             : null;
     }
+
+    private static ParsedVideoFile Describe(VideoFileInfo file)
+        => new(file.Path)
+        {
+            IsStub = file.IsStub,
+            StubType = file.IsStub ? file.StubType : null,
+            Video3DFormat = GetVideo3DFormat(file.Is3D, file.Format3D)
+        };
 
     private VideoItem CreateDisc(string path, string name)
     {

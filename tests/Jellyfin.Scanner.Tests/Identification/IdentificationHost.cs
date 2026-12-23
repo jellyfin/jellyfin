@@ -12,8 +12,10 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Identification.Folders;
 using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Tests.Aggregation;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.FileScan;
@@ -79,6 +81,7 @@ internal sealed class IdentificationHost : IDisposable
         services.AddScanner();
         services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
         services.AddSingleton(new AudioTagReader(OpenTrack, NullLogger<AudioTagReader>.Instance));
+        services.AddSingleton(p => new VideoTypeReader(p.GetRequiredService<FolderReader>(), path => ReadImage(path), NullLogger<VideoTypeReader>.Instance));
         _services = services.BuildServiceProvider();
 
         var scope = _services.GetRequiredService<FileScanScopeFactory>().Create(Guid.NewGuid());
@@ -90,6 +93,11 @@ internal sealed class IdentificationHost : IDisposable
     public ScanContext Context { get; }
 
     public MetadataConfiguration MetadataConfiguration { get; } = new();
+
+    /// <summary>
+    /// Gets or sets what finds out what is in the image of a disc. By default, that is unknown.
+    /// </summary>
+    public Func<string, IsoType?> ReadImage { get; set; } = _ => null;
 
     /// <summary>
     /// Gets the database, unless another one was passed to the constructor. It is empty at first.

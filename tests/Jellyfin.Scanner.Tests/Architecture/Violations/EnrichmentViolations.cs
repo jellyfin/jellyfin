@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Scanner.Tests.Architecture.Violations.Identification;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -208,4 +209,12 @@ public class MonitorEnricher
             _names.Add(name);
         }
     }
+}
+
+/// <summary>
+/// Violation: a Stage 3 type that uses a class of Stage 2 to find something out again.
+/// </summary>
+public static class IdentifyingEnricher
+{
+    public static BaseItem Enrich(string path) => CarrierCreatingClassifier.Classify(path);
 }

@@ -168,6 +168,7 @@ internal sealed class ClassificationRunner
             IsoType = second.IsoType ?? first.IsoType,
             AdditionalParts = second.AdditionalParts.Count > 0 ? second.AdditionalParts : first.AdditionalParts,
             AlternateVersions = second.AlternateVersions.Count > 0 ? second.AlternateVersions : first.AlternateVersions,
+            OtherFiles = second.OtherFiles.Count > 0 ? second.OtherFiles : first.OtherFiles,
             ProviderIds = providerIds
         };
     }
@@ -185,10 +186,31 @@ internal sealed class ClassificationRunner
 
         if (info.VideoType is null && candidate.Kind is (MediaKind.Movie or MediaKind.Video or MediaKind.Episode or MediaKind.MusicVideo or MediaKind.Extra))
         {
-            var (videoType, isoType) = _videoTypes.Read(file, info, context);
+            var (videoType, isoType) = _videoTypes.Read(file.Path, file.IsDirectory, info.StubType, context);
             info = info with { VideoType = videoType, IsoType = isoType };
         }
 
-        return candidate with { Info = info };
+        return candidate with
+        {
+            Info = info with
+            {
+                OtherFiles = info.AdditionalParts.Concat(info.AlternateVersions)
+                    .Select(p => Complete(info.OtherFiles.FirstOrDefault(f => string.Equals(f.Path, p, StringComparison.Ordinal)) ?? new ParsedVideoFile(p), file.IsDirectory, context))
+                    .ToList()
+            }
+        };
+    }
+
+    // The other files of a disc folder are such folders as well.
+    private ParsedVideoFile Complete(ParsedVideoFile other, bool isDirectory, ScanContext context)
+    {
+        other = other with { IsShortcut = !isDirectory && VideoTypeReader.IsShortcut(other.Path) };
+        if (other.VideoType is not null)
+        {
+            return other;
+        }
+
+        var (videoType, isoType) = _videoTypes.Read(other.Path, isDirectory, other.StubType, context);
+        return other with { VideoType = videoType, IsoType = isoType };
     }
 }

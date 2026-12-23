@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="DiscUtils.Udf" />
     <PackageReference Include="DotNet.Glob" />
     <PackageReference Include="Ignore" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />

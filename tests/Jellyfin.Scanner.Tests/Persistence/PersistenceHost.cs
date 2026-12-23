@@ -11,8 +11,10 @@ using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
+using Jellyfin.Scanner.Identification.Folders;
 using Jellyfin.Scanner.Identification.Sidecars;
 using Jellyfin.Scanner.Identification.Tags;
+using Jellyfin.Scanner.Identification.Video;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Deletion;
@@ -29,6 +31,7 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -69,6 +72,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
             });
             services.AddSingleton(new SidecarHintReader(p => _texts.GetValueOrDefault(p, string.Empty), NullLogger<SidecarHintReader>.Instance));
             services.AddSingleton(new AudioTagReader(_ => new Track(), NullLogger<AudioTagReader>.Instance));
+            services.AddSingleton(p => new VideoTypeReader(p.GetRequiredService<FolderReader>(), DiscImages.GetValueOrDefault, NullLogger<VideoTypeReader>.Instance));
         });
         GetService<ItemFileCleaner>().DeleteFolder = DeletedFolders.Add;
         GetService<VersionImages>().CopyFile = (source, destination) =>
@@ -113,6 +117,11 @@ internal sealed class PersistenceHost : IAsyncDisposable
     public ILibraryScanner Scanner => GetService<ILibraryScanner>();
 
     public Mock<IImageEncoder> ImageEncoder { get; } = new();
+
+    /// <summary>
+    /// Gets what is in the images of discs, by path.
+    /// </summary>
+    public Dictionary<string, IsoType?> DiscImages { get; } = [];
 
     /// <summary>
     /// Gets the events the library manager raised, in order.

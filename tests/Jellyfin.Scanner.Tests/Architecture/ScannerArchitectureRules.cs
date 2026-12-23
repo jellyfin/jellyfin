@@ -237,6 +237,7 @@ internal static partial class ScannerArchitectureRules
         ItemCreation(rootNamespace),
         MediaTypes(rootNamespace),
         FileIdentification(rootNamespace),
+        IdentificationHelpers(rootNamespace),
         Planning(rootNamespace),
         ItemWrites(rootNamespace),
         Locks(rootNamespace),
@@ -299,6 +300,20 @@ internal static partial class ScannerArchitectureRules
     /// <returns>The rule.</returns>
     public static ArchitectureRule FileIdentification(string rootNamespace)
         => new("Only Stage 2 tells from the name what a file is", GetNamespaces(rootNamespace, IdentificationUsers), IsFileIdentification);
+
+    /// <summary>
+    /// Creates the rule that keeps Stages 3 to 5 from doing the work of Stage 2 with its own classes. They get its result.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule IdentificationHelpers(string rootNamespace)
+    {
+        var identification = new ArchitectureRule(string.Empty, [rootNamespace + ".Identification"], _ => false);
+        return new(
+            "Stages 3 to 5 take over what Stage 2 found out",
+            GetNamespaces(rootNamespace, ["Enrichment", "Persistence", "PostProcessing"]),
+            target => (target as Type ?? target.DeclaringType) is { } type && identification.AppliesTo(type));
+    }
 
     /// <summary>
     /// Creates the rule that leaves planning to Stage 4.

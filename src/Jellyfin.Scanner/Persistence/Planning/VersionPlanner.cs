@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Scanner.Aggregation;
-using Jellyfin.Scanner.Enrichment.Probe;
 using Jellyfin.Scanner.Identity;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
@@ -372,7 +371,7 @@ internal sealed class VersionPlanner
         // The planner replaces an ID that is used, once it has looked for the stored items.
         video.Id = isPart ? _ids.GetPartId(path) : _ids.Create(path, type, _ => false);
         video.Path = path;
-        video.VideoType = OtherFilesProber.GetVideoType(path, primaryVideo);
+        OtherVideoFile.SetKind(video, primary.Source!.Source, null);
 
         var info = _fileSystem.GetFileSystemInfo(path);
         video.DateCreated = _initializer.GetDateCreated(info);
@@ -395,7 +394,7 @@ internal sealed class VersionPlanner
             var isModified = _files.HasChanged(stored.DateModified, stored.Size, found.DateModified, found.Size);
             item.Item = stored;
             item.Set(stored.Path, found.Path, v => stored.Path = v);
-            item.Set(stored.VideoType, found.VideoType, v => stored.VideoType = v);
+            item.IsChanged |= OtherVideoFile.SetKind(stored, primary.Source!.Source, stored);
             if (primary.Source!.MetadataChanged && !stored.IsLocked)
             {
                 CopyMetadata(stored, primary.Item);

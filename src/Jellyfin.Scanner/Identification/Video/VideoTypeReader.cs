@@ -1,34 +1,47 @@
 using System;
 using System.IO;
+using DiscUtils.Udf;
 using Jellyfin.Scanner.Identification.Folders;
 using MediaBrowser.Controller.Scanning;
-using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Scanner.Identification.Video;
 
 /// <summary>
 /// Tells how a video is stored: as a file, the image of a disc or a folder with the content of one.
 /// </summary>
+/// <remarks>
+/// Only this stage does that, for each file of a video. The later ones take it over from the result.
+/// </remarks>
 internal sealed class VideoTypeReader
 {
     private readonly FolderReader _folders;
+    private readonly Func<string, IsoType?> _readImage;
+    private readonly ILogger<VideoTypeReader> _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="VideoTypeReader"/> class.
     /// </summary>
     /// <param name="folders">The folder reader.</param>
-    public VideoTypeReader(FolderReader folders)
+    /// <param name="logger">The logger.</param>
+    public VideoTypeReader(FolderReader folders, ILogger<VideoTypeReader> logger)
+        : this(folders, ReadImage, logger)
     {
-        _folders = folders;
     }
 
     /// <summary>
-    /// Checks whether a file is the image of a disc.
+    /// Initializes a new instance of the <see cref="VideoTypeReader"/> class.
     /// </summary>
-    /// <param name="path">The path.</param>
-    /// <returns><c>true</c> if it is.</returns>
-    public static bool IsDiscImage(string path) => Path.GetExtension(path).ToUpperInvariant() is ".ISO" or ".IMG";
+    /// <param name="folders">The folder reader.</param>
+    /// <param name="readImage">Finds out what is in the image of a disc.</param>
+    /// <param name="logger">The logger.</param>
+    internal VideoTypeReader(FolderReader folders, Func<string, IsoType?> readImage, ILogger<VideoTypeReader> logger)
+    {
+        _folders = folders;
+        _readImage = readImage;
+        _logger = logger;
+    }
 
     /// <summary>
     /// Checks whether a file only has the address of a video or a song.
@@ -40,38 +53,65 @@ internal sealed class VideoTypeReader
     /// <summary>
     /// Gets how a video is stored.
     /// </summary>
-    /// <param name="file">The file.</param>
-    /// <param name="info">What else is known about it.</param>
+    /// <param name="path">The path.</param>
+    /// <param name="isDirectory">Whether it is the folder of a disc.</param>
+    /// <param name="stubType">The type of the disc that a stub stands for, if it is one.</param>
     /// <param name="context">The scan context.</param>
-    /// <returns>The type, and what is in the image if it is one and the path tells that. Otherwise the image has to be opened, which is
-    /// left to the probe in Stage 3.</returns>
-    public (VideoType VideoType, IsoType? IsoType) Read(ScannedFile file, ParsedMediaInfo info, ScanContext context)
+    /// <returns>The type, and what is in the image if it is one.</returns>
+    public (VideoType VideoType, IsoType? IsoType) Read(string path, bool isDirectory, string? stubType, ScanContext context)
     {
-        ArgumentNullException.ThrowIfNull(file);
-        ArgumentNullException.ThrowIfNull(info);
-
-        if (file.IsDirectory)
+        if (isDirectory)
         {
-            return (_folders.GetDiscKind(_folders.Read(file.Path, context), context) == DiscKind.BluRay ? VideoType.BluRay : VideoType.Dvd, null);
+            return (_folders.GetDiscKind(_folders.Read(path, context), context) == DiscKind.BluRay ? VideoType.BluRay : VideoType.Dvd, null);
         }
 
-        if (string.Equals(info.StubType, "dvd", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(stubType, "dvd", StringComparison.OrdinalIgnoreCase))
         {
             return (VideoType.Dvd, null);
         }
 
-        if (string.Equals(info.StubType, "bluray", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(stubType, "bluray", StringComparison.OrdinalIgnoreCase))
         {
             return (VideoType.BluRay, null);
         }
 
-        if (!IsDiscImage(file.Path))
+        return IsDiscImage(path) ? (VideoType.Iso, GetIsoType(path)) : (VideoType.VideoFile, null);
+    }
+
+    private static bool IsDiscImage(string path) => Path.GetExtension(path).ToUpperInvariant() is ".ISO" or ".IMG";
+
+    // The images of DVDs and of Blu-rays both have an UDF file system.
+    private static IsoType? ReadImage(string path)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var reader = new UdfReader(stream);
+        return reader.DirectoryExists("VIDEO_TS") ? IsoType.Dvd
+            : reader.DirectoryExists("BDMV") ? IsoType.BluRay
+            : null;
+    }
+
+    private IsoType? GetIsoType(string path)
+    {
+        if (path.Contains("dvd", StringComparison.OrdinalIgnoreCase))
         {
-            return (VideoType.VideoFile, null);
+            return IsoType.Dvd;
         }
 
-        return (VideoType.Iso, file.Path.Contains("dvd", StringComparison.OrdinalIgnoreCase) ? IsoType.Dvd
-            : file.Path.Contains("bluray", StringComparison.OrdinalIgnoreCase) ? IsoType.BluRay
-            : null);
+        if (path.Contains("bluray", StringComparison.OrdinalIgnoreCase))
+        {
+            return IsoType.BluRay;
+        }
+
+        try
+        {
+            return _readImage(path);
+        }
+#pragma warning disable CA1031 // The library throws all kinds of exceptions if it is something else. The image is a video in any case.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Unable to find out what kind of disc {Path} is", path);
+            return null;
+        }
     }
 }

@@ -198,7 +198,7 @@ public class ClassificationRunnerTests
     private static ClassificationRunner CreateRunner(params IFileClassificationProvider[] classifiers)
     {
         var folders = new FolderReader(new ScanIgnoreRuleSet([], NullLogger<ScanIgnoreRuleSet>.Instance), NullLogger<FolderReader>.Instance);
-        return new ClassificationRunner(classifiers, new VideoTypeReader(folders), NullLogger<ClassificationRunner>.Instance);
+        return new ClassificationRunner(classifiers, new VideoTypeReader(folders, NullLogger<VideoTypeReader>.Instance), NullLogger<ClassificationRunner>.Instance);
     }
 
     private static async Task<IdentificationResult?> RunAsync(params IFileClassificationProvider[] classifiers)
