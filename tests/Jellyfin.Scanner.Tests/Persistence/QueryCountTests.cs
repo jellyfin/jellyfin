@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Scanning.Model;
@@ -32,6 +33,31 @@ public class QueryCountTests
     [Fact]
     public async Task FullScan_LoadsItemsTogether()
         => AssertNoneGrows(await CountSeasonsAsync(2, ScanMode.Full), await CountSeasonsAsync(8, ScanMode.Full));
+
+    // It has all folders and files, so loading it takes longer the larger a library is.
+    [Theory]
+    [InlineData(CollectionType.tvshows, "Show/Season 1/Show S01E01.mkv", "Show/Season 1/Show S01E02.mkv")]
+    [InlineData(CollectionType.movies, "Alien (1979)/Alien (1979).mkv", "Heat (1995)/Heat (1995).mkv")]
+    [InlineData(CollectionType.music, "Artist/Album/01 One.mp3", "Artist/Album/02 Two.mp3")]
+    [InlineData(null, "Show/Season 1/Show S01E01.mkv", "Heat (1995)/Heat (1995).mkv")]
+    public async Task LibraryStructure_IsOnlyLoadedForChanges(CollectionType? type, string file, string newFile)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, file));
+        await host.ScanAsync();
+
+        host.Queries.Clear();
+        var index = host.GetService<IKnownItemIndex>();
+        Assert.NotEmpty(index.GetFolders(host.LibraryId));
+        Assert.NotEmpty(index.GetFiles(host.LibraryId, null));
+        var structure = host.Queries.Queries.ToHashSet(StringComparer.Ordinal);
+
+        await host.ScanAsync();
+        Assert.DoesNotContain(host.Queries.Queries, structure.Contains);
+
+        host.AddFile(newFile);
+        await host.ScanAsync();
+        Assert.Contains(host.Queries.Queries, structure.Contains);
+    }
 
     private static void AssertNoneGrows(Dictionary<string, int> few, Dictionary<string, int> many)
     {

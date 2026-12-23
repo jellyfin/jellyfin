@@ -39,13 +39,14 @@ internal sealed class ChangedFolders
     /// <param name="contexts">The contexts of the library.</param>
     /// <returns>The paths of the files.</returns>
     public IReadOnlyList<string> GetNearbyFiles(
-        IEnumerable<string> changedFolders,
-        IEnumerable<Guid> outdatedIds,
+        IReadOnlyCollection<string> changedFolders,
+        IReadOnlyCollection<Guid> outdatedIds,
         Func<Guid, bool> isRemoved,
         IReadOnlyCollection<IdentificationResult> results,
         IReadOnlyList<ScanContext> contexts)
     {
-        if (contexts.Count == 0 || _structures.Get(contexts[0]) is not { IsEmpty: false } structure)
+        // Most scans find no changes. They do not need the structure, which has all folders and files of the library.
+        if (contexts.Count == 0 || changedFolders.Count + outdatedIds.Count == 0 || _structures.Get(contexts[0]) is not { IsEmpty: false } structure)
         {
             return [];
         }
@@ -104,7 +105,7 @@ internal sealed class ChangedFolders
     /// <returns>The paths of the files.</returns>
     public IReadOnlyList<string> GetFilesOfChanged(IReadOnlyCollection<IdentificationResult> results, IReadOnlyList<ScanContext> contexts)
     {
-        if (contexts.Count == 0 || _structures.Get(contexts[0]) is not { IsEmpty: false } structure)
+        if (contexts.Count == 0 || results.Count == 0 || _structures.Get(contexts[0]) is not { IsEmpty: false } structure)
         {
             return [];
         }
