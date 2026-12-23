@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Aggregation;
@@ -7,18 +8,26 @@ using Jellyfin.Scanner.Tests.Aggregation;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Enrichment;
 
 /// <summary>
-/// The library manager has the parents of an item in its cache while the item is enriched.
+/// The library manager finds the parents of an item by ID while the item is enriched, and not any longer.
 /// </summary>
 [Collection(ServerHostTests.Name)]
-public sealed class ParentCacheTests : IDisposable
+public sealed class ParentLookupTests : IDisposable
 {
-    private readonly EnrichmentHost _host = new();
+    private readonly Interceptor _during = new();
+    private readonly EnrichmentHost _host;
+
+    public ParentLookupTests()
+    {
+        _host = new EnrichmentHost(configure: s => s.AddSingleton<IEnrichmentInterceptor>(_during));
+    }
 
     public void Dispose() => _host.Dispose();
 
@@ -32,14 +41,21 @@ public sealed class ParentCacheTests : IDisposable
         var season = _host.CreateItem<Season>("Show/Season 1", s => s.ParentId = series.Id);
         var episode = _host.CreateItem<Episode>("Show/Season 1/Show S01E01.mkv");
 
+        _during.Do = () =>
+        {
+            Assert.Equal([season, series, library], episode.GetParents());
+            Assert.Same(series, episode.Series);
+            Assert.Same(season, episode.Season);
+
+            // The file itself is not stored yet, so nobody should find it.
+            Assert.Null(_host.Library.Object.GetItemById(episode.Id));
+        };
+
         await _host.EnrichAsync(EnrichmentHost.Identify(episode, FileChangeKind.New, season, series));
 
-        Assert.Equal([season, series, library], episode.GetParents());
-        Assert.Same(series, episode.Series);
-        Assert.Same(season, episode.Season);
-
-        // The file itself is not stored yet, so nobody should find it.
-        Assert.DoesNotContain(episode.Id, _host.Library.Cache.Keys);
+        Assert.Equal(1, _during.Calls);
+        Assert.Empty(episode.GetParents());
+        Assert.Equal(library, _host.Library.Object.GetItemById(library.Id));
     }
 
     [Fact]
@@ -80,11 +96,37 @@ public sealed class ParentCacheTests : IDisposable
         var builder = _host.GetService<IdentifiedItemBuilder>();
         var trailer = await builder.BuildAsync(trailerResult, context, TestContext.Current.CancellationToken);
         var movie = await builder.BuildAsync(movieResult, context, TestContext.Current.CancellationToken);
+        _during.Do = () =>
+        {
+            Assert.Equal(isOwnerKnown ? null : movie!.Item, Find(movie!));
+            Assert.All(movie!.Containers, c => Assert.Same(c.Item, _host.Library.Object.GetItemById(c.Item.Id)));
+            Assert.Null(Find(trailer!));
+        };
         await _host.EnrichAsync(trailer!, context: context);
 
+        Assert.Equal(1, _during.Calls);
         Assert.Equal(movie!.Item.Id, trailer!.Item.OwnerId);
-        Assert.Equal(!isOwnerKnown, _host.Library.Cache.Values.Contains(movie.Item));
-        Assert.All(movie.Containers, c => Assert.Contains(c.Item, _host.Library.Cache.Values));
-        Assert.DoesNotContain(trailer.Item, _host.Library.Cache.Values);
+        Assert.Null(Find(movie));
+
+        BaseItem? Find(IdentifiedItem item) => _host.Library.Object.GetItemById(item.Item.Id);
+    }
+
+    // The scan only logs what fails in here, so the calls are counted at the end.
+    private sealed class Interceptor : IEnrichmentInterceptor
+    {
+        public string Name => "Lookup";
+
+        public int Order => 0;
+
+        public Action? Do { get; set; }
+
+        public int Calls { get; private set; }
+
+        public ValueTask<EnrichedItem> InterceptAsync(EnrichedItem item, ScanContext context, EnrichmentOptions options, CancellationToken cancellationToken)
+        {
+            Do?.Invoke();
+            Calls++;
+            return ValueTask.FromResult(item);
+        }
     }
 }

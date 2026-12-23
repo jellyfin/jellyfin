@@ -158,6 +158,16 @@ public class StageIsolationTests
         Assert.Empty(rule.Check(_scannerTypes));
     }
 
+    // Everybody can see and save what is in the cache. Before that, a scan can only share its items with itself:
+    // - EnrichmentRunner and PlanWriter do it for the entities, providers and plugins they call.
+    // - UserDataKeyReader does it because the keys of an episode contain those of its series.
+    [Fact]
+    public void OnlySavedItems_GetIntoTheCache()
+    {
+        Assert.Equal(["LibraryEventPublisher"], GetUsers(ScannerArchitectureRules.ItemCache("Jellyfin.Scanner")));
+        Assert.Equal(["EnrichmentRunner", "PlanWriter"], GetUsers(ScannerArchitectureRules.ItemSharing("Jellyfin.Scanner")));
+    }
+
     // What a scan finds is only written by the executor. The others are not about that:
     // - ScanLibraries has the libraries themselves updated before the scan.
     // - CollectionAggregator leaves collections to the collection manager.
@@ -286,6 +296,13 @@ public class StageIsolationTests
         var violations = rule.Check([violatingType]).ToList();
 
         Assert.Contains(violations, v => v.Contains(expected, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ItemCacheRules_DetectViolations()
+    {
+        Assert.Contains("ILibraryManager.RegisterItem", Assert.Single(ScannerArchitectureRules.ItemCache(ViolationsNamespace).Check([typeof(ParentCachingEnricher)])), StringComparison.Ordinal);
+        Assert.Contains("FileScanScope.Connect", Assert.Single(ScannerArchitectureRules.ItemSharing(ViolationsNamespace).Check([typeof(ItemSharingEnricher)])), StringComparison.Ordinal);
     }
 
     [Theory]

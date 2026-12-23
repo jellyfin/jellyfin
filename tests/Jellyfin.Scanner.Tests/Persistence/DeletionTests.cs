@@ -29,7 +29,7 @@ public class DeletionTests
         var (input, request) = await host.CreateInputAsync();
         Assert.Single(input.RemovedFiles);
 
-        var result = await host.GetService<PersistenceRunner>().RunAsync(input with { IsLibraryRootReachable = false }, request, CancellationToken.None);
+        var result = await host.GetService<PersistenceRunner>().RunAsync(input with { IsLibraryRootReachable = false }, request, host.CreateScope(), CancellationToken.None);
 
         Assert.True(result.Plan.IsEmpty);
         Assert.Equal(2, host.GetItems().Count);
@@ -377,7 +377,7 @@ public class DeletionTests
         // The folder the drive is mounted on is there, but nothing is in it.
         host.Remove("Show");
         var totals = new ScanResult { Request = new ScanRequest() };
-        await host.GetService<PersistenceRunner>().CompleteAsync(totals, CancellationToken.None);
+        await host.GetService<PersistenceRunner>().CompleteAsync(totals, host.CreateScope(), CancellationToken.None);
 
         host.GetItem<Series>("Show");
     }

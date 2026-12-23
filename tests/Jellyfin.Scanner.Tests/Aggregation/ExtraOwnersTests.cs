@@ -29,8 +29,8 @@ public class ExtraOwnersTests
         Parallel.ForEach(actions, a => a());
 
         Assert.All(extras, e => Assert.Equal(e.Owner.Id, e.Extra.OwnerId));
-        Assert.All(movies, m => Assert.Equal([m], owners.GetCachedItems(m.Path, context)));
-        Assert.Empty(owners.GetCachedItems("/movies/unknown.mkv", context));
+        Assert.All(movies, m => Assert.Equal([m], owners.GetSharedItems(m.Path, context)));
+        Assert.Empty(owners.GetSharedItems("/movies/unknown.mkv", context));
     }
 
     [Fact]
@@ -48,9 +48,9 @@ public class ExtraOwnersTests
         owners.Release(scope, first.Root.LibraryId);
         owners.Release(scope, otherScan.Root.LibraryId);
 
-        Assert.Empty(owners.GetCachedItems(Path, first));
-        Assert.Single(owners.GetCachedItems(Path, second));
-        Assert.Single(owners.GetCachedItems(Path, otherScan));
+        Assert.Empty(owners.GetSharedItems(Path, first));
+        Assert.Single(owners.GetSharedItems(Path, second));
+        Assert.Single(owners.GetSharedItems(Path, otherScan));
     }
 
     private static ScanContext CreateContext(FileScanScope scope) => ScanContextFactory.Create(new InMemoryFileSystem(), "/movies", scope: scope);

@@ -65,13 +65,26 @@ internal sealed class ItemRefresher : IItemRefresher
         var libraryId = item is CollectionFolder ? item.Id : libraryIds.FirstOrDefault();
         var libraryOptions = _libraryManager.GetLibraryOptions(item);
 
-        var enriched = await EnrichAsync().ConfigureAwait(false);
+        var scope = _scopes.Create(request.CorrelationId);
+        await using var disposal = scope.ConfigureAwait(false);
+        var root = new LibraryScanRoot { LibraryId = libraryId, Path = item.Path ?? string.Empty, LibraryOptions = libraryOptions };
+        var enriched = await _enricher.EnrichAsync(
+            _storedItems.Describe(item),
+            new ScanContext(request, root, scope, options.DirectoryService),
+            new EnrichmentOptions
+            {
+                CorrelationId = request.CorrelationId,
+                LibraryOptions = libraryOptions,
+                RefreshOptions = request.RefreshOptions,
+                AllowRemoteProbe = options.EnableRemoteContentProbe
+            },
+            cancellationToken).ConfigureAwait(false);
         if (!options.ForceSave && enriched?.MetadataChanged != true && enriched?.ImagesChanged != true)
         {
             return ItemUpdateType.None;
         }
 
-        var result = await _writer.WriteAsync(SingleItemPlan.Create(item, enriched, libraryId, libraryIds, libraryOptions, request), cancellationToken).ConfigureAwait(false);
+        var result = await _writer.WriteAsync(SingleItemPlan.Create(item, enriched, libraryId, libraryIds, libraryOptions, request), scope, cancellationToken).ConfigureAwait(false);
         if (result.Error is { } error)
         {
             ExceptionDispatchInfo.Throw(error);
@@ -79,25 +92,5 @@ internal sealed class ItemRefresher : IItemRefresher
 
         await _savers.SaveAsync(item.Id, CancellationToken.None).ConfigureAwait(false);
         return enriched?.UpdateType ?? ItemUpdateType.None;
-
-        async Task<EnrichedItem?> EnrichAsync()
-        {
-            var scope = _scopes.Create(request.CorrelationId);
-            await using (scope.ConfigureAwait(false))
-            {
-                var root = new LibraryScanRoot { LibraryId = libraryId, Path = item.Path ?? string.Empty, LibraryOptions = libraryOptions };
-                return await _enricher.EnrichAsync(
-                    _storedItems.Describe(item),
-                    new ScanContext(request, root, scope, options.DirectoryService),
-                    new EnrichmentOptions
-                    {
-                        CorrelationId = request.CorrelationId,
-                        LibraryOptions = libraryOptions,
-                        RefreshOptions = request.RefreshOptions,
-                        AllowRemoteProbe = options.EnableRemoteContentProbe
-                    },
-                    cancellationToken).ConfigureAwait(false);
-            }
-        }
     }
 }

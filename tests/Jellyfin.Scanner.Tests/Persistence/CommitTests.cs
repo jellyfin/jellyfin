@@ -9,12 +9,14 @@ using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.PostProcessing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Persistence;
@@ -75,7 +77,7 @@ public class CommitTests
         Execute(host, "CREATE TRIGGER Fail BEFORE INSERT ON Peoples BEGIN SELECT RAISE(ABORT, 'Broken'); END");
 
         var (input, request) = await host.CreateInputAsync();
-        var result = await host.GetService<PersistenceRunner>().RunAsync(input, request, CancellationToken.None);
+        var result = await host.GetService<PersistenceRunner>().RunAsync(input, request, host.CreateScope(), CancellationToken.None);
         await host.GetService<Scanner.Persistence.Savers.MetadataSaveQueue>().SaveAsync(CancellationToken.None);
 
         Assert.False(result.Committed);
@@ -89,13 +91,53 @@ public class CommitTests
         Assert.Single(host.Errors);
     }
 
+    // The keys of an item are up to its type, which can be one of a plugin.
+    [Fact]
+    public async Task ItemWithoutKeys_OnlyKeepsItsOwnPartOut()
+    {
+        var breaker = new Mock<IPersistenceInterceptor>();
+        breaker.Setup(b => b.Name).Returns("Breaker");
+        breaker.Setup(b => b.BeforeWriteAsync(It.IsAny<PersistencePlan>(), It.IsAny<CancellationToken>())).Returns((PersistencePlan plan, CancellationToken _) => ValueTask.FromResult(plan with
+        {
+            Operations = plan.Operations.Select(o => o.Item is Movie { Path: var path } movie && path.EndsWith("A (2000).mkv", StringComparison.Ordinal) ? o with { Item = new MovieWithoutKeys { Id = movie.Id, Path = path } } : o).ToList()
+        }));
+        await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A, B), s => s.AddSingleton(breaker.Object));
+
+        var result = await host.GetService<ILibraryScanner>().RunAsync(new ScanRequest(), null, CancellationToken.None);
+
+        Assert.Equal((ScanStatus.Completed, null), (result.Status, result.Error));
+        Assert.Equal([host.GetPath(B)], host.GetItems().OfType<Movie>().Select(m => m.Path));
+        Assert.All(host.Errors, e => Assert.Contains("No keys", e, StringComparison.Ordinal));
+        Assert.NotEmpty(host.Errors);
+    }
+
+    // The keys of an episode start with those of its series.
+    [Fact]
+    public async Task SeriesChangedByAPlugin_ChangesTheKeysOfItsEpisodes()
+    {
+        var plugin = new Mock<IPersistenceInterceptor>();
+        plugin.Setup(b => b.Name).Returns("Plugin");
+        plugin.Setup(b => b.BeforeWriteAsync(It.IsAny<PersistencePlan>(), It.IsAny<CancellationToken>())).Returns((PersistencePlan plan, CancellationToken _) => ValueTask.FromResult(plan with
+        {
+            Operations = plan.Operations.Select(o => o.Item is Series series
+                ? o with { Item = new Series { Id = series.Id, ParentId = series.ParentId, Name = series.Name, Path = series.Path, ProviderIds = new() { ["Tvdb"] = "777" } } }
+                : o).ToList()
+        }));
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Shows", CollectionType.tvshows, "Show/Season 1/Show S01E02.mkv"), s => s.AddSingleton(plugin.Object));
+
+        await host.ScanAsync();
+
+        var keys = host.Plans.Results.SelectMany(r => r.Plan.Operations).Single(o => o.Item is Episode).UserDataKeys;
+        Assert.Contains("777001002", keys);
+    }
+
     [Fact]
     public async Task Cancellation_StoresNothing()
     {
         await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A));
         var (input, request) = await host.CreateInputAsync();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.GetService<PersistenceRunner>().RunAsync(input, request, new CancellationToken(true)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.GetService<PersistenceRunner>().RunAsync(input, request, host.CreateScope(), new CancellationToken(true)));
 
         Assert.Empty(host.GetItems());
         Assert.Empty(host.Events);
@@ -153,7 +195,7 @@ public class CommitTests
         await using var host = await PersistenceHost.CreateAsync(CreateLibrary(A, B), s => s.AddSingleton<IMetadataSaver>(saver));
         var (input, request) = await host.CreateInputAsync();
 
-        var result = await host.GetService<PersistenceRunner>().RunAsync(input, request, CancellationToken.None);
+        var result = await host.GetService<PersistenceRunner>().RunAsync(input, request, host.CreateScope(), CancellationToken.None);
         await host.GetService<Scanner.Persistence.Savers.MetadataSaveQueue>().SaveAsync(CancellationToken.None);
 
         Assert.True(result.Committed);
@@ -209,5 +251,10 @@ public class CommitTests
             Saved.Add(item.Path);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class MovieWithoutKeys : Movie
+    {
+        public override List<string> GetUserDataKeys() => throw new InvalidOperationException("No keys");
     }
 }

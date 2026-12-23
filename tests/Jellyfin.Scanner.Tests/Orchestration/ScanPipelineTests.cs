@@ -146,14 +146,14 @@ public class ScanPipelineTests
         interceptor.Setup(i => i.InterceptAsync(It.IsAny<EnrichedItem>(), It.IsAny<ScanContext>(), It.IsAny<EnrichmentOptions>(), It.IsAny<CancellationToken>()))
             .Returns((EnrichedItem item, ScanContext context, EnrichmentOptions _, CancellationToken _) =>
             {
-                Assert.NotEmpty(owners.GetCachedItems(host.GetPath(Owner), context));
+                Assert.NotEmpty(owners.GetSharedItems(host.GetPath(Owner), context));
                 used = context;
                 return ValueTask.FromResult(item);
             });
 
         await host.ScanAsync();
 
-        Assert.Empty(owners.GetCachedItems(host.GetPath(Owner), used!));
+        Assert.Empty(owners.GetSharedItems(host.GetPath(Owner), used!));
         Assert.Equal(host.GetItem<Movie>(Owner).Id, host.GetItem<Trailer>("Movie (2000)/trailers/One.mkv").OwnerId);
     }
 

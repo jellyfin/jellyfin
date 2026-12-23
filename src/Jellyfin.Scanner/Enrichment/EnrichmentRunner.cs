@@ -20,7 +20,6 @@ internal sealed class EnrichmentRunner
 {
     private readonly IReadOnlyList<IMetadataEnricher> _enrichers;
     private readonly InterceptorChain<IEnrichmentInterceptor> _interceptors;
-    private readonly ILibraryManager _libraryManager;
     private readonly ExtraOwners _extraOwners;
     private readonly ILogger<EnrichmentRunner> _logger;
 
@@ -29,19 +28,16 @@ internal sealed class EnrichmentRunner
     /// </summary>
     /// <param name="enrichers">The enrichers.</param>
     /// <param name="interceptors">The interceptors.</param>
-    /// <param name="libraryManager">The library manager.</param>
     /// <param name="extraOwners">The links between extras and owners.</param>
     /// <param name="logger">The logger.</param>
     public EnrichmentRunner(
         IEnumerable<IMetadataEnricher> enrichers,
         InterceptorChain<IEnrichmentInterceptor> interceptors,
-        ILibraryManager libraryManager,
         ExtraOwners extraOwners,
         ILogger<EnrichmentRunner> logger)
     {
         _enrichers = enrichers.ToList();
         _interceptors = interceptors;
-        _libraryManager = libraryManager;
         _extraOwners = extraOwners;
         _logger = logger;
     }
@@ -63,6 +59,9 @@ internal sealed class EnrichmentRunner
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(options);
 
+        // Items and plugins look up others by ID, such as an episode its series, and the database does not have them until Stage 4.
+        context.Scope.AddItems(GetRelatedItems(item, context));
+        using var connection = context.Scope.Connect();
         var result = await TryEnrichAsync(item, context, options, cancellationToken).ConfigureAwait(false);
         if (result is not null)
         {
@@ -77,7 +76,6 @@ internal sealed class EnrichmentRunner
     {
         try
         {
-            RegisterParents(item, context);
             if (_enrichers.LastOrDefault(e => e.CanEnrich(item)) is { } enricher)
             {
                 return await enricher.EnrichAsync(item, context, options, cancellationToken).ConfigureAwait(false);
@@ -97,20 +95,16 @@ internal sealed class EnrichmentRunner
             : null;
     }
 
-    /// <summary>
-    /// Puts the parents of an item in the cache of the library manager. Items and plugins look them up by ID, such as the
-    /// series of an episode, and the database does not have them until Stage 4. This is done again for every item, because
-    /// the cache drops what was not used for a while.
-    /// </summary>
-    private void RegisterParents(IdentifiedItem item, ScanContext context)
+    // What an item is in, and for a container also itself, because what it is summed up from can ask for it. An extra is not in a container.
+    // It has an owner, which is.
+    private IEnumerable<BaseItem> GetRelatedItems(IdentifiedItem item, ScanContext context)
     {
-        var ownerPath = item.Candidate?.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path;
-        IEnumerable<BaseItem> parents = ownerPath is null
-            ? item.Containers.Select(c => c.Item)
-            : _extraOwners.GetCachedItems(ownerPath, context);
-        foreach (var parent in parents)
+        if (item.Candidate?.Containers.FirstOrDefault(c => c.Kind == ContainerKind.ExtrasOwner)?.Path is { } ownerPath)
         {
-            _libraryManager.RegisterItem(parent);
+            return _extraOwners.GetSharedItems(ownerPath, context);
         }
+
+        var parents = item.Containers.Select(c => c.Item);
+        return item.IsContainer ? parents.Append(item.Item) : parents;
     }
 }

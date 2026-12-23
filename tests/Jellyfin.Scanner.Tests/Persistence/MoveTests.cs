@@ -468,7 +468,7 @@ public class MoveTests
         var containers = input.Containers.OrderBy(c => c.Item is Season).ThenBy(c => c.Item.Path, StringComparer.Ordinal).ToList();
         input = input with { Containers = isReversed ? containers.OrderBy(c => c.Item is Season).ThenByDescending(c => c.Item.Path, StringComparer.Ordinal).ToList() : containers };
 
-        Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input, request, CancellationToken.None)).Committed);
+        Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input, request, host.CreateScope(), CancellationToken.None)).Committed);
 
         Assert.Equal((host.GetPath("Show"), host.GetPath("Show/Season 1")), (host.GetItems().OfType<Series>().Single().Path, host.GetItems().OfType<Season>().Single().Path));
         Assert.Equal(2, host.GetItems().OfType<Episode>().Count());
@@ -502,7 +502,7 @@ public class MoveTests
 
         host.AddFile("New/New S01E02.mkv", 5555);
         var (input, request) = await host.CreateInputAsync();
-        Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input with { RemovedFiles = [] }, request, CancellationToken.None)).Committed);
+        Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input with { RemovedFiles = [] }, request, host.CreateScope(), CancellationToken.None)).Committed);
 
         Assert.Equal(isConnected ? host.GetPath("New") : Path.Combine(drive, "Show"), Assert.Single(host.GetItems(), i => i.Id.Equals(series.Id)).Path);
     }

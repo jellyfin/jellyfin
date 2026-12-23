@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Linq;
-using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Persistence.UserData;
@@ -14,32 +11,15 @@ namespace Jellyfin.Scanner.Persistence.UserData;
 /// Data about an item survives it. If a later item has one of its keys, for example because it has the same IDs at a
 /// provider, it gets the data.
 /// </remarks>
-internal sealed class UserDataKeyReader
+internal static class UserDataKeyReader
 {
-    private readonly ILibraryManager _libraryManager;
-
     /// <summary>
-    /// Initializes a new instance of the <see cref="UserDataKeyReader"/> class.
-    /// </summary>
-    /// <param name="libraryManager">The library manager.</param>
-    public UserDataKeyReader(ILibraryManager libraryManager)
-    {
-        _libraryManager = libraryManager;
-    }
-
-    /// <summary>
-    /// Adds the keys.
+    /// Adds the keys. Those of an episode contain the ones of its series, so the cache of the scan has to be connected.
     /// </summary>
     /// <param name="plan">The plan.</param>
     /// <returns>The plan with the keys.</returns>
-    public PersistencePlan AddKeys(PersistencePlan plan)
+    public static PersistencePlan AddKeys(PersistencePlan plan)
     {
-        // The keys of an episode contain those of its series, which the episode asks the library manager for.
-        foreach (var folder in plan.Operations.Where(IsFolderSave).Select(o => o.Item!))
-        {
-            _libraryManager.RegisterItem(folder);
-        }
-
         return plan with
         {
             Operations = plan.Operations
@@ -47,19 +27,4 @@ internal sealed class UserDataKeyReader
                 .ToList()
         };
     }
-
-    /// <summary>
-    /// Takes back what <see cref="AddKeys"/> told the library manager, if the plan could not be applied. The library manager
-    /// then reads the items from the database again.
-    /// </summary>
-    /// <param name="plan">The plan.</param>
-    public void Revert(PersistencePlan plan)
-    {
-        foreach (var operation in plan.Operations.Where(IsFolderSave))
-        {
-            _libraryManager.UnregisterItem(operation.ItemId);
-        }
-    }
-
-    private static bool IsFolderSave(PersistenceOperation operation) => operation.Kind != PersistenceOperationKind.Delete && operation.Item is Folder;
 }

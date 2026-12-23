@@ -24,10 +24,10 @@ internal sealed class ExtraOwners
     /// </summary>
     /// <param name="path">The path of the item.</param>
     /// <param name="item">The item.</param>
-    /// <param name="cachedItems">What the library manager has to have in its cache while extras of the item are enriched.</param>
+    /// <param name="sharedItems">What the extras of the item have to find by ID while they are enriched.</param>
     /// <param name="context">The scan context.</param>
-    public void AddOwner(string path, BaseItem item, IReadOnlyList<BaseItem> cachedItems, ScanContext context)
-        => GetLinks(context).AddOwner(path, item, cachedItems);
+    public void AddOwner(string path, BaseItem item, IReadOnlyList<BaseItem> sharedItems, ScanContext context)
+        => GetLinks(context).AddOwner(path, item, sharedItems);
 
     /// <summary>
     /// Sets the owner of an extra, now or as soon as it is known.
@@ -38,13 +38,12 @@ internal sealed class ExtraOwners
     public void SetOwner(BaseItem extra, string ownerPath, ScanContext context) => GetLinks(context).SetOwner(extra, ownerPath);
 
     /// <summary>
-    /// Gets what the library manager has to have in its cache while the extras of an owner are enriched, such as the owner
-    /// itself if it is not stored yet.
+    /// Gets what the extras of an owner have to find by ID while they are enriched, such as the owner itself if it is not stored yet.
     /// </summary>
     /// <param name="ownerPath">The path of the owner.</param>
     /// <param name="context">The scan context.</param>
     /// <returns>The items.</returns>
-    public IReadOnlyList<BaseItem> GetCachedItems(string ownerPath, ScanContext context) => GetLinks(context).GetCachedItems(ownerPath);
+    public IReadOnlyList<BaseItem> GetSharedItems(string ownerPath, ScanContext context) => GetLinks(context).GetSharedItems(ownerPath);
 
     /// <summary>
     /// Releases the links of a library, because everything in it is stored.
@@ -65,20 +64,20 @@ internal sealed class ExtraOwners
     {
         private readonly ConcurrentDictionary<string, Link> _links = new(StringComparer.Ordinal);
 
-        public void AddOwner(string path, BaseItem item, IReadOnlyList<BaseItem> cachedItems)
+        public void AddOwner(string path, BaseItem item, IReadOnlyList<BaseItem> sharedItems)
         {
             var link = _links.AddOrUpdate(
                 path,
-                _ => new Link(item, cachedItems, []),
-                (_, known) => known with { Owner = item, CachedItems = cachedItems });
+                _ => new Link(item, sharedItems, []),
+                (_, known) => known with { Owner = item, SharedItems = sharedItems });
             foreach (var extra in link.WaitingExtras)
             {
                 extra.OwnerId = item.Id;
             }
         }
 
-        public IReadOnlyList<BaseItem> GetCachedItems(string ownerPath)
-            => _links.TryGetValue(ownerPath, out var link) ? link.CachedItems : [];
+        public IReadOnlyList<BaseItem> GetSharedItems(string ownerPath)
+            => _links.TryGetValue(ownerPath, out var link) ? link.SharedItems : [];
 
         public void SetOwner(BaseItem extra, string ownerPath)
         {
@@ -93,6 +92,6 @@ internal sealed class ExtraOwners
             }
         }
 
-        private sealed record Link(BaseItem? Owner, IReadOnlyList<BaseItem> CachedItems, ImmutableList<BaseItem> WaitingExtras);
+        private sealed record Link(BaseItem? Owner, IReadOnlyList<BaseItem> SharedItems, ImmutableList<BaseItem> WaitingExtras);
     }
 }

@@ -347,8 +347,6 @@ internal sealed class EnrichmentHost : IDisposable
 
         async Task AddAsync(IdentifiedItem item)
         {
-            // The real cache can drop everything at any time.
-            Library.Cache.Clear();
             enriched.Add(await EnrichAsync(item, context: context));
         }
     }
@@ -372,7 +370,7 @@ internal sealed class EnrichmentHost : IDisposable
         var mock = Library.Mock;
 
         // Only what reads. Everything that writes fails.
-        mock.Setup(m => m.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => Library.Cache.GetValueOrDefault(id) ?? Library.Items.Find(i => i.Id.Equals(id)));
+        mock.Setup(m => m.GetItemById(It.IsAny<Guid>())).Returns((Guid id) => FileScanScope.FindInCurrent(id) ?? Library.Items.Find(i => i.Id.Equals(id)));
         mock.Setup(m => m.GetPerson(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)));
         mock.Setup(m => m.GetPersonId(It.IsAny<string>())).Returns((string name) => Library.Items.OfType<Person>().FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Id ?? Guid.NewGuid());
         mock.Setup(m => m.GetPeople(It.IsAny<BaseItem>())).Returns((BaseItem item) => Library.People.GetValueOrDefault(item.Id, []));
@@ -388,9 +386,6 @@ internal sealed class EnrichmentHost : IDisposable
 
         // The real one takes the numbers from the path, which Stage 2 has done already.
         mock.Setup(m => m.FillMissingEpisodeNumbersFromPath(It.IsAny<Episode>(), It.IsAny<bool>())).Returns(false);
-
-        // Not a write. The real one ignores everything else.
-        mock.Setup(m => m.RegisterItem(It.Is<BaseItem>(i => i.IsFolder || i is Video || i is MusicArtist))).Callback((BaseItem item) => Library.Cache[item.Id] = item);
     }
 
     private void SetStaticProperties()

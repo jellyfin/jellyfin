@@ -22,7 +22,6 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
 {
     private readonly IItemRepository _itemRepository;
     private readonly IExternalDataManager _externalDataManager;
-    private readonly UserDataKeyReader _userDataKeys;
     private readonly LibraryEventPublisher _events;
     private readonly ItemFileCleaner _files;
     private readonly VersionImages _images;
@@ -35,7 +34,6 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     /// </summary>
     /// <param name="itemRepository">The item repository.</param>
     /// <param name="externalDataManager">Deletes data that was extracted from media files.</param>
-    /// <param name="userDataKeys">Reads the keys of user data.</param>
     /// <param name="events">Raises the events.</param>
     /// <param name="files">Deletes the files of deleted items.</param>
     /// <param name="images">Copies the images of versions.</param>
@@ -45,7 +43,6 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     public PersistenceExecutor(
         IItemRepository itemRepository,
         IExternalDataManager externalDataManager,
-        UserDataKeyReader userDataKeys,
         LibraryEventPublisher events,
         ItemFileCleaner files,
         VersionImages images,
@@ -55,7 +52,6 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     {
         _itemRepository = itemRepository;
         _externalDataManager = externalDataManager;
-        _userDataKeys = userDataKeys;
         _events = events;
         _files = files;
         _images = images;
@@ -69,7 +65,7 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        if (plan.IsEmpty && plan.CheckedItems.Count + plan.OutdatedItems.Count == 0)
+        if (plan.IsEmpty && plan.CheckedItems.Count == 0)
         {
             return new PersistenceResult { Plan = plan, Committed = true };
         }
@@ -84,12 +80,10 @@ internal sealed class PersistenceExecutor : IPersistenceExecutor
             }
 
             _images.Copy(plan);
-            plan = _userDataKeys.AddKeys(plan);
             reroutedIds = await _itemRepository.ApplyPersistencePlanAsync(plan, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _userDataKeys.Revert(plan);
             if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested)
             {
                 throw;

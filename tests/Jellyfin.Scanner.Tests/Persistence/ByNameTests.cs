@@ -93,12 +93,12 @@ public class ByNameTests
         host.Remove("A (2000)");
         var (input, request) = await host.CreateInputAsync();
         var runner = host.GetService<PersistenceRunner>();
-        Assert.Single((await runner.RunAsync(input, request, CancellationToken.None)).Deleted);
+        Assert.Single((await runner.RunAsync(input, request, host.CreateScope(), CancellationToken.None)).Deleted);
 
-        Assert.Empty(await runner.CompleteAsync(new ScanResult { Request = request, Status = status }, CancellationToken.None));
+        Assert.Empty(await runner.CompleteAsync(new ScanResult { Request = request, Status = status }, host.CreateScope(), CancellationToken.None));
         Assert.Equal(["Studio"], GetNames<Studio>(host));
 
-        Assert.NotEmpty(await runner.CompleteAsync(new ScanResult { Request = request, Status = ScanStatus.Completed }, CancellationToken.None));
+        Assert.NotEmpty(await runner.CompleteAsync(new ScanResult { Request = request, Status = ScanStatus.Completed }, host.CreateScope(), CancellationToken.None));
         Assert.Empty(GetNames<Studio>(host));
     }
 
@@ -159,7 +159,7 @@ public class ByNameTests
         async Task ScanAsync()
         {
             var (input, request) = await host.CreateInputAsync();
-            Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input, request, CancellationToken.None)).Committed);
+            Assert.True((await host.GetService<PersistenceRunner>().RunAsync(input, request, host.CreateScope(), CancellationToken.None)).Committed);
         }
     }
 
@@ -357,10 +357,10 @@ public class ByNameTests
         host.Save(movie);
         var runner = host.GetService<PersistenceRunner>();
 
-        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest() }, CancellationToken.None);
+        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest() }, host.CreateScope(), CancellationToken.None);
         host.ImageEncoder.Verify(e => e.CreateSplashscreen(It.IsAny<IReadOnlyList<string>>(), It.IsAny<IReadOnlyList<string>>()), Times.Never);
 
-        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest(), ImagesChanged = true }, CancellationToken.None);
+        await runner.CompleteAsync(new ScanResult { Request = new ScanRequest(), ImagesChanged = true }, host.CreateScope(), CancellationToken.None);
         host.ImageEncoder.Verify(e => e.CreateSplashscreen(new[] { "/poster.jpg" }, new[] { "/backdrop.jpg" }), Times.Once);
     }
 

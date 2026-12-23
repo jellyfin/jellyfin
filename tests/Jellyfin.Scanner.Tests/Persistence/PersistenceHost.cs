@@ -151,6 +151,12 @@ internal sealed class PersistenceHost : IAsyncDisposable
         where T : notnull
         => _host.GetService<T>();
 
+    /// <summary>
+    /// Creates the cache of a scan.
+    /// </summary>
+    /// <returns>The cache, without anything in it.</returns>
+    public FileScanScope CreateScope() => GetService<FileScanScopeFactory>().Create(Guid.NewGuid());
+
     public JellyfinDbContext CreateDbContext() => GetService<IDbContextFactory<JellyfinDbContext>>().CreateDbContext();
 
     public string GetPath(string relativePath) => _library.GetFullPath(relativePath);
@@ -229,7 +235,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
             _library.RootPath,
             _library.CollectionType,
             mode,
-            scope: GetService<FileScanScopeFactory>().Create(Guid.NewGuid()),
+            scope: CreateScope(),
             libraryId: LibraryId);
         var options = new EnrichmentOptions
         {

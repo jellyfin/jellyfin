@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Library;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Scanner.Aggregation;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Persistence;
 using MediaBrowser.Controller.Entities;
@@ -68,11 +69,11 @@ public class LibraryAggregatorTests
         var database = new Mock<IJellyfinDatabaseProvider>();
         var runner = new PersistenceRunner(
             Mock.Of<IPersistencePlanner>(),
-            new PlanWriter(Mock.Of<IPersistenceExecutor>(), new InterceptorChain<IPersistenceInterceptor>([], NullLogger<InterceptorChain<IPersistenceInterceptor>>.Instance)),
+            new PlanWriter(Mock.Of<IPersistenceExecutor>(), new InterceptorChain<IPersistenceInterceptor>([], NullLogger<InterceptorChain<IPersistenceInterceptor>>.Instance), NullLogger<PlanWriter>.Instance),
             [new DatabaseStatisticsAggregator(database.Object), broken.Object],
             NullLogger<PersistenceRunner>.Instance);
 
-        Assert.Empty(await runner.CompleteAsync(CreateResult(ScanMode.Full), TestContext.Current.CancellationToken));
+        Assert.Empty(await runner.CompleteAsync(CreateResult(ScanMode.Full), new FileScanScopeFactory([]).Create(Guid.NewGuid()), TestContext.Current.CancellationToken));
 
         broken.Verify(a => a.CompleteScanAsync(It.IsAny<ScanResult>(), It.IsAny<CancellationToken>()), Times.Once);
         database.Verify(d => d.RefreshStatistics(It.IsAny<CancellationToken>()), Times.Once);

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Scanner.Persistence;
@@ -34,9 +35,10 @@ internal sealed class SubtreePersister
     /// </summary>
     /// <param name="subtree">The subtree.</param>
     /// <param name="request">The scan request.</param>
+    /// <param name="scope">The cache of the scan.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The outcome of each transaction, as soon as it is known. None if there is nothing to store.</returns>
-    public async IAsyncEnumerable<PersistenceResult> WriteAsync(SubtreeInput subtree, ScanRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public async IAsyncEnumerable<PersistenceResult> WriteAsync(SubtreeInput subtree, ScanRequest request, FileScanScope scope, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subtree);
 
@@ -46,13 +48,13 @@ internal sealed class SubtreePersister
             yield break;
         }
 
-        var result = await _runner.RunAsync(input, request, cancellationToken).ConfigureAwait(false);
+        var result = await _runner.RunAsync(input, request, scope, cancellationToken).ConfigureAwait(false);
         if (!result.Committed && subtree.Parts.Count > 1)
         {
             // One of them is broken, and would keep the others out in every scan.
             foreach (var part in subtree.Parts)
             {
-                await foreach (var partResult in WriteAsync(subtree with { Parts = [part] }, request, cancellationToken).ConfigureAwait(false))
+                await foreach (var partResult in WriteAsync(subtree with { Parts = [part] }, request, scope, cancellationToken).ConfigureAwait(false))
                 {
                     yield return partResult;
                 }

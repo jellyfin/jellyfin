@@ -39,9 +39,10 @@ internal sealed class PersistenceRunner
     /// </summary>
     /// <param name="input">The subtree.</param>
     /// <param name="request">The scan request.</param>
+    /// <param name="scope">The cache of the scan.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The outcome.</returns>
-    public async Task<PersistenceResult> RunAsync(PersistenceInput input, ScanRequest request, CancellationToken cancellationToken)
+    public async Task<PersistenceResult> RunAsync(PersistenceInput input, ScanRequest request, FileScanScope scope, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
 
@@ -68,16 +69,17 @@ internal sealed class PersistenceRunner
             };
         }
 
-        return await _writer.WriteAsync(plan, cancellationToken).ConfigureAwait(false);
+        return await _writer.WriteAsync(plan, scope, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Writes what can only be told at the end of a scan.
     /// </summary>
     /// <param name="result">The totals of the scan so far.</param>
+    /// <param name="scope">The cache of the scan.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The outcomes.</returns>
-    public async Task<IReadOnlyList<PersistenceResult>> CompleteAsync(ScanResult result, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PersistenceResult>> CompleteAsync(ScanResult result, FileScanScope scope, CancellationToken cancellationToken)
     {
         var results = new List<PersistenceResult>();
         foreach (var aggregator in _aggregators)
@@ -87,7 +89,7 @@ internal sealed class PersistenceRunner
                 // Each sees what the ones before it wrote.
                 if (await aggregator.CompleteScanAsync(result, cancellationToken).ConfigureAwait(false) is { } plan)
                 {
-                    results.Add(await _writer.WriteAsync(plan, cancellationToken).ConfigureAwait(false));
+                    results.Add(await _writer.WriteAsync(plan, scope, cancellationToken).ConfigureAwait(false));
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)

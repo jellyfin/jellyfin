@@ -1194,6 +1194,12 @@ namespace Emby.Server.Implementations.Library
                 throw new ArgumentException("Guid can't be empty", nameof(id));
             }
 
+            // Only a running scan has one, and only for itself.
+            if (FileScanScope.FindInCurrent(id) is { } found)
+            {
+                return found;
+            }
+
             if (_cache.TryGet(id, out var item))
             {
                 return item;

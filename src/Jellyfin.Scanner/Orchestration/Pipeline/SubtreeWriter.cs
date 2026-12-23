@@ -44,6 +44,12 @@ internal sealed class SubtreeWriter : IDisposable
         try
         {
             var source = subtree.Source;
+
+            // What Stage 3 added to the cache of the scan for this subtree. Stage 4 can change the IDs.
+            var addedIds = source.Parts
+                .SelectMany(p => p.Containers.Concat(p.Items))
+                .SelectMany(i => i.Source.Containers.Select(c => c.Item.Id).Append(i.Source.Item.Id))
+                .ToHashSet();
             var input = new SubtreeInput
             {
                 LibraryId = source.LibraryId,
@@ -54,7 +60,7 @@ internal sealed class SubtreeWriter : IDisposable
                 AddedItems = run.AddedItems
             };
             var (savedItems, queuedJobs) = (0, 0);
-            await foreach (var result in _persister.WriteAsync(input, run.Request, cancellationToken).ConfigureAwait(false))
+            await foreach (var result in _persister.WriteAsync(input, run.Request, run.Scope, cancellationToken).ConfigureAwait(false))
             {
                 AddTotals(result, run);
                 AddOutdatedItems(result, source, run);
@@ -62,6 +68,9 @@ internal sealed class SubtreeWriter : IDisposable
                 queuedJobs += result.QueuedJobs;
             }
 
+            // From now on they are what the database says, which others can change. A folder can also be around the items of other subtrees, but
+            // it is stored before them.
+            run.Scope.ReleaseItems(addedIds);
             run.Progress.AddPersisted(source.ItemCount, savedItems, queuedJobs);
         }
         finally
@@ -83,7 +92,7 @@ internal sealed class SubtreeWriter : IDisposable
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            foreach (var result in await _runner.CompleteAsync(run.Totals, cancellationToken).ConfigureAwait(false))
+            foreach (var result in await _runner.CompleteAsync(run.Totals, run.Scope, cancellationToken).ConfigureAwait(false))
             {
                 AddTotals(result, run);
             }

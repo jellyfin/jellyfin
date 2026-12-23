@@ -242,7 +242,7 @@ public class EnrichmentTests
     {
         var item = EnrichmentHost.Identify(new Movie { Id = Guid.NewGuid(), Name = "Movie", Path = EnrichmentHost.GetPath("Movie.mkv") }, change);
         using var host = new EnrichmentHost();
-        var runner = new EnrichmentRunner([CreateEnricher(new InvalidOperationException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.Library.Object, host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
+        var runner = new EnrichmentRunner([CreateEnricher(new InvalidOperationException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
 
         var result = await runner.EnrichAsync(item, host.CreateContext(), host.CreateOptions(), CancellationToken.None);
 
@@ -262,7 +262,7 @@ public class EnrichmentTests
     {
         var item = EnrichmentHost.Identify(new Movie { Path = EnrichmentHost.GetPath("Movie.mkv") });
         using var host = new EnrichmentHost();
-        var runner = new EnrichmentRunner([CreateEnricher(new OperationCanceledException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.Library.Object, host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
+        var runner = new EnrichmentRunner([CreateEnricher(new OperationCanceledException())], host.GetService<InterceptorChain<IEnrichmentInterceptor>>(), host.GetService<ExtraOwners>(), NullLogger<EnrichmentRunner>.Instance);
 
         await Assert.ThrowsAsync<OperationCanceledException>(async () => await runner.EnrichAsync(item, host.CreateContext(), host.CreateOptions(), new CancellationToken(true)));
     }

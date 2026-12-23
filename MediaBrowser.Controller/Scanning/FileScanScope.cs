@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace MediaBrowser.Controller.Scanning;
@@ -23,9 +24,18 @@ namespace MediaBrowser.Controller.Scanning;
 /// Stage 3 leaves enriched items here for the container they are in, because the database does not have them until Stage 4.
 /// They stay until the container takes them.
 /// </para>
+/// <para>
+/// Entities and plugins look up others by ID with the <see cref="ILibraryManager"/>, such as an episode its series. While a stage calls them,
+/// it connects the library manager with this cache. Only what the stage calls is connected: the rest of the server does not see items that
+/// are not saved.
+/// </para>
 /// </remarks>
 public abstract class FileScanScope : IAsyncDisposable
 {
+    // this is not supposed to be the permanent solution to the issue of the librarymanagers cache and the Scan cache scope diverging.
+    // in the future the scanner should be fully selfcontained and not rely on other parts of the code so it can rely on its own cache to be the single source of truth.
+    private static readonly AsyncLocal<Connection?> _current = new();
+
     /// <summary>
     /// Gets the correlation ID of the scan that owns this scope.
     /// </summary>
@@ -87,6 +97,50 @@ public abstract class FileScanScope : IAsyncDisposable
     public abstract IReadOnlyList<BaseItem> TakeEnrichedChildren(Guid containerId);
 
     /// <summary>
+    /// Finds an item in the scope that the caller is connected with.
+    /// </summary>
+    /// <param name="id">The ID.</param>
+    /// <returns>The item, or <c>null</c> if there is none, or if the caller does not belong to a scan.</returns>
+    public static BaseItem? FindInCurrent(Guid id)
+    {
+        for (var connection = _current.Value; connection is not null; connection = connection.Outer)
+        {
+            if (connection.Scope?.FindItem(id) is { } item)
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Lets the library manager find the items of this scope for the caller and everything it calls, until the result is disposed.
+    /// </summary>
+    /// <returns>Ends it. What was started in the meantime and still runs is not connected any more either.</returns>
+    public IDisposable Connect() => _current.Value = new Connection(this, _current.Value);
+
+    /// <summary>
+    /// Adds items that have to be found by ID. An item with the same ID is replaced.
+    /// </summary>
+    /// <param name="items">The items.</param>
+    public abstract void AddItems(IEnumerable<BaseItem> items);
+
+    /// <summary>
+    /// Takes out items that nothing needs any more, because they are saved. From then on they are what the database says, which others can
+    /// change.
+    /// </summary>
+    /// <param name="ids">The IDs of the items.</param>
+    public abstract void ReleaseItems(IEnumerable<Guid> ids);
+
+    /// <summary>
+    /// Finds an item that was added.
+    /// </summary>
+    /// <param name="id">The ID.</param>
+    /// <returns>The item, or <c>null</c> if there is none.</returns>
+    public abstract BaseItem? FindItem(Guid id);
+
+    /// <summary>
     /// Checks whether something in a container, at any depth, was enriched in this scan and got other metadata.
     /// </summary>
     /// <param name="containerId">The ID of the item of the container.</param>
@@ -105,4 +159,23 @@ public abstract class FileScanScope : IAsyncDisposable
     /// </summary>
     /// <returns>A task that completes when the scope is released.</returns>
     protected virtual ValueTask DisposeAsyncCore() => ValueTask.CompletedTask;
+
+    private sealed class Connection(FileScanScope scope, Connection? outer) : IDisposable
+    {
+        // Everything that was started in the meantime has this object, so it is not enough to take it out of the current context.
+        private volatile FileScanScope? _scope = scope;
+
+        public FileScanScope? Scope => _scope;
+
+        public Connection? Outer { get; } = outer;
+
+        public void Dispose()
+        {
+            _scope = null;
+            if (ReferenceEquals(_current.Value, this))
+            {
+                _current.Value = Outer;
+            }
+        }
+    }
 }

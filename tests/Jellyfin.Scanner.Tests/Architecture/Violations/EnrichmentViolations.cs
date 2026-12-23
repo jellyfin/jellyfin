@@ -54,6 +54,33 @@ public class QueueRefreshingEnricher
 }
 
 /// <summary>
+/// Violation: a Stage 3 type that shows an item to the whole server before it is saved.
+/// </summary>
+public class ParentCachingEnricher
+{
+    private readonly ILibraryManager _libraryManager;
+
+    public ParentCachingEnricher(ILibraryManager libraryManager)
+    {
+        _libraryManager = libraryManager;
+    }
+
+    public void Enrich(IdentifiedItem item) => _libraryManager.RegisterItem(item.Containers[0].Item);
+}
+
+/// <summary>
+/// Violation: a Stage 3 type that decides on its own what others can look up.
+/// </summary>
+public static class ItemSharingEnricher
+{
+    public static void Enrich(ScanContext context, Action enrich)
+    {
+        using var connection = context.Scope.Connect();
+        enrich();
+    }
+}
+
+/// <summary>
 /// Violation: a Stage 3 type that builds its own pipeline, inside a lambda.
 /// </summary>
 public sealed class ChannelEnricher

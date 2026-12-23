@@ -41,11 +41,6 @@ internal sealed class InMemoryLibraryManager
     public InMemoryKnownItems KnownItems { get; }
 
     /// <summary>
-    /// Gets what is in the cache of the library manager, which is preferred over what is stored.
-    /// </summary>
-    public ConcurrentDictionary<Guid, BaseItem> Cache { get; } = new();
-
-    /// <summary>
     /// Gets the stored people by item.
     /// </summary>
     public Dictionary<Guid, IReadOnlyList<PersonInfo>> People { get; } = [];

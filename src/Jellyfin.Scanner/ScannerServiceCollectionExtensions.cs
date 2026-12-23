@@ -314,7 +314,6 @@ public static class ScannerServiceCollectionExtensions
         services.AddSingleton<NewestMediaUpdater>();
         services.AddSingleton<ItemFileCleaner>();
         services.AddSingleton<VersionImages>();
-        services.AddSingleton<UserDataKeyReader>();
         services.AddSingleton<UserDataHeirFinder>();
         services.AddSingleton<LibraryEventPublisher>();
         services.AddSingleton<MetadataSaveQueue>();

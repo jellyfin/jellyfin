@@ -188,7 +188,6 @@ internal static partial class ScannerArchitectureRules
             nameof(ILibraryManager) + "." + nameof(ILibraryManager.FindByPath),
             nameof(ILibraryManager) + "." + nameof(ILibraryManager.GetItemList),
             nameof(ILibraryManager) + "." + nameof(ILibraryManager.GetPeople),
-            nameof(ILibraryManager) + "." + nameof(ILibraryManager.RegisterItem),
             nameof(IProviderManager) + "." + nameof(IProviderManager.GetImageProviders),
             nameof(IProviderManager) + "." + nameof(IProviderManager.GetMetadataProviders),
             nameof(IProviderManager) + "." + nameof(IProviderManager.GetMetadataSavers)

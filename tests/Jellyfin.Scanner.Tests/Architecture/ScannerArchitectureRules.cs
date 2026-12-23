@@ -241,6 +241,8 @@ internal static partial class ScannerArchitectureRules
         Planning(rootNamespace),
         ItemWrites(rootNamespace),
         Locks(rootNamespace),
+        ItemCache(rootNamespace),
+        ItemSharing(rootNamespace),
         .. Services(rootNamespace),
         .. CreateFolderOrder(rootNamespace)
     ];
@@ -340,6 +342,22 @@ internal static partial class ScannerArchitectureRules
         => new("Nothing uses plain locks", [rootNamespace], IsLock);
 
     /// <summary>
+    /// Creates the rule that keeps items out of the cache of the server until they are saved.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule ItemCache(string rootNamespace)
+        => new("Only saved items get into the cache that the whole server uses", [rootNamespace], IsItemPublishing);
+
+    /// <summary>
+    /// Creates the rule that limits who can let others find items that are not saved.
+    /// </summary>
+    /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
+    /// <returns>The rule.</returns>
+    public static ArchitectureRule ItemSharing(string rootNamespace)
+        => new("Unsaved items are only shared for lookups by ID", [rootNamespace], IsItemSharing);
+
+    /// <summary>
     /// Creates the rules that keep every folder from using a later one.
     /// </summary>
     /// <param name="rootNamespace">The root namespace, for example <c>Jellyfin.Scanner</c>.</param>
@@ -412,6 +430,20 @@ internal static partial class ScannerArchitectureRules
     /// <param name="target">The referenced type or member.</param>
     /// <returns><c>true</c> if it is.</returns>
     public static bool IsLock(MemberInfo target) => (target as Type ?? target.DeclaringType) is { } type && (type == typeof(Lock) || type == typeof(Monitor));
+
+    /// <summary>
+    /// Checks whether a referenced member puts an item in the cache of the library manager.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsItemPublishing(MemberInfo target) => target is MethodBase { Name: nameof(ILibraryManager.RegisterItem) } method && method.DeclaringType == typeof(ILibraryManager);
+
+    /// <summary>
+    /// Checks whether a referenced member lets others find items that are not saved.
+    /// </summary>
+    /// <param name="target">The referenced type or member.</param>
+    /// <returns><c>true</c> if it does.</returns>
+    public static bool IsItemSharing(MemberInfo target) => target is MethodBase { Name: nameof(FileScanScope.Connect) } method && method.DeclaringType == typeof(FileScanScope);
 
     /// <summary>
     /// Checks whether a referenced member creates a plan or something in it, or belongs to the planner.
