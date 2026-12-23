@@ -249,7 +249,12 @@ internal sealed class LinkedChildWriter
             .SelectMany(v => storedLinks[v.Id].Where(e => e.ChildType == DbLinkedChildType.LocalAlternateVersion && !versionsByVideo[v.Id].Contains(e.ChildId)))
             .Select(e => (VersionId: e.ChildId, VideoId: e.ParentId))
             .ToHashSet();
-        return droppedIds.Count == 0 ? [] : _context.BaseItems
+        if (droppedIds.Count == 0)
+        {
+            return [];
+        }
+
+        return _context.BaseItems
             .WhereOneOrMany(droppedIds.Select(d => d.VersionId).Distinct().ToList(), e => e.Id)
             .AsEnumerable()
             .Where(e => e.OwnerId is { } ownerId && droppedIds.Contains((e.Id, ownerId)))

@@ -136,13 +136,15 @@ internal sealed class StoredItems
     {
         var ids = folders.Select(f => f.Id).ToHashSet();
         var itemIds = _itemRepository.GetKnownChildren(ids.ToList()).Where(c => ids.Contains(c.ParentId)).Select(c => c.ItemId).Distinct().ToArray();
-        var children = (itemIds.Length == 0 ? [] : Find(
-            q =>
+        var found = itemIds.Length == 0
+            ? []
+            : Find(q =>
             {
                 q.ItemIds = itemIds;
                 q.IncludeOwnedItems = false;
                 q.IncludeAlternateVersions = false;
-            })).ToLookup(i => i.ParentId);
+            });
+        var children = found.ToLookup(i => i.ParentId);
 
         var subfolders = folders.Where(f => f is MusicArtist or MusicAlbum).SelectMany(f => children[f.Id]).OfType<Folder>().ToList();
         if (subfolders.Count > 0)
@@ -185,10 +187,20 @@ internal sealed class StoredItems
             });
         var seasons = items.OfType<Season>().DistinctBy(s => s.Id).ToDictionary(s => s.Id);
 
+        return items.ToLookup(GetSeriesId);
+
         // Where they are is more certain than what they say themselves.
-        return items.ToLookup(i => ids.Contains(i.ParentId) ? i.ParentId
-            : seasons.GetValueOrDefault(i.ParentId)?.ParentId is { } parentId && ids.Contains(parentId) ? parentId
-            : ((IHasSeries)i).SeriesId);
+        Guid GetSeriesId(BaseItem item)
+        {
+            if (ids.Contains(item.ParentId))
+            {
+                return item.ParentId;
+            }
+
+            return seasons.GetValueOrDefault(item.ParentId)?.ParentId is { } parentId && ids.Contains(parentId)
+                ? parentId
+                : ((IHasSeries)item).SeriesId;
+        }
     }
 
     /// <summary>

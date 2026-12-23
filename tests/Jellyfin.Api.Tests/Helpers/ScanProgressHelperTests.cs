@@ -133,6 +133,6 @@ public class ScanProgressHelperTests
         fileSystem.Setup(f => f.AreEqual(It.IsAny<string>(), It.IsAny<string>())).Returns((string a, string b) => a == b);
         fileSystem.Setup(f => f.ContainsSubPath(It.IsAny<string>(), It.IsAny<string>())).Returns((string parent, string path) => path.StartsWith(parent + "/", StringComparison.Ordinal));
         IReadOnlyList<ActiveScan> scans = [scan];
-        return ScanProgressHelper.FindForItem(scans, item, libraryManager.Object, fileSystem.Object).Any();
+        return ScanProgressHelper.FindForItem(scans, item, libraryManager.Object, fileSystem.Object).Count > 0;
     }
 }

@@ -530,7 +530,7 @@ namespace Emby.Server.Implementations.Playlists
             ArgumentException.ThrowIfNullOrEmpty(folderPath);
             ArgumentException.ThrowIfNullOrEmpty(fileAbsolutePath);
 
-            if (!folderPath.EndsWith(Path.DirectorySeparatorChar))
+            if (!folderPath.EndsWith(Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
                 folderPath += Path.DirectorySeparatorChar;
             }

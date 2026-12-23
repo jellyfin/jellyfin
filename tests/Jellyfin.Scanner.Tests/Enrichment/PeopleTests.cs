@@ -24,9 +24,10 @@ public sealed class PeopleTests : IDisposable
 
     public PeopleTests()
     {
-        _host = new EnrichmentHost([new FakeLocalProvider<Movie>("Nfo", info => _found.GetValueOrDefault(info.Path) is { } people
+        var provider = new FakeLocalProvider<Movie>("Nfo", info => _found.GetValueOrDefault(info.Path) is { } people
             ? new MetadataResult<Movie> { HasMetadata = true, Item = new Movie(), People = people }
-            : null)]);
+            : null);
+        _host = new EnrichmentHost([provider]);
     }
 
     public void Dispose() => _host.Dispose();

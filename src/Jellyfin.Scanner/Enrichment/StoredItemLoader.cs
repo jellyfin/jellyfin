@@ -76,10 +76,10 @@ internal sealed class StoredItemLoader
     /// <param name="source">The identified video.</param>
     /// <param name="paths">The paths of the versions and parts.</param>
     /// <returns>Those that are stored, by path. None for a new video, whose files are nearly always new as well.</returns>
-    public IReadOnlyDictionary<string, VideoItem> GetOtherFiles(IdentifiedItem source, IEnumerable<string> paths)
-        => source.ExistingItemId is null ? _noFiles
-            : _preloadedItems.TryGet(source, out var preloaded) && preloaded.OtherFiles is { } files ? files
-            : paths.Select(p => _libraryManager.FindByPath(p, false)).OfType<VideoItem>().DistinctBy(v => v.Path, IdentityKey.PathComparer).ToDictionary(v => v.Path, IdentityKey.PathComparer);
+    public IReadOnlyDictionary<string, VideoItem> GetOtherFiles(IdentifiedItem source, IEnumerable<string> paths) =>
+        source.ExistingItemId is null ? _noFiles :
+        _preloadedItems.TryGet(source, out var preloaded) && preloaded.OtherFiles is { } files ? files :
+        paths.Select(p => _libraryManager.FindByPath(p, false)).OfType<VideoItem>().DistinctBy(v => v.Path, IdentityKey.PathComparer).ToDictionary(v => v.Path, IdentityKey.PathComparer);
 
     /// <summary>
     /// Gets the stored episodes of a season.

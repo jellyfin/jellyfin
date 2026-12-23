@@ -132,11 +132,14 @@ internal static class UserDataWriter
             AudioStreamIndex = data.AudioStreamIndex,
             IsFavorite = data.IsFavorite,
             LastPlayedDate = data.LastPlayedDate,
+            LastSkippedDate = data.LastSkippedDate,
             Likes = data.Likes,
+            PartiallyPlayed = data.PartiallyPlayed,
             PlaybackPositionTicks = data.PlaybackPositionTicks,
             PlayCount = data.PlayCount,
             Played = data.Played,
             Rating = data.Rating,
+            SkipCount = data.SkipCount,
             SubtitleStreamIndex = data.SubtitleStreamIndex
         };
 }

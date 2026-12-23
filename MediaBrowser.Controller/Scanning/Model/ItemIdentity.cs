@@ -138,10 +138,11 @@ public sealed class ItemIdentity
             return false;
         }
 
-        return type == typeof(MusicAlbum).FullName ? Contains(_albumProviders, provider)
-            : type == typeof(MusicArtist).FullName ? Contains(_artistProviders, provider)
-            : type == typeof(Audio).FullName ? Contains(_trackProviders, provider)
-            : !string.Equals(provider, nameof(MetadataProvider.TmdbCollection), StringComparison.OrdinalIgnoreCase);
+        return
+            type == typeof(MusicAlbum).FullName ? Contains(_albumProviders, provider) :
+            type == typeof(MusicArtist).FullName ? Contains(_artistProviders, provider) :
+            type == typeof(Audio).FullName ? Contains(_trackProviders, provider) :
+            !string.Equals(provider, nameof(MetadataProvider.TmdbCollection), StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Contains(string[] providers, string provider) => providers.Contains(provider, StringComparer.OrdinalIgnoreCase);

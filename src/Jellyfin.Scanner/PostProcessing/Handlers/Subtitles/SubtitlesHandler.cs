@@ -90,7 +90,7 @@ internal sealed class SubtitlesHandler : ItemJobHandler<Video>
 
         // The other versions have their own jobs.
         var id = item.Id.ToString("N", CultureInfo.InvariantCulture);
-        var source = item.GetMediaSources(false).FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+        var source = item.GetMediaSources().FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
         if (source is null)
         {
             return false;

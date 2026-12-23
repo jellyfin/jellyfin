@@ -101,7 +101,7 @@ internal sealed class SidecarHintReader
         }
 
         var end = text.LastIndexOf("</", StringComparison.Ordinal);
-        end = end < 0 ? -1 : text.IndexOf('>', end);
+        end = end < 0 ? -1 : text.IndexOf('>', end, StringComparison.Ordinal);
 
         var items = SplitItems(text[..(end + 1)]).Select(ReadItem).OfType<SidecarHints>().ToList();
         var hints = items.Count > 1 ? Combine(items) : items.FirstOrDefault();

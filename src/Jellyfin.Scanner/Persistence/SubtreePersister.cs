@@ -100,8 +100,9 @@ internal sealed class SubtreePersister
             StartedUtc = subtree.StartedUtc,
             AddedItems = subtree.AddedItems
         };
-        return subtree.IsLastOfLibrary ? input with { RemovedFiles = subtree.RemovedFiles.GetAll() }
-            : CanHaveNewFiles(input) ? input with { MovableFiles = subtree.RemovedFiles.GetAll() }
-            : input;
+        return
+            subtree.IsLastOfLibrary ? input with { RemovedFiles = subtree.RemovedFiles.GetAll() } :
+            CanHaveNewFiles(input) ? input with { MovableFiles = subtree.RemovedFiles.GetAll() } :
+            input;
     }
 }

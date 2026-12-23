@@ -148,11 +148,12 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     }
 
     // Containers are in the right order already.
-    private static int GetLevel(PlanItem item)
-        => item.Container is not null ? 0
-            : item.Primary is not null ? 2
-            : item.Item.ExtraType is not null ? 3
-            : item.Item.IsFolder ? 0 : 1;
+    private static int GetLevel(PlanItem item) =>
+        item.Container is not null ? 0 :
+        item.Primary is not null ? 2 :
+        item.Item.ExtraType is not null ? 3 :
+        item.Item.IsFolder ? 0 :
+        1;
 
     private static PersistenceOperation CreateSave(PlanItem item, IReadOnlyList<Guid> libraryIds)
     {

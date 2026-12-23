@@ -68,17 +68,20 @@ internal sealed class DotIgnoreFileRule : IScanIgnoreRule
     {
         var ignoreFile = FindIgnoreFile(Path.TrimEndingDirectorySeparator(root.Path), CreateCache(root));
 
-        return ignoreFile is null
-            ? []
-            :
-            [
-                new LibraryScanExclusion
-                {
-                    SourcePath = ignoreFile.Path,
-                    Patterns = ignoreFile.Patterns,
-                    ExcludesEverything = ignoreFile.ExcludesEverything
-                }
-            ];
+        if (ignoreFile is null)
+        {
+            return [];
+        }
+
+        return
+        [
+            new LibraryScanExclusion
+            {
+                SourcePath = ignoreFile.Path,
+                Patterns = ignoreFile.Patterns,
+                ExcludesEverything = ignoreFile.ExcludesEverything
+            }
+        ];
     }
 
     private IgnoreFile? FindIgnoreFile(string directory, IgnoreFileCache cache)

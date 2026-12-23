@@ -280,7 +280,7 @@ public class ByNameTests
         await using var host = await PersistenceHost.CreateAsync(library);
         await host.ScanAsync();
         Assert.Contains("Guest", GetNames<MusicArtist>(host));
-        var artist = host.GetItems().OfType<MusicArtist>().Single(a => a.Name.StartsWith('B') || a.Name.StartsWith('b'));
+        var artist = host.GetItems().OfType<MusicArtist>().Single(a => a.Name.StartsWith('B', StringComparison.Ordinal) || a.Name.StartsWith('b', StringComparison.Ordinal));
 
         host.Remove(Track);
         await ScanArtistAsync();

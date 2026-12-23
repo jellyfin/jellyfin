@@ -207,7 +207,7 @@ public class DotIgnoreFileRuleTests
         var exclusion = Assert.Single(_rule.GetLibraryExclusions(ScanContextFactory.Create(_fileSystem, _root).Root));
 
         Assert.Equal(Path.Combine(_root, ".ignore"), exclusion.SourcePath);
-        Assert.Equal(["*.tmp", "extras/"], exclusion.Patterns.Where(p => !p.StartsWith('#')));
+        Assert.Equal(["*.tmp", "extras/"], exclusion.Patterns.Where(p => !p.StartsWith('#', StringComparison.Ordinal)));
         Assert.False(exclusion.ExcludesEverything);
     }
 

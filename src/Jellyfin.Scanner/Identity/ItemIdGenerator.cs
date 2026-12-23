@@ -47,11 +47,12 @@ internal sealed class ItemIdGenerator : IItemIdGenerator
         where T : BaseItem
     {
         var type = typeof(T);
-        return type == typeof(Person) ? _libraryManager.GetPersonId(name)
-            : type == typeof(Genre) ? _libraryManager.GetGenreId(name)
-            : type == typeof(MusicGenre) ? _libraryManager.GetMusicGenreId(name)
-            : type == typeof(Studio) ? _libraryManager.GetStudioId(name)
-            : type == typeof(MusicArtist) ? _libraryManager.GetArtistId(name)
-            : throw new NotSupportedException($"{type.Name} is not found by its name.");
+        return
+            type == typeof(Person) ? _libraryManager.GetPersonId(name) :
+            type == typeof(Genre) ? _libraryManager.GetGenreId(name) :
+            type == typeof(MusicGenre) ? _libraryManager.GetMusicGenreId(name) :
+            type == typeof(Studio) ? _libraryManager.GetStudioId(name) :
+            type == typeof(MusicArtist) ? _libraryManager.GetArtistId(name) :
+            throw new NotSupportedException($"{type.Name} is not found by its name.");
     }
 }

@@ -262,6 +262,46 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         Assert.Empty(unrelated.UserData!);
     }
 
+    // The rows are written again under the keys of the new item. Goes through all columns, so that it fails for one that is added later.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UserDataOfDeletedItem_IsMovedWithAllColumns(bool hasReplacement)
+    {
+        var columns = typeof(UserData).GetProperties()
+            .Where(c => c.Name is not (nameof(UserData.ItemId) or nameof(UserData.Item) or nameof(UserData.UserId) or nameof(UserData.User) or nameof(UserData.CustomDataKey) or nameof(UserData.RetentionDate)))
+            .ToList();
+        var old = CreateMovie("a");
+        await ApplyAsync(Save(old));
+        var data = new UserData { ItemId = old.Id, Item = null, UserId = _userId, User = null, CustomDataKey = "tmdb" };
+        foreach (var (index, column) in columns.Index())
+        {
+            var type = Nullable.GetUnderlyingType(column.PropertyType) ?? column.PropertyType;
+            object value = type == typeof(bool) ? true : type == typeof(DateTime) ? new DateTime(2020, 1, index + 1, 0, 0, 0, DateTimeKind.Utc) : Convert.ChangeType(index + 1, type, CultureInfo.InvariantCulture);
+            column.SetValue(data, value);
+        }
+
+        using (var context = CreateDbContext())
+        {
+            context.UserData.Add(data);
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var other = CreateMovie("b");
+        await (hasReplacement
+            ? ApplyAsync(Save(other, keys: "path"), Delete(old, other.Id))
+            : ApplyAsync(Save(other, keys: ["tmdb", "path"]), Delete(old)));
+        if (!hasReplacement)
+        {
+            await ApplyAsync(Save(other, keys: ["tmdb", "path"]));
+        }
+
+        using var result = CreateDbContext();
+        var rows = result.UserData.Where(e => e.ItemId.Equals(other.Id)).ToList();
+        Assert.NotEmpty(rows);
+        Assert.All(rows, r => Assert.All(columns, c => Assert.Equal((c.Name, c.GetValue(data)), (c.Name, c.GetValue(r)))));
+    }
+
     // An item that was there all the time keeps what the user did with it, unless it takes the place of the deleted one.
     [Theory]
     [InlineData(false, false, 2)]

@@ -3,6 +3,8 @@
 
   <PropertyGroup>
     <Nullable>enable</Nullable>
+    <!-- Compile async methods to runtime-async instead of compiler-generated state machines -->
+    <Features>$(Features);runtime-async=on</Features>
   </PropertyGroup>
 
   <PropertyGroup>

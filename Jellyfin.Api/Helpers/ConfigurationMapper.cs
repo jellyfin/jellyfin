@@ -59,7 +59,6 @@ public static class ConfigurationMapper
             PluginRepositories = config.PluginRepositories,
             EnableExternalContentInSuggestions = config.EnableExternalContentInSuggestions,
             ImageExtractionTimeoutMs = config.ImageExtractionTimeoutMs,
-            PathSubstitutions = config.PathSubstitutions,
             EnableSlowResponseWarning = config.EnableSlowResponseWarning,
             SlowResponseThresholdMs = config.SlowResponseThresholdMs,
             CorsHosts = config.CorsHosts,
@@ -126,7 +125,6 @@ public static class ConfigurationMapper
             PluginRepositories = dto.PluginRepositories,
             EnableExternalContentInSuggestions = dto.EnableExternalContentInSuggestions,
             ImageExtractionTimeoutMs = dto.ImageExtractionTimeoutMs,
-            PathSubstitutions = dto.PathSubstitutions,
             EnableSlowResponseWarning = dto.EnableSlowResponseWarning,
             SlowResponseThresholdMs = dto.SlowResponseThresholdMs,
             CorsHosts = dto.CorsHosts,
@@ -376,7 +374,6 @@ public static class ConfigurationMapper
             UserId = config.UserId,
             ReleaseDateFormat = config.ReleaseDateFormat,
             SaveImagePathsInNfo = config.SaveImagePathsInNfo,
-            EnablePathSubstitution = config.EnablePathSubstitution,
             EnableExtraThumbsDuplication = config.EnableExtraThumbsDuplication,
         };
     }
@@ -393,7 +390,6 @@ public static class ConfigurationMapper
             UserId = dto.UserId,
             ReleaseDateFormat = dto.ReleaseDateFormat,
             SaveImagePathsInNfo = dto.SaveImagePathsInNfo,
-            EnablePathSubstitution = dto.EnablePathSubstitution,
             EnableExtraThumbsDuplication = dto.EnableExtraThumbsDuplication,
         };
     }

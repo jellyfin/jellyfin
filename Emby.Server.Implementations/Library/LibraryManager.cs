@@ -701,7 +701,7 @@ namespace Emby.Server.Implementations.Library
                 list.Add(_pathManager.GetChapterImageFolderPath(video));
 
                 // Subtitles and attachments
-                foreach (var mediaSource in item.GetMediaSources(false))
+                foreach (var mediaSource in item.GetMediaSources())
                 {
                     var subtitleFolder = _pathManager.GetSubtitleFolderPath(mediaSource.Id);
                     if (subtitleFolder is not null)
@@ -1986,6 +1986,22 @@ namespace Emby.Server.Implementations.Library
         {
             ArgumentNullException.ThrowIfNull(item);
 
+            if (await RefreshImagesAsync(item, forceUpdate).ConfigureAwait(false))
+            {
+                await _persistenceService.SaveImagesAsync(item).ConfigureAwait(false);
+            }
+
+            RegisterItem(item);
+        }
+
+        /// <summary>
+        /// Refreshes the dimensions, blurhash and modification date of the item's images, without saving them.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="forceUpdate">Whether to refresh every image instead of only the outdated ones.</param>
+        /// <returns><c>true</c> if any image was refreshed.</returns>
+        private async Task<bool> RefreshImagesAsync(BaseItem item, bool forceUpdate)
+        {
             var outdated = forceUpdate
                 ? item.ImageInfos.Where(i => i.Path is not null).ToArray()
                 : item.ImageInfos.Where(ImageNeedsRefresh).ToArray();
@@ -1998,8 +2014,7 @@ namespace Emby.Server.Implementations.Library
             // Skip image processing if current or live tv show
             if (outdated.Length == 0 || isLiveTvShow)
             {
-                RegisterItem(item);
-                return;
+                return false;
             }
 
             foreach (var img in outdated)
@@ -2080,9 +2095,7 @@ namespace Emby.Server.Implementations.Library
 
             item.ValidateImages();
 
-            await _persistenceService.SaveImagesAsync(item).ConfigureAwait(false);
-
-            RegisterItem(item);
+            return true;
         }
 
         /// <inheritdoc />
@@ -2094,7 +2107,16 @@ namespace Emby.Server.Implementations.Library
                 item.OnMetadataChanged();
 
                 item.DateLastSaved = DateTime.UtcNow;
-                await RunMetadataSavers(item, updateReason).ConfigureAwait(false);
+                if (item.IsFileProtocol)
+                {
+                    await ProviderManager.SaveMetadataAsync(item, updateReason).ConfigureAwait(false);
+                }
+
+                // SaveItems stores the images with the item, so they are only refreshed here. Saving them
+                // on their own first fails for an item that has no row yet, such as a cached extra whose
+                // owner was deleted and replaced.
+                await RefreshImagesAsync(item, updateReason >= ItemUpdateType.ImageUpdate).ConfigureAwait(false);
+                RegisterItem(item);
 
                 // Modify again, so saved value is after write time of externally saved metadata
                 item.DateLastSaved = DateTime.UtcNow;
@@ -2292,8 +2314,8 @@ namespace Emby.Server.Implementations.Library
             // List.Find is more performant than FirstOrDefault due to enumerator allocation
             return GetCollectionFolders(item)
                 .Find(folder => folder is CollectionFolder) is CollectionFolder collectionFolder2
-                ? collectionFolder2.GetLibraryOptions()
-                : new LibraryOptions();
+                    ? collectionFolder2.GetLibraryOptions()
+                    : new LibraryOptions();
         }
 
         public CollectionType? GetContentType(BaseItem item)
@@ -2836,19 +2858,6 @@ namespace Emby.Server.Implementations.Library
                 Name = VideoResolver.TryCleanString(result.Name, namingOptions, out var newName) ? newName : result.Name,
                 Year = result.Year
             };
-        }
-
-        public string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem)
-        {
-            foreach (var map in _configurationManager.Configuration.PathSubstitutions)
-            {
-                if (path.TryReplaceSubPath(map.From, map.To, out var newPath))
-                {
-                    return newPath;
-                }
-            }
-
-            return path;
         }
 
         public IReadOnlyList<PersonInfo> GetPeople(InternalPeopleQuery query)

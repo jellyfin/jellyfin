@@ -149,7 +149,7 @@ public class FullScanTests
         var left = library.Files.Except(files).ToList();
         foreach (var file in files)
         {
-            for (var i = file.LastIndexOf('/'); i > 0 && !left.Exists(f => f.StartsWith(file[..(i + 1)], StringComparison.Ordinal)); i = file.LastIndexOf('/', i - 1))
+            for (var i = file.LastIndexOf('/', StringComparison.Ordinal); i > 0 && !left.Exists(f => f.StartsWith(file[..(i + 1)], StringComparison.Ordinal)); i = file.LastIndexOf('/', i - 1, StringComparison.Ordinal))
             {
                 host.Remove(file[..i]);
             }

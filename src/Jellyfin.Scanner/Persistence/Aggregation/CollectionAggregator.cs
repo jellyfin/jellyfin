@@ -78,10 +78,11 @@ internal sealed class CollectionAggregator : IScanAggregator
     {
         ArgumentNullException.ThrowIfNull(result);
 
-        var collections = result.Status != ScanStatus.Completed ? []
-            : IsOfLibraries(result.Request) ? GetCollections()
-            : _changedCollections.TryGetValue(result.Request, out var names) ? GetCollections(names)
-            : [];
+        var collections =
+            result.Status != ScanStatus.Completed ? [] :
+            IsOfLibraries(result.Request) ? GetCollections() :
+            _changedCollections.TryGetValue(result.Request, out var names) ? GetCollections(names) :
+            [];
         if (collections.Count == 0)
         {
             return null;

@@ -621,8 +621,13 @@ public class VersionTests
         encoder.Setup(e => e.GetMediaInfo(It.IsAny<MediaInfoRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync((MediaInfoRequest request, CancellationToken _) =>
         {
             _probes.Enqueue(request.MediaSource.Path);
-            return request.MediaSource.Path == _brokenPath ? throw new InvalidOperationException("Not a video.")
-                : request.MediaSource.Path.EndsWith(".srt", StringComparison.Ordinal) ? new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "subrip" }] }
+            if (request.MediaSource.Path == _brokenPath)
+            {
+                throw new InvalidOperationException("Not a video.");
+            }
+
+            return request.MediaSource.Path.EndsWith(".srt", StringComparison.Ordinal)
+                ? new MediaInfo { MediaStreams = [new() { Type = MediaStreamType.Subtitle, Codec = "subrip" }] }
                 : _media;
         });
         services.AddSingleton(encoder.Object);

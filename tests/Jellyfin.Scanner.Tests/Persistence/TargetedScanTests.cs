@@ -129,7 +129,7 @@ public class TargetedScanTests
                 host.Move(source, target);
                 paths.AddRange([host.GetPath(source), host.GetPath(target)]);
             }
-            else if (change.StartsWith('-'))
+            else if (change.StartsWith('-', StringComparison.Ordinal))
             {
                 host.Remove(change[1..]);
                 paths.Add(host.GetPath(change[1..]));

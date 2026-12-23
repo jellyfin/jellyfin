@@ -85,9 +85,10 @@ internal sealed class VideoTypeReader
     {
         using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var reader = new UdfReader(stream);
-        return reader.DirectoryExists("VIDEO_TS") ? IsoType.Dvd
-            : reader.DirectoryExists("BDMV") ? IsoType.BluRay
-            : null;
+        return
+            reader.DirectoryExists("VIDEO_TS") ? IsoType.Dvd :
+            reader.DirectoryExists("BDMV") ? IsoType.BluRay :
+            null;
     }
 
     private IsoType? GetIsoType(string path)
