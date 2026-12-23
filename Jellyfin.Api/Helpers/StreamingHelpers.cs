@@ -183,8 +183,8 @@ public static class StreamingHelpers
 
         if (string.IsNullOrEmpty(containerInternal))
         {
-            containerInternal = streamingRequest.Static ?
-                StreamBuilder.NormalizeMediaSourceFormatIntoSingleContainer(state.InputContainer, null, DlnaProfileType.Audio)
+            containerInternal = streamingRequest.Static
+                ? StreamBuilder.NormalizeMediaSourceFormatIntoSingleContainer(state.InputContainer, null, DlnaProfileType.Audio)
                 : GetOutputFileExtension(state, mediaSource);
         }
 
