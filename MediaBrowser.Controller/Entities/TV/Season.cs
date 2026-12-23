@@ -5,7 +5,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
 using Jellyfin.Data.Enums;
@@ -126,6 +125,12 @@ namespace MediaBrowser.Controller.Entities.TV
             var result = GetChildren(user, true, null).Count;
 
             return result;
+        }
+
+        /// <inheritdoc />
+        public override string GetInheritedOriginalLanguage()
+        {
+            return OriginalLanguage ?? Series?.GetInheritedOriginalLanguage();
         }
 
         public override string CreatePresentationUniqueKey()
