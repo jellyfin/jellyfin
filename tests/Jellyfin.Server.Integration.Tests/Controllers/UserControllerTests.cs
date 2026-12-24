@@ -165,6 +165,32 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         }
 
+        [Fact]
+        [Priority(3)]
+        public async Task UpdateUserPassword_NonAdmin_OnlyOwnPassword()
+        {
+            const string Username = "testUser02";
+            const string Password = "4randomPa$$word";
+
+            var adminClient = _factory.CreateClient();
+            adminClient.DefaultRequestHeaders.AddAuthHeader(_accessToken!);
+            var admin = await AuthHelper.GetUserDtoAsync(adminClient);
+
+            using var createResponse = await CreateUserByName(adminClient, new CreateUserByName { Name = Username, Password = Password });
+            Assert.Equal(HttpStatusCode.OK, createResponse.StatusCode);
+            var user = await createResponse.Content.ReadFromJsonAsync<UserDto>(_jsonOptions, TestContext.Current.CancellationToken);
+
+            var client = _factory.CreateClient();
+            client.DefaultRequestHeaders.AddAuthHeader(await AuthHelper.AuthenticateAsync(client, Username, Password));
+            var request = new UpdateUserPassword { CurrentPw = Password, NewPw = "newPa$$word" };
+
+            using var adminResponse = await UpdateUserPassword(client, admin.Id, request);
+            Assert.Equal(HttpStatusCode.Forbidden, adminResponse.StatusCode);
+
+            using var ownResponse = await UpdateUserPassword(client, user!.Id, request);
+            Assert.Equal(HttpStatusCode.NoContent, ownResponse.StatusCode);
+        }
+
         [Theory]
         [InlineData("")]
         [InlineData("/etc/passwd")]

@@ -5,6 +5,7 @@ using System.Security.Claims;
 using Jellyfin.Api.Constants;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller.Net;
 using Xunit;
@@ -94,6 +95,29 @@ namespace Jellyfin.Api.Tests.Helpers
             var principal = new ClaimsPrincipal(identity);
 
             Assert.Throws<SecurityException>(() => RequestHelpers.GetUserId(principal, requestUserId));
+        }
+
+        [Theory]
+        [InlineData(UserRoles.User, true, true)]
+        [InlineData(UserRoles.User, false, false)]
+        [InlineData(UserRoles.Administrator, true, true)]
+        [InlineData(UserRoles.Administrator, false, true)]
+        public static void AssertCanUpdateUser_RoleAndAccount_ReturnsExpected(string role, bool isOwnAccount, bool expected)
+        {
+            var user = new User("user", "authProvider", "resetProvider");
+            var authUserId = isOwnAccount ? user.Id : Guid.NewGuid();
+
+            var claims = new[]
+            {
+                new Claim(InternalClaimTypes.UserId, authUserId.ToString("N", CultureInfo.InvariantCulture)),
+                new Claim(InternalClaimTypes.IsApiKey, bool.FalseString),
+                new Claim(ClaimTypes.Role, role)
+            };
+
+            var identity = new ClaimsIdentity(claims, string.Empty);
+            var principal = new ClaimsPrincipal(identity);
+
+            Assert.Equal(expected, RequestHelpers.AssertCanUpdateUser(principal, user));
         }
 
         public static TheoryData<IReadOnlyList<ItemSortBy>, IReadOnlyList<SortOrder>, (ItemSortBy, SortOrder)[]> GetOrderBy_Success_TestData()
