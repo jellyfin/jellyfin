@@ -44,7 +44,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     private readonly IRecordingsManager? _previousRecordingsManager = Video.RecordingsManager;
     private readonly Guid _userId = Guid.NewGuid();
     private readonly CollectionFolder _library = new() { Id = Guid.NewGuid(), Name = "Library", Path = "/config/library", Tags = ["LibraryTag"] };
-    private readonly Folder _root = new() { Id = Guid.NewGuid(), Name = "Movies", Path = "/media/movies" };
+    private readonly Folder _root = new() { Id = Guid.NewGuid(), Name = "Movies", Path = GetPath("/media/movies") };
     private readonly BaseItemRepository _repository;
 
     public BaseItemRepositoryPlanTests()
@@ -54,16 +54,17 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         var libraryManager = new Mock<ILibraryManager>();
         libraryManager.Setup(l => l.GetCollectionFolders(It.IsAny<BaseItem>())).Returns([]);
         BaseItem.LibraryManager = libraryManager.Object;
+        var (dataPath, metadataPath) = (GetPath("/config"), GetPath("/config/metadata"));
         var configurationManager = Mock.Of<IServerConfigurationManager>(c => c.Configuration == new ServerConfiguration()
-            && c.ApplicationPaths.DataPath == "/config"
-            && c.ApplicationPaths.InternalMetadataPath == "/config/metadata");
+            && c.ApplicationPaths.DataPath == dataPath
+            && c.ApplicationPaths.InternalMetadataPath == metadataPath);
         BaseItem.ConfigurationManager = configurationManager;
         Video.RecordingsManager = Mock.Of<IRecordingsManager>();
 
-        // The data folder of the server is stored as a placeholder.
+        // The data folder of the server is stored as a placeholder. Only the tests that look for folders need the separator of the system.
         var appHost = new Mock<IServerApplicationHost>();
-        appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("/config/", "%Data%/", StringComparison.Ordinal)!);
-        appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("%Data%/", "/config/", StringComparison.Ordinal)!);
+        appHost.Setup(h => h.ReverseVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("/config/", "%Data%/", StringComparison.Ordinal).Replace(@"\config\", @"%Data%\", StringComparison.Ordinal)!);
+        appHost.Setup(h => h.ExpandVirtualPath(It.IsAny<string>())).Returns((string p) => p?.Replace("%Data%/", "/config/", StringComparison.Ordinal).Replace(@"%Data%\", @"\config\", StringComparison.Ordinal)!);
         _repository = new BaseItemRepository(
             CreateDbContextFactory(),
             appHost.Object,
@@ -130,7 +131,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         await ApplyAsync(Save(changed, CreateSource(changed, "New") with { WasProbed = false, MediaStreams = [] }));
 
         using var context = CreateDbContext();
-        Assert.Equal("/media/movies/b.mkv", context.BaseItems.Single(e => e.Id.Equals(movie.Id)).Path);
+        Assert.Equal(GetPath("/media/movies/b.mkv"), context.BaseItems.Single(e => e.Id.Equals(movie.Id)).Path);
         Assert.Equal(["Drama", "New"], context.ItemValues.Where(v => v.Type == ItemValueType.Genre).Select(v => v.Value).ToList().Order());
         Assert.Equal("New", context.PeopleBaseItemMap.Select(p => p.People.Name).Single());
 
@@ -528,40 +529,43 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     [InlineData("/config", true, "/config/library/d.mkv")]
     [InlineData("/Config/", true, "/config/library/d.mkv")]
     [InlineData("/conf", true)]
-    [InlineData("/", true, "/config/library/d.mkv", "/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv")]
+    [InlineData("/", true, "/config/library/d.mkv", "/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/c.mkv")]
     public async Task KnownFiles_CanBeLimitedToAFolder(string path, bool includesSubfolders, params string[] expected)
     {
-        string[] paths = ["/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv", "/config/library/d.mkv"];
-        var movies = paths.Select(p => new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id }).ToList();
+        string[] paths = ["/media/movies/A/a.mkv", "/media/movies/A/Sub/b.mkv", "/media/movies/A 2/a.mkv", "/media/movies/c.mkv", "/config/library/d.mkv"];
+        var movies = paths.Select(GetPath).Select(p => new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id }).ToList();
         await ApplyAsync(movies.Select(m => Save(m, CreateSource(m, "Actor") with
         {
             MediaStreams = [new MediaStream { Index = 0, Type = MediaStreamType.Subtitle, IsExternal = true, Path = m.Path + ".srt" }]
         })).ToArray());
 
         var files = new List<KnownFile>();
-        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, new FolderScope(path, includesSubfolders), CancellationToken.None))
+        await foreach (var file in _repository.GetKnownFilesAsync(_library.Id, new FolderScope(GetPath(path), includesSubfolders), CancellationToken.None))
         {
             files.Add(file);
         }
 
-        Assert.Equal(expected.Order(StringComparer.Ordinal), files.Select(f => f.Path).Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Select(GetPath).Order(StringComparer.Ordinal), files.Select(f => f.Path).Order(StringComparer.Ordinal));
         Assert.All(files, f => Assert.Equal([f.Path + ".srt"], f.ExternalFilePaths));
     }
 
     // On Windows, the case of a path makes no difference. The database only knows that for ASCII letters.
     [Theory]
-    [InlineData("/Media/MOVIES/a", true, "/media/movies/A/a.mkv", "/media/movies/A/É.mkv", "/media/movies/a/x.mkv")]
-    [InlineData("/Media/MOVIES", false, "/media/movies/c.mkv")]
-    [InlineData("/media/movies/É", true, "/media/movies/A/a.mkv", "/media/movies/A/É.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv")]
-    public async Task KnownFiles_CanBeLimitedWithoutLookingAtTheCase(string path, bool includesSubfolders, params string[] expected)
+    [InlineData("/media/movies/A", true, false, "/media/movies/A/a.mkv", "/media/movies/A/É.mkv")]
+    [InlineData("/media/movies/a", true, false, "/media/movies/a/x.mkv")]
+    [InlineData("/Media/MOVIES", true, false)]
+    [InlineData("/Media/MOVIES/a", true, true, "/media/movies/A/a.mkv", "/media/movies/A/É.mkv", "/media/movies/a/x.mkv")]
+    [InlineData("/Media/MOVIES", false, true, "/media/movies/c.mkv")]
+    [InlineData("/media/movies/É", true, true, "/media/movies/A/a.mkv", "/media/movies/A/É.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv")]
+    public async Task LimitToFolder_OnlyLooksAtTheCaseIfItMatters(string path, bool includesSubfolders, bool ignoresCase, params string[] expected)
     {
         string[] paths = ["/media/movies/A/a.mkv", "/media/movies/A/É.mkv", "/media/movies/A 2/a.mkv", "/media/movies/a/x.mkv", "/media/movies/c.mkv"];
-        await ApplyAsync(paths.Select(p => Save(new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id })).ToArray());
+        await ApplyAsync(paths.Select(GetPath).Select(p => Save(new Movie { Id = Guid.NewGuid(), Name = p, Path = p, ParentId = _root.Id })).ToArray());
 
         using var context = CreateDbContext();
-        var found = BaseItemRepository.LimitToFolder(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")), path, includesSubfolders, ignoresCase: true, hasDataFolders: false).Select(e => e.Path!).ToList();
+        var found = BaseItemRepository.LimitToFolder(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")), GetPath(path), includesSubfolders, ignoresCase, hasDataFolders: false).Select(e => e.Path!).ToList();
 
-        Assert.Equal(expected.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Select(GetPath).Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
     }
 
     // Their folders are in the data folder of the server, and there can be many more of them than files.
@@ -580,7 +584,7 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
         async Task<int[]> CountAsync() =>
         [
             await CountStepsAsync(async () => Assert.Equal(20, await _repository.GetKnownFilesAsync(_library.Id, scope, CancellationToken.None).CountAsync())),
-            await CountStepsAsync(async () => Assert.Empty(await _repository.GetKnownFoldersAsync(_library.Id, new FolderScope("/media/movies/a1"), CancellationToken.None))),
+            await CountStepsAsync(async () => Assert.Empty(await _repository.GetKnownFoldersAsync(_library.Id, new FolderScope(GetPath("/media/movies/a1")), CancellationToken.None))),
             await CountStepsAsync(() =>
             {
                 Assert.Equal(20, _repository.GetKnownFileItems(_library.Id, scope).Count);
@@ -599,7 +603,9 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     [Fact]
     public async Task KnownItemsOfAFolder_DoNotReadTheRestOfTheLibrary()
     {
-        var scope = new FolderScope("/media/movies/A");
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The index on the path does not help if the case makes no difference");
+
+        var scope = new FolderScope(GetPath("/media/movies/A"));
         await AddAsync("A", 10);
         var alone = await CountAsync();
         await AddAsync("B", 500);
@@ -673,12 +679,12 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     [Fact]
     public async Task KnownFolders_CanBeLimitedToAFolder()
     {
-        var series = new[] { "A", "A 2" }.Select(n => new Series { Id = Guid.NewGuid(), Name = n, Path = "/media/movies/" + n, ParentId = _root.Id, ImageInfos = [new ItemImageInfo { Path = $"/media/movies/{n}/poster.jpg" }] }).ToList();
-        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", Path = "/media/movies/A/Season 1", ParentId = series[0].Id, SeriesId = series[0].Id };
+        var series = new[] { "A", "A 2" }.Select(n => new Series { Id = Guid.NewGuid(), Name = n, Path = GetPath("/media/movies/" + n), ParentId = _root.Id, ImageInfos = [new ItemImageInfo { Path = $"/media/movies/{n}/poster.jpg" }] }).ToList();
+        var season = new Season { Id = Guid.NewGuid(), Name = "Season 1", Path = GetPath("/media/movies/A/Season 1"), ParentId = series[0].Id, SeriesId = series[0].Id };
         var withoutFolder = new Season { Id = Guid.NewGuid(), Name = "Season 2", ParentId = series[0].Id, SeriesId = series[0].Id };
         await ApplyAsync([.. series.Select(s => Save(s)), Save(season), Save(withoutFolder)]);
 
-        var folders = await _repository.GetKnownFoldersAsync(_library.Id, new FolderScope("/media/movies/A"), CancellationToken.None);
+        var folders = await _repository.GetKnownFoldersAsync(_library.Id, new FolderScope(GetPath("/media/movies/A")), CancellationToken.None);
 
         Assert.Equal([series[0].Path, season.Path], folders.Select(f => f.Path).Order(StringComparer.Ordinal));
         Assert.Equal(["/media/movies/A/poster.jpg"], folders.Single(f => f.ItemId.Equals(series[0].Id)).ImagePaths);
@@ -744,11 +750,11 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
     public async Task KnownFileItems_CanBeLimitedToAFolderOrAnOwner()
     {
         var (movie, other) = (CreateMovie("A/a"), CreateMovie("A 2/a"));
-        var trailer = new Trailer { Id = Guid.NewGuid(), Name = "Trailer", Path = "/media/movies/A/trailers/t.mkv", OwnerId = movie.Id, ExtraType = ExtraType.Trailer };
+        var trailer = new Trailer { Id = Guid.NewGuid(), Name = "Trailer", Path = GetPath("/media/movies/A/trailers/t.mkv"), OwnerId = movie.Id, ExtraType = ExtraType.Trailer };
         await ApplyAsync(Save(movie), Save(other), Save(trailer));
 
-        Assert.Equal(new[] { movie.Id, trailer.Id }.Order(), _repository.GetKnownFileItems(_library.Id, new FolderScope("/media/movies/A")).Select(i => i.ItemId).Order());
-        Assert.Equal([movie.Id], _repository.GetKnownFileItems(_library.Id, new FolderScope("/media/movies/A", false)).Select(i => i.ItemId));
+        Assert.Equal(new[] { movie.Id, trailer.Id }.Order(), _repository.GetKnownFileItems(_library.Id, new FolderScope(GetPath("/media/movies/A"))).Select(i => i.ItemId).Order());
+        Assert.Equal([movie.Id], _repository.GetKnownFileItems(_library.Id, new FolderScope(GetPath("/media/movies/A"), false)).Select(i => i.ItemId));
         Assert.Equal([trailer.Id], _repository.GetKnownOwnedItems([movie.Id, other.Id]).Select(i => i.ItemId));
         Assert.Empty(_repository.GetKnownOwnedItems([]));
     }
@@ -970,12 +976,15 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
             Attachments = [new MediaAttachment { Index = 1, FileName = "font.ttf" }]
         };
 
+    // As the scanner stores it.
+    private static string GetPath(string path) => path.Replace('/', Path.DirectorySeparatorChar);
+
     private static T CreateFolder<T>(string path, Folder parent)
         where T : Folder, new()
-        => new() { Id = Guid.NewGuid(), Name = Path.GetFileName(path), Path = "/media/movies/" + path, ParentId = parent.Id };
+        => new() { Id = Guid.NewGuid(), Name = Path.GetFileName(path), Path = GetPath("/media/movies/" + path), ParentId = parent.Id };
 
     private Movie CreateMovie(string name, Guid? id = null)
-        => new() { Id = id ?? Guid.NewGuid(), Name = name, Path = $"/media/movies/{name}.mkv", ParentId = _root.Id };
+        => new() { Id = id ?? Guid.NewGuid(), Name = name, Path = GetPath($"/media/movies/{name}.mkv"), ParentId = _root.Id };
 
     private PersistencePlan CreatePlan(IReadOnlyList<PersistenceOperation> operations)
         => new() { LibraryId = _library.Id, Operations = operations.Select(o => o with { LibraryIds = [_library.Id] }).ToList() };

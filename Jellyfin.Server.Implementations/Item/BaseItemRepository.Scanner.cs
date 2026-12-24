@@ -475,14 +475,20 @@ public sealed partial class BaseItemRepository
     }
 
     // The database does not know which way is shorter: starting from the library would read all of it for a single folder, and starting from
-    // the items would read those of all libraries for a whole one.
+    // the items would read those of all libraries for a whole one. On Windows, the case of a path makes no difference, and the index does not
+    // help with that. Starting from the items would read all of the server there, with all people.
     private IQueryable<BaseItemEntity> GetItemsOfLibrary(JellyfinDbContext context, Guid libraryId, FolderScope? scope)
     {
         var items = context.BaseItems.AsNoTracking();
-        return scope is null
-            ? context.AncestorIds.AsNoTracking().Where(a => a.ParentItemId == libraryId).Join(items, a => a.ItemId, e => e.Id, (_, e) => e)
-            : LimitToFolder(items, GetPathToSave(scope.Path)!, scope.IncludesSubfolders, OperatingSystem.IsWindows(), HasDataFolders(scope.Path))
-                .Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
+        var itemsOfLibrary = context.AncestorIds.AsNoTracking().Where(a => a.ParentItemId == libraryId).Join(items, a => a.ItemId, e => e.Id, (_, e) => e);
+        if (scope is null)
+        {
+            return itemsOfLibrary;
+        }
+
+        var ignoresCase = OperatingSystem.IsWindows();
+        var itemsOfFolder = LimitToFolder(ignoresCase ? itemsOfLibrary : items, GetPathToSave(scope.Path)!, scope.IncludesSubfolders, ignoresCase, HasDataFolders(scope.Path));
+        return ignoresCase ? itemsOfFolder : itemsOfFolder.Where(e => context.AncestorIds.Any(a => a.ItemId == e.Id && a.ParentItemId == libraryId));
     }
 
     private bool HasDataFolders(string path)
