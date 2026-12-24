@@ -143,7 +143,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                         value = parts[++i];
                     }
 
-                    if (value.EndsWith('x')
+                    if (value.EndsWith('x', StringComparison.Ordinal)
                         && double.TryParse(value.AsSpan(0, value.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var val))
                     {
                         speed = val;
