@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -55,6 +56,25 @@ public class EpisodeClassifierTests
                 "Episode | Show/Show S02E01.mkv | Show S02E01 | Series: Show | Season: 2 | Index: 1 | In: Series(Show), Season(Show#2)"
             ],
             await host.DescribeAsync());
+    }
+
+    // The name "extras" can also stand for the specials, but in a series, it is the folder of its extras.
+    [Theory]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show#0", "Show/extras/Bloopers.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show#0", "Show/Extras/Bloopers.mkv")]
+    [InlineData(null, "Show/Show S00E01.mkv", "Show#0", "Show/extras/Bloopers.mkv")]
+    [InlineData(CollectionType.tvshows, "Show S00E01.mkv", "Show#0", "Show/extras/Bloopers.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01/Show S00E01.mkv", "Show#0", "Show/extras/Bloopers.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show/Specials", "Show/extras/Bloopers.mkv", "Show/Specials/Show S00E02.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show/Specials", "Show/Extras/Bloopers.mkv", "Show/Specials/Show S00E02.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show/Season 0", "Show/extras/Bloopers.mkv", "Show/Season 0/Show S00E02.mkv")]
+    [InlineData(CollectionType.tvshows, "Show/Show S00E01.mkv", "Show/Show Extras", "Show/Show Extras/Show S00E02.mkv")]
+    public async Task Special_OutsideSeasonFolder_IsNotInTheFolderOfTheExtras(CollectionType? collectionType, string special, string season, params string[] otherFiles)
+    {
+        using var host = new IdentificationHost(collectionType, ["Show/Season 1/Show S01E01.mkv", special, .. otherFiles]);
+
+        var result = Assert.Single(await host.DescribeAsync(), r => r.StartsWith("Episode | " + special, StringComparison.Ordinal));
+        Assert.Contains($"Season({season})", result, StringComparison.Ordinal);
     }
 
     [Fact]

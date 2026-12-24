@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Emby.Naming.Common;
 using Emby.Naming.TV;
 using Jellyfin.Scanner.Identification.Folders;
 using MediaBrowser.Controller.Scanning;
@@ -20,6 +21,7 @@ internal sealed class TvContainers
 {
     private readonly FolderCache<ILookup<string, string>> _foldersByName = new();
     private readonly FolderCache<string> _seriesFolders = new();
+    private readonly NamingOptions _namingOptions;
     private readonly EpisodeNameParser _episodeNames;
     private readonly FolderReader _folders;
     private readonly TvFolderRule _folderRule;
@@ -27,11 +29,13 @@ internal sealed class TvContainers
     /// <summary>
     /// Initializes a new instance of the <see cref="TvContainers"/> class.
     /// </summary>
+    /// <param name="namingOptions">The naming options.</param>
     /// <param name="episodeNames">The episode name parser.</param>
     /// <param name="folders">The folder reader.</param>
     /// <param name="folderRule">Recognises the folders of series.</param>
-    public TvContainers(EpisodeNameParser episodeNames, FolderReader folders, TvFolderRule folderRule)
+    public TvContainers(NamingOptions namingOptions, EpisodeNameParser episodeNames, FolderReader folders, TvFolderRule folderRule)
     {
+        _namingOptions = namingOptions;
         _episodeNames = episodeNames;
         _folders = folders;
         _folderRule = folderRule;
@@ -75,10 +79,12 @@ internal sealed class TvContainers
 
     private ContainerKey GetSeason(ContainerKey series, string? seriesPath, int? number, ScanContext context)
     {
+        // "extras" is also a name for season 0, but it is the folder of the extras of the series.
         var folder = seriesPath is null || number is null
             ? null
             : _folders.ReadNeighbour(seriesPath, context).Subfolders.FirstOrDefault(f =>
-                SeasonPathParser.Parse(f.FullName, seriesPath, true, true) is { IsSeasonFolder: true } season && season.SeasonNumber == number);
+                !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name)
+                && SeasonPathParser.Parse(f.FullName, seriesPath, true, true) is { IsSeasonFolder: true } season && season.SeasonNumber == number);
 
         return folder is not null
             ? ContainerKey.FromPath(ContainerKind.Season, folder.FullName)
