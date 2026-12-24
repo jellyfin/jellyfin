@@ -195,6 +195,18 @@ public class BaseItemTests
     }
 
     [Fact]
+    public void RemoveImage_Null_LeavesImagesUntouched()
+    {
+        // GuideManager passes null when a program has no image of the type being cleared.
+        var image = new ItemImageInfo { Path = "/media/poster.jpg", Type = ImageType.Primary };
+        var item = new Video { ImageInfos = [image] };
+
+        item.RemoveImage(null!);
+
+        Assert.Equal([image], item.ImageInfos);
+    }
+
+    [Fact]
     public async Task SwapImagesAsync_Backdrop_SwapsSortOrderAndPersistsImageUpdate()
     {
         var item = new Video

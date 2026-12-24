@@ -60,6 +60,7 @@ public sealed class PopulateImageSortOrderTests : IDisposable
             context.BaseItems.Add(item);
             context.BaseItemImageInfos.AddRange(
                 CreateImage(item, "/media/Movie/backdrop2.jpg", ImageInfoImageType.Backdrop, 99),
+                CreateImage(item, "/media/Movie/backdrop.jpg", ImageInfoImageType.Backdrop, 99),
                 CreateImage(item, "/media/Movie/fanart-10.jpg", ImageInfoImageType.Backdrop, 99),
                 CreateImage(item, "/media/Movie/extrafanart/fanart1.jpg", ImageInfoImageType.Backdrop, 99),
                 CreateImage(item, "/media/Movie/Movie-fanart.jpg", ImageInfoImageType.Backdrop, 99),
@@ -88,10 +89,11 @@ public sealed class PopulateImageSortOrderTests : IDisposable
                 "/media/Movie/fanart-2.jpg",
                 "/media/Movie/fanart-10.jpg",
                 "/media/Movie/extrafanart/fanart1.jpg",
+                "/media/Movie/backdrop.jpg",
                 "/media/Movie/backdrop2.jpg"
             ],
             backdrops.Select(i => i.Path));
-        Assert.Equal([0, 1, 2, 3, 4], backdrops.Select(i => i.SortOrder));
+        Assert.Equal([0, 1, 2, 3, 4, 5], backdrops.Select(i => i.SortOrder));
         Assert.Equal(99, primary.SortOrder);
     }
 

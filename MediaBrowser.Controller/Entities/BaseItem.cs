@@ -2434,7 +2434,10 @@ namespace MediaBrowser.Controller.Entities
 
         public void RemoveImage(ItemImageInfo image)
         {
-            RemoveImages([image]);
+            if (image is not null)
+            {
+                RemoveImages([image]);
+            }
         }
 
         public void RemoveImages(IEnumerable<ItemImageInfo> deletedImages)

@@ -23,22 +23,22 @@ public static class ImageOrderingUtilities
     /// Ensures natural number ordering (e.g., fanart1, fanart2, ..., fanart10 instead of fanart1, fanart10, fanart2).
     /// </summary>
     /// <param name="path">The full path to the image file.</param>
-    /// <returns>Numeric index if found, otherwise <see cref="int.MaxValue"/> for non-numeric filenames.</returns>
+    /// <returns>The trailing number, or -1 if there is none so that e.g. backdrop.jpg sorts before backdrop1.jpg.</returns>
     public static int GetNumericImageIndex(string? path)
     {
         if (string.IsNullOrEmpty(path))
         {
-            return int.MaxValue;
+            return -1;
         }
 
         var fileName = System.IO.Path.GetFileNameWithoutExtension(path.Replace('\\', '/'));
         var match = _trailingDigits.Match(fileName);
-        if (match.Success && int.TryParse(match.Value, out var index))
+        if (!match.Success)
         {
-            return index;
+            return -1;
         }
 
-        return int.MaxValue;
+        return int.TryParse(match.Value, out var index) ? index : int.MaxValue;
     }
 
     /// <summary>

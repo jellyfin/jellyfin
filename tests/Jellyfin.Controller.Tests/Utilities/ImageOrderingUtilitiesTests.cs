@@ -8,13 +8,14 @@ namespace Jellyfin.Controller.Tests.Utilities;
 public class ImageOrderingUtilitiesTests
 {
     [Theory]
-    [InlineData(null, int.MaxValue)]
-    [InlineData("", int.MaxValue)]
-    [InlineData("/media/Movie/fanart.jpg", int.MaxValue)]
+    [InlineData(null, -1)]
+    [InlineData("", -1)]
+    [InlineData("/media/Movie/fanart.jpg", -1)]
     [InlineData("/media/Movie/fanart1.jpg", 1)]
     [InlineData("/media/Movie/fanart-002.jpg", 2)]
     [InlineData("/media/Movie/fanart10.jpg", 10)]
     [InlineData(@"C:\Media\Movie\backdrop123.jpg", 123)]
+    [InlineData("/media/Movie/fanart99999999999.jpg", int.MaxValue)]
     public void GetNumericImageIndex_ReturnsTrailingNumberOnly(string? path, int expected)
     {
         Assert.Equal(expected, ImageOrderingUtilities.GetNumericImageIndex(path));
