@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Server.Migrations.Routines;
 
 /// <summary>
-/// Populates SortOrder for all BaseItemImageInfo records using filename-based priority and numeric ordering.
+/// Populates SortOrder for backdrop images using filename-based priority and numeric ordering.
 /// </summary>
 [JellyfinMigration("2026-12-24T11:33:48", nameof(PopulateImageSortOrder))]
 [JellyfinMigrationBackup(JellyfinDb = true)]
@@ -45,6 +45,7 @@ public class PopulateImageSortOrder : IAsyncMigrationRoutine
         await using (context.ConfigureAwait(false))
         {
             var itemIds = await context.BaseItemImageInfos
+                .Where(i => i.ImageType == ImageInfoImageType.Backdrop)
                 .Select(i => i.ItemId)
                 .Distinct()
                 .OrderBy(id => id)
@@ -53,11 +54,11 @@ public class PopulateImageSortOrder : IAsyncMigrationRoutine
 
             if (itemIds.Count == 0)
             {
-                _logger.LogInformation("No image records found. Skipping SortOrder population.");
+                _logger.LogInformation("No backdrop images found. Skipping SortOrder population.");
                 return;
             }
 
-            _logger.LogInformation("Populating SortOrder for images of {Count} items", itemIds.Count);
+            _logger.LogInformation("Populating SortOrder for backdrops of {Count} items", itemIds.Count);
 
             int totalUpdated = 0;
 
@@ -74,11 +75,11 @@ public class PopulateImageSortOrder : IAsyncMigrationRoutine
                     .ConfigureAwait(false);
 
                 var images = await context.BaseItemImageInfos
-                    .Where(i => batchIds.Contains(i.ItemId))
+                    .Where(i => i.ImageType == ImageInfoImageType.Backdrop && batchIds.Contains(i.ItemId))
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
 
-                int updated = AssignSortOrderToGroups(images, itemPaths);
+                int updated = AssignSortOrder(images, itemPaths);
 
                 if (updated > 0)
                 {
@@ -97,21 +98,21 @@ public class PopulateImageSortOrder : IAsyncMigrationRoutine
             }
 
             _logger.LogInformation(
-                "Finished populating SortOrder. {TotalUpdated} image records updated across {TotalItems} items.",
+                "Finished populating SortOrder. {TotalUpdated} backdrop records updated across {TotalItems} items.",
                 totalUpdated,
                 itemIds.Count);
         }
     }
 
-    private static int AssignSortOrderToGroups(
+    private static int AssignSortOrder(
         List<BaseItemImageInfo> images,
         IReadOnlyDictionary<Guid, string?> itemPaths)
     {
         int updated = 0;
-        foreach (var group in images.GroupBy(i => new { i.ItemId, i.ImageType }))
+        foreach (var group in images.GroupBy(i => i.ItemId))
         {
             string? mediaFileName = null;
-            if (itemPaths.TryGetValue(group.Key.ItemId, out var p) && !string.IsNullOrEmpty(p))
+            if (itemPaths.TryGetValue(group.Key, out var p) && !string.IsNullOrEmpty(p))
             {
                 mediaFileName = Path.GetFileNameWithoutExtension(p);
             }

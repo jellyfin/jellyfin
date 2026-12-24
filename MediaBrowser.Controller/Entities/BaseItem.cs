@@ -2388,14 +2388,7 @@ namespace MediaBrowser.Controller.Entities
 
             if (image is null)
             {
-                var newImage = GetImageInfo(file, type);
-                var maxSortOrder = ImageInfos
-                    .Where(i => i.Type == type)
-                    .Select(i => i.SortOrder)
-                    .DefaultIfEmpty(-1)
-                    .Max();
-                newImage.SortOrder = maxSortOrder + 1;
-                AddImage(newImage);
+                AddImage(GetImageInfo(file, type));
             }
             else
             {
@@ -2468,16 +2461,17 @@ namespace MediaBrowser.Controller.Entities
             }
         }
 
+        /// <summary>
+        /// Adds the image after all existing images of the same type.
+        /// </summary>
+        /// <param name="image">The image. Its <see cref="ItemImageInfo.SortOrder"/> is overwritten.</param>
         public void AddImage(ItemImageInfo image)
         {
-            if (image.SortOrder == 0 && AllowsMultipleImages(image.Type))
-            {
-                image.SortOrder = ImageInfos
-                    .Where(i => i.Type == image.Type)
-                    .Select(i => i.SortOrder)
-                    .DefaultIfEmpty(-1)
-                    .Max() + 1;
-            }
+            image.SortOrder = ImageInfos
+                .Where(i => i.Type == image.Type)
+                .Select(i => i.SortOrder)
+                .DefaultIfEmpty(-1)
+                .Max() + 1;
 
             ImageInfos = [.. ImageInfos, image];
         }
@@ -2609,9 +2603,22 @@ namespace MediaBrowser.Controller.Entities
                 throw new ArgumentException("No image info for chapter images");
             }
 
-            return ImageInfos
-                .Where(i => i.Type == imageType)
-                .OrderBy(i => i.SortOrder);
+            // Only types that allow multiple images need sorting. Skip it for the rest, this is a hot path.
+            var images = EnumerateImages(ImageInfos, imageType);
+            return AllowsMultipleImages(imageType) ? images.OrderBy(i => i.SortOrder) : images;
+
+            static IEnumerable<ItemImageInfo> EnumerateImages(ItemImageInfo[] imageInfos, ImageType type)
+            {
+                // Yield return is more performant than LINQ Where on an Array
+                for (var i = 0; i < imageInfos.Length; i++)
+                {
+                    var imageInfo = imageInfos[i];
+                    if (imageInfo.Type == type)
+                    {
+                        yield return imageInfo;
+                    }
+                }
+            }
         }
 
         /// <summary>

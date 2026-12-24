@@ -44,7 +44,7 @@ public sealed class PopulateImageSortOrderTests : IDisposable
     }
 
     [Fact]
-    public async Task PerformAsync_PopulatesSortOrderByItemTypePriorityAndNaturalNumber()
+    public async Task PerformAsync_OrdersBackdropsByPriorityAndNaturalNumberAndLeavesOtherTypesUntouched()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var itemId = Guid.NewGuid();
@@ -92,7 +92,7 @@ public sealed class PopulateImageSortOrderTests : IDisposable
             ],
             backdrops.Select(i => i.Path));
         Assert.Equal([0, 1, 2, 3, 4], backdrops.Select(i => i.SortOrder));
-        Assert.Equal(0, primary.SortOrder);
+        Assert.Equal(99, primary.SortOrder);
     }
 
     private static BaseItemImageInfo CreateImage(BaseItemEntity item, string path, ImageInfoImageType imageType, int sortOrder)

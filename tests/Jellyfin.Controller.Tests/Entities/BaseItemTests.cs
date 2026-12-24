@@ -173,6 +173,27 @@ public class BaseItemTests
     public void BaseItem_ModifySortChunks_Valid(string input, string expected)
         => Assert.Equal(expected, BaseItem.ModifySortChunks(input));
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AddImage_AppendsRegardlessOfIncomingSortOrder(int incomingSortOrder)
+    {
+        var item = new Video
+        {
+            ImageInfos =
+            [
+                new ItemImageInfo { Path = "/media/backdrop-a.jpg", Type = ImageType.Backdrop, SortOrder = 0 },
+                new ItemImageInfo { Path = "/media/backdrop-b.jpg", Type = ImageType.Backdrop, SortOrder = 1 }
+            ]
+        };
+
+        item.AddImage(new ItemImageInfo { Path = "/media/backdrop-c.jpg", Type = ImageType.Backdrop, SortOrder = incomingSortOrder });
+
+        var images = item.GetImages(ImageType.Backdrop).ToArray();
+        Assert.Equal(["/media/backdrop-a.jpg", "/media/backdrop-b.jpg", "/media/backdrop-c.jpg"], images.Select(i => i.Path));
+        Assert.Equal([0, 1, 2], images.Select(i => i.SortOrder));
+    }
+
     [Fact]
     public async Task SwapImagesAsync_Backdrop_SwapsSortOrderAndPersistsImageUpdate()
     {
