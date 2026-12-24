@@ -163,6 +163,63 @@ public class ByNameTests
         }
     }
 
+    // The server finds a person by the ID that follows from the name in the credits, whatever name somebody gives the person.
+    [Theory]
+    [InlineData("Renamed", "Actor", ScanMode.Incremental)]
+    [InlineData("Renamed", "Actor", ScanMode.Full)]
+    [InlineData("Renamed", "ACTOR", ScanMode.Incremental)]
+    [InlineData("Director", "Actor", ScanMode.Incremental)]
+    [InlineData("actor", "Actor", ScanMode.Incremental)]
+    [InlineData("Actor", "Actor", ScanMode.Incremental)]
+    public async Task RenamedPerson_IsStillInTheCredits(string newName, string creditedName, ScanMode mode)
+    {
+        var library = CreateMovies();
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        var people = host.GetItems().OfType<Person>().ToDictionary(p => p.Name, p => p.Id);
+        Rename(host, "Actor", newName);
+
+        // One movie has changed, the other one is new.
+        const string New = "C (2000)/C (2000).mkv";
+        library.People[A] = [new PersonInfo { Name = creditedName, Type = PersonKind.Actor }, new PersonInfo { Name = "Director", Type = PersonKind.Director }];
+        library.People[New] = [new PersonInfo { Name = creditedName, Type = PersonKind.Actor }];
+        library.SetMetadata(New, _ => { });
+        host.FileSystem.AddFile(host.GetPath(A), 5000, DateTime.UtcNow);
+        host.AddFile(New, 7000);
+        await host.ScanAsync(mode);
+
+        Assert.Equal(people.Values.Order(), host.GetItems().OfType<Person>().Select(p => p.Id).Order());
+        AssertRenamed(host, people["Actor"], newName);
+        Assert.Equal([people["Actor"], people["Director"]], GetCredits(host, A));
+        Assert.Equal([people["Actor"]], GetCredits(host, B));
+        Assert.Equal([people["Actor"]], GetCredits(host, New));
+    }
+
+    // The provider writes the name in another way, so only its ID tells that it is the same person.
+    [Theory]
+    [InlineData("Renamed", "Aktor")]
+    [InlineData("Renamed", "Renamed")]
+    [InlineData("Actor", "Aktor")]
+    public async Task RenamedPerson_IsFoundByProviderId(string newName, string creditedName)
+    {
+        var library = CreateMovies();
+        library.People[A] = [CreatePerson("Actor", "1")];
+        library.People[B] = [];
+        await using var host = await PersistenceHost.CreateAsync(library);
+        await host.ScanAsync();
+        var id = Assert.Single(host.GetItems().OfType<Person>()).Id;
+        Rename(host, "Actor", newName);
+
+        library.People[B] = [CreatePerson(creditedName, "1")];
+        host.FileSystem.AddFile(host.GetPath(B), 5000, DateTime.UtcNow);
+        await host.ScanAsync();
+
+        Assert.Equal(id, Assert.Single(host.GetItems().OfType<Person>()).Id);
+        AssertRenamed(host, id, newName);
+        Assert.Equal([id], GetCredits(host, A));
+        Assert.Equal([id], GetCredits(host, B));
+    }
+
     [Fact]
     public async Task Artists_WithFolderAreNotAddedAgain()
     {
@@ -519,6 +576,24 @@ public class ByNameTests
 
     private static PersonInfo CreatePerson(string name, string id)
         => new() { Name = name, Type = PersonKind.Actor, ImageUrl = $"http://localhost/{id}.jpg", ProviderIds = new Dictionary<string, string> { ["Tmdb"] = id } };
+
+    // As the metadata editor does it.
+    private static void Rename(PersistenceHost host, string name, string newName)
+    {
+        var person = host.GetItems().OfType<Person>().Single(p => p.Name == name);
+        (person.Name, person.Overview) = (newName, "Written by the user");
+        host.Save(person);
+    }
+
+    private static void AssertRenamed(PersistenceHost host, Guid id, string name)
+    {
+        var person = host.GetItems().OfType<Person>().Single(p => p.Id.Equals(id));
+        Assert.Equal((name, "Written by the user"), (person.Name, person.Overview));
+    }
+
+    // Who a client shows for a movie.
+    private static IEnumerable<Guid?> GetCredits(PersistenceHost host, string path)
+        => host.LibraryManager.GetPeople(host.GetItem<Movie>(path)).Select(p => host.LibraryManager.GetPerson(p.Name)?.Id);
 
     private static List<string> GetNames<T>(PersistenceHost host)
         where T : BaseItem

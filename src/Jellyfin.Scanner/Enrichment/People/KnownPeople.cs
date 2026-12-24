@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Identity;
@@ -100,17 +101,17 @@ internal sealed class KnownPeople
         var ids = people
             .DistinctBy(p => IdentityKey.FromName(p.Name))
             .Where(p => !_byName.ContainsKey(IdentityKey.FromName(p.Name)))
-            .ToDictionary(p => IdentityKey.FromName(p.Name), p => _ids.GetNameId<Person>(p.Name.Trim()));
+            .ToDictionary(p => IdentityKey.FromName(p.Name), p => (Id: _ids.GetNameId<Person>(p.Name.Trim()), Name: p.Name.Trim()));
         if (ids.Count == 0)
         {
             return;
         }
 
-        var query = new InternalItemsQuery { ItemIds = ids.Values.Distinct().ToArray(), DtoOptions = new DtoOptions(true) };
+        var query = new InternalItemsQuery { ItemIds = ids.Values.Select(i => i.Id).Distinct().ToArray(), DtoOptions = new DtoOptions(true) };
         var stored = _libraryManager.GetItemList(query).OfType<Person>().DistinctBy(p => p.Id).ToDictionary(p => p.Id);
-        foreach (var (name, id) in ids)
+        foreach (var (key, (id, name)) in ids)
         {
-            _byName.TryAdd(name, stored.TryGetValue(id, out var person) ? Remember(person) : null);
+            _byName.TryAdd(key, stored.TryGetValue(id, out var person) ? Remember(person, name) : null);
         }
     }
 
@@ -134,13 +135,21 @@ internal sealed class KnownPeople
         };
         foreach (var person in _libraryManager.GetItemList(query))
         {
-            Remember(person);
+            // The server names the folder after the name that it knew first.
+            Remember(person, Path.GetFileName(person.Path));
         }
     }
 
-    private KnownPerson Remember(BaseItem person)
+    // If somebody has renamed the person, the new name does not lead to them. It would be somebody new, or even another person.
+    private KnownPerson? Remember(BaseItem person, string? firstName)
     {
-        var known = new KnownPerson(person.Name, new Dictionary<string, string>(person.ProviderIds, StringComparer.OrdinalIgnoreCase));
+        var name = new[] { person.Name, firstName }.FirstOrDefault(n => !string.IsNullOrWhiteSpace(n) && _ids.GetNameId<Person>(n).Equals(person.Id));
+        if (name is null)
+        {
+            return null;
+        }
+
+        var known = new KnownPerson(name, new Dictionary<string, string>(person.ProviderIds, StringComparer.OrdinalIgnoreCase));
         Remember(known, known.ProviderIds);
         return known;
     }
