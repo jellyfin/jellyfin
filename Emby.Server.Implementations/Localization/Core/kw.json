@@ -104,5 +104,22 @@
     "TaskExtractMediaSegments": "Arhwilas Rann Media",
     "TaskExtractMediaSegmentsDescription": "Kavos rannow media a-dhyworth ystynansow gallosegys MediaSegment.",
     "TaskMoveTrickplayImages": "Divroa Tyller Imach TrickPlay",
-    "TaskMoveTrickplayImagesDescription": "Y hwra movya restrennow a-lemmyn trickplay herwydh settyansow lyverva."
+    "TaskMoveTrickplayImagesDescription": "Y hwra movya restrennow a-lemmyn trickplay herwydh settyansow lyverva.",
+    "LyricDownloadFailureFromForItem": "Fyllys war garga lyrics dhyworth {0} rag {1}",
+    "NameExtraBehindTheScenes": "A-dhelergh an Ledyow",
+    "NameExtraClip": "Klip",
+    "NameExtraDeletedScene": "Gwel Diles",
+    "NameExtraFeaturette": "Rann-berth",
+    "NameExtraInterview": "Keswelyans",
+    "NameExtraNumbered": "{0} {1}",
+    "NameExtraSample": "Prøv",
+    "NameExtraScene": "Gwel",
+    "NameExtraShort": "Ber",
+    "NameExtraThemeSong": "Kan Tema",
+    "NameExtraThemeVideo": "Gwydhyow Tema",
+    "NameExtraTrailer": "Trailer",
+    "NameExtraUnknown": "Keworans",
+    "Original": "Gwreydhek",
+    "CleanupUserDataTask": "Oberen klenhe data devnydhyer",
+    "CleanupUserDataTaskDescription": "A glen oll data devnydhyer (studh golyas, studh drudh, h.e.) dhyworth media nag yw present namoy rag dhe'n lyha 90 dydh."
 }

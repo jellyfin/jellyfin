@@ -106,5 +106,20 @@
     "TaskMoveTrickplayImages": "Migreer Trickplay Beeldligging",
     "TaskMoveTrickplayImagesDescription": "Skuif ontstaande trickplay lêers volgens die biblioteekinstellings.",
     "CleanupUserDataTask": "Gebruikers data skoon maak taak",
-    "CleanupUserDataTaskDescription": "Maak alle gebruikers data (kykstatus, gunstelingstatus, ens.) skoon van media wat nie meer vir ten minste 90 dae teenwoordig is nie."
+    "CleanupUserDataTaskDescription": "Maak alle gebruikers data (kykstatus, gunstelingstatus, ens.) skoon van media wat nie meer vir ten minste 90 dae teenwoordig is nie.",
+    "LyricDownloadFailureFromForItem": "Lirieke kon nie van {0} vir {1} afgelaai word nie",
+    "NameExtraBehindTheScenes": "Agter Die Skerms",
+    "NameExtraClip": "Knipsel",
+    "NameExtraDeletedScene": "Geskrapte Toneel",
+    "NameExtraFeaturette": "Kortfilm",
+    "NameExtraInterview": "Onderhoud",
+    "NameExtraNumbered": "{0} {1}",
+    "NameExtraSample": "Voorbeeld",
+    "NameExtraScene": "Toneel",
+    "NameExtraShort": "Kort",
+    "NameExtraThemeSong": "Temalied",
+    "NameExtraThemeVideo": "Temavideo",
+    "NameExtraTrailer": "Voorskou",
+    "NameExtraUnknown": "Ekstra",
+    "Original": "Oorspronklik"
 }

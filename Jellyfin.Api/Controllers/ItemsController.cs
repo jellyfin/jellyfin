@@ -521,7 +521,18 @@ public class ItemsController : BaseJellyfinApiController
         // Max official rating
         if (!string.IsNullOrWhiteSpace(maxOfficialRating))
         {
-            query.MaxParentalRating = _localization.GetRatingScore(maxOfficialRating);
+            var requestedMaxRating = _localization.GetRatingScore(maxOfficialRating);
+            var currentMaxRating = query.MaxParentalRating;
+
+            // A client filter must not raise the account's parental limit.
+            if (requestedMaxRating is not null
+                && (currentMaxRating is null
+                    || requestedMaxRating.Score < currentMaxRating.Score
+                    || (requestedMaxRating.Score == currentMaxRating.Score
+                        && (requestedMaxRating.SubScore ?? 0) < (currentMaxRating.SubScore ?? 0))))
+            {
+                query.MaxParentalRating = requestedMaxRating;
+            }
         }
 
         // Artists
