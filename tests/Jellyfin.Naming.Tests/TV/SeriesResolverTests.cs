@@ -12,6 +12,7 @@ namespace Jellyfin.Naming.Tests.TV
         [InlineData("The.Show.S01", "The Show")]
         [InlineData("/media/The.Show.S01-S05.BluRay.1080p.x265", "The Show")]
         [InlineData("The_Show_s1-s5", "The Show")]
+        [InlineData("The.Show.S00001-S00005", "The Show")]
         [InlineData(@"C:\TV\The Show S02 - S04", "The Show")]
         [InlineData("/media/The Show [S01-S05] 1080p", "The Show")]
         [InlineData("/media/The Show (S01-S05) BluRay", "The Show")]
