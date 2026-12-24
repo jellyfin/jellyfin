@@ -723,8 +723,9 @@ public sealed partial class BaseItemRepository
     }
 
     /// <summary>
-    /// Builds the same filter as <see cref="BuildHasDescendantFilter"/> for descendants a small set of
-    /// ids already picks out, by collecting the folders those ids sit under.
+    /// Builds the hierarchical part of <see cref="BuildHasDescendantFilter"/> for descendants a small set of
+    /// ids already picks out, by collecting the folders those ids sit under. Linked children are not followed,
+    /// so this only fits folder kinds that cannot hold any, such as series and seasons.
     /// </summary>
     /// <param name="context">The database context.</param>
     /// <param name="seedIds">The ids the descendants are drawn from, e.g. a user's own played rows.</param>
@@ -741,14 +742,6 @@ public sealed partial class BaseItemRepository
             .Where(a => matchingSeedIds.Contains(a.ItemId))
             .Select(a => a.ParentItemId);
 
-        var parentIds = hierarchicalParentIds
-            .Concat(context.LinkedChildren
-                .Where(lc => matchingSeedIds.Contains(lc.ChildId))
-                .Select(lc => lc.ParentId))
-            .Concat(context.LinkedChildren
-                .Where(lc => hierarchicalParentIds.Contains(lc.ChildId))
-                .Select(lc => lc.ParentId));
-
-        return e => parentIds.Contains(e.Id);
+        return e => hierarchicalParentIds.Contains(e.Id);
     }
 }
