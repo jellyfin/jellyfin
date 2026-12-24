@@ -5,7 +5,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Identification;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Scanning.Model;
@@ -60,6 +62,17 @@ public class FolderChangeTests
         { CollectionType.books, "King/King - Carrie.m4b | King/King - It.m4b", "-King/King - It.m4b" },
         { CollectionType.books, "King/King.m4b", "+King/King.cue" },
         { CollectionType.books, "King/King.m4b | King/King.cue", "-King/King.cue" },
+
+        // The folder between the files and the one that changes stays what it is.
+        { CollectionType.homevideos, "A/B/b.mp4 | A/B/c.mp4", "+A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/B/b.mp4 | A/B/c.mp4 | A/IMG_1.jpg", "-A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/B/C/b.mp4 | A/B/C/c.mp4", "+A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/B/b.mp4 | A/B/b.srt | A/B/c.mp4 | A/B/trailers/T.mkv", "+A/IMG_1.jpg" },
+        { CollectionType.homevideos, "A/B/b.jpg", "+A/IMG_1.jpg" },
+        { CollectionType.music, "Rock/Abba/Gold/1.mp3 | Rock/Abba/Gold/2.mp3", "+Rock/Best of/1.mp3" },
+        { CollectionType.music, "Rock/Abba/Gold/1.mp3 | Rock/Abba/Gold/2.mp3 | Rock/Best of/1.mp3", "-Rock/Best of/1.mp3" },
+        { null, "Shows/Dark/Season 1/Dark S01E01.mkv | Shows/Dark/Season 1/Dark S01E02.mkv", "+Shows/tvshow.nfo" },
+        { null, "Shows/Dark/Season 1/Dark S01E01.mkv | Shows/Dark/Season 1/Dark S01E02.mkv", "+Shows/Season 1/Shows S01E01.mkv" },
     };
 
     [Theory]
@@ -100,6 +113,9 @@ public class FolderChangeTests
     // The new file in the inner folder puts that one into the item that the outer folder has become. The old item of the outer folder is deleted
     // with everything that is still said to be in it. Every string after the first one is a scan.
     [Theory]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4", "Trip/IMG_1.jpg")]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4 | Trip/Day 2/Night/d.mp4 | Trip/Day 2/Night/e.mp4", "Trip/IMG_1.jpg")]
+    [InlineData(CollectionType.music, "Rock/Abba/Gold/1.mp3 | Rock/Abba/Gold/2.mp3", "Rock/Best of/1.mp3")]
     [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4", "Trip/IMG_1.jpg | Trip/Day 1/c.mp4")]
     [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4", "Trip/IMG_1.jpg", "Trip/Day 1/c.mp4")]
     [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4 | Trip/Day 1/Night/d.mp4 | Trip/Day 1/Night/e.mp4", "Trip/IMG_1.jpg | Trip/Day 1/c.mp4")]
@@ -132,6 +148,32 @@ public class FolderChangeTests
         Assert.Equal(items.Select(i => i.Id), host.GetItems().OfType<Playlist>().Single().LinkedChildren.Select(l => l.ItemId!.Value));
         Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
         Assert.Empty(host.Errors);
+    }
+
+    // Reading the files again would take long, and what a user has edited would be replaced with what is in them.
+    [Fact]
+    public async Task UnchangedFiles_AreNotReadAgain_IfOnlyTheirFolderIsPutIntoAnotherItem()
+    {
+        string[] songs = ["Rock/Abba/Gold/1.mp3", "Rock/Abba/Gold/2.mp3"];
+        await using var host = await CreateAsync(CollectionType.music, songs);
+        foreach (var song in songs)
+        {
+            host.Songs[host.GetPath(song)] = Id3Tag.Create(("TIT2", "From the tags"), ("TALB", "Gold"), ("TPE1", "Abba"));
+            var item = host.GetItem<Audio>(song);
+            item.Name = "Edited";
+            host.Save(item);
+        }
+
+        host.OpenedSongs.Clear();
+        host.Plans.Clear();
+        host.AddFile("Rock/Best of/1.mp3", 4321);
+        await host.ScanAsync();
+
+        var paths = songs.Select(host.GetPath).ToList();
+        Assert.IsType<MusicArtist>(Assert.Single(host.GetItems(), i => i.Path == host.GetPath("Rock")));
+        Assert.Empty(host.OpenedSongs.Intersect(paths));
+        Assert.DoesNotContain(host.Plans.Results.SelectMany(r => r.Plan.Operations), o => paths.Contains(o.Item!.Path));
+        Assert.All(songs, s => Assert.Equal("Edited", host.GetItem<Audio>(s).Name));
     }
 
     private static void Change(PersistenceHost host, string change)

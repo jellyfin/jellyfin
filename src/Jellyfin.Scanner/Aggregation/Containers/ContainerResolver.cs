@@ -60,7 +60,7 @@ internal abstract class ContainerResolver<T> : IContainerResolver
         ScanContext context,
         CancellationToken cancellationToken)
     {
-        var parentKey = key.Parent ?? ContainerPaths.FindParent(key.Path, source.Best.Containers);
+        var parentKey = ContainerPaths.FindOuter(key, source.Best.Containers);
         var parent = parentKey is null
             ? null
             : await context.Scope.GetOrAddContainerAsync(parentKey, source, context, cancellationToken).ConfigureAwait(false);

@@ -262,6 +262,7 @@ internal sealed class FileSource : ISubtreeSource
         }
 
         var unchanged = new ConcurrentQueue<IdentificationResult>();
+        var misplacedFolders = new ConcurrentDictionary<ContainerKey, (ContainerInfo Folder, ScanContext Context)>();
         await UpdateMisplacedAsync(neighbours).ConfigureAwait(false);
 
         // And on what is in the folders above it, which a change further down can turn into something else.
@@ -271,7 +272,7 @@ internal sealed class FileSource : ISubtreeSource
         await UpdateMisplacedAsync(await WalkAsync(nearbyFiles).ConfigureAwait(false)).ConfigureAwait(false);
         await UpdateMisplacedAsync(await WalkAsync(_changedFolders.GetFilesOfChanged(GetResults(), contexts)).ConfigureAwait(false)).ConfigureAwait(false);
 
-        var containers = GetContainers(items, run.Scope);
+        var containers = GetContainers(items.SelectMany(i => i.Source.Containers.Select(c => (c, i.Context))).Concat(misplacedFolders.Values), run.Scope);
         for (var i = 0; i < containers.Count; i++)
         {
             containers[i] = new ScanItem(await InterceptAsync(containers[i].Source, containers[i].Context, cancellationToken).ConfigureAwait(false), containers[i].Context);
@@ -352,6 +353,10 @@ internal sealed class FileSource : ISubtreeSource
                     if (!_misplacedItems.IsMisplaced(result, removedFiles.Contains, file.Context))
                     {
                         unchanged.Enqueue(result);
+                        if (await BuildMisplacedFolderAsync(result, file.Context, token).ConfigureAwait(false) is { } folder)
+                        {
+                            misplacedFolders.TryAdd(folder.Key, (folder, file.Context));
+                        }
                     }
                     else if (await ClassifyAsync(file.File with { ChangeKind = FileChangeKind.Changed }, file.Context, removedFiles, token).ConfigureAwait(false) is { } changed)
                     {
@@ -392,17 +397,15 @@ internal sealed class FileSource : ISubtreeSource
         }
     }
 
-    private static List<ScanItem> GetContainers(IEnumerable<ScanItem> items, FileScanScope scope)
+    // With everything that they are in.
+    private static List<ScanItem> GetContainers(IEnumerable<(ContainerInfo Container, ScanContext Context)> found, FileScanScope scope)
     {
         var containers = new Dictionary<ContainerKey, ScanItem>();
-        foreach (var item in items)
+        foreach (var (innermost, context) in found)
         {
-            foreach (var found in item.Source.Containers)
+            for (var container = innermost; container is not null && !containers.ContainsKey(container.Key); container = GetParent(container))
             {
-                for (var container = found; container is not null && !containers.ContainsKey(container.Key); container = GetParent(container))
-                {
-                    containers[container.Key] = new ScanItem(IdentifiedItemBuilder.BuildContainer(container, scope), item.Context);
-                }
+                containers[container.Key] = new ScanItem(IdentifiedItemBuilder.BuildContainer(container, scope), context);
             }
         }
 
@@ -463,6 +466,23 @@ internal sealed class FileSource : ISubtreeSource
 #pragma warning restore CA1031
         {
             _logger.LogError(ex, "Unable to find out where {Path} belongs, leaving it as it is", result.File.Path);
+            return null;
+        }
+    }
+
+    private async ValueTask<ContainerInfo?> BuildMisplacedFolderAsync(IdentificationResult result, ScanContext context, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return _misplacedItems.FindMisplacedFolder(result, context) is { } folder
+                ? await context.Scope.GetOrAddContainerAsync(folder, result, context, cancellationToken).ConfigureAwait(false)
+                : null;
+        }
+#pragma warning disable CA1031 // One folder must not stop the scan.
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+#pragma warning restore CA1031
+        {
+            _logger.LogError(ex, "Unable to find out where the folder of {Path} belongs, leaving it as it is", result.File.Path);
             return null;
         }
     }

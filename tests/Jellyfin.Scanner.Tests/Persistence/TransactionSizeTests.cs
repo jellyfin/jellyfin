@@ -127,6 +127,7 @@ public class TransactionSizeTests
 
     // The first transaction already deletes the item that the outer folder was, before those in the inner one had their turn.
     [Theory]
+    [InlineData(0)]
     [InlineData(1)]
     [InlineData(150)]
     public async Task FolderPutIntoAnotherItem_KeepsWhatIsInLaterTransactions(int newVideos)

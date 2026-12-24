@@ -23,6 +23,14 @@ internal static class ContainerPaths
             ? null
             : containers.Where(c => c.Kind != ContainerKind.ExtrasOwner && c.Path is not null && IsBelow(path, c.Path)).MaxBy(c => c.Path!.Length);
 
+    /// <summary>
+    /// Finds the container that another one is in.
+    /// </summary>
+    /// <param name="key">The container.</param>
+    /// <param name="containers">The containers of a file in it.</param>
+    /// <returns>The container, or <c>null</c> if the other one is directly in the library.</returns>
+    public static ContainerKey? FindOuter(ContainerKey key, IEnumerable<ContainerKey> containers) => key.Parent ?? FindParent(key.Path, containers);
+
     private static bool IsBelow(string path, string folderPath)
         => path.Length > folderPath.Length
             && path.StartsWith(folderPath, StringComparison.Ordinal)

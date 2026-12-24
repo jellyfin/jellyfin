@@ -107,6 +107,34 @@ internal sealed class MisplacedItems
             || item.IsInMixedFolder != _carriers.IsInMixedFolder(result.File, candidate, context);
     }
 
+    /// <summary>
+    /// Finds out whether a file that is in the right folder has to follow it into something else, because what is around the folder has changed.
+    /// Then it is enough to store the folder again.
+    /// </summary>
+    /// <param name="result">What the file is. It must not be misplaced itself.</param>
+    /// <param name="context">The scan context.</param>
+    /// <returns>The folder, or <c>null</c> if it is where it belongs.</returns>
+    public ContainerKey? FindMisplacedFolder(IdentificationResult result, ScanContext context)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        var candidate = result.Candidates[0];
+        var structure = _structures.Get(context);
+        if (candidate.Kind == MediaKind.Extra || result.File.KnownItemId is not { } id || structure.Find(id) is not { } item)
+        {
+            return null;
+        }
+
+        var folder = ContainerPaths.FindParent(result.File.Path, candidate.Containers);
+        var (stored, found) = (structure.GetParent(item), folder);
+        while (stored is not null && found is not null && IsSame(stored, found))
+        {
+            (stored, found) = (structure.GetParent(stored), ContainerPaths.FindOuter(found, candidate.Containers));
+        }
+
+        return stored is null && found is null ? null : folder;
+    }
+
     private static bool IsSame(KnownItem? stored, ContainerKey? found)
         => IsSamePath(stored, found) && (found is null || ContainerTypes.GetKind(stored!.Type) == found.Kind);
 
