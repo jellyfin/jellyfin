@@ -108,6 +108,7 @@ public class LibraryStructureController : BaseJellyfinApiController
             libraryOptions.PathInfos = Array.ConvertAll(paths, i => new MediaPathInfo(i));
         }
 
+        _libraryManager.ThrowIfInOtherLibrary(null, libraryOptions.PathInfos.Select(i => i.Path));
         await _libraryManager.AddVirtualFolder(name, collectionType, libraryOptions, refreshLibrary).ConfigureAwait(false);
 
         return NoContent();
@@ -357,12 +358,12 @@ public class LibraryStructureController : BaseJellyfinApiController
         [FromBody, Required] MediaPathDto mediaPathDto,
         [FromQuery] bool refreshLibrary = false)
     {
+        var mediaPath = mediaPathDto.PathInfo ?? new MediaPathInfo(mediaPathDto.Path ?? throw new ArgumentException("PathInfo and Path can't both be null."));
+        _libraryManager.ThrowIfInOtherLibrary(mediaPathDto.Name, [mediaPath.Path]);
         _libraryMonitor.Stop();
 
         try
         {
-            var mediaPath = mediaPathDto.PathInfo ?? new MediaPathInfo(mediaPathDto.Path ?? throw new ArgumentException("PathInfo and Path can't both be null."));
-
             _libraryManager.AddMediaPath(mediaPathDto.Name, mediaPath);
         }
         finally
@@ -472,13 +473,12 @@ public class LibraryStructureController : BaseJellyfinApiController
         }
 
         LibraryOptions options = item.GetLibraryOptions();
-        foreach (var mediaPath in request.LibraryOptions!.PathInfos)
-        {
-            if (options.PathInfos.Any(i => i.Path == mediaPath.Path))
-            {
-                continue;
-            }
+        var newPaths = request.LibraryOptions!.PathInfos.Where(p => !options.PathInfos.Any(i => i.Path == p.Path)).ToList();
 
+        // Before the first one is added, so that either all of them are or none.
+        _libraryManager.ThrowIfInOtherLibrary(Path.GetFileName(item.Path), newPaths.Select(p => p.Path));
+        foreach (var mediaPath in newPaths)
+        {
             _libraryManager.CreateShortcut(item.Path, mediaPath);
         }
 

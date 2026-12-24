@@ -1172,6 +1172,24 @@ namespace Emby.Server.Implementations.Library
                 .OfType<string>();
         }
 
+        /// <inheritdoc />
+        public void ThrowIfInOtherLibrary(string? libraryName, IEnumerable<string> paths)
+        {
+            var libraries = _fileSystem.GetDirectoryPaths(_configurationManager.ApplicationPaths.DefaultUserViewsPath)
+                .ToLookup(d => string.Equals(Path.GetFileName(d), libraryName, StringComparison.OrdinalIgnoreCase));
+
+            // A shortcut is empty if the server was stopped while it wrote the file.
+            var ownLocations = libraries[true].SelectMany(GetVirtualFolderLocations).ToList();
+            var others = libraries[false].SelectMany(d => GetVirtualFolderLocations(d).Where(l => l.Length > 0).Select(l => (Library: Path.GetFileName(d), Location: l))).ToList();
+            foreach (var path in paths.Where(p => !ownLocations.Exists(l => _fileSystem.AreEqual(l, p))))
+            {
+                if (others.Find(o => _fileSystem.AreEqual(o.Location, path) || _fileSystem.ContainsSubPath(o.Location, path) || _fileSystem.ContainsSubPath(path, o.Location)) is { Library: { } other, Location: var location })
+                {
+                    throw new ArgumentException($"A folder can only be in one library. {path} cannot be added, because the library {other} has {location}.");
+                }
+            }
+        }
+
         private CollectionTypeOptions? GetCollectionType(string path)
         {
             var files = _fileSystem.GetFilePaths(path, [".collection"], true, false);

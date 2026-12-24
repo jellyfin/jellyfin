@@ -7,6 +7,7 @@ using Jellyfin.Scanner.Enrichment;
 using Jellyfin.Scanner.Persistence;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.IO;
 
 namespace Jellyfin.Scanner.Orchestration.Pipeline;
 
@@ -18,6 +19,7 @@ internal sealed class SubtreeEnricher
     private readonly EnrichmentRunner _runner;
     private readonly StoredItemPreloader _preloader;
     private readonly UnreadLists _unreadLists;
+    private readonly IFileSystem _fileSystem;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SubtreeEnricher"/> class.
@@ -25,11 +27,13 @@ internal sealed class SubtreeEnricher
     /// <param name="runner">Runs Stage 3 for one item.</param>
     /// <param name="preloader">Loads what is stored about the items.</param>
     /// <param name="unreadLists">Holds back the lists that cannot be read yet.</param>
-    public SubtreeEnricher(EnrichmentRunner runner, StoredItemPreloader preloader, UnreadLists unreadLists)
+    /// <param name="fileSystem">The file system.</param>
+    public SubtreeEnricher(EnrichmentRunner runner, StoredItemPreloader preloader, UnreadLists unreadLists, IFileSystem fileSystem)
     {
         _runner = runner;
         _preloader = preloader;
         _unreadLists = unreadLists;
+        _fileSystem = fileSystem;
     }
 
     /// <summary>
@@ -90,7 +94,7 @@ internal sealed class SubtreeEnricher
         }
 
         var result = await run.EnrichmentLimit.RunAsync(
-            async () => await _runner.EnrichAsync(item.Source, item.Context, EnrichmentSettings.Create(item.Context), cancellationToken).ConfigureAwait(false),
+            async () => await _runner.EnrichAsync(item.Source, item.Context, EnrichmentSettings.Create(item, _fileSystem), cancellationToken).ConfigureAwait(false),
             cancellationToken).ConfigureAwait(false);
         run.Progress.AddEnriched();
         return result;

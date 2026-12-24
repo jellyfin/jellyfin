@@ -685,6 +685,15 @@ namespace MediaBrowser.Controller.Library
 
         void AddMediaPath(string virtualFolderName, MediaPathInfo mediaPath);
 
+        /// <summary>
+        /// Checks that no other library has one of some folders, or one inside or around it. Users cannot add such a folder. The server itself
+        /// can, for example for recordings, and libraries of earlier versions can share folders as well.
+        /// </summary>
+        /// <param name="libraryName">The name of the library that is to get the folders, or <c>null</c> for a new one. What it has already is not checked.</param>
+        /// <param name="paths">The paths of the folders.</param>
+        /// <exception cref="ArgumentException">Another library has one of them.</exception>
+        void ThrowIfInOtherLibrary(string? libraryName, IEnumerable<string> paths);
+
         void UpdateMediaPath(string virtualFolderName, MediaPathInfo mediaPath);
 
         void RemoveMediaPath(string virtualFolderName, string mediaPath);

@@ -4,11 +4,14 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Aggregation.Stored;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Tests.Baseline;
+using Jellyfin.Scanner.Tests.Enrichment;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -487,6 +490,93 @@ public class SharedFolderTests
         Assert.Equal("Edited", host.GetItems().Single(i => i.Id.Equals(season.Id)).Overview);
     }
 
+    // The series, artist or folder around it is scanned as well, but it is only in the outer library.
+    [Theory]
+    [InlineData(CollectionType.tvshows, "Naruto/Season 1/Naruto S01E01.mkv\nNaruto/Season 2/Naruto S02E01.mkv", "Naruto/Season 2")]
+    [InlineData(CollectionType.tvshows, "Naruto/Naruto S01E01.mkv\nNaruto/More/Naruto S01E02.mkv", "Naruto/More")]
+    [InlineData(CollectionType.tvshows, "Anime/Naruto/Season 1/Naruto S01E01.mkv\nAnime/Dark/Season 1/Dark S01E01.mkv", "Anime/Naruto")]
+    [InlineData(CollectionType.music, "Band/First/1.mp3\nBand/Second/1.mp3", "Band/Second")]
+    [InlineData(CollectionType.homevideos, "Trip/1.jpg\nTrip/Day 1/a.mp4\nTrip/Day 1/b.mp4", "Trip/Day 1")]
+    [InlineData(CollectionType.movies, "Films/Sub/Film (2000)/Film (2000).mkv\nFilms/Other (2001)/Other (2001).mkv", "Films/Sub")]
+    public async Task ReplacingTheMetadataOfTheInnerLibrary_LeavesWhatIsAroundIt(CollectionType type, string files, string folder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", type, files));
+        AddLibrary(host, "Second", folder, type);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        EditAll(host);
+
+        await ScanAsync(host, ReplaceAll(host, "Second"));
+
+        var inner = host.GetPath(folder);
+        var items = host.GetItems().Where(i => !StoredItemDescriber.IsLibraryFolder(i)).ToLookup(i => i.Path == inner || i.Path?.StartsWith(inner + Path.DirectorySeparatorChar, StringComparison.Ordinal) == true);
+        Assert.All(items[false], i => Assert.Equal("Edited", i.Overview));
+        Assert.Equal(items[true].Select(i => i.Id).Order(), GetWrittenIds(host));
+    }
+
+    // An album is refreshed with its songs, but it was not asked for, and what is found online would replace what somebody has edited.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshOfADisc_KeepsWhatAUserHasEditedInTheAlbum(bool replacesAll)
+    {
+        var online = new FakeRemoteProvider<MusicAlbum, AlbumInfo>("Online", _ => new MetadataResult<MusicAlbum> { HasMetadata = true, Item = new MusicAlbum { Overview = "From the provider" } });
+        await using var host = await PersistenceHost.CreateAsync(
+            new FixtureLibrary("First", CollectionType.music, "Band/Album/CD 1/1.mp3\nBand/Album/CD 2/2.mp3"),
+            s => s.AddSingleton<IMetadataProvider>(online));
+        AddLibrary(host, "Second", "Band/Album/CD 2", CollectionType.music);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        var album = host.GetItem<MusicAlbum>("Band/Album");
+        Assert.Equal("From the provider", album.Overview);
+        album.Overview = "Edited";
+        host.Save(album);
+        var request = ReplaceAll(host, "Second");
+
+        await ScanAsync(host, request with { RefreshOptions = request.RefreshOptions with { ReplaceAllMetadata = replacesAll, ReplaceAllImages = replacesAll } });
+
+        Assert.Equal("Edited", host.GetItem<MusicAlbum>("Band/Album").Overview);
+    }
+
+    // Nothing is around it, and the series has no folder that tells where it is.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Anime")]
+    public async Task ReplacingTheMetadataOfOneLibrary_IncludesSeriesWithoutAFolder(string folder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.tvshows, Path.Combine(folder, "Naruto S01E01.mkv")));
+        AddLibrary(host, "Second", folder, CollectionType.tvshows);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        EditAll(host);
+
+        await ScanAsync(host, ReplaceAll(host, "Second"));
+
+        Assert.Single(host.GetItems().OfType<Series>());
+        Assert.Equal(host.GetItems().Where(i => !StoredItemDescriber.IsLibraryFolder(i)).Select(i => i.Id).Order(), GetWrittenIds(host));
+    }
+
+    // The outer library has one root for each of them. A box set without media is not found as a file.
+    [Theory]
+    [InlineData("A", "B")]
+    [InlineData("B", "A")]
+    public async Task ReplacingTheMetadataOfALibraryWithTwoFolders_IncludesBoth(string boxSetFolder, string folder)
+    {
+        var files = $"{boxSetFolder}/Set [boxset]/collection.xml\n{boxSetFolder}/One (2001)/One (2001).mkv\n{folder}/Two (2002)/Two (2002).mkv\nOther (2003)/Other (2003).mkv";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, files));
+        AddLibrary(host, "Second", "A", CollectionType.movies);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "B.mblink"), host.GetPath("B"));
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        EditAll(host);
+
+        await ScanAsync(host, ReplaceAll(host, "Second"));
+
+        var edited = host.GetItems().Where(i => i is Movie or BoxSet && i.Overview == "Edited").Select(i => i.Path);
+        Assert.Equal([host.GetPath("Other (2003)/Other (2003).mkv")], edited);
+        Assert.Single(host.GetItems().OfType<BoxSet>());
+    }
+
     // The outer library also shares a folder with a third one, which has nothing to do with the inner one.
     [Fact]
     public async Task ScanOfTheInnerLibrary_LeavesOtherLibrariesThatShareAFolderWithTheOuterOne()
@@ -711,6 +801,39 @@ public class SharedFolderTests
         Assert.Equal((id, "My Film", "Edited", true, _added), (film.Id, film.Name, film.Overview, film.IsLocked, film.DateCreated));
         Assert.Equal([MetadataField.Name], film.LockedFields);
     }
+
+    // Everything in the libraries, and the provider has something else for it. It does not know all types, but a scan writes each item it replaces.
+    private static void EditAll(PersistenceHost host)
+    {
+        foreach (var item in host.GetItems().Where(i => !StoredItemDescriber.IsLibraryFolder(i)))
+        {
+            item.Overview = "Edited";
+            host.Save(item);
+            if (item.Path is { } path)
+            {
+                host.Library.SetMetadata(path, i => i.Overview = "From the provider");
+            }
+        }
+
+        host.Plans.Clear();
+    }
+
+    private static IEnumerable<Guid> GetWrittenIds(PersistenceHost host)
+        => host.Plans.Results.SelectMany(r => r.Plan.Operations).Select(o => o.ItemId).Distinct().Order();
+
+    private static ScanRequest ReplaceAll(PersistenceHost host, string library)
+        => new()
+        {
+            Mode = ScanMode.Full,
+            LibraryIds = [GetLibraryId(host, library)],
+            RefreshOptions = new ScanRefreshOptions
+            {
+                MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
+                ImageRefreshMode = MetadataRefreshMode.FullRefresh,
+                ReplaceAllMetadata = true,
+                ReplaceAllImages = true
+            }
+        };
 
     private static async Task ScanAsync(PersistenceHost host, ScanRequest request)
     {
