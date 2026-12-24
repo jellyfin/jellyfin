@@ -162,6 +162,28 @@ public sealed class ArtistCreditResolutionTests : SqliteDbTestFixture
         Assert.Equal([("MusicBrainzArtist", FirstBand)], GetProviderIds(_folderArtistId));
     }
 
+    [Theory]
+    [InlineData(PersonKind.Artist)]
+    [InlineData(PersonKind.AlbumArtist)]
+    public void UpdatePeople_ArtistWasRenamed_KeepsItsLink(PersonKind kind)
+    {
+        // An album lists its artists by name only, so a refresh hands over a credit without any id.
+        _libraryManager.UpdatePeople(Track(kind, "Nirvana"), [new PersonInfo { Name = "Nirvana", Type = kind }]);
+        Assert.Equal(_folderArtistId, GetLinkedItemId(kind));
+
+        using (var ctx = CreateDbContext())
+        {
+            var artist = ctx.BaseItems.Single(e => e.Id.Equals(_folderArtistId));
+            artist.Name = "Nirvana (US)";
+            artist.CleanName = artist.Name.GetCleanValue();
+            ctx.SaveChanges();
+        }
+
+        _libraryManager.UpdatePeople(Track(kind, "Nirvana"), [new PersonInfo { Name = "Nirvana", Type = kind }]);
+
+        Assert.Equal(_folderArtistId, GetLinkedItemId(kind));
+    }
+
     [Fact]
     public void UpdatePeople_ArtistLeftTheList_DropsItsCredit()
     {
