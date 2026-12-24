@@ -2,5 +2,13 @@
     "Artists": "Wasanii",
     "Books": "Vitabu",
     "Collections": "Mikusanyiko",
-    "HeaderContinueWatching": "Endelea Kutazama"
+    "HeaderContinueWatching": "Endelea Kutazama",
+    "Default": "Chaguo-msingi",
+    "Favorites": "Vipendwa",
+    "Folders": "Folda",
+    "Genres": "Aina",
+    "Movies": "Filamu",
+    "MusicVideos": "Video za Muziki",
+    "Photos": "Picha",
+    "Shows": "Vipindi"
 }
