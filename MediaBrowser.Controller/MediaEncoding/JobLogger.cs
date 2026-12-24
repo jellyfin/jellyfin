@@ -13,6 +13,26 @@ namespace MediaBrowser.Controller.MediaEncoding
 {
     public class JobLogger
     {
+        // Most specific suffixes first so "KiB" is not matched by the bare "B" rule.
+        private static readonly (string Suffix, double Scale)[] _sizeUnits =
+        [
+            ("KiB", 1024d),
+            ("MiB", 1024d * 1024),
+            ("GiB", 1024d * 1024 * 1024),
+            ("kB", 1000d),
+            ("MB", 1000d * 1000),
+            ("GB", 1000d * 1000 * 1000),
+            ("B", 1d)
+        ];
+
+        private static readonly (string Suffix, double Scale)[] _bitrateUnits =
+        [
+            ("kbits/s", 1000d),
+            ("Mbits/s", 1000d * 1000),
+            ("Gbits/s", 1000d * 1000 * 1000),
+            ("bits/s", 1d)
+        ];
+
         private readonly ILogger _logger;
 
         public JobLogger(ILogger logger)
@@ -169,19 +189,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 return null;
             }
 
-            // Most specific suffixes first so "KiB" is not matched by the bare "B" rule.
-            (string Suffix, double Scale)[] units =
-            [
-                ("KiB", 1024d),
-                ("MiB", 1024d * 1024),
-                ("GiB", 1024d * 1024 * 1024),
-                ("kB", 1000d),
-                ("MB", 1000d * 1000),
-                ("GB", 1000d * 1000 * 1000),
-                ("B", 1d)
-            ];
-
-            foreach (var (suffix, scale) in units)
+            foreach (var (suffix, scale) in _sizeUnits)
             {
                 if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 {
@@ -207,15 +215,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 return null;
             }
 
-            (string Suffix, double Scale)[] units =
-            [
-                ("kbits/s", 1000d),
-                ("Mbits/s", 1000d * 1000),
-                ("Gbits/s", 1000d * 1000 * 1000),
-                ("bits/s", 1d)
-            ];
-
-            foreach (var (suffix, scale) in units)
+            foreach (var (suffix, scale) in _bitrateUnits)
             {
                 if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 {
