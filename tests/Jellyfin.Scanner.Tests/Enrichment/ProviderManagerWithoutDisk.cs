@@ -25,6 +25,21 @@ namespace Jellyfin.Scanner.Tests.Enrichment;
 /// <summary>
 /// The real provider manager, except that images are added to the item without being downloaded or written to a file.
 /// </summary>
+/// <param name="httpClientFactory">The HTTP client factory.</param>
+/// <param name="subtitleManager">The subtitle manager.</param>
+/// <param name="configurationManager">The configuration manager.</param>
+/// <param name="libraryMonitor">The library monitor.</param>
+/// <param name="logger">The logger.</param>
+/// <param name="fileSystem">The file system.</param>
+/// <param name="appPaths">The application paths.</param>
+/// <param name="libraryManager">The library manager.</param>
+/// <param name="baseItemManager">The base item manager.</param>
+/// <param name="lyricManager">The lyric manager.</param>
+/// <param name="memoryCache">The memory cache.</param>
+/// <param name="mediaSegmentManager">The media segment manager.</param>
+/// <param name="similarItemsManager">The similar items manager.</param>
+/// <param name="libraryScanner">The library scanner.</param>
+/// <param name="itemRefresher">The item refresher.</param>
 internal sealed class ProviderManagerWithoutDisk(
     IHttpClientFactory httpClientFactory,
     ISubtitleManager subtitleManager,
