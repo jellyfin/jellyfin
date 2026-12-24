@@ -118,8 +118,8 @@
     "CleanupUserDataTask": "ഉപയോക്തൃ ഡാറ്റ ശുദ്ധീകരണ ദൗത്യം",
     "CleanupUserDataTaskDescription": "കുറഞ്ഞത് 90 ദിവസമായി ലഭ്യമല്ലാത്ത മീഡിയയിൽ നിന്നുള്ള എല്ലാ ഉപയോക്തൃ ഡാറ്റയും (കാണൽ നില, പ്രിയപ്പെട്ടവയായി അടയാളപ്പെടുത്തിയത് തുടങ്ങിയവ) നീക്കം ചെയ്യുന്നു.",
     "NameExtraUnknown": "എക്സ്ട്ര",
-    "NameExtraShort": "ചെറിയ",
-    "NameExtraThemeVideo": "തീം വീഡിയോ",
-    "TaskMoveTrickplayImages": "ട്രിക്ക്‌പ്ലേ ഇമേജ് ലൊക്കേഷൻ മൈഗ്രേറ്റ് ചെയ്യുക",
-    "TaskMoveTrickplayImagesDescription": "ലൈബ്രറി ക്രമീകരണങ്ങൾക്കനുസരിച്ച് നിലവിലുള്ള ട്രിക്ക്‌പ്ലേ ഫയലുകൾ നീക്കുന്നു."
+    "NameExtraShort": "",
+    "NameExtraThemeVideo": "",
+    "TaskMoveTrickplayImages": "",
+    "TaskMoveTrickplayImagesDescription": ""
 }
