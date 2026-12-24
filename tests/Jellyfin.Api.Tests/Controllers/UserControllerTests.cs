@@ -5,7 +5,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using AutoFixture.Xunit3;
 using Jellyfin.Api.Controllers;
+using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
@@ -15,7 +17,9 @@ using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.QuickConnect;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Users;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Nikse.SubtitleEdit.Core.Common;
@@ -107,6 +111,33 @@ public class UserControllerTests
             v.MemberNames.Contains("AuthenticationProviderId") &&
             v.ErrorMessage is not null &&
             v.ErrorMessage.Contains("required", StringComparison.CurrentCultureIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(false, null, StatusCodes.Status403Forbidden)]
+    [InlineData(false, "", StatusCodes.Status403Forbidden)]
+    [InlineData(false, "hash", StatusCodes.Status204NoContent)]
+    [InlineData(true, null, StatusCodes.Status204NoContent)]
+    public async Task UpdateUserPolicy_Administrator_OnlyGrantingNeedsAPassword(bool isAdministrator, string? password, int expectedStatusCode)
+    {
+        var user = new User("user", "AuthenticationProviderId", "PasswordResetProviderId") { Password = password };
+        user.AddDefaultPermissions();
+        user.SetPermission(PermissionKind.IsAdministrator, isAdministrator);
+        _mockUserManager.Setup(m => m.GetUserById(user.Id)).Returns(user);
+
+        var userPolicy = new UserPolicy
+        {
+            IsAdministrator = true,
+            AuthenticationProviderId = "AuthenticationProviderId",
+            PasswordResetProviderId = "PasswordResetProviderId"
+        };
+
+        var result = await _subject.UpdateUserPolicy(user.Id, userPolicy);
+
+        Assert.Equal(expectedStatusCode, Assert.IsAssignableFrom<IStatusCodeActionResult>(result).StatusCode);
+        _mockUserManager.Verify(
+            m => m.UpdatePolicyAsync(user.Id, userPolicy),
+            expectedStatusCode == StatusCodes.Status204NoContent ? Times.Once() : Times.Never());
     }
 
     private List<ValidationResult> Validate(object model)
