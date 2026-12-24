@@ -116,14 +116,26 @@ namespace MediaBrowser.Providers.Plugins.Tmdb
         }
 
         /// <summary>
+        /// Sets a numeric external id reported by TMDb, skipping the zero TMDb sends for "no id".
+        /// </summary>
+        /// <param name="instance">The item.</param>
+        /// <param name="provider">The provider the id belongs to.</param>
+        /// <param name="value">The id.</param>
+        /// <returns><c>true</c> if the id was set; otherwise, <c>false</c>.</returns>
+        public static bool TrySetProviderId(this IHasProviderIds instance, MetadataProvider provider, int? value)
+            => value > 0 && instance.TrySetProviderId(provider, value.Value.ToString(CultureInfo.InvariantCulture));
+
+        /// <summary>
         /// Cleans the name according to TMDb requirements.
         /// </summary>
         /// <param name="name">The name of the entity.</param>
-        /// <returns>The cleaned name.</returns>
-        public static string CleanName(string name)
+        /// <returns>The cleaned name, or an empty string if there was nothing to clean.</returns>
+        public static string CleanName(string? name)
         {
             // TMDb expects a space separated list of words make sure that is the case
-            return NonSearchTermRegex().Replace(name, " ").Trim();
+            return string.IsNullOrEmpty(name)
+                ? string.Empty
+                : NonSearchTermRegex().Replace(name, " ").Trim();
         }
 
         /// <summary>
