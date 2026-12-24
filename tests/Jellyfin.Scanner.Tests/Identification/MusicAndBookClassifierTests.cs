@@ -126,6 +126,27 @@ public class MusicAndBookClassifierTests
             (await host.DescribeAsync()).Order(StringComparer.Ordinal));
     }
 
+    // It describes the audio file next to it, so everything has to be as if it was not there.
+    [Theory]
+    [InlineData("Dune/Dune.mp3", "Dune/Dune.cue")]
+    [InlineData("Dune/Dune.aac", "Dune/Dune.cue")]
+    [InlineData("Dune (1965)/scan.m4b", "Dune (1965)/scan.CUE")]
+    [InlineData("Frank Herbert/Dune.mp3 | Frank Herbert/Messiah.mp3", "Frank Herbert/Dune.cue | Frank Herbert/Messiah.cue")]
+    [InlineData("Emma/Chapter 1.mp3 | Emma/Chapter 2.mp3", "Emma/Chapter 1.cue | Emma/Chapter 2.cue")]
+    [InlineData("Emma/Emma.m4b | Emma/Emma.mp3", "Emma/Emma.cue")]
+    [InlineData("Emma/CD1/01.mp3 | Emma/CD2/01.mp3", "Emma/Emma.cue")]
+    [InlineData("Emma/CD1/CD1.mp3 | Emma/CD2/CD2.mp3", "Emma/CD1/CD1.cue | Emma/CD2/CD2.cue")]
+    [InlineData("Emma.mp3", "Emma.cue")]
+    public async Task AudioBooks_DoNotDependOnTheirCueSheets(string books, string cueSheets)
+    {
+        using var expected = new IdentificationHost(CollectionType.books, books.Split(" | "));
+        using var host = new IdentificationHost(CollectionType.books, [.. books.Split(" | "), .. cueSheets.Split(" | ")]);
+
+        var lines = await expected.DescribeAsync();
+        Assert.NotEmpty(lines);
+        Assert.Equal(lines, await host.DescribeAsync());
+    }
+
     [Fact]
     public async Task AudioBookChapter_InTwoFormats_IsOneChapter()
     {

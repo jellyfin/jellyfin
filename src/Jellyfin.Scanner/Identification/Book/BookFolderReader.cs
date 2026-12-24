@@ -3,11 +3,11 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using Emby.Naming.Audio;
 using Emby.Naming.AudioBook;
 using Emby.Naming.Common;
 using Jellyfin.Extensions;
 using Jellyfin.Scanner.Identification.Folders;
+using Jellyfin.Scanner.Identification.Music;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.IO;
 
@@ -50,7 +50,7 @@ internal sealed class BookFolderReader
     /// </summary>
     /// <param name="path">The path of the file.</param>
     /// <returns><c>true</c> if it is.</returns>
-    public bool IsAudio(string path) => AudioFileParser.IsAudioFile(path, _namingOptions);
+    public bool IsAudio(string path) => AudioClassifier.IsAudio(path, _namingOptions);
 
     /// <summary>
     /// Reads a folder.

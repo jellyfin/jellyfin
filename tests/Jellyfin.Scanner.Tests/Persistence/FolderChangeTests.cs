@@ -57,6 +57,8 @@ public class FolderChangeTests
         { CollectionType.books, "Author/Book/a.mp3", "+Author/Book/Part/b.mp3" },
         { CollectionType.books, "King/King - Carrie.m4b", "+King/King - It.m4b" },
         { CollectionType.books, "King/King - Carrie.m4b | King/King - It.m4b", "-King/King - It.m4b" },
+        { CollectionType.books, "King/King.m4b", "+King/King.cue" },
+        { CollectionType.books, "King/King.m4b | King/King.cue", "-King/King.cue" },
     };
 
     [Theory]

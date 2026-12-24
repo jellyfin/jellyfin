@@ -38,6 +38,15 @@ internal sealed class AudioClassifier : IFileClassificationProvider
     public int Order => 30;
 
     /// <summary>
+    /// Checks whether a file is audio. A cue sheet is not, although it has one of the extensions: it describes the audio file next to it.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="namingOptions">The naming options.</param>
+    /// <returns><c>true</c> if it is.</returns>
+    public static bool IsAudio(string path, NamingOptions namingOptions)
+        => AudioFileParser.IsAudioFile(path, namingOptions) && !Path.GetExtension(path.AsSpan()).Equals(".cue", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Gets what the audio files of a library are.
     /// </summary>
     /// <param name="file">The file.</param>
@@ -46,10 +55,7 @@ internal sealed class AudioClassifier : IFileClassificationProvider
     /// <returns>The kind, or <c>null</c> if the file is not audio or the library has none.</returns>
     public static MediaKind? GetKind(ScannedFile file, ScanContext context, NamingOptions namingOptions)
     {
-        // A cue sheet describes the audio file next to it.
-        if (file.IsDirectory
-            || !AudioFileParser.IsAudioFile(file.Path, namingOptions)
-            || string.Equals(Path.GetExtension(file.Path), ".cue", StringComparison.OrdinalIgnoreCase))
+        if (file.IsDirectory || !IsAudio(file.Path, namingOptions))
         {
             return null;
         }
