@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -360,6 +361,83 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
             using var context = CreateDbContext();
             Assert.Empty(context.BaseItems.Where(e => e.Path!.EndsWith(".mkv")));
             return result;
+        }
+    }
+
+    [Fact]
+    public async Task NumberOfQueries_DoesNotDependOnNumberOfMovedFolders()
+    {
+        var small = await CountAsync(2);
+        var large = await CountAsync(500);
+
+        Assert.True(small == large, $"{small} queries for 2 folders, {large} for 500");
+
+        async Task<int> CountAsync(int count)
+        {
+            var parents = Enumerable.Range(0, 2).Select(i => CreateFolder<Folder>($"{count}-{i}", _root)).ToList();
+            var folders = Enumerable.Range(0, count).Select(i => CreateFolder<Folder>($"{count}-0/{i}", parents[0])).ToList();
+            var movies = folders.ConvertAll(f => new Movie { Id = Guid.NewGuid(), Name = f.Name, Path = f.Path + "/Movie.mkv", ParentId = f.Id });
+            await ApplyAsync([.. parents.Select(p => Save(p)), .. folders.Select(f => Save(f)), .. movies.Select(m => Save(m))]);
+            folders.ForEach(f => f.ParentId = parents[1].Id);
+            var operations = folders.Select(f => Save(f) with { Kind = PersistenceOperationKind.Update }).ToArray();
+
+            _counter.Reset();
+            await ApplyAsync(operations);
+            var result = _counter.Count;
+
+            using var context = CreateDbContext();
+            Assert.Equal(2 * count, context.AncestorIds.Count(a => a.ParentItemId.Equals(parents[1].Id)));
+            Assert.Equal(0, context.AncestorIds.Count(a => a.ParentItemId.Equals(parents[0].Id)));
+            return result;
+        }
+    }
+
+    // A folder has become a photo album, which is another item. The plan has the folder that is put into it, but not what was in there already.
+    [Fact]
+    public async Task FolderPutSomewhereElse_TakesItsContentsWithIt()
+    {
+        var otherLibrary = new CollectionFolder { Id = Guid.NewGuid(), Name = "Other library", Path = "/config/other" };
+        var old = CreateFolder<Folder>("Trip", _root);
+        var day = CreateFolder<Folder>("Trip/Day 1", old);
+        var inner = CreateFolder<Folder>("Trip/Day 1/Morning", day);
+        var moved = CreateFolder<Folder>("Trip/Day 1/Moved", day);
+        var season = CreateFolder<Season>("Show", _root);
+        var movie = CreateFile<Movie>("a.mkv", inner);
+        var trailer = CreateFile<Trailer>("a-trailer.mkv", null);
+        (trailer.OwnerId, trailer.ExtraType) = (movie.Id, ExtraType.Trailer);
+        var episode = CreateFile<Episode>("S01E01.mkv", day);
+        episode.SeasonId = season.Id;
+        var shared = CreateFile<Movie>("shared.mkv", day);
+        var video = CreateFile<Video>("video.mkv", moved);
+        await ApplyAsync(Save(otherLibrary), Save(old), Save(day), Save(inner), Save(moved), Save(season), Save(movie), Save(trailer), Save(episode), Save(video));
+        await _repository.ApplyPersistencePlanAsync(CreatePlan([]) with { Operations = [Save(shared) with { LibraryIds = [_library.Id, otherLibrary.Id] }] }, CancellationToken.None);
+
+        // One of the folders goes into another one that the plan does not have, and which is not where it was either.
+        var album = CreateFolder<PhotoAlbum>("Trip", _root);
+        day.ParentId = album.Id;
+        moved.ParentId = inner.Id;
+        await ApplyAsync(Save(album), Save(day) with { Kind = PersistenceOperationKind.Update }, Save(moved) with { Kind = PersistenceOperationKind.Update }, Delete(old));
+
+        using var context = CreateDbContext();
+        Assert.False(context.BaseItems.Any(e => e.Id.Equals(old.Id)));
+        AssertIsIn(day, album, _root, _library);
+        AssertIsIn(inner, day, album, _root, _library);
+        AssertIsIn(movie, inner, day, album, _root, _library);
+        AssertIsIn(trailer, _library);
+        AssertIsIn(episode, day, season, album, _root, _library);
+        AssertIsIn(shared, day, album, _root, _library, otherLibrary);
+        AssertIsIn(moved, inner, day, album, _root, _library);
+        AssertIsIn(video, moved, inner, day, album, _root, _library);
+
+        static T CreateFile<T>(string name, Folder? folder)
+            where T : BaseItem, new()
+            => new() { Id = Guid.NewGuid(), Name = name, Path = "/media/movies/files/" + name, ParentId = folder?.Id ?? Guid.Empty };
+
+        void AssertIsIn(BaseItem item, params BaseItem[] ancestors)
+        {
+            Assert.True(context.BaseItems.Any(e => e.Id.Equals(item.Id)), item.Name + " is gone");
+            var names = context.AncestorIds.Where(a => a.ItemId.Equals(item.Id)).Select(a => a.ParentItem.Type + a.ParentItem.Name).AsEnumerable();
+            Assert.Equal(ancestors.Select(a => a.GetType().FullName + a.Name).Order(StringComparer.Ordinal), names.Order(StringComparer.Ordinal));
         }
     }
 
@@ -891,6 +969,10 @@ public sealed class BaseItemRepositoryPlanTests : SqliteDbTestFixture
             Chapters = [new ChapterInfo { Name = "Intro" }],
             Attachments = [new MediaAttachment { Index = 1, FileName = "font.ttf" }]
         };
+
+    private static T CreateFolder<T>(string path, Folder parent)
+        where T : Folder, new()
+        => new() { Id = Guid.NewGuid(), Name = Path.GetFileName(path), Path = "/media/movies/" + path, ParentId = parent.Id };
 
     private Movie CreateMovie(string name, Guid? id = null)
         => new() { Id = id ?? Guid.NewGuid(), Name = name, Path = $"/media/movies/{name}.mkv", ParentId = _root.Id };

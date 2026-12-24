@@ -533,8 +533,12 @@ public sealed partial class BaseItemRepository
     private void SaveItems(JellyfinDbContext context, IReadOnlyList<PersistenceOperation> operations)
     {
         // The plan says what happens to versions that a video no longer has.
-        new ItemWriter(context, _appHost, _logger).Save(PlanAncestry.GetRows(context, operations));
+        var writer = new ItemWriter(context, _appHost, _logger);
+        writer.Save(PlanAncestry.GetRows(context, operations));
         context.ChangeTracker.Clear();
+
+        // What is in these folders can come in a later transaction, or did not change at all.
+        AncestorWriter.UpdateContents(context, writer.MovedFolderIds);
 
         // The stored streams of a file that was not probed are still right.
         var probed = operations.Where(o => o.Source is { WasProbed: true }).Select(o => (o.ItemId, Source: o.Source!)).ToList();

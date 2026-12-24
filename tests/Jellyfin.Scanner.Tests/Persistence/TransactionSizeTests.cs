@@ -125,6 +125,39 @@ public class TransactionSizeTests
         AssertInLibrary(host, movies);
     }
 
+    // The first transaction already deletes the item that the outer folder was, before those in the inner one had their turn.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(150)]
+    public async Task FolderPutIntoAnotherItem_KeepsWhatIsInLaterTransactions(int newVideos)
+    {
+        var files = Movies("Trip/Day 1");
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Home", CollectionType.homevideos, string.Join('\n', files)));
+        await host.ScanAsync();
+        var videos = host.GetItems().OfType<Video>().ToArray();
+        foreach (var video in videos)
+        {
+            video.Overview = "Edited";
+        }
+
+        host.Save(videos);
+
+        host.AddFile("Trip/IMG_1.jpg");
+        foreach (var number in Enumerable.Range(Count + 1, newVideos))
+        {
+            host.AddFile(string.Create(CultureInfo.InvariantCulture, $"Trip/Day 1/Movie {number} (2000).mkv"), 2048);
+        }
+
+        await host.ScanAsync();
+
+        Assert.Equal(host.GetItem<PhotoAlbum>("Trip").Id, host.GetItem<Folder>("Trip/Day 1").ParentId);
+        var found = host.GetItems().OfType<Video>().ToList();
+        Assert.Equal(Count + newVideos, found.Count);
+        Assert.Equal(Count, found.Count(v => v.Overview == "Edited"));
+        AssertInLibrary(host, found);
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+    }
+
     private static string[] Movies(string folder, int count = Count)
         => Enumerable.Range(1, count).Select(i => string.Create(CultureInfo.InvariantCulture, $"{folder}/Movie {i} (2000).mkv")).ToArray();
 

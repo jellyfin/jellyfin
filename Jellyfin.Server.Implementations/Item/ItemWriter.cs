@@ -42,6 +42,11 @@ internal sealed class ItemWriter
     }
 
     /// <summary>
+    /// Gets the IDs of the saved folders that were stored in another place before. What is in them is still linked to that one.
+    /// </summary>
+    public IReadOnlyCollection<Guid> MovedFolderIds { get; private set; } = [];
+
+    /// <summary>
     /// Saves items.
     /// </summary>
     /// <param name="rows">The items, each of them once.</param>
@@ -49,7 +54,9 @@ internal sealed class ItemWriter
     public IReadOnlyList<Guid> Save(IReadOnlyList<ItemRow> rows)
     {
         var ids = rows.Select(r => r.Item.Id).ToArray();
-        var existingIds = _context.BaseItems.WhereOneOrMany(ids, e => e.Id).Select(e => e.Id).ToHashSet();
+        var storedParentIds = _context.BaseItems.WhereOneOrMany(ids, e => e.Id).Select(e => new { e.Id, e.ParentId }).ToDictionary(e => e.Id, e => e.ParentId ?? Guid.Empty);
+        var existingIds = storedParentIds.Keys.ToHashSet();
+        MovedFolderIds = rows.Select(r => r.Item).Where(i => i.IsFolder && storedParentIds.TryGetValue(i.Id, out var parentId) && !parentId.Equals(i.ParentId)).Select(i => i.Id).ToList();
 
         AddItems(rows, existingIds);
         var droppedValueIds = AddItemValues(rows, ids);
@@ -184,31 +191,11 @@ internal sealed class ItemWriter
             return;
         }
 
-        var itemIds = rowsWithAncestors.Select(r => r.Item.Id).ToList();
-        var stored = _context.AncestorIds.WhereOneOrMany(itemIds, e => e.ItemId).ToDictionary(e => (e.ItemId, e.ParentItemId));
-
         // An ancestor can be one of the items that are saved here.
         var requestedIds = rowsWithAncestors.SelectMany(r => r.AncestorIds!).Distinct().ToList();
         var validIds = _context.BaseItems.WhereOneOrMany(requestedIds, e => e.Id).Select(e => e.Id).ToHashSet();
         validIds.UnionWith(rows.Select(r => r.Item.Id));
 
-        foreach (var row in rowsWithAncestors)
-        {
-            foreach (var ancestorId in row.AncestorIds!.Distinct().Where(validIds.Contains))
-            {
-                if (!stored.Remove((row.Item.Id, ancestorId)))
-                {
-                    _context.AncestorIds.Add(new AncestorId
-                    {
-                        ParentItemId = ancestorId,
-                        ItemId = row.Item.Id,
-                        Item = null!,
-                        ParentItem = null!
-                    });
-                }
-            }
-        }
-
-        _context.AncestorIds.RemoveRange(stored.Values);
+        AncestorWriter.Replace(_context, rowsWithAncestors.ToDictionary(r => r.Item.Id, r => (IReadOnlySet<Guid>)r.AncestorIds!.Where(validIds.Contains).ToHashSet()));
     }
 }

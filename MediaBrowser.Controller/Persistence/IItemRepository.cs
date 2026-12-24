@@ -268,6 +268,7 @@ public interface IItemRepository
     /// <remarks>
     /// Items are written in the order of the plan, then items are deleted, then the data that users left on deleted items
     /// is handed to the new items and the heirs with the same keys. The number of queries does not depend on the number of items.
+    /// If a folder is put somewhere else, everything in it goes with it, also what the plan does not have.
     /// </remarks>
     /// <param name="plan">The plan. The user data of its items is replaced with what is stored.</param>
     /// <param name="cancellationToken">The cancellation token.</param>

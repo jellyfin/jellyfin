@@ -7,6 +7,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Scanner.Tests.Baseline;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Scanning.Model;
 using Xunit;
 
@@ -96,6 +97,43 @@ public class FolderChangeTests
         Assert.Empty(host.Errors);
     }
 
+    // The new file in the inner folder puts that one into the item that the outer folder has become. The old item of the outer folder is deleted
+    // with everything that is still said to be in it. Every string after the first one is a scan.
+    [Theory]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4", "Trip/IMG_1.jpg | Trip/Day 1/c.mp4")]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4", "Trip/IMG_1.jpg", "Trip/Day 1/c.mp4")]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4 | Trip/Day 1/Night/d.mp4 | Trip/Day 1/Night/e.mp4", "Trip/IMG_1.jpg | Trip/Day 1/c.mp4")]
+    [InlineData(CollectionType.homevideos, "Trip/Day 1/a.mp4 | Trip/Day 1/b.mp4 | Trip/Day 2/d.mp4 | Trip/Day 2/e.mp4", "Trip/IMG_1.jpg", "Trip/Day 1/c.mp4", "Trip/Day 2/f.mp4")]
+    [InlineData(CollectionType.music, "Rock/Abba/Gold/1.mp3 | Rock/Abba/Gold/2.mp3", "Rock/Best of/1.mp3 | Rock/Abba/Gold/3.mp3")]
+    [InlineData(CollectionType.music, "Rock/Abba/Gold/1.mp3 | Rock/Abba/Gold/2.mp3", "Rock/Best of/1.mp3", "Rock/Abba/Gold/3.mp3")]
+    public async Task UnchangedFiles_StayWithTheirFolder_IfItIsPutIntoAnotherItem(CollectionType type, string files, params string[] scans)
+    {
+        var before = files.Split(" | ");
+        await using var expected = await CreateAsync(type, [.. before, .. scans.SelectMany(s => s.Split(" | "))]);
+        await using var host = await CreateAsync(type, before);
+        var items = before.Select(f => host.GetItems().Single(i => i.Path == host.GetPath(f))).ToList();
+        items.ForEach(i => i.Overview = "Edited");
+        host.Save(items.ToArray());
+        host.Save(new Playlist { Id = Guid.NewGuid(), Name = "List", LinkedChildren = items.Select(LinkedChild.Create).ToArray() });
+
+        foreach (var added in scans)
+        {
+            foreach (var file in added.Split(" | "))
+            {
+                host.AddFile(file, 5000 + file.Length);
+            }
+
+            await host.ScanAsync();
+        }
+
+        Assert.Equal(Describe(expected), Describe(host));
+        Assert.Equal(DescribeLinks(expected), DescribeLinks(host));
+        Assert.All(items, i => Assert.Equal("Edited", host.GetItems().Single(f => f.Id.Equals(i.Id)).Overview));
+        Assert.Equal(items.Select(i => i.Id), host.GetItems().OfType<Playlist>().Single().LinkedChildren.Select(l => l.ItemId!.Value));
+        Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
+        Assert.Empty(host.Errors);
+    }
+
     private static void Change(PersistenceHost host, string change)
     {
         if (change[0] == '+')
@@ -137,6 +175,19 @@ public class FolderChangeTests
             .ToList();
 
         string? GetName(BaseItem? item) => item is null ? null : $"{item.GetType().Name} {item.Path?[host.Library.RootPath.Length..] ?? item.Name}";
+    }
+
+    // What is deleted together with what.
+    private static List<string> DescribeLinks(PersistenceHost host)
+    {
+        using var context = host.CreateDbContext();
+        return context.AncestorIds
+            .Where(a => a.Item.Path != null)
+            .Select(a => new { a.Item.Path, a.Item.Type, OuterPath = a.ParentItem.Path, OuterType = a.ParentItem.Type })
+            .AsEnumerable()
+            .Select(a => $"{a.Type} {a.Path} in {a.OuterType} {a.OuterPath}")
+            .Order(StringComparer.Ordinal)
+            .ToList();
     }
 
     private static async Task<PersistenceHost> CreateAsync(CollectionType? type, IEnumerable<string> files)
