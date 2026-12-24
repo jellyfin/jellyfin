@@ -120,5 +120,6 @@
     "NameExtraShort": "Kuerzfilm",
     "NameExtraThemeSong": "Theme-Lidd",
     "NameExtraThemeVideo": "Theme-Video",
-    "NameExtraTrailer": "Bande-Annonce"
+    "NameExtraTrailer": "Bande-Annonce",
+    "NameExtraUnknown": "Extra"
 }
