@@ -16,7 +16,7 @@ namespace Jellyfin.Server.Migrations.Routines;
 /// <summary>
 /// Populates SortOrder for all BaseItemImageInfo records using filename-based priority and numeric ordering.
 /// </summary>
-[JellyfinMigration("2026-12-15T23:42:42", nameof(PopulateImageSortOrder))]
+[JellyfinMigration("2026-12-24T11:33:48", nameof(PopulateImageSortOrder))]
 [JellyfinMigrationBackup(JellyfinDb = true)]
 public class PopulateImageSortOrder : IAsyncMigrationRoutine
 {

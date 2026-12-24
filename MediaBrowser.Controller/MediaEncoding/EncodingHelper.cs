@@ -36,10 +36,10 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <summary>
         /// The codec validation regex string.
         /// This regular expression matches strings that consist of alphanumeric characters, hyphens,
-        /// periods, underscores, commas, and vertical bars, with a length between 0 and 40 characters.
+        /// periods, underscores, commas, and vertical bars, with a length between 0 and 256 characters.
         /// This should matches all common valid codecs.
         /// </summary>
-        public const string ContainerValidationRegexStr = @"^[a-zA-Z0-9\-\._,|]{0,40}$";
+        public const string ContainerValidationRegexStr = @"^[a-zA-Z0-9\-\._,|]{0,256}$";
 
         /// <summary>
         /// The level validation regex string.
@@ -185,7 +185,7 @@ namespace MediaBrowser.Controller.MediaEncoding
         /// <summary>
         /// The codec validation regex.
         /// This regular expression matches strings that consist of alphanumeric characters, hyphens,
-        /// periods, underscores, commas, and vertical bars, with a length between 0 and 40 characters.
+        /// periods, underscores, commas, and vertical bars, with a length between 0 and 256 characters.
         /// This should matches all common valid codecs.
         /// </summary>
         [GeneratedRegex(ContainerValidationRegexStr)]
@@ -4222,7 +4222,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                         subFilters.Add(subTextSubtitlesFilter);
 
                         alphaFormatOpt = _mediaEncoder.SupportsFilterWithOption(FilterOptionType.OverlayCudaAlphaFormat)
-                            ? ":alpha_format=premultiplied" : string.Empty;
+                            ? ":alpha_format=premultiplied"
+                            : string.Empty;
                     }
 
                     subFilters.Add("hwupload=derive_device=cuda");
@@ -4446,7 +4447,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                         subFilters.Add(subTextSubtitlesFilter);
 
                         alphaFormatOpt = _mediaEncoder.SupportsFilterWithOption(FilterOptionType.OverlayOpenclAlphaFormat)
-                            ? ":alpha_format=premultiplied" : string.Empty;
+                            ? ":alpha_format=premultiplied"
+                            : string.Empty;
                     }
 
                     subFilters.Add("hwupload=derive_device=opencl");
@@ -6345,6 +6347,14 @@ namespace MediaBrowser.Controller.MediaEncoding
             subFilters?.RemoveAll(string.IsNullOrEmpty);
             overlayFilters?.RemoveAll(string.IsNullOrEmpty);
 
+            // Software decoding can still produce hardware surfaces after VideoToolbox filtering.
+            var autoscaleArgs = options.HardwareAccelerationType == HardwareAccelerationType.videotoolbox
+                && outputVideoCodec.Contains("videotoolbox", StringComparison.OrdinalIgnoreCase)
+                && mainFilters?.Contains("hwupload") == true
+                && string.IsNullOrEmpty(GetHardwareVideoDecoder(state, options))
+                    ? " -noautoscale"
+                    : string.Empty;
+
             var framerate = GetFramerateParam(state);
             if (mainFilters is not null && framerate.HasValue)
             {
@@ -6375,7 +6385,7 @@ namespace MediaBrowser.Controller.MediaEncoding
             if (overlayFilters?.Count == 0)
             {
                 // -vf "scale..."
-                return string.IsNullOrEmpty(mainStr) ? string.Empty : " -vf \"" + mainStr + "\"";
+                return string.IsNullOrEmpty(mainStr) ? string.Empty : autoscaleArgs + " -vf \"" + mainStr + "\"";
             }
 
             if (overlayFilters?.Count > 0
@@ -6401,14 +6411,14 @@ namespace MediaBrowser.Controller.MediaEncoding
                 {
                     // -filter_complex "[0:s]scale=s[sub]..."
                     var filterStr = string.IsNullOrEmpty(mainStr)
-                        ? " -filter_complex \"[{0}:{1}]{4}[sub];[0:{2}][sub]{5}\""
-                        : " -filter_complex \"[{0}:{1}]{4}[sub];[0:{2}]{3}[main];[main][sub]{5}\"";
+                        ? "{6} -filter_complex \"[{0}:{1}]{4}[sub];[0:{2}][sub]{5}\""
+                        : "{6} -filter_complex \"[{0}:{1}]{4}[sub];[0:{2}]{3}[main];[main][sub]{5}\"";
 
                     if (hasTextSubs)
                     {
                         filterStr = string.IsNullOrEmpty(mainStr)
-                            ? " -filter_complex \"{4}[sub];[0:{2}][sub]{5}\""
-                            : " -filter_complex \"{4}[sub];[0:{2}]{3}[main];[main][sub]{5}\"";
+                            ? "{6} -filter_complex \"{4}[sub];[0:{2}][sub]{5}\""
+                            : "{6} -filter_complex \"{4}[sub];[0:{2}]{3}[main];[main][sub]{5}\"";
                     }
 
                     return string.Format(
@@ -6419,7 +6429,8 @@ namespace MediaBrowser.Controller.MediaEncoding
                         videoStreamIndex,
                         mainStr,
                         subStr,
-                        overlayStr);
+                        overlayStr,
+                        autoscaleArgs);
                 }
             }
 

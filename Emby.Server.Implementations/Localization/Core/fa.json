@@ -104,5 +104,22 @@
     "TaskExtractMediaSegments": "بررسی بخش محتوا",
     "TaskExtractMediaSegmentsDescription": "بخش‌های محتوا را از افزونه‌های مربوط استخراح می‌کند.",
     "TaskMoveTrickplayImages": "جابه‌جایی عکس‌های Trickplay",
-    "TaskMoveTrickplayImagesDescription": "داده‌های Trickplay را با توجه به تنظیمات کتاب‌خانه جابه‌جا می‌کند."
+    "TaskMoveTrickplayImagesDescription": "داده‌های Trickplay را با توجه به تنظیمات کتاب‌خانه جابه‌جا می‌کند.",
+    "LyricDownloadFailureFromForItem": "دانلود متن ترانه از {0} برای {1} ناموفق بود",
+    "NameExtraBehindTheScenes": "پشت صحنه",
+    "NameExtraClip": "کلیپ",
+    "NameExtraDeletedScene": "صحنه حذف‌شده",
+    "NameExtraFeaturette": "ویژه",
+    "NameExtraInterview": "مصاحبه",
+    "NameExtraNumbered": "{0} {1}",
+    "NameExtraSample": "نمونه",
+    "NameExtraScene": "صحنه",
+    "NameExtraShort": "فیلم کوتاه",
+    "NameExtraThemeSong": "آهنگ تم",
+    "NameExtraThemeVideo": "ویدیوی تم",
+    "NameExtraTrailer": "تریلر",
+    "NameExtraUnknown": "اضافه",
+    "Original": "اصلی",
+    "CleanupUserDataTask": "وظیفه پاک‌سازی داده‌های کاربر",
+    "CleanupUserDataTaskDescription": "تمام داده‌های کاربر (وضعیت تماشا، وضعیت مورد علاقه و غیره) را از رسانه‌هایی که حداقل ۹۰ روز است دیگر موجود نیستند پاک می‌کند."
 }

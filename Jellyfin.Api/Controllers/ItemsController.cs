@@ -521,7 +521,18 @@ public class ItemsController : BaseJellyfinApiController
         // Max official rating
         if (!string.IsNullOrWhiteSpace(maxOfficialRating))
         {
-            query.MaxParentalRating = _localization.GetRatingScore(maxOfficialRating);
+            var requestedMaxRating = _localization.GetRatingScore(maxOfficialRating);
+            var currentMaxRating = query.MaxParentalRating;
+
+            // A client filter must not raise the account's parental limit.
+            if (requestedMaxRating is not null
+                && (currentMaxRating is null
+                    || requestedMaxRating.Score < currentMaxRating.Score
+                    || (requestedMaxRating.Score == currentMaxRating.Score
+                        && (requestedMaxRating.SubScore ?? 0) < (currentMaxRating.SubScore ?? 0))))
+            {
+                query.MaxParentalRating = requestedMaxRating;
+            }
         }
 
         // Artists
@@ -1099,24 +1110,6 @@ public class ItemsController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Get Item User Data.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="itemId">The item id.</param>
-    /// <response code="200">return item user data.</response>
-    /// <response code="404">Item is not found.</response>
-    /// <returns>Return <see cref="UserItemDataDto"/>.</returns>
-    [HttpGet("Users/{userId}/Items/{itemId}/UserData")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<UserItemDataDto?> GetItemUserDataLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] Guid itemId)
-        => GetItemUserData(userId, itemId);
-
-    /// <summary>
     /// Update Item User Data.
     /// </summary>
     /// <param name="userId">The user id.</param>
@@ -1156,24 +1149,4 @@ public class ItemsController : BaseJellyfinApiController
 
         return _userDataRepository.GetUserDataDto(item, user);
     }
-
-    /// <summary>
-    /// Update Item User Data.
-    /// </summary>
-    /// <param name="userId">The user id.</param>
-    /// <param name="itemId">The item id.</param>
-    /// <param name="userDataDto">New user data object.</param>
-    /// <response code="200">return updated user item data.</response>
-    /// <response code="404">Item is not found.</response>
-    /// <returns>Return <see cref="UserItemDataDto"/>.</returns>
-    [HttpPost("Users/{userId}/Items/{itemId}/UserData")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<UserItemDataDto?> UpdateItemUserDataLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] Guid itemId,
-        [FromBody, Required] UpdateUserItemDataDto userDataDto)
-        => UpdateItemUserData(userId, itemId, userDataDto);
 }
