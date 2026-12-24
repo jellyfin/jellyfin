@@ -59,7 +59,7 @@ internal sealed class BookFolderReader
     /// <param name="context">The scan context.</param>
     /// <returns>The books in it.</returns>
     public BookFolder Read(string path, ScanContext context)
-        => _cache.GetOrCreate(context, path, () => Create(_folders.Read(path, context)));
+        => _cache.GetOrCreate(context, path, () => Create(_folders.Read(path, context), context));
 
     // Gets the chapter numbers, or nothing if the files are not the chapters of one book. The parser finds numbers in
     // titles as well, such as "Catch 22" and "Fahrenheit 451", so a single one proves nothing, and a number at the end of
@@ -86,7 +86,14 @@ internal sealed class BookFolderReader
         return numbers.Values.Distinct().Count() < numbers.Count && sorted.Zip(sorted.Skip(1)).Any(n => n.First > n.Second);
     }
 
-    private BookFolder Create(FolderListing folder)
+    // Nothing in a folder of extras is a book of its own.
+    private bool HasBooksInSubfolders(FolderListing folder, ScanContext context)
+        => folder.Subfolders
+            .Where(f => !_namingOptions.AllExtrasTypesFolderNames.ContainsKey(f.Name))
+            .Select(f => _folders.ReadNeighbour(f.FullName, context))
+            .Any(f => f.Files.Any(b => IsBook(b.FullName) || IsAudio(b.FullName)) || HasBooksInSubfolders(f, context));
+
+    private BookFolder Create(FolderListing folder, ScanContext context)
     {
         var audioFiles = folder.Files.Where(f => IsAudio(f.FullName)).ToList();
         var audioBook = new AudioBookListResolver(_namingOptions)
@@ -114,7 +121,9 @@ internal sealed class BookFolderReader
         var alternateVersions = files.ToDictionary(f => f.First().Path, f => (IReadOnlyList<string>)f.Skip(1).Select(v => v.Path).ToArray(), StringComparer.Ordinal);
 
         var audioBookCount = audioFiles.Count - alternateVersions.Values.Sum(a => a.Count);
-        var holdsSingleBook = folder.Subfolders.Count == 0 && audioBookCount <= 1 && folder.Files.Count(f => IsBook(f.FullName)) <= 1;
+
+        // Any other subfolder, such as one for artwork or the "data" folder of Calibre, belongs to the book.
+        var holdsSingleBook = audioBookCount <= 1 && folder.Files.Count(f => IsBook(f.FullName)) <= 1 && !HasBooksInSubfolders(folder, context);
 
         return new BookFolder(hasChapters, holdsSingleBook, alternateVersions, chapterNumbers);
     }

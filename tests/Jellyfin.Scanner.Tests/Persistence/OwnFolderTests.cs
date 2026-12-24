@@ -102,6 +102,34 @@ public class OwnFolderTests
     }
 
     [Theory]
+    [InlineData("scan.epub")]
+    [InlineData("scan.mp3")]
+    public async Task BookWithASubfolder_KeepsYearAndCover(string file)
+    {
+        await using var host = await CreateAsync(CollectionType.books, ["Dune (1965)/" + file, "Dune (1965)/cover.jpg", "Dune (1965)/data/notes.txt"]);
+
+        var item = Assert.Single(host.GetItems(), i => i.Path == host.GetPath("Dune (1965)/" + file));
+        Assert.Equal((1965, false, 1), (item.ProductionYear, item.IsInMixedFolder, CountPosters(host, item)));
+        Assert.DoesNotContain(host.GetItems(), i => i.Path == host.GetPath("Dune (1965)"));
+    }
+
+    // Neither its name nor the cover in it tells which of the books it is about.
+    [Theory]
+    [InlineData("scan.epub", "Messiah/Messiah.epub")]
+    [InlineData("scan.epub", "More/Messiah/Messiah.epub")]
+    [InlineData("scan.epub", "Messiah/Messiah.mp3")]
+    [InlineData("scan.mp3", "Messiah/Messiah.mp3")]
+    [InlineData("scan.mp3", "More/Messiah/Messiah.epub")]
+    public async Task BookWithOtherBooks_DoesNotOwnTheFolder(string file, string other)
+    {
+        await using var host = await CreateAsync(CollectionType.books, ["Dune (1965)/" + file, "Dune (1965)/cover.jpg", "Dune (1965)/" + other]);
+
+        var item = Assert.Single(host.GetItems(), i => i.Path == host.GetPath("Dune (1965)/" + file));
+        Assert.Equal((null, true, 0), (item.ProductionYear, item.IsInMixedFolder, CountPosters(host, item)));
+        Assert.Single(host.GetItems(), i => i.Path == host.GetPath("Dune (1965)/" + other));
+    }
+
+    [Theory]
     [InlineData(CollectionType.movies, "Subtitles/English.srt")]
     [InlineData(CollectionType.movies, "Sequel/Aliens.mkv")]
     [InlineData(null, "Subtitles/English.srt")]

@@ -166,6 +166,29 @@ public class MusicAndBookClassifierTests
         Assert.Contains("Versions: Catch 22/Catch 22.mp3", line, StringComparison.Ordinal);
     }
 
+    // For example, the "data" folder of Calibre. What is in an extras folder is never a book of its own.
+    [Theory]
+    [InlineData("Dune (1965)/scan.epub", "Dune (1965)/data/notes.txt")]
+    [InlineData("Dune (1965)/scan.epub", "Dune (1965)/Artwork/Front/cover.jpg")]
+    [InlineData("Dune (1965)/scan.epub", "Dune (1965)/extras/Interview.mp3")]
+    [InlineData("Dune (1965)/scan.epub", "Dune (1965)/data/extras/Interview.mp3")]
+    [InlineData("Dune (1965)/scan.mp3", "Dune (1965)/Artwork/back.jpg")]
+    [InlineData("Dune (1965)/scan.mp3", "Dune (1965)/Artwork/scan.cue")]
+    [InlineData("Dune (1965)/scan.mp3 | Dune (1965)/scan.m4b", "Dune (1965)/Artwork/back.jpg")]
+    [InlineData("Dune (1965)/scan.mp3 | Dune (1965)/scan.epub", "Dune (1965)/Artwork/back.jpg")]
+    [InlineData("Frank Herbert/Dune (1965)/scan.epub", "Frank Herbert/Dune (1965)/data/notes.txt")]
+    [InlineData("Emma/Chapter 1.mp3 | Emma/Chapter 2.mp3", "Emma/Artwork/back.jpg")]
+    [InlineData("Emma/CD1/01.mp3 | Emma/CD2/01.mp3", "Emma/Artwork/back.jpg")]
+    public async Task Books_DoNotDependOnSubfoldersWithoutBooks(string books, string otherFile)
+    {
+        using var expected = new IdentificationHost(CollectionType.books, books.Split(" | "));
+        using var host = new IdentificationHost(CollectionType.books, [.. books.Split(" | "), otherFile]);
+
+        var lines = await expected.DescribeAsync();
+        Assert.NotEmpty(lines);
+        Assert.Equal(lines, await host.DescribeAsync());
+    }
+
     [Fact]
     public async Task Books_AreNamedAfterFolderIfAlone()
     {
