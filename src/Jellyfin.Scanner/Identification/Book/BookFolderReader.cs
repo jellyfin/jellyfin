@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Emby.Naming.Audio;
@@ -19,6 +20,8 @@ internal sealed class BookFolderReader
 {
     // A higher number at the start or end of a file name is a year or part of the title.
     private const int MaxChapterNumber = 999;
+
+    private static readonly StringComparer _nameComparer = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
 
     private readonly FolderCache<BookFolder> _cache = new();
     private readonly NamingOptions _namingOptions;
@@ -64,20 +67,24 @@ internal sealed class BookFolderReader
     private static Dictionary<string, int> GetChapterNumbers(IReadOnlyList<AudioBookFileInfo> files)
     {
         var chapters = files.Where(f => f.ChapterNumber <= MaxChapterNumber).ToDictionary(f => f.Path, f => f.ChapterNumber!.Value, StringComparer.Ordinal);
-        if (chapters.Count > 1)
+        if (HasSeveralNumbers(chapters))
         {
             return chapters;
         }
 
         var parts = files.Where(f => f.PartNumber <= MaxChapterNumber).ToDictionary(f => f.Path, f => f.PartNumber!.Value, StringComparer.Ordinal);
         var names = parts.Keys.Select(p => Path.GetFileNameWithoutExtension(p).TrimEnd("0123456789".ToCharArray()));
-        return parts.Count > 1 && names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? parts : [];
+        return HasSeveralNumbers(parts) && names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 ? parts : [];
     }
 
-    // Without chapters a number is part of the title, and "Ward 22" is no other version of "Room 22".
-    private static bool IsSameBook(AudioBookFileInfo first, AudioBookFileInfo second)
-        => (first.ChapterNumber ?? first.PartNumber) is null
-            || string.Equals(Path.GetFileNameWithoutExtension(first.Path), Path.GetFileNameWithoutExtension(second.Path), StringComparison.OrdinalIgnoreCase);
+    private static bool HasSeveralNumbers(Dictionary<string, int> numbers) => numbers.Values.Distinct().Count() > 1;
+
+    // On each disc, for example. Then the first chapters of all discs would come before the second ones, so only the names tell the order.
+    private static bool DoNumbersStartAgain(Dictionary<string, int> numbers)
+    {
+        var sorted = numbers.OrderBy(n => Path.GetFileName(n.Key), _nameComparer).Select(n => n.Value).ToList();
+        return numbers.Values.Distinct().Count() < numbers.Count && sorted.Zip(sorted.Skip(1)).Any(n => n.First > n.Second);
+    }
 
     private BookFolder Create(FolderListing folder)
     {
@@ -86,22 +93,25 @@ internal sealed class BookFolderReader
             .Resolve(audioFiles.Select(f => new FileSystemMetadata { FullName = f.FullName }))
             .FirstOrDefault();
 
-        IReadOnlyList<AudioBookFileInfo> mainFiles = audioBook?.Files ?? [];
-        var chapterNumbers = GetChapterNumbers(mainFiles);
+        // The parser takes every file for a version of another one that has the same number, or the name of the folder in its name. But only the
+        // same name in another format is one. Anything else is a book or a chapter of its own, which nobody would find otherwise.
+        var files = audioBook is null
+            ? []
+            : audioBook.Files.Concat(audioBook.AlternateVersions).GroupBy(f => Path.GetFileNameWithoutExtension(f.Path), StringComparer.OrdinalIgnoreCase).ToList();
+        var chapterNumbers = GetChapterNumbers(files.ConvertAll(f => f.First()));
         var hasChapters = chapterNumbers.Count > 0;
-        if (mainFiles.Count > 1 && !hasChapters)
+        if (files.Count > 1 && !hasChapters)
         {
             // Separate books.
-            mainFiles = [];
+            files = [];
         }
 
-        var alternateVersions = mainFiles.ToDictionary(
-            f => f.Path,
-            f => (IReadOnlyList<string>)audioBook!.AlternateVersions
-                .Where(a => a.ChapterNumber == f.ChapterNumber && a.PartNumber == f.PartNumber && (hasChapters || IsSameBook(a, f)))
-                .Select(a => a.Path)
-                .ToArray(),
-            StringComparer.Ordinal);
+        if (DoNumbersStartAgain(chapterNumbers))
+        {
+            chapterNumbers = [];
+        }
+
+        var alternateVersions = files.ToDictionary(f => f.First().Path, f => (IReadOnlyList<string>)f.Skip(1).Select(v => v.Path).ToArray(), StringComparer.Ordinal);
 
         var audioBookCount = audioFiles.Count - alternateVersions.Values.Sum(a => a.Count);
         var holdsSingleBook = folder.Subfolders.Count == 0 && audioBookCount <= 1 && folder.Files.Count(f => IsBook(f.FullName)) <= 1;

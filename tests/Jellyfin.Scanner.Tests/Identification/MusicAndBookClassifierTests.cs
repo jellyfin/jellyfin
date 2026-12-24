@@ -96,6 +96,10 @@ public class MusicAndBookClassifierTests
     [InlineData("Room 22.mp3", "Ward 22.mp3")]
     [InlineData("Fahrenheit 451.mp3", "Room 22.mp3", "Ward 22.mp3")]
     [InlineData("Room 22.mp3", "Shelf Life.mp3", "Shelf.mp3")]
+    [InlineData("Shelf - Carrie.mp3", "Shelf - It.mp3", "Shelf - Misery.mp3")]
+    [InlineData("Children of Shelf.mp3", "Shelf Messiah.mp3", "Shelf.mp3")]
+    [InlineData("7 Habits.mp3", "7 Years.mp3")]
+    [InlineData("CD1 - 01.mp3", "CD1 - 02.mp3", "CD2 - 01.mp3")]
     public async Task AudioBooks_WithSimilarTitles_StaySeparate(params string[] books)
     {
         using var host = new IdentificationHost(CollectionType.books, books.Select(b => "Shelf/" + b));
@@ -103,6 +107,33 @@ public class MusicAndBookClassifierTests
         Assert.Equal(
             books.Select(b => $"AudioBook | Shelf/{b} | {b.Replace(".mp3", string.Empty, StringComparison.Ordinal)} | In: Folder(Shelf)"),
             await host.DescribeAsync());
+    }
+
+    // Chapters are sorted by number and then by name. That is only wrong if the numbers start again, so then they have none.
+    [Theory]
+    [InlineData("1-01 The Beginning.mp3 = 1", "1-02 The Middle.mp3 = 1", "2-01 The End.mp3 = 2")]
+    [InlineData("1 - The Beginning.mp3 = 1", "2 - A Letter.mp3 = 2", "2 - The Middle.mp3 = 2", "10 - The End.mp3 = 10")]
+    [InlineData("CD1 Chapter 1.mp3", "CD1 Chapter 2.mp3", "CD2 Chapter 1.mp3")]
+    public async Task AudioBookChapters_WithTheSameNumber_AreAllThereAndInOrder(params string[] chapters)
+    {
+        var files = chapters.Select(c => c.Split(" = ")).ToList();
+        using var host = new IdentificationHost(CollectionType.books, files.Select(f => "Emma/" + f[0]));
+
+        Assert.Equal(
+            files
+                .Select(f => $"AudioBook | Emma/{f[0]} | {f[0].Replace(".mp3", string.Empty, StringComparison.Ordinal)}{(f.Length > 1 ? " | Index: " + f[1] : null)} | In: AudioBook(Emma)")
+                .Order(StringComparer.Ordinal),
+            (await host.DescribeAsync()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task AudioBookChapter_InTwoFormats_IsOneChapter()
+    {
+        using var host = new IdentificationHost(CollectionType.books, "Emma/1-01.m4b", "Emma/1-01.mp3", "Emma/1-02.mp3", "Emma/2-01.mp3");
+
+        var lines = (await host.DescribeAsync()).ToList();
+        Assert.Equal(3, lines.Count);
+        Assert.Contains("Versions: Emma/1-01.mp3", Assert.Single(lines, l => l.Contains("Emma/1-01.m4b |", StringComparison.Ordinal)), StringComparison.Ordinal);
     }
 
     [Fact]

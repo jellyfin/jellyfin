@@ -9,7 +9,7 @@ namespace Jellyfin.Scanner.Identification.Book;
 /// <param name="HoldsSingleBook">Whether the folder exists only for the one book in it.</param>
 /// <param name="AlternateVersions">The audio files that another one exists for in a different format, by the path of
 /// the file that represents them.</param>
-/// <param name="ChapterNumbers">The numbers of the chapters by path, if <paramref name="HasChapters"/> is set.</param>
+/// <param name="ChapterNumbers">The numbers of the chapters by path, if <paramref name="HasChapters"/> is set and they tell the order.</param>
 internal sealed record BookFolder(
     bool HasChapters,
     bool HoldsSingleBook,

@@ -55,6 +55,8 @@ public class FolderChangeTests
         { CollectionType.movies, "A/A.mkv | A/trailers/T.mkv", "+A/Second/B.mkv" },
         { CollectionType.books, "Author/Book.epub", "+Author/Other/Second.epub" },
         { CollectionType.books, "Author/Book/a.mp3", "+Author/Book/Part/b.mp3" },
+        { CollectionType.books, "King/King - Carrie.m4b", "+King/King - It.m4b" },
+        { CollectionType.books, "King/King - Carrie.m4b | King/King - It.m4b", "-King/King - It.m4b" },
     };
 
     [Theory]
