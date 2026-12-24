@@ -367,6 +367,31 @@ public class QueueTests
         Assert.Single(host.Handlers[0].Jobs);
     }
 
+    // The limit is never reached, so all of them could start one after the other.
+    [Fact]
+    public async Task ScanThatStartsBetweenTwoJobs_StopsTheNextOne()
+    {
+        await using var host = new QueueHost();
+        AllowAtOnce(host, 8);
+        for (var i = 0; i < 4; i++)
+        {
+            await host.EnqueueAsync(host.AddItem());
+        }
+
+        var (claimed, isScanning) = (0, false);
+        host.Scanner.Setup(s => s.IsScanRunning).Returns(() => isScanning);
+        host.OnClaim = () => isScanning = ++claimed == 2;
+
+        await host.RunAsync();
+        Assert.Equal(2, host.Handlers[0].Jobs.Count);
+        Assert.Equal(2, host.GetStored().Count);
+
+        isScanning = false;
+        await host.RunAsync();
+        Assert.Equal(4, host.Handlers[0].Jobs.Count);
+        Assert.Empty(host.GetStored());
+    }
+
     [Fact]
     public async Task TaskWithTimeLimit_JobsRunOnlyInThatTime()
     {
@@ -675,6 +700,28 @@ public class QueueTests
         Assert.Equal((1, 0), (host.Queue.Progress.Finished, host.Queue.Progress.Failed));
     }
 
+    [Theory]
+    [InlineData(2, new[] { 3, 2, 1, 0 })]
+    [InlineData(0, new[] { 3, 0 })]
+    public async Task Progress_IsReportedWhileJobsStart(int secondsBetweenJobs, int[] ready)
+    {
+        await using var host = new QueueHost();
+        AllowAtOnce(host, 8);
+        for (var i = 0; i < 4; i++)
+        {
+            await host.EnqueueAsync(host.AddItem());
+        }
+
+        var reported = new ConcurrentQueue<int>();
+        host.Queue.ProgressChanged += (_, e) => reported.Enqueue(e.Progress.Ready);
+        host.OnClaim = () => host.Clock.Advance(TimeSpan.FromSeconds(secondsBetweenJobs));
+
+        await host.RunAsync();
+
+        // How many are running or finished depends on how fast they are.
+        Assert.Equal(ready, reported.Distinct());
+    }
+
     [Fact]
     public async Task Service_WaitsForTheServerAndPutsBackWhatRunsWhenItStops()
     {
@@ -744,5 +791,11 @@ public class QueueTests
         {
             await Task.Delay(10, timeout.Token);
         }
+    }
+
+    private static void AllowAtOnce(QueueHost host, int limit)
+    {
+        host.Options.PostProcessingMaxDegreeOfParallelism = limit;
+        host.Options.PostProcessingJobLimits = [new() { JobType = QueueHost.AnyType, MaxDegreeOfParallelism = limit }];
     }
 }

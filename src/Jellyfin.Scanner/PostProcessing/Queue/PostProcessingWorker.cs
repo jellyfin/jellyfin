@@ -101,14 +101,18 @@ internal sealed class PostProcessingWorker : BackgroundService
 
         var options = _configurationManager.GetScannerOptions();
         var limit = options.GetMaxDegreeOfParallelism(ScanStage.PostProcessing);
-        while (_running.Count < limit
+
+        // Jobs with little to do end before the next one is claimed. Then this goes on until the queue is empty.
+        while (!_scanner.IsScanRunning
+            && _running.Count < limit
             && CreateFilter(type => _running.Values.Count(r => string.Equals(r.JobType, type, StringComparison.Ordinal)) < options.GetJobLimit(type)) is { IsEmpty: false } filter
             && await _store.ClaimAsync(filter, cancellationToken).ConfigureAwait(false) is { } job)
         {
             RunInBackground(job, filter, cancellationToken);
+            await ReportProgressAsync(true, cancellationToken).ConfigureAwait(false);
         }
 
-        await ReportProgressAsync(cancellationToken).ConfigureAwait(false);
+        await ReportProgressAsync(!_running.IsEmpty, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -197,10 +201,9 @@ internal sealed class PostProcessingWorker : BackgroundService
         };
     }
 
-    private async Task ReportProgressAsync(CancellationToken cancellationToken)
+    private async Task ReportProgressAsync(bool isBusy, CancellationToken cancellationToken)
     {
         // Counting is not worth it for every one of many short jobs.
-        var isBusy = !_running.IsEmpty;
         if (isBusy && _lastProgress is { } last && _timeProvider.GetElapsedTime(last) < _progressInterval)
         {
             return;

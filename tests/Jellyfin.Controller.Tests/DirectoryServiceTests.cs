@@ -1,6 +1,9 @@
+using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.IO;
 using Moq;
@@ -266,6 +269,69 @@ namespace Jellyfin.Controller.Tests
             directoryService.GetFileSystemEntries(_lowerCasePath);
 
             fileSystemMock.Verify(f => f.GetFileSystemEntries(_lowerCasePath), Times.Once);
+        }
+
+        [Fact]
+        public async Task GetFileSystemEntries_SamePathAtTheSameTime_ReadsTheFileSystemOnce()
+        {
+            // Gives the others the time to read it as well.
+            using var isReadTwice = new CountdownEvent(2);
+            var fileSystemMock = new Mock<IFileSystem>();
+            fileSystemMock.Setup(f => f.GetFileSystemEntries(_lowerCasePath, false)).Returns(() =>
+            {
+                if (!isReadTwice.IsSet)
+                {
+                    isReadTwice.Signal();
+                }
+
+                isReadTwice.Wait(TimeSpan.FromMilliseconds(500));
+                return _lowerCaseFileSystemMetadata;
+            });
+            var directoryService = new DirectoryService(fileSystemMock.Object);
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(
+                () => directoryService.GetFileSystemEntries(_lowerCasePath),
+                TestContext.Current.CancellationToken,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default)));
+
+            Assert.All(results, r => Assert.Equal(_lowerCaseFileSystemMetadata, r));
+            fileSystemMock.Verify(f => f.GetFileSystemEntries(_lowerCasePath, false), Times.Once);
+        }
+
+        [Fact]
+        public void GetFileSystemEntries_FailedListing_IsNotRemembered()
+        {
+            var fileSystemMock = new Mock<IFileSystem>();
+            fileSystemMock.SetupSequence(f => f.GetFileSystemEntries(_lowerCasePath, false))
+                .Throws<IOException>()
+                .Returns(_lowerCaseFileSystemMetadata);
+            var directoryService = new DirectoryService(fileSystemMock.Object);
+
+            Assert.Throws<IOException>(() => directoryService.GetFileSystemEntries(_lowerCasePath));
+            Assert.Equal(_lowerCaseFileSystemMetadata, directoryService.GetFileSystemEntries(_lowerCasePath));
+        }
+
+        [Fact]
+        public void Invalidate_WhileTheDirectoryIsRead_ReadsItAgain()
+        {
+            var fileSystemMock = new Mock<IFileSystem>();
+            var directoryService = new DirectoryService(fileSystemMock.Object);
+            var isChanged = false;
+            fileSystemMock.Setup(f => f.GetFileSystemEntries(_lowerCasePath, false)).Returns(() =>
+            {
+                if (isChanged)
+                {
+                    return _lowerCaseFileSystemMetadata;
+                }
+
+                isChanged = true;
+                directoryService.Invalidate(_lowerCasePath);
+                return [];
+            });
+
+            Assert.Empty(directoryService.GetFileSystemEntries(_lowerCasePath));
+            Assert.Equal(_lowerCaseFileSystemMetadata, directoryService.GetFileSystemEntries(_lowerCasePath));
         }
 
         [Fact]

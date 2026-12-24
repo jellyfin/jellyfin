@@ -18,7 +18,7 @@ namespace MediaBrowser.Controller.Providers
         // Timeout cache if no access for 5 minutes.
         private const int IdleTimeoutMs = 5 * 60 * 1_000;
 
-        private readonly ConcurrentDictionary<string, FileSystemMetadata[]> _cache = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Lazy<FileSystemMetadata[]>> _cache = new(StringComparer.Ordinal);
 
         private readonly ConcurrentDictionary<string, FileSystemMetadata> _fileCache = new(StringComparer.Ordinal);
 
@@ -41,24 +41,18 @@ namespace MediaBrowser.Controller.Providers
         {
             DropCacheIfIdleOrFull();
 
-            return _cache.GetOrAdd(
-                path,
-                static (p, state) =>
-                {
-                    FileSystemMetadata[] entries;
-                    try
-                    {
-                        entries = state.FileSystem.GetFileSystemEntries(p).ToArray();
-                    }
-                    catch (DirectoryNotFoundException)
-                    {
-                        entries = [];
-                    }
-
-                    Interlocked.Add(ref state.Service._recordCount, entries.Length + 1);
-                    return entries;
-                },
-                (FileSystem: _fileSystem, Service: this));
+            // Several threads can ask for the same folder at once. One of them lists it and the others wait for that.
+            var listing = _cache.GetOrAdd(path, static (p, service) => new Lazy<FileSystemMetadata[]>(() => service.List(p)), this);
+            try
+            {
+                return listing.Value;
+            }
+            catch
+            {
+                // The next one tries again.
+                _cache.TryRemove(KeyValuePair.Create(path, listing));
+                throw;
+            }
         }
 
         public List<FileSystemMetadata> GetDirectories(string path)
@@ -183,6 +177,22 @@ namespace MediaBrowser.Controller.Providers
             return _fileSystem.GetFileSystemEntryPaths(path).Any();
         }
 
+        private FileSystemMetadata[] List(string path)
+        {
+            FileSystemMetadata[] entries;
+            try
+            {
+                entries = _fileSystem.GetFileSystemEntries(path).ToArray();
+            }
+            catch (DirectoryNotFoundException)
+            {
+                entries = [];
+            }
+
+            Interlocked.Add(ref _recordCount, entries.Length + 1);
+            return entries;
+        }
+
         private void DropCacheIfIdleOrFull()
         {
             var nowMs = Environment.TickCount64;
@@ -206,9 +216,9 @@ namespace MediaBrowser.Controller.Providers
 
         private void Forget(string path)
         {
-            if (_cache.TryRemove(path, out var entries))
+            if (_cache.TryRemove(path, out var listing) && listing.IsValueCreated)
             {
-                Interlocked.Add(ref _recordCount, -(entries.Length + 1));
+                Interlocked.Add(ref _recordCount, -(listing.Value.Length + 1));
             }
 
             if (_fileCache.TryRemove(path, out _))
