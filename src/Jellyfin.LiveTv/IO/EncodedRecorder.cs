@@ -25,6 +25,7 @@ using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace Jellyfin.LiveTv.IO
 {
@@ -205,8 +206,10 @@ namespace Jellyfin.LiveTv.IO
         private async Task<string> GetHlsStreamMapArgs(MediaSourceInfo mediaSource, string inputFile, CancellationToken cancellationToken)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var stopwatch = Stopwatch.StartNew();
             try
             {
+                // The recording is already due, so the playlist read and probe share one short deadline.
                 timeout.CancelAfter(TimeSpan.FromSeconds(10));
                 var playlist = await ReadPlaylist(mediaSource, inputFile, timeout.Token).ConfigureAwait(false);
                 if (!HlsVariantSelector.HasMultipleVariants(playlist))
@@ -214,17 +217,38 @@ namespace Jellyfin.LiveTv.IO
                     return null;
                 }
 
-                timeout.CancelAfter(TimeSpan.FromSeconds(20));
-                var mapArgs = await ProbeStreamMapArgs(inputFile, playlist, timeout.Token).ConfigureAwait(false);
-                _logger.LogInformation("Recording stream selection for {Path}: {MapArgs}", _targetPath, mapArgs ?? "automatic");
+                var mapArgs = await ProbeStreamMapArgs(mediaSource, inputFile, playlist, timeout.Token).ConfigureAwait(false);
+                _logger.LogInformation(
+                    "Recording stream selection for {Path} took {ElapsedMs} ms: {MapArgs}",
+                    _targetPath,
+                    stopwatch.ElapsedMilliseconds,
+                    mapArgs ?? "automatic");
                 return mapArgs;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 // Any failure only costs the variant choice; the recording goes ahead as before.
-                _logger.LogWarning(ex, "Could not read the variants of {Input}; letting ffmpeg select the recorded streams", inputFile);
+                _logger.LogWarning(
+                    ex,
+                    "Could not read the variants of {Input} after {ElapsedMs} ms; letting ffmpeg select the recorded streams",
+                    inputFile,
+                    stopwatch.ElapsedMilliseconds);
                 return null;
             }
+        }
+
+        // Sends the source's user agent like playback does, so sources that check it can be recorded.
+        internal static string GetUserAgentArgument(MediaSourceInfo mediaSource)
+        {
+            if (mediaSource.Protocol != MediaProtocol.Http
+                || mediaSource.RequiredHttpHeaders is null
+                || !mediaSource.RequiredHttpHeaders.TryGetValue(HeaderNames.UserAgent, out var userAgent)
+                || string.IsNullOrWhiteSpace(userAgent))
+            {
+                return null;
+            }
+
+            return "-user_agent \"" + userAgent.EscapeProcessArgument() + "\"";
         }
 
         private async Task<string> ReadPlaylist(MediaSourceInfo mediaSource, string inputFile, CancellationToken cancellationToken)
@@ -255,7 +279,7 @@ namespace Jellyfin.LiveTv.IO
             }
         }
 
-        private async Task<string> ProbeStreamMapArgs(string inputFile, string playlist, CancellationToken cancellationToken)
+        private async Task<string> ProbeStreamMapArgs(MediaSourceInfo mediaSource, string inputFile, string playlist, CancellationToken cancellationToken)
         {
             using var process = new Process
             {
@@ -266,7 +290,7 @@ namespace Jellyfin.LiveTv.IO
                     RedirectStandardOutput = true,
                     StandardOutputEncoding = Encoding.UTF8,
                     FileName = _mediaEncoder.ProbePath,
-                    Arguments = HlsVariantSelector.GetProbeArguments(inputFile, AnalyzeDurationSeconds * 1000000L),
+                    Arguments = HlsVariantSelector.GetProbeArguments(inputFile, AnalyzeDurationSeconds * 1000000L, GetUserAgentArgument(mediaSource)),
                     WindowStyle = ProcessWindowStyle.Hidden,
                     ErrorDialog = false
                 }
@@ -344,6 +368,12 @@ namespace Jellyfin.LiveTv.IO
             if (mediaSource.RequiresLooping)
             {
                 inputModifier += " -stream_loop -1 -reconnect_at_eof 1 -reconnect_streamed 1 -reconnect_delay_max 2";
+            }
+
+            var userAgentArg = GetUserAgentArgument(mediaSource);
+            if (userAgentArg is not null)
+            {
+                inputModifier += " " + userAgentArg;
             }
 
             var analyzeDuration = " -analyzeduration " +

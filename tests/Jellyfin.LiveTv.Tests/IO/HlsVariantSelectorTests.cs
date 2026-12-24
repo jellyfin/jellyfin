@@ -294,6 +294,14 @@ public class HlsVariantSelectorTests
             HlsVariantSelector.GetProbeArguments("/tv/Heroes\" Feast/master.m3u8", 5000000));
     }
 
+    [Fact]
+    public void GetProbeArguments_InputArguments_GoBeforeTheInput()
+    {
+        Assert.Equal(
+            "-v error -user_agent \"Agent\" -analyzeduration 5000000 -show_programs -of json -i \"https://example.com/master.m3u8\"",
+            HlsVariantSelector.GetProbeArguments("https://example.com/master.m3u8", 5000000, "-user_agent \"Agent\""));
+    }
+
     [Theory]
     [InlineData("5.0", "-seg_format_options merge_pmt_versions=1")]
     [InlineData("8.1.3", "-seg_format_options merge_pmt_versions=1")]

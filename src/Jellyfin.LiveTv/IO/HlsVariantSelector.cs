@@ -52,10 +52,11 @@ internal static partial class HlsVariantSelector
             ? "-seg_format_options merge_pmt_versions=1"
             : null;
 
-    public static string GetProbeArguments(string inputPath, long analyzeDurationMicroseconds)
+    public static string GetProbeArguments(string inputPath, long analyzeDurationMicroseconds, string? inputArguments = null)
         => string.Format(
             CultureInfo.InvariantCulture,
-            "-v error -analyzeduration {0} -show_programs -of json -i \"{1}\"",
+            "-v error {0}-analyzeduration {1} -show_programs -of json -i \"{2}\"",
+            string.IsNullOrEmpty(inputArguments) ? string.Empty : inputArguments + " ",
             analyzeDurationMicroseconds,
             inputPath.EscapeProcessArgument());
 
