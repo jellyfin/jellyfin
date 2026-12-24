@@ -42,7 +42,14 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
         /// <inheritdoc />
         protected override string GetLocalSavePath(BaseItem item)
-            => GetMovieSavePaths(new ItemInfo(item)).FirstOrDefault() ?? Path.ChangeExtension(item.Path, ".nfo");
+        {
+            var paths = GetMovieSavePaths(new ItemInfo(item)).ToArray();
+
+            // Save into the NFO that is already there instead of writing a second one next to it.
+            return paths.FirstOrDefault(FileSystem.FileExists)
+                ?? paths.FirstOrDefault()
+                ?? Path.ChangeExtension(item.Path, ".nfo");
+        }
 
         internal static IEnumerable<string> GetMovieSavePaths(ItemInfo item)
         {
