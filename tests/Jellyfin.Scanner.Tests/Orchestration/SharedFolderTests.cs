@@ -213,7 +213,8 @@ public class SharedFolderTests
         const string Version = "Film (2000)/Film (2000) - 4K.mkv";
         await using var host = await CreateAsync(CollectionType.movies);
         var other = GetFolder(host, "Other");
-        host.FileSystem.AddFile(Path.Combine(other, Version), 777);
+        var versionPath = Path.GetFullPath(Version, other);
+        host.FileSystem.AddFile(versionPath, 777);
         host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), other);
         host.FileSystem.AddFile(Path.Combine(_views, "Second", "movies.collection"));
         await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
@@ -222,7 +223,7 @@ public class SharedFolderTests
 
         // What VideosController does if a user merges two versions.
         var primary = host.GetItem<Movie>(Film);
-        var version = host.GetItems().OfType<Movie>().Single(m => m.Path == Path.Combine(other, Version));
+        var version = host.GetItems().OfType<Movie>().Single(m => m.Path == versionPath);
         version.SetPrimaryVersionId(primary.Id);
         primary.LinkedAlternateVersions = [new LinkedChild { ItemId = version.Id, Type = LinkedChildType.LinkedAlternateVersion }];
         host.Save(version, primary);

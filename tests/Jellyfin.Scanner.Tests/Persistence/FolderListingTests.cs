@@ -36,8 +36,7 @@ public class FolderListingTests
 
         await host.ScanAsync();
 
-        var root = host.GetPath(string.Empty).TrimEnd('/');
-        var counts = listed.Where(f => f.StartsWith(root + "/", StringComparison.Ordinal)).CountBy(f => f).ToList();
+        var counts = listed.Where(f => host.FileSystem.ContainsSubPath(host.Library.RootPath, f)).CountBy(f => f).ToList();
         Assert.NotEmpty(counts);
         Assert.All(counts, f => Assert.Equal(1, f.Value));
     }
@@ -68,8 +67,8 @@ public class FolderListingTests
         host.Save([.. items]);
         Assert.Equal(images.Order(), items.SelectMany(i => i.ImageInfos).Select(i => i.Path).Distinct().Order());
 
-        var root = host.GetPath(string.Empty).TrimEnd('/');
-        var folders = host.FileSystem.DirectoryPaths.Where(p => p.StartsWith(root + "/", StringComparison.Ordinal)).ToList();
+        var folders = host.FileSystem.DirectoryPaths.Where(p => host.FileSystem.ContainsSubPath(host.Library.RootPath, p)).ToList();
+        Assert.NotEmpty(folders);
         var known = folders.Concat(files.Select(host.GetPath)).ToHashSet(StringComparer.Ordinal);
         var (listed, isChecked) = (new ConcurrentQueue<string>(), new ConcurrentQueue<string>());
         host.FileSystem.Listing = listed.Enqueue;

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -278,7 +279,7 @@ public class ScanPipelineTests
         const string Version = "Alien (1979)/Alien (1979) - 720p.mkv";
         const string OldPath = "Nostromo (1979)/Nostromo (1979).mkv";
         const string Unrelated = "Zulu (1964)/Zulu (1964).mkv";
-        var planner = new BreakablePlanner(Primary);
+        var planner = new BreakablePlanner("Alien (1979) - 1080p");
         await using var host = await PersistenceHost.CreateAsync(
             new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', Primary, OldPath, Unrelated)),
             s => s.AddSingleton<IPersistencePlanner>(p => planner.Wrap(ActivatorUtilities.CreateInstance<PersistencePlanner>(p))));
@@ -435,10 +436,10 @@ public class ScanPipelineTests
         return library;
     }
 
-    // Fails to plan every subtree with a file whose path contains the text, while it is broken.
-    private sealed class BreakablePlanner(string pathPart)
+    // Fails to plan every subtree with a file whose name contains the text, while it is broken.
+    private sealed class BreakablePlanner(string fileName)
     {
-        public string PathPart { get; } = pathPart;
+        public string FileName { get; } = fileName;
 
         public bool IsBroken { get; set; }
 
@@ -447,7 +448,7 @@ public class ScanPipelineTests
         private sealed class Planner(BreakablePlanner owner, IPersistencePlanner inner) : IPersistencePlanner
         {
             public ValueTask<PersistencePlan> CreatePlanAsync(PersistenceInput input, ScanRequest request, CancellationToken cancellationToken)
-                => owner.IsBroken && input.Items.Any(i => i.Item.Path?.Contains(owner.PathPart, StringComparison.Ordinal) == true)
+                => owner.IsBroken && input.Items.Any(i => Path.GetFileName(i.Item.Path)?.Contains(owner.FileName, StringComparison.Ordinal) == true)
                     ? throw new InvalidOperationException("Broken")
                     : inner.CreatePlanAsync(input, request, cancellationToken);
         }

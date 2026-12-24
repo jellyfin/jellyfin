@@ -1,3 +1,4 @@
+using System.IO;
 using Emby.Naming.Common;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
@@ -107,9 +108,10 @@ public class ProbeProviderTests
     public void HasChanged_AudioFileNextToVideo_DependsOnWhetherItIsATrack(string file, bool expected)
     {
         BaseItem.ConfigurationManager = Mock.Of<IServerConfigurationManager>(c => c.ApplicationPaths == Mock.Of<IServerApplicationPaths>());
-        _fileSystem.Setup(f => f.DirectoryExists("/media/show")).Returns(true);
-        var directoryService = Mock.Of<IDirectoryService>(d => d.GetFilePaths("/media/show", It.IsAny<bool>()) == new[] { "/media/show/S01E01.mkv", "/media/show/" + file });
         var item = new Episode { Path = "/media/show/S01E01.mkv", RunTimeTicks = 12345 };
+        var folder = item.ContainingFolderPath;
+        _fileSystem.Setup(f => f.DirectoryExists(folder)).Returns(true);
+        var directoryService = Mock.Of<IDirectoryService>(d => d.GetFilePaths(folder, It.IsAny<bool>()) == new[] { item.Path, Path.Join(folder, file) });
 
         Assert.Equal(expected, _probeProvider.HasChanged(item, directoryService));
     }

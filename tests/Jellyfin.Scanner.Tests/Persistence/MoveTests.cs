@@ -510,7 +510,7 @@ public class MoveTests
     internal static void AssertConsistent(PersistenceHost host)
     {
         var items = host.GetItems();
-        var root = host.LibraryManager.FindByPath(host.GetPath(string.Empty).TrimEnd('/'), true)!;
+        var root = host.LibraryManager.FindByPath(host.Library.RootPath, true)!;
         var series = items.OfType<Series>().ToDictionary(s => s.Id);
         var ids = items.Select(i => i.Id).Append(root.Id).ToHashSet();
         Assert.All(items.Where(i => i.OwnerId.Equals(Guid.Empty)), i => Assert.Contains(i.ParentId, ids));

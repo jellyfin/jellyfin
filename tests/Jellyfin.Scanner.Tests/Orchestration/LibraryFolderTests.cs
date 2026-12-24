@@ -38,7 +38,7 @@ public class LibraryFolderTests
         var folder = Assert.Single(library.GetPhysicalFolders());
         Assert.Equal((CollectionType.music, _secondPath), (library.CollectionType, folder.Path));
         Assert.Equal(host.LibraryManager.RootFolder.Id, folder.ParentId);
-        Assert.Equal([host.GetPath(string.Empty).TrimEnd('/', '\\'), _secondPath], GetRootFolders(host));
+        Assert.Equal([host.Library.RootPath, _secondPath], GetRootFolders(host));
 
         // Nothing is left to do.
         host.Events.Clear();

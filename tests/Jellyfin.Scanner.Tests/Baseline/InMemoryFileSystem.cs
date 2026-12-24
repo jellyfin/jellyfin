@@ -10,6 +10,7 @@ namespace Jellyfin.Scanner.Tests.Baseline;
 /// <summary>
 /// An <see cref="IFileSystem"/> that only knows the entries a test added to it. It never touches the disk, and
 /// every operation that would change files throws. The only files that can be written are the responses online providers keep.
+/// As on every system, paths can have any separator that it knows, and are always reported with its own one.
 /// </summary>
 internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 {
@@ -39,6 +40,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     public void AddFile(string path, long length = 1024)
     {
+        path = Normalize(path);
         AddDirectory(Path.GetDirectoryName(path)!);
         _entries[path] = CreateEntry(path, isDirectory: false, exists: true, length);
     }
@@ -52,7 +54,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     public void AddFile(string path, long length, DateTime lastWriteTimeUtc)
     {
         AddFile(path, length);
-        _entries[path].LastWriteTimeUtc = lastWriteTimeUtc;
+        _entries[Normalize(path)].LastWriteTimeUtc = lastWriteTimeUtc;
     }
 
     /// <summary>
@@ -61,6 +63,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     /// <param name="path">The path.</param>
     public void Remove(string path)
     {
+        path = Normalize(path);
         foreach (var entry in _entries.Keys.Where(e => e == path || ContainsSubPath(path, e)).ToList())
         {
             _entries.Remove(entry);
@@ -74,6 +77,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     /// <param name="destination">The new path.</param>
     public void Move(string source, string destination)
     {
+        source = Normalize(source);
         foreach (var entry in _entries.Values.Where(e => e.FullName == source || ContainsSubPath(source, e.FullName)).ToList())
         {
             _entries.Remove(entry.FullName);
@@ -93,11 +97,11 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     /// Makes a directory readable again.
     /// </summary>
     /// <param name="path">The directory.</param>
-    public void MakeReadable(string path) => _unreadableDirectories.Remove(path);
+    public void MakeReadable(string path) => _unreadableDirectories.Remove(Normalize(path));
 
     public void AddDirectory(string path)
     {
-        for (var current = path; !string.IsNullOrEmpty(current) && !_entries.ContainsKey(current); current = Path.GetDirectoryName(current))
+        for (var current = Normalize(path); !string.IsNullOrEmpty(current) && !_entries.ContainsKey(current); current = Path.GetDirectoryName(current))
         {
             _entries[current] = CreateEntry(current, isDirectory: true, exists: true);
         }
@@ -106,19 +110,19 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
     public void AddShortcut(string path, string target)
     {
         AddFile(path);
-        _shortcuts[path] = target;
+        _shortcuts[Normalize(path)] = target;
     }
 
     /// <summary>
     /// Makes listing a directory fail, as it does when a network share goes offline.
     /// </summary>
     /// <param name="path">The directory.</param>
-    public void MakeUnreadable(string path) => _unreadableDirectories.Add(path);
+    public void MakeUnreadable(string path) => _unreadableDirectories.Add(Normalize(path));
 
     public bool IsShortcut(string filename)
         => string.Equals(Path.GetExtension(filename), ShortcutExtension, StringComparison.OrdinalIgnoreCase);
 
-    public string? ResolveShortcut(string filename) => _shortcuts.GetValueOrDefault(filename);
+    public string? ResolveShortcut(string filename) => _shortcuts.GetValueOrDefault(Normalize(filename));
 
     public bool FileExists(string path) => Check(path) is { IsDirectory: false };
 
@@ -135,7 +139,7 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     public IEnumerable<FileSystemMetadata> GetFileSystemEntries(string path, bool recursive = false)
     {
-        var directory = Path.TrimEndingDirectorySeparator(path);
+        var directory = Path.TrimEndingDirectorySeparator(Normalize(path));
         Listing?.Invoke(directory);
         if (Find(directory) is not { IsDirectory: true })
         {
@@ -224,10 +228,11 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
         => !path.Contains("://", StringComparison.Ordinal) || path.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
 
     Stream IResponseFileStore.OpenRead(string path)
-        => _responses.TryGetValue(path, out var content) ? new MemoryStream(content.ToArray(), writable: false) : throw new FileNotFoundException(path);
+        => _responses.TryGetValue(Normalize(path), out var content) ? new MemoryStream(content.ToArray(), writable: false) : throw new FileNotFoundException(path);
 
     Stream IResponseFileStore.Create(string path)
     {
+        path = Normalize(path);
         AddFile(path);
 
         // Responses that are too old are fetched again.
@@ -255,10 +260,12 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     private static NotSupportedException Unsupported() => new("A library scan is not expected to do this.");
 
+    private static string Normalize(string path) => path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+
     private static FileSystemMetadata CreateEntry(string path, bool isDirectory, bool exists, long length = 0)
         => new()
         {
-            FullName = path,
+            FullName = Normalize(path),
             Name = Path.GetFileName(path),
             Extension = Path.GetExtension(path),
             IsDirectory = isDirectory,
@@ -272,9 +279,9 @@ internal sealed class InMemoryFileSystem : IFileSystem, IResponseFileStore
 
     private FileSystemMetadata? Check(string path)
     {
-        Checking?.Invoke(path);
+        Checking?.Invoke(Normalize(path));
         return Find(path);
     }
 
-    private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(path));
+    private FileSystemMetadata? Find(string path) => _entries.GetValueOrDefault(Path.TrimEndingDirectorySeparator(Normalize(path)));
 }

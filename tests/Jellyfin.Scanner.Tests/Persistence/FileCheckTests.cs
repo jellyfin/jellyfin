@@ -45,13 +45,12 @@ public class FileCheckTests
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", type, string.Join('\n', files)));
         var paths = files.Select(host.GetPath).ToHashSet(StringComparer.Ordinal);
-        var root = host.GetPath(string.Empty).TrimEnd('/');
         var checks = new ConcurrentQueue<string>();
         host.FileSystem.Checking = p =>
         {
             if (paths.Contains(p))
             {
-                checks.Enqueue(p[root.Length..]);
+                checks.Enqueue(p[host.Library.RootPath.Length..]);
             }
         };
 
