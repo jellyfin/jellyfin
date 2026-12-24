@@ -664,6 +664,9 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         job.HasExited = true;
         job.ExitCode = process.ExitCode;
 
+        // A finished job stays in the list until the client reports a stop, which may never come.
+        PlaybackMetrics.OnTranscodeStopped(job.Id);
+
         ReportTranscodingProgress(job, state, null, null, null, null, null);
 
         _logger.LogDebug("Disposing stream resources");
