@@ -99,6 +99,9 @@ internal sealed class StoredItemReader
             else
             {
                 folderIds.UnionWith(folder.GetIdsForAncestorQuery());
+
+                // What is in a folder inside that of another library is only linked to the other one.
+                folderIds.UnionWith((folder as CollectionFolder)?.PhysicalFolderIds ?? []);
             }
         }
 

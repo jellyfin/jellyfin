@@ -34,6 +34,22 @@ internal sealed class PathScopes
     public ScanLibrary Limit(ScanLibrary library, IReadOnlyCollection<string> paths)
         => library with { Roots = library.Roots.SelectMany(r => Limit(r, paths)).ToList() };
 
+    /// <summary>
+    /// Limits a library to folders that another library has as well. They are scanned as they are, not like something that has changed: nothing
+    /// next to them is part of it.
+    /// </summary>
+    /// <param name="library">The library.</param>
+    /// <param name="folders">The paths of the folders. Those that are not in the library are ignored.</param>
+    /// <returns>The library with one root for each folder to scan.</returns>
+    public ScanLibrary LimitToFolders(ScanLibrary library, IReadOnlyCollection<string> folders)
+    {
+        var outer = folders.Where(f => !SharedFolders.IsInOther(f, folders, _fileSystem)).Select(Path.TrimEndingDirectorySeparator).Distinct(IdentityKey.PathComparer).ToList();
+        return library with
+        {
+            Roots = library.Roots.SelectMany(r => outer.Where(f => _fileSystem.AreEqual(r.Path, f) || _fileSystem.ContainsSubPath(r.Path, f)).Select(f => r with { StartPath = f })).ToList()
+        };
+    }
+
     private static bool IsInDisc(string path, string rootPath)
         => path[rootPath.Length..]
             .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

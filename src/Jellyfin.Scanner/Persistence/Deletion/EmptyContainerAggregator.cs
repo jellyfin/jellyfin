@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Planning;
 using MediaBrowser.Controller.Entities;
@@ -69,11 +70,13 @@ internal sealed class EmptyContainerAggregator : IScanAggregator
         {
             // Like in Stage 1: the folder that a drive is mounted on can still be there without the drive, but then it is empty.
             var directoryService = new DirectoryService(_fileSystem);
-            foreach (var library in _libraryManager.GetVirtualFolders())
+            var libraries = _libraryManager.GetVirtualFolders().Where(l => Guid.TryParse(l.ItemId, out _)).Select(l => (Id: Guid.Parse(l.ItemId), l.Locations)).ToList();
+            var scannedIds = SharedFolders.AddThoseWithTheFolders(result.Request.LibraryIds, libraries.SelectMany(l => l.Locations.Select(p => (l.Id, p))).ToList(), _fileSystem);
+            foreach (var (id, locations) in libraries)
             {
-                if (Guid.TryParse(library.ItemId, out var id) && (result.Request.LibraryIds.Count == 0 || result.Request.LibraryIds.Contains(id)))
+                if (result.Request.LibraryIds.Count == 0 || scannedIds.Contains(id))
                 {
-                    var roots = library.Locations.Where(l => _files.IsRootAccessible(l, directoryService)).ToList();
+                    var roots = locations.Where(l => _files.IsRootAccessible(l, directoryService)).ToList();
                     var containers = _itemRepository.GetEmptyFolders(id).Where(c => string.IsNullOrEmpty(c.Path) || roots.Exists(r => _fileSystem.ContainsSubPath(r, c.Path)));
                     operations.AddRange(PersistencePlanner.CreateDeletes(_deletions.PlanAbandoned(id, containers)));
                 }

@@ -72,9 +72,12 @@ internal static class RequestMerger
     private static bool Covers(QueuedScan large, QueuedScan small)
         => IsWalk(large.Request)
             && (small.Request.Mode is ScanMode.Path or ScanMode.Incremental || (small.Request.Mode == ScanMode.Full && large.Request.Mode == ScanMode.Full))
-            && (IsForAllLibraries(large.Request) || (!IsForAllLibraries(small.Request) && small.LibraryIds.IsSubsetOf(large.LibraryIds)))
+            && (IsForAllLibraries(large.Request) || (!IsForAllLibraries(small.Request) && GetRequestedIds(small).All(large.Request.LibraryIds.Contains)))
             && (large.Request.RefreshOptions == small.Request.RefreshOptions
                 || (small.Request.RefreshOptions == ScanRefreshOptions.Default && IncludesDefault(large.Request.RefreshOptions)));
+
+    // A scan also needs the libraries that have the folders of these, but does not scan all of them.
+    private static IEnumerable<Guid> GetRequestedIds(QueuedScan scan) => scan.Request.LibraryIds.Count > 0 ? scan.Request.LibraryIds : scan.LibraryIds;
 
     private static bool IncludesDefault(ScanRefreshOptions options)
         => options is { EnableRemoteProviders: true, MetadataRefreshMode: >= MetadataRefreshMode.Default, ImageRefreshMode: >= MetadataRefreshMode.Default };

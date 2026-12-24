@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Scanner.FileScan;
 using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Persistence.Deletion;
 using Jellyfin.Scanner.Persistence.UserData;
@@ -135,14 +136,14 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private List<PersistenceOperation> CreateOperations(PlanState state)
     {
         var date = DateTime.UtcNow;
-        var libraries = _libraryManager.GetUserRootFolder().Children.OfType<ICollectionFolder>().ToList();
+        var folders = GetLibraryFolders();
         var saves = state.Items
             .Where(i => i.IsWritten && (i.Stored is null || ChangeComparer.HasChanged(i)))
             .OrderBy(GetLevel)
             .Select(i =>
             {
                 i.Item.DateLastSaved = date;
-                return CreateSave(i, GetLibraryIds(i, libraries, state.Input.LibraryId));
+                return CreateSave(i, GetLibraryIds(i, folders, state.Input.LibraryId));
             });
         return saves.Concat(CreateDeletes(state)).ToList();
     }
@@ -185,14 +186,21 @@ internal sealed class PersistencePlanner : IPersistencePlanner
     private LibraryOptions GetLibraryOptions(Guid libraryId)
         => !libraryId.Equals(Guid.Empty) && _libraryManager.GetItemById(libraryId) is { } library ? _libraryManager.GetLibraryOptions(library) : new LibraryOptions();
 
-    // This has to be asked for each item. Libraries can share some of their folders, and a plan can change an item of another library,
-    // such as a version that a user has linked. When a library is removed, everything that is said to be in it is deleted.
-    private List<Guid> GetLibraryIds(PlanItem item, IReadOnlyList<ICollectionFolder> libraries, Guid scannedId)
+    // What is in a folder inside that of another library only belongs to the other one, which shows it to both.
+    private List<(Guid LibraryId, string Path)> GetLibraryFolders()
+    {
+        var folders = _libraryManager.GetUserRootFolder().Children.OfType<ICollectionFolder>().SelectMany(l => l.PhysicalLocations.Select(p => (LibraryId: l.Id, Path: p))).ToList();
+        return folders.FindAll(f => !SharedFolders.IsInOther(f.Path, folders.Select(o => o.Path), _fileSystem));
+    }
+
+    // This has to be asked for each item. Libraries can have the same folder, and a plan can change an item of another library, such as a
+    // version that a user has linked. When a library is removed, everything that is said to be in it is deleted.
+    private List<Guid> GetLibraryIds(PlanItem item, IReadOnlyList<(Guid LibraryId, string Path)> folders, Guid scannedId)
     {
         var path = item.Item.Path;
-        var ids = libraries
-            .Where(l => !string.IsNullOrEmpty(path) && l.PhysicalLocations.Any(p => _fileSystem.ContainsSubPath(p, path)))
-            .Select(l => l.Id);
+        var ids = folders
+            .Where(f => !string.IsNullOrEmpty(path) && _fileSystem.ContainsSubPath(f.Path, path))
+            .Select(f => f.LibraryId);
 
         // People, genres and the like are in no library.
         return (item.Source is null || scannedId.Equals(Guid.Empty) ? ids : ids.Append(scannedId)).Distinct().ToList();

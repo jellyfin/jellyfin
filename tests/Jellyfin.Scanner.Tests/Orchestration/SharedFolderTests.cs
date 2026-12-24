@@ -4,12 +4,21 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Scanner.Orchestration.Pipeline;
+using Jellyfin.Scanner.Orchestration.Queue;
 using Jellyfin.Scanner.Tests.Baseline;
 using Jellyfin.Scanner.Tests.Persistence;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using Xunit;
 
 namespace Jellyfin.Scanner.Tests.Orchestration;
@@ -17,7 +26,7 @@ namespace Jellyfin.Scanner.Tests.Orchestration;
 /// <summary>
 /// A second library with a folder of the first one: the same folder, or one inside it. Like on the rest of the server, the folder
 /// has the type of the first library that has its top folder, whichever of them is scanned. What is only in one of the libraries
-/// stays out of the other.
+/// stays out of the other. A folder is only scanned once: one inside another library's folder is a part of that library.
 /// </summary>
 [Collection(ServerHostTests.Name)]
 public class SharedFolderTests
@@ -27,6 +36,7 @@ public class SharedFolderTests
 
     private static readonly string _views = Path.Combine(FixtureLibrary.MemoryRoot, "config", "root", "default");
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(20);
+    private static readonly DateTime _added = new(2010, 5, 6, 0, 0, 0, DateTimeKind.Utc);
 
     [Theory]
     [InlineData(CollectionType.movies, "", CollectionType.movies)]
@@ -222,6 +232,436 @@ public class SharedFolderTests
         Assert.Equal([version.Path], GetMovies(host, "Second"));
     }
 
+    // Nobody but the user has these. The other library must not take the items for new ones, also if it comes first in the list,
+    // which is sorted by name.
+    [Theory]
+    [InlineData("Second", "", false, ScanMode.Incremental)]
+    [InlineData("Second", "", true, ScanMode.Incremental)]
+    [InlineData("Second", "Sub", false, ScanMode.Incremental)]
+    [InlineData("Second", "Sub", true, ScanMode.Incremental)]
+    [InlineData("Second", "", false, ScanMode.Full)]
+    [InlineData("Second", "Sub", true, ScanMode.Full)]
+    [InlineData("Action", "", false, ScanMode.Incremental)]
+    [InlineData("Action", "", true, ScanMode.Incremental)]
+    [InlineData("Action", "Sub", true, ScanMode.Incremental)]
+    public async Task AddedLibrary_KeepsWhatAUserHasEdited(string name, string folder, bool scansAll, ScanMode mode)
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        var id = Edit(host);
+
+        AddLibrary(host, name, folder, CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest { Mode = mode, LibraryIds = scansAll ? [] : [GetLibraryId(host, name)] });
+
+        AssertEdited(host, id);
+    }
+
+    // The older library is not always the one that has the items.
+    [Theory]
+    [InlineData("Action")]
+    [InlineData("Second")]
+    public async Task FolderAddedToAnOlderLibrary_KeepsWhatAUserHasEdited(string name)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Film));
+        var other = Path.Combine(GetFolder(host, "Other"), "Other (2003)", "Other (2003).mkv");
+        host.FileSystem.AddFile(other, 777);
+        AddLibrary(host, name, "../Other", CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        var id = Edit(host);
+
+        host.FileSystem.AddShortcut(Path.Combine(_views, name, "Shared.mblink"), host.Library.RootPath);
+        await UpdateAsync(host);
+        host.AddFile(New);
+        await ScanAsync(host, new ScanRequest());
+
+        AssertEdited(host, id);
+        Assert.Contains(host.GetPath(New), GetMovies(host, "First"));
+        Assert.Equal(new[] { host.GetPath(New), other }.Order(StringComparer.Ordinal), GetMovies(host, name).Where(p => p != host.GetPath(Film)));
+    }
+
+    // To a library for shows, the folder is a series and not a plain folder.
+    [Theory]
+    [InlineData(CollectionType.tvshows, "Anime/Naruto/Season 1/Naruto S01E01.mkv\nFirefly/Season 1/Firefly S01E01.mkv", "Anime")]
+    [InlineData(CollectionType.music, "Band/Album/1.mp3\nOther/Album/1.mp3", "Band")]
+    [InlineData(CollectionType.homevideos, "Trip/1.jpg\nTrip/Day 1/a.mp4", "Trip")]
+    [InlineData(CollectionType.movies, Film, "Sub")]
+    public async Task InnerLibrary_OnlyShowsWhatTheOuterOneHas(CollectionType type, string files, string folder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", type, files));
+        await host.ScanAsync();
+        var stored = host.GetSnapshot();
+
+        AddLibrary(host, "Second", folder, type);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Full, LibraryIds = [GetLibraryId(host, "Second")] });
+
+        Assert.Equal(stored, host.GetSnapshot());
+        Assert.Equal(host.GetItems().Single(i => i.Path == host.GetPath(folder)).Id, Assert.Single(GetLibrary(host, "Second").GetPhysicalFolders()).Id);
+        Assert.NotEmpty(GetLibrary(host, "Second").Children);
+        Assert.Empty(GetItemIds(host, "Second"));
+    }
+
+    // Both are new, so nobody knows the inner folder when the scan starts.
+    [Theory]
+    [InlineData(CollectionType.movies, Film, "Sub")]
+    [InlineData(CollectionType.tvshows, "Anime/Naruto/Season 1/Naruto S01E01.mkv", "Anime")]
+    public async Task InnerLibrary_ShowsItsFolderAfterTheFirstScan(CollectionType type, string files, string folder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", type, files));
+        host.GetService<ScanLibraries>().UpdateLibraryFolders = host.LibraryManager.ValidateTopLibraryFolders;
+        AddLibrary(host, "Second", folder, type);
+
+        await ScanAsync(host, new ScanRequest());
+
+        Assert.NotEmpty(GetLibrary(host, "Second").Children);
+    }
+
+    // With the photo, the folder is another item.
+    [Fact]
+    public async Task InnerLibrary_ShowsItsFolderAfterThatBecameSomethingElse()
+    {
+        const string Photo = "Trip/IMG_1.jpg";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.homevideos, "Trip/Day 1/a.mp4\nTrip/Day 1/b.mp4"));
+        host.GetService<ScanLibraries>().UpdateLibraryFolders = host.LibraryManager.ValidateTopLibraryFolders;
+        AddLibrary(host, "Second", "Trip", CollectionType.homevideos);
+        await ScanAsync(host, new ScanRequest());
+
+        host.AddFile(Photo);
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(Photo)] });
+
+        Assert.IsType<PhotoAlbum>(Assert.Single(GetLibrary(host, "Second").GetPhysicalFolders()));
+        Assert.Contains(host.GetPath(Photo), GetLibrary(host, "Second").Children.Select(i => i.Path));
+    }
+
+    // Such as a folder with the name of one for extras. There is nothing that the library could show, but that is no error.
+    [Fact]
+    public async Task InnerLibrary_WhoseFolderTheOuterOneLeavesOut_IsEmpty()
+    {
+        var rule = new Mock<IScanIgnoreRule>();
+        rule.Setup(r => r.Name).Returns("Outer library");
+        rule.Setup(r => r.ShouldIgnore(It.IsAny<FileSystemMetadata>(), It.IsAny<ScanContext>()))
+            .Returns((FileSystemMetadata f, ScanContext c) => f.Name == "Sub" && c.Root.Path.EndsWith("First", StringComparison.Ordinal));
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Film), s => s.AddSingleton(rule.Object));
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+
+        await ScanAsync(host, new ScanRequest());
+        await ScanAsync(host, new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] });
+
+        Assert.Empty(GetLibrary(host, "Second").Children);
+        Assert.DoesNotContain(host.GetPath(Film), host.GetItems().Select(i => i.Path));
+    }
+
+    // The library that has the folder is scanned as well, and nobody else may scan it at the same time.
+    [Theory]
+    [InlineData("")]
+    [InlineData("Sub")]
+    public async Task ScanOfOneLibrary_IncludesTheOneThatHasItsFolder(string folder)
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        AddLibrary(host, "Second", folder, CollectionType.movies);
+        AddLibrary(host, "Third", "../Third", CollectionType.movies);
+        host.FileSystem.AddFile(Path.Combine(GetFolder(host, "Third"), "Third (2003)", "Third (2003).mkv"), 777);
+        await UpdateAsync(host);
+        var (first, second, third) = (GetLibraryId(host, "First"), GetLibraryId(host, "Second"), GetLibraryId(host, "Third"));
+        host.AddFile(New);
+        host.Remove(Film);
+
+        var libraries = host.GetService<ScanLibraries>();
+        Assert.Equal(new[] { first, second }.Order(), libraries.GetIds(new ScanRequest { LibraryIds = [second] }).Order());
+        Assert.Equal(new[] { first, second }.Order(), libraries.GetIds(new ScanRequest { Mode = ScanMode.Path, LibraryIds = [second], RootPaths = [host.GetPath(New)] }).Order());
+        Assert.Equal([third], libraries.GetIds(new ScanRequest { LibraryIds = [third] }));
+
+        await ScanAsync(host, new ScanRequest { LibraryIds = [second] });
+
+        Assert.Equal([host.GetPath(New)], GetMovies(host, "First"));
+        Assert.Empty(GetMovies(host, "Third"));
+    }
+
+    // The other library scans the folder, but nobody has asked for the rest of that library. It would lose what users have edited.
+    [Theory]
+    [InlineData("Sub")]
+    [InlineData("../Shared")]
+    public async Task ReplacingTheMetadataOfOneLibrary_LeavesTheRestOfTheOther(string folder)
+    {
+        const string Rest = "Other (2003)/Other (2003).mkv";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Film + "\n" + Rest));
+        var shared = Path.Combine(GetFolder(host, "Shared"), "Shared (2002)", "Shared (2002).mkv");
+        host.FileSystem.AddFile(shared, 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Shared.mblink"), GetFolder(host, "Shared"));
+        AddLibrary(host, "Second", folder, CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        foreach (var movie in host.GetItems().OfType<Movie>())
+        {
+            movie.Overview = "Edited";
+            host.Save(movie);
+            host.Library.SetMetadata(movie.Path, i => i.Overview = "From the provider");
+        }
+
+        await ScanAsync(host, new ScanRequest
+        {
+            Mode = ScanMode.Full,
+            LibraryIds = [GetLibraryId(host, "Second")],
+            RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
+        });
+
+        var isReplaced = host.GetItems().OfType<Movie>().ToDictionary(m => m.Path, m => m.Overview != "Edited");
+        Assert.Equal((folder == "Sub", false, folder != "Sub"), (isReplaced[host.GetPath(Film)], isReplaced[host.GetPath(Rest)], isReplaced[shared]));
+    }
+
+    // A drive that is not there looks like this. Only a scan of the outer library may take the folder for deleted.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ScanOfALibraryWhoseFolderIsGone_ChangesNothing(bool replacesAll)
+    {
+        const string Rest = "Other (2003).mkv";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Film + "\n" + Rest));
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        foreach (var movie in host.GetItems().OfType<Movie>())
+        {
+            movie.Overview = "Edited";
+            host.Save(movie);
+            host.Library.SetMetadata(movie.Path, i => i.Overview = "From the provider");
+        }
+
+        host.FileSystem.Remove(host.GetPath("Sub"));
+        await ScanAsync(host, new ScanRequest
+        {
+            Mode = replacesAll ? ScanMode.Full : ScanMode.Incremental,
+            LibraryIds = [GetLibraryId(host, "Second")],
+            RefreshOptions = replacesAll ? new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } : ScanRefreshOptions.Default
+        });
+
+        Assert.Equal(["Edited", "Edited"], host.GetItems().OfType<Movie>().Select(m => m.Overview));
+    }
+
+    // It is not a disc for its library, and not for the outer one either, because that has it as a folder like any other.
+    [Theory]
+    [InlineData("BDMV")]
+    [InlineData("VIDEO_TS")]
+    public async Task InnerLibrary_WithTheNameOfADiscFolder_IsScanned(string folder)
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, folder + "/Film (2000)/Film (2000).mkv"));
+        AddLibrary(host, "Second", folder, CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        var added = folder + "/New (2001)/New (2001).mkv";
+        host.AddFile(added);
+
+        await ScanAsync(host, new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] });
+
+        Assert.Contains(host.GetPath(added), host.GetItems().Select(i => i.Path));
+    }
+
+    // The season has no path that tells that it is not in the folder.
+    [Fact]
+    public async Task ReplacingTheMetadataOfOneLibrary_LeavesSeasonsWithoutAFolderInTheOther()
+    {
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.tvshows, "Dark/Dark S01E01.mkv"));
+        host.FileSystem.AddFile(Path.Combine(GetFolder(host, "Shared"), "Firefly", "Firefly S01E01.mkv"), 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Shared.mblink"), GetFolder(host, "Shared"));
+        AddLibrary(host, "Second", "../Shared", CollectionType.tvshows);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+
+        // Due for a refresh, as if an error had kept it from being refreshed.
+        var season = Assert.Single(host.GetItems().OfType<Season>(), s => s.SeriesName == "Dark");
+        (season.Overview, season.DateLastRefreshed) = ("Edited", default);
+        host.Save(season);
+        host.Plans.Clear();
+
+        await ScanAsync(host, new ScanRequest
+        {
+            Mode = ScanMode.Full,
+            LibraryIds = [GetLibraryId(host, "Second")],
+            RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
+        });
+
+        Assert.DoesNotContain(host.Plans.Results.SelectMany(r => r.Plan.Operations.Select(o => o.ItemId).Concat(r.Plan.CheckedItems)), id => id.Equals(season.Id));
+        Assert.Equal("Edited", host.GetItems().Single(i => i.Id.Equals(season.Id)).Overview);
+    }
+
+    // The outer library also shares a folder with a third one, which has nothing to do with the inner one.
+    [Fact]
+    public async Task ScanOfTheInnerLibrary_LeavesOtherLibrariesThatShareAFolderWithTheOuterOne()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        var third = GetFolder(host, "Third");
+        host.FileSystem.AddFile(Path.Combine(third, "Films", "Old (2002)", "Old (2002).mkv"), 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Films.mblink"), Path.Combine(third, "Films"));
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        AddLibrary(host, "Third", "../Third", CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        var added = Path.Combine(third, "New (2003)", "New (2003).mkv");
+        host.FileSystem.AddFile(added, 778);
+        host.AddFile(New);
+
+        var request = new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] };
+        var libraries = host.GetService<ScanLibraries>();
+        Assert.Subset(libraries.GetIds(request).ToHashSet(), libraries.Get(request.LibraryIds).Select(l => l.Id).ToHashSet());
+        await ScanAsync(host, request);
+
+        var paths = host.GetItems().Select(i => i.Path).ToList();
+        Assert.Contains(host.GetPath(New), paths);
+        Assert.DoesNotContain(added, paths);
+    }
+
+    // The scan of the inner library needs the outer one, but does not scan all of it.
+    [Fact]
+    public async Task ScanOfTheInnerLibrary_DoesNotReplaceOneOfTheOuterOne()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        AddLibrary(host, "Same", string.Empty, CollectionType.movies);
+        await UpdateAsync(host);
+        var libraries = host.GetService<ScanLibraries>();
+        var inner = Create(new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] }, 1);
+        var outer = Create(new ScanRequest { LibraryIds = [GetLibraryId(host, "First")] }, 2);
+        var path = Create(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Other (2003)")] }, 3);
+
+        Assert.Null(RequestMerger.Merge(inner, outer));
+        Assert.Null(RequestMerger.Merge(inner, path));
+        Assert.True(inner.ConflictsWith(outer));
+        Assert.NotNull(RequestMerger.Merge(outer, Create(outer.Request, 4)));
+        Assert.NotNull(RequestMerger.Merge(inner, Create(inner.Request, 4)));
+        Assert.NotNull(RequestMerger.Merge(Create(new ScanRequest(), 5), inner));
+
+        QueuedScan Create(ScanRequest request, long sequence)
+            => new() { Request = request, LibraryIds = libraries.GetIds(request), ItemIds = [], Waiters = [], Sequence = sequence };
+    }
+
+    // The path is stored as somebody has typed it. It is not inside itself.
+    [Fact]
+    public async Task FolderWithASeparatorAtTheEnd_IsScanned()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        var film = Path.Combine(GetFolder(host, "Other"), "Other (2003)", "Other (2003).mkv");
+        host.FileSystem.AddFile(film, 777);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), GetFolder(host, "Other") + Path.DirectorySeparatorChar);
+        host.FileSystem.AddFile(Path.Combine(_views, "Second", "movies.collection"));
+        await UpdateAsync(host);
+        Assert.EndsWith(Path.DirectorySeparatorChar.ToString(), GetLibrary(host, "Second").PhysicalLocations.Last(), StringComparison.Ordinal);
+
+        await ScanAsync(host, new ScanRequest());
+
+        Assert.Equal([film], GetMovies(host, "Second"));
+    }
+
+    // The outer library has nothing in the folder. Looking for it again lists the folders of all libraries, so not after every change.
+    [Fact]
+    public async Task InnerLibraryWithoutAFolder_DoesNotUpdateTheLibrariesAfterEachChange()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        host.FileSystem.AddDirectory(host.GetPath("Empty"));
+        AddLibrary(host, "Second", "Empty", CollectionType.movies);
+        await UpdateAsync(host);
+        var updates = 0;
+        host.GetService<ScanLibraries>().UpdateLibraryFolders = _ =>
+        {
+            updates++;
+            return Task.CompletedTask;
+        };
+
+        host.AddFile(Film, 4321);
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(Film)] });
+        Assert.Equal(0, updates);
+
+        host.AddFile("Empty/New (2001)/New (2001).mkv");
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Empty/New (2001)")] });
+        Assert.Equal(1, updates);
+    }
+
+    // Nothing in the plan of a scan tells that a folder is empty if somebody else has deleted what was in it.
+    [Fact]
+    public async Task ScanOfTheInnerLibrary_DeletesItsEmptyFolders()
+    {
+        const string Inner = "Sub/Series/Film (2000)/Film (2000).mkv";
+        await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("First", CollectionType.movies, Inner + "\nSub/Other (2003)/Other (2003).mkv"));
+        await host.ScanAsync();
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+        host.LibraryManager.DeleteItem(host.GetItem<Movie>(Inner), new DeleteOptions { DeleteFileLocation = false });
+        host.FileSystem.Remove(host.GetPath("Sub/Series"));
+        Assert.Contains(host.GetPath("Sub/Series"), host.GetItems().Select(i => i.Path));
+
+        await ScanAsync(host, new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] });
+
+        Assert.DoesNotContain(host.GetPath("Sub/Series"), host.GetItems().Select(i => i.Path));
+    }
+
+    // Everything that is linked to a library is deleted with it.
+    [Fact]
+    public async Task RemovedInnerLibrary_LeavesTheItems()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+        host.AddFile(New);
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Full });
+        var id = Edit(host);
+        var added = host.GetItem<Movie>(New).Id;
+
+        host.FileSystem.Remove(Path.Combine(_views, "Second"));
+        await UpdateAsync(host);
+
+        AssertEdited(host, id);
+        Assert.Equal(added, host.GetItem<Movie>(New).Id);
+    }
+
+    // The folder is then the only one.
+    [Fact]
+    public async Task RemovedOuterLibrary_LeavesTheFolderToTheInnerOne()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+
+        host.FileSystem.Remove(Path.Combine(_views, "First"));
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+
+        Assert.Equal([host.GetPath(Film)], GetMovies(host, "Second"));
+    }
+
+    [Fact]
+    public async Task RefreshOfTheInnerLibrary_RefreshesItsItems()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        AddLibrary(host, "Second", "Sub", CollectionType.movies);
+        await UpdateAsync(host);
+        await ScanAsync(host, new ScanRequest());
+        host.Library.SetMetadata(Film, i => i.Overview = "Refreshed");
+
+        await ScanAsync(host, new ScanRequest
+        {
+            Mode = ScanMode.MetadataOnly,
+            ItemIds = [GetLibraryId(host, "Second")],
+            RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
+        });
+
+        Assert.Equal("Refreshed", host.GetItem<Movie>(Film).Overview);
+    }
+
+    // It would be scanned twice at the same time.
+    [Fact]
+    public async Task LibraryWithAFolderAndOneInsideIt_HasOneRoot()
+    {
+        await using var host = await CreateAsync(CollectionType.movies);
+        host.FileSystem.AddShortcut(Path.Combine(_views, "First", "Inner.mblink"), host.GetPath("Sub"));
+        await UpdateAsync(host);
+
+        var roots = host.GetService<ScanLibraries>().Get([]).SelectMany(l => l.Roots).Select(r => r.Path);
+        Assert.Equal([host.Library.RootPath], roots.Where(p => !p.StartsWith(_views, StringComparison.Ordinal)));
+    }
+
     // Next to the folder of the first library.
     private static string GetFolder(PersistenceHost host, string name) => Path.Combine(Path.GetDirectoryName(host.Library.RootPath)!, name);
 
@@ -244,10 +684,32 @@ public class SharedFolderTests
     // What the server does when a library is added: it stores the library, then scans it.
     private static async Task AddSecondAsync(PersistenceHost host, string folder, CollectionType type)
     {
-        host.FileSystem.AddShortcut(Path.Combine(_views, "Second", "Second.mblink"), Path.Combine(host.GetPath(string.Empty), folder));
-        host.FileSystem.AddFile(Path.Combine(_views, "Second", type + ".collection"));
-        await host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+        AddLibrary(host, "Second", folder, type);
+        await UpdateAsync(host);
         await ScanAsync(host, new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] });
+    }
+
+    private static void AddLibrary(PersistenceHost host, string name, string folder, CollectionType type)
+    {
+        host.FileSystem.AddShortcut(Path.Combine(_views, name, name + ".mblink"), Path.GetFullPath(Path.Combine(host.GetPath(string.Empty), folder)));
+        host.FileSystem.AddFile(Path.Combine(_views, name, type + ".collection"));
+    }
+
+    private static Task UpdateAsync(PersistenceHost host) => host.LibraryManager.ValidateTopLibraryFolders(TestContext.Current.CancellationToken);
+
+    private static Guid Edit(PersistenceHost host)
+    {
+        var film = host.GetItem<Movie>(Film);
+        (film.Name, film.Overview, film.IsLocked, film.LockedFields, film.DateCreated) = ("My Film", "Edited", true, [MetadataField.Name], _added);
+        host.Save(film);
+        return film.Id;
+    }
+
+    private static void AssertEdited(PersistenceHost host, Guid id)
+    {
+        var film = host.GetItem<Movie>(Film);
+        Assert.Equal((id, "My Film", "Edited", true, _added), (film.Id, film.Name, film.Overview, film.IsLocked, film.DateCreated));
+        Assert.Equal([MetadataField.Name], film.LockedFields);
     }
 
     private static async Task ScanAsync(PersistenceHost host, ScanRequest request)
@@ -256,6 +718,9 @@ public class SharedFolderTests
         Assert.True(host.Errors.Count == 0, string.Join(Environment.NewLine, host.Errors));
         Assert.Equal((ScanStatus.Completed, null), (result.Status, result.Error));
     }
+
+    private static CollectionFolder GetLibrary(PersistenceHost host, string name)
+        => host.LibraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single(f => f.Name == name);
 
     private static Guid GetLibraryId(PersistenceHost host, string name)
         => host.LibraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single(f => f.Name == name).Id;

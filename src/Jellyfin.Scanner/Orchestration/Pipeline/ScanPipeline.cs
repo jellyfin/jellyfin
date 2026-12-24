@@ -27,6 +27,7 @@ internal sealed class ScanPipeline : IScanRunner
     // Somebody who edits an item needs longer than a refresh of it, so more than one is rare. It must not go on forever, though.
     private const int MaxAttemptsForOutdatedItems = 3;
 
+    private readonly ScanLibraries _libraries;
     private readonly FileSource _fileSource;
     private readonly StoredItemSource _storedItemSource;
     private readonly SubtreeEnricher _enricher;
@@ -46,6 +47,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <summary>
     /// Initializes a new instance of the <see cref="ScanPipeline"/> class.
     /// </summary>
+    /// <param name="libraries">The libraries.</param>
     /// <param name="fileSource">Finds items on disk.</param>
     /// <param name="storedItemSource">Finds items in the database.</param>
     /// <param name="enricher">Stage 3.</param>
@@ -62,6 +64,7 @@ internal sealed class ScanPipeline : IScanRunner
     /// <param name="timeProvider">The clock.</param>
     /// <param name="logger">The logger.</param>
     public ScanPipeline(
+        ScanLibraries libraries,
         FileSource fileSource,
         StoredItemSource storedItemSource,
         SubtreeEnricher enricher,
@@ -78,6 +81,7 @@ internal sealed class ScanPipeline : IScanRunner
         TimeProvider timeProvider,
         ILogger<ScanPipeline> logger)
     {
+        _libraries = libraries;
         _fileSource = fileSource;
         _storedItemSource = storedItemSource;
         _enricher = enricher;
@@ -301,6 +305,12 @@ internal sealed class ScanPipeline : IScanRunner
         {
             await _writer.CompleteAsync(run, cancellationToken).ConfigureAwait(false);
             await SaveMetadataFilesAsync().ConfigureAwait(false);
+
+            // Otherwise there is no new folder either.
+            if (run.Totals.ItemsAdded + run.Totals.ItemsMoved > 0)
+            {
+                await _libraries.UpdateInnerFoldersAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
 
         // Stages 3 and 4 for new genres, studios and artists. Without remote providers, they wait for a scan that has them.

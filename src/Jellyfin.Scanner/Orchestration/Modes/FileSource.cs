@@ -14,6 +14,7 @@ using Jellyfin.Scanner.Enrichment.Ambiguity;
 using Jellyfin.Scanner.FileScan.Delta;
 using Jellyfin.Scanner.Identification;
 using Jellyfin.Scanner.Identification.Extras;
+using Jellyfin.Scanner.Identity;
 using Jellyfin.Scanner.Interception;
 using Jellyfin.Scanner.Orchestration.Pipeline;
 using Jellyfin.Scanner.Orchestration.Queue;
@@ -57,6 +58,7 @@ internal sealed class FileSource : ISubtreeSource
     private readonly InterceptorChain<IAggregationInterceptor> _aggregationInterceptors;
     private readonly IServerConfigurationManager _configurationManager;
     private readonly IFileSystem _fileSystem;
+    private readonly IFileComparer _files;
     private readonly ILogger<FileSource> _logger;
 
     /// <summary>
@@ -81,6 +83,7 @@ internal sealed class FileSource : ISubtreeSource
     /// <param name="aggregationInterceptors">The interceptors of Stage 2.5.</param>
     /// <param name="configurationManager">The configuration manager.</param>
     /// <param name="fileSystem">The file system.</param>
+    /// <param name="files">Tells which folders are there.</param>
     /// <param name="logger">The logger.</param>
     public FileSource(
         ScanLibraries libraries,
@@ -102,6 +105,7 @@ internal sealed class FileSource : ISubtreeSource
         InterceptorChain<IAggregationInterceptor> aggregationInterceptors,
         IServerConfigurationManager configurationManager,
         IFileSystem fileSystem,
+        IFileComparer files,
         ILogger<FileSource> logger)
     {
         _libraries = libraries;
@@ -123,6 +127,7 @@ internal sealed class FileSource : ISubtreeSource
         _aggregationInterceptors = aggregationInterceptors;
         _configurationManager = configurationManager;
         _fileSystem = fileSystem;
+        _files = files;
         _logger = logger;
     }
 
@@ -143,7 +148,14 @@ internal sealed class FileSource : ISubtreeSource
         else
         {
             await _libraries.UpdateLibraryFolders(cancellationToken).ConfigureAwait(false);
-            libraries = _libraries.Get(request.LibraryIds);
+
+            // A library that is only there because it has a folder of another one is only scanned in that folder. As always, one that is not
+            // there can be on a drive that is offline.
+            var folders = _libraries.GetFolders(request.LibraryIds).Where(f => _files.IsRootAccessible(f, run.DirectoryService)).ToList();
+            libraries = _libraries.Get(request.LibraryIds)
+                .Select(l => request.LibraryIds.Count == 0 || request.LibraryIds.Contains(l.Id) ? l : _pathScopes.LimitToFolders(l, folders))
+                .Where(l => l.Roots.Count > 0)
+                .ToList();
         }
 
         run.Progress.SetLibraries(libraries.Count);
