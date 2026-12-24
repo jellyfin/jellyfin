@@ -2443,7 +2443,7 @@ namespace MediaBrowser.Controller.Entities
             // Compare on canonical full paths so symlinks / trailing separators / relative segments don't sneak a plugin file past the check.
             var fullPath = System.IO.Path.GetFullPath(path);
             var fullPluginsPath = System.IO.Path.GetFullPath(pluginsPath);
-            if (!fullPluginsPath.EndsWith(System.IO.Path.DirectorySeparatorChar))
+            if (!fullPluginsPath.EndsWith(System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
                 fullPluginsPath += System.IO.Path.DirectorySeparatorChar;
             }
