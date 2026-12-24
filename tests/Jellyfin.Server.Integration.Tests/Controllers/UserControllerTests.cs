@@ -165,11 +165,13 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
         [Theory]
         [InlineData("")]
         [InlineData("/etc/passwd")]
-        [InlineData("two words")]
+        [InlineData("trailing space ")]
         [Priority(-2)]
         public async Task CreateUser_InvalidUsername_BadRequest(string username)
         {
             var client = _factory.CreateClient();
+
+            client.DefaultRequestHeaders.AddAuthHeader(await _factory.GetAccessTokenAsync());
 
             var user = new CreateUserDto()
             {
