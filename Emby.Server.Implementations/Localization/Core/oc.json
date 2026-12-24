@@ -23,5 +23,8 @@
     "HomeVideos": "Vidèos d'Acuèlh",
     "Inherit": "Eiretar",
     "LabelIpAddressValue": "Adreça IP: {0}",
-    "LabelRunningTimeValue": "Temps d'execucion : {0}"
+    "LabelRunningTimeValue": "Temps d'execucion : {0}",
+    "MusicVideos": "Videoclips",
+    "Photos": "Fòtos",
+    "Shows": "Serias"
 }
