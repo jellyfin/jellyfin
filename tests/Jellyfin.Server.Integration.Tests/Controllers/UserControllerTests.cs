@@ -95,6 +95,10 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             _testUserId = user.Id;
 
             Console.WriteLine(user.Id.ToString("N", CultureInfo.InvariantCulture));
+
+#pragma warning disable CS0618 // Clients still rely on this deprecated property
+            Assert.True(user.Policy.EnableUserPreferenceAccess);
+#pragma warning restore CS0618
         }
 
         [Theory]
