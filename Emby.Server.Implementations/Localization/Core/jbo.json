@@ -1,7 +1,13 @@
 {
     "Artists": "lo larpra",
     "Books": "lo cukta",
-    "MusicVideos": "Music Videos",
+    "MusicVideos": "lo zgike xrapoi",
     "Photos": "lo pixra",
-    "Shows": "lo se skina"
+    "Shows": "lo jarco",
+    "Collections": "lo girzu",
+    "Default": "fadni",
+    "Favorites": "lo se trajynei",
+    "Folders": "lo papri",
+    "Genres": "lo klesi be lo zgike",
+    "HeaderContinueWatching": "ranji lo nu catlu"
 }
