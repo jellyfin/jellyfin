@@ -15,6 +15,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Tests.Migrations;
 
+[Collection("LibraryManagerTests")]
 public sealed class FixLibrarySubtitleDownloadLanguagesTests : IDisposable
 {
     private readonly IXmlSerializer _originalXmlSerializer = CollectionFolder.XmlSerializer;

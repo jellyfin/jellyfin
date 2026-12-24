@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Tests.Migrations;
 
+[Collection("LibraryManagerTests")]
 public sealed class KeepMovieVersionGroupingOffForExistingLibrariesTests : IDisposable
 {
     private readonly IXmlSerializer _previousSerializer = CollectionFolder.XmlSerializer;
