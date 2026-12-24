@@ -11,17 +11,19 @@ internal static class DateTimeExtensions
     /// Anchors a date-only metadata value to midnight UTC.
     /// </summary>
     /// <param name="value">The date reported by the provider.</param>
-    /// <returns>The same calendar date, with <see cref="DateTimeKind.Utc"/>.</returns>
+    /// <returns>Midnight UTC on the reported calendar date.</returns>
     public static DateTime AsCalendarDate(this DateTime value)
     {
-        return DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        // Parsing a value that carries an offset converts it to server-local time, which can be another day.
+        var date = value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value;
+        return DateTime.SpecifyKind(date.Date, DateTimeKind.Utc);
     }
 
     /// <summary>
     /// Anchors an optional date-only metadata value to midnight UTC.
     /// </summary>
     /// <param name="value">The date reported by the provider, if any.</param>
-    /// <returns>The same calendar date with <see cref="DateTimeKind.Utc"/>, or <c>null</c>.</returns>
+    /// <returns>Midnight UTC on the reported calendar date, or <c>null</c>.</returns>
     public static DateTime? AsCalendarDate(this DateTime? value)
     {
         return value.HasValue ? value.Value.AsCalendarDate() : null;
