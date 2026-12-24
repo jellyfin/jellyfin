@@ -671,8 +671,12 @@ namespace Emby.Server.Implementations.Library
                     // hack - these two values were taken from LiveTVMediaSourceProvider
                     string cacheKey = request.OpenToken;
 
+                    // Streams that are buffered to a local file need time to write enough data to probe.
+                    // They are served over http, so the protocol alone doesn't identify them.
+                    var addProbeDelay = liveStream is IDirectStreamProvider || mediaSource.Protocol == MediaProtocol.File;
+
                     await new LiveStreamHelper(_mediaEncoder, _logger, _appPaths)
-                        .AddMediaInfoWithProbe(mediaSource, false, cacheKey, true, cancellationToken)
+                        .AddMediaInfoWithProbe(mediaSource, false, cacheKey, addProbeDelay, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
