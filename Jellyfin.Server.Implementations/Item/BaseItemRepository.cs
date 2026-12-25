@@ -42,12 +42,6 @@ public sealed partial class BaseItemRepository
     private readonly ILocalizationManager _localizationManager;
     private readonly ILogger<BaseItemRepository> _logger;
 
-    private static readonly IReadOnlyList<ItemValueType> _getAllArtistsValueTypes = [ItemValueType.Artist, ItemValueType.AlbumArtist];
-    private static readonly IReadOnlyList<ItemValueType> _getArtistValueTypes = [ItemValueType.Artist];
-    private static readonly IReadOnlyList<ItemValueType> _getAlbumArtistValueTypes = [ItemValueType.AlbumArtist];
-    private static readonly IReadOnlyList<ItemValueType> _getStudiosValueTypes = [ItemValueType.Studios];
-    private static readonly IReadOnlyList<ItemValueType> _getGenreValueTypes = [ItemValueType.Genre];
-
     private static readonly BaseItemKind[] _itemByNameKinds =
     [
         BaseItemKind.Person,
@@ -57,12 +51,17 @@ public sealed partial class BaseItemRepository
         BaseItemKind.Studio
     ];
 
-    private static readonly (BaseItemKind Kind, IReadOnlyList<ItemValueType> ValueTypes)[] _itemByNameValueTypes =
+    // The by-name kinds reached through credits rather than through a link table of their own.
+    private static readonly BaseItemKind[] _creditedByNameKinds =
     [
-        (BaseItemKind.Genre, _getGenreValueTypes),
-        (BaseItemKind.MusicGenre, _getGenreValueTypes),
-        (BaseItemKind.MusicArtist, _getAllArtistsValueTypes),
-        (BaseItemKind.Studio, _getStudiosValueTypes)
+        BaseItemKind.Person,
+        BaseItemKind.MusicArtist
+    ];
+
+    private static readonly BaseItemKind[] _genreByNameKinds =
+    [
+        BaseItemKind.Genre,
+        BaseItemKind.MusicGenre
     ];
 
     // The only folder kinds whose children form a single viewing sequence, so playback progress on a
