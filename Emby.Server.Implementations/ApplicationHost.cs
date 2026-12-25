@@ -664,6 +664,10 @@ namespace Emby.Server.Implementations
         /// <returns>A task representing the service initialization operation.</returns>
         public async Task InitializeServices(IConfiguration startupConfig)
         {
+#pragma warning disable CS0618 // Plugins still save settings with the legacy configuration manager.
+            ConfigurationManager.UseConfiguration(Resolve<IConfiguration>());
+#pragma warning restore CS0618
+
             var localizationManager = (LocalizationManager)Resolve<ILocalizationManager>();
             await localizationManager.LoadAll().ConfigureAwait(false);
 

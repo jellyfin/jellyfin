@@ -21,6 +21,7 @@ using MediaBrowser.Model.LiveTv;
 using MediaBrowser.Model.Serialization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 
 namespace Emby.Server.Implementations.Configuration
 {
@@ -53,8 +54,8 @@ namespace Emby.Server.Implementations.Configuration
         private readonly ILogger<ServerConfigurationManager> _logger;
         private readonly IApplicationPaths _applicationPaths;
         private readonly IXmlSerializer _xmlSerializer;
-        private readonly IConfiguration _configuration;
-        private readonly IConfigurationRoot? _configurationRoot;
+        private IConfiguration _configuration;
+        private IConfigurationRoot? _configurationRoot;
         private BaseApplicationConfiguration? _commonConfiguration;
         private IConfigurationFactory[] _configurationFactories = Array.Empty<IConfigurationFactory>();
         private ConfigurationStore[] _configurationStores = GetKnownConfigurationStores();
@@ -211,6 +212,19 @@ namespace Emby.Server.Implementations.Configuration
         }
 
         /// <summary>
+        /// Switches from the startup configuration to the one the server saves its settings with, so that
+        /// neither side overwrites newer settings of the other.
+        /// </summary>
+        /// <param name="configuration">The configuration of the server.</param>
+        internal void UseConfiguration(IConfiguration configuration)
+        {
+            _configuration = configuration;
+            _configurationRoot = configuration as IConfigurationRoot;
+            ChangeToken.OnChange(configuration.GetReloadToken, ClearLoadedConfigurations);
+            ClearLoadedConfigurations();
+        }
+
+        /// <summary>
         /// Called when [configuration updated].
         /// </summary>
         protected virtual void OnConfigurationUpdated()
@@ -228,6 +242,15 @@ namespace Emby.Server.Implementations.Configuration
                     ConfigurationType = pair.Value.Type
                 })
                 .ToArray();
+        }
+
+        private void ClearLoadedConfigurations()
+        {
+            _commonConfiguration = null;
+            foreach (var key in _knownConfigurations.Keys)
+            {
+                _configurations.TryRemove(key, out _);
+            }
         }
 
         private T LoadBoundConfiguration<T>(string key)

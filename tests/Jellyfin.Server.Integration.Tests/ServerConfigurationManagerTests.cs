@@ -1,0 +1,77 @@
+using System.IO;
+using System.Text.Json.Nodes;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Model.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+#pragma warning disable CS0618 // The obsolete configuration manager still has to work for plugins.
+
+namespace Jellyfin.Server.Integration.Tests;
+
+/// <summary>
+/// Covers plugins that save settings with the obsolete configuration manager while the server uses the options.
+/// </summary>
+public sealed class ServerConfigurationManagerTests : IClassFixture<JellyfinApplicationFactory>
+{
+    private readonly JellyfinApplicationFactory _factory;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ServerConfigurationManagerTests"/> class.
+    /// </summary>
+    /// <param name="factory">The application factory.</param>
+    public ServerConfigurationManagerTests(JellyfinApplicationFactory factory)
+    {
+        _factory = factory;
+    }
+
+    [Fact]
+    public void SaveConfiguration_SystemSettingsChangedByServer_KeepsNewerSettings()
+    {
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        Assert.True(manager.Configuration.QuickConnectAvailable);
+        _factory.Services.GetRequiredService<IWritableOptions<ServerConfiguration>>().Update(c => c.QuickConnectAvailable = false);
+
+        manager.Configuration.ServerName = "Set by plugin";
+        manager.SaveConfiguration();
+
+        var saved = ReadSettings("system.json", nameof(ServerConfiguration));
+        Assert.Equal("Set by plugin", (string?)saved[nameof(ServerConfiguration.ServerName)]);
+        Assert.False((bool?)saved[nameof(ServerConfiguration.QuickConnectAvailable)]);
+    }
+
+    [Fact]
+    public void SaveConfiguration_NamedSettingsChangedByServer_KeepsNewerSettings()
+    {
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        Assert.False(((EncodingOptions)manager.GetConfiguration("encoding")).EnableThrottling);
+        _factory.Services.GetRequiredService<IWritableOptions<EncodingOptions>>().Update(c => c.EnableThrottling = true);
+
+        var encoding = (EncodingOptions)manager.GetConfiguration("encoding");
+        encoding.EncodingThreadCount = 3;
+        manager.SaveConfiguration("encoding", encoding);
+
+        var saved = ReadSettings("encoding.json", nameof(EncodingOptions));
+        Assert.Equal(3, (int?)saved[nameof(EncodingOptions.EncodingThreadCount)]);
+        Assert.True((bool?)saved[nameof(EncodingOptions.EnableThrottling)]);
+    }
+
+    [Fact]
+    public void SaveConfiguration_ByPlugin_ReachesOptionsImmediately()
+    {
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        var options = _factory.Services.GetRequiredService<IWritableOptions<ServerConfiguration>>();
+
+        manager.Configuration.PreferredMetadataLanguage = "de";
+        manager.SaveConfiguration();
+
+        Assert.Equal("de", options.Value.PreferredMetadataLanguage);
+    }
+
+    private JsonNode ReadSettings(string fileName, string sectionKey)
+    {
+        var directory = _factory.Services.GetRequiredService<IApplicationPaths>().ConfigurationDirectoryPath;
+        return JsonNode.Parse(File.ReadAllText(Path.Combine(directory, fileName)))![sectionKey]!;
+    }
+}
