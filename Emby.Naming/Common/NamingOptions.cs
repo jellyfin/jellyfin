@@ -510,6 +510,14 @@ namespace Emby.Naming.Common
                     IsNamed = true
                 },
 
+                // Match ranges before single seasons so the first season stays out of the title.
+                // A closing delimiter can follow the range directly, but keep titles like "Project (S1-S2 Returns)" intact.
+                // "The.Show.S01-S05.BluRay", "The Show [S01-S05]", "The Show (S01-S05)"
+                new EpisodeExpression(@"(?:^|[\\/])(?<seriesname>[^\\/]+?)[. _\[\(-]\s*S(?<seasonnumber>[0-9]+)\s*-\s*S[0-9]+(?:\s*[)\]])?(?:[. _-][^\\/()\[\]]*)?(?:[\[(][^\\/]*)?$")
+                {
+                    IsNamed = true
+                },
+
                 // Series and season only expression
                 // "the show S01", "the show season 1"
                 new EpisodeExpression(@"(.*(\\|\/))*(?<seriesname>.+)[\. _\-]+[sS](eason)?[\. _\-]*(?<seasonnumber>[0-9]+)")
