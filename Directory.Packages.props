@@ -29,7 +29,9 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authorization" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="5.9.0" />
+    <!-- allow a version range to support distros that bundle older Roslyn compilers -->
+    <!-- lower bound should not be raised above the earliest version shipped with our minimum SDK version -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.Common" Version="[5.0.0,5.9.0]" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
     <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.9.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.1" />
