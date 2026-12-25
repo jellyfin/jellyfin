@@ -417,6 +417,8 @@ namespace Emby.Server.Implementations.Library
                 _cache.TryRemove(item.Id, out _);
                 ReportItemRemoved(item, item.GetOwner() ?? item.GetParent());
             }
+
+            RemoveOwnedItemsFromCache(pathMaps.Select(f => f.Item.Id));
         }
 
         public void DeleteItem(BaseItem item, DeleteOptions options, BaseItem parent, bool notifyParentItem)
@@ -609,6 +611,8 @@ namespace Emby.Server.Implementations.Library
                 _cache.TryRemove(child.Id, out _);
             }
 
+            RemoveOwnedItemsFromCache([item.Id, .. children.Select(f => f.Id)]);
+
             if (parent is Folder folder)
             {
                 folder.Children = null;
@@ -622,6 +626,31 @@ namespace Emby.Server.Implementations.Library
             }
 
             ReportItemRemoved(item, parent);
+        }
+
+        /// <summary>
+        /// Removes the items owned by the deleted items (extras, local alternate versions,
+        /// additional parts) from the cache. The persistence service deletes them along with
+        /// their owner, so a cached copy would hand out an item whose row no longer exists.
+        /// </summary>
+        /// <param name="deletedIds">The ids of the deleted items.</param>
+        private void RemoveOwnedItemsFromCache(IEnumerable<Guid> deletedIds)
+        {
+            var removed = deletedIds.ToHashSet();
+            List<Guid> owned;
+            do
+            {
+                owned = _cache
+                    .Where(e => !removed.Contains(e.Key) && removed.Contains(e.Value.OwnerId))
+                    .Select(e => e.Key)
+                    .ToList();
+                foreach (var id in owned)
+                {
+                    _cache.TryRemove(id, out _);
+                    removed.Add(id);
+                }
+            }
+            while (owned.Count > 0);
         }
 
         private void DeleteItemPath(BaseItem item, bool isRequiredForDelete, FileSystemMetadata fileSystemInfo)
