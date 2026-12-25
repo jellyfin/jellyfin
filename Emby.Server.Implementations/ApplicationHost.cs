@@ -6,12 +6,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Reflection;
-using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
 using Emby.Naming.Video;
@@ -235,11 +233,6 @@ namespace Emby.Server.Implementations
         /// </summary>
         public int HttpPort { get; private set; }
 
-        /// <summary>
-        /// Gets the https port for the webhost.
-        /// </summary>
-        public int HttpsPort { get; private set; }
-
         /// <inheritdoc />
         public Version ApplicationVersion { get; }
 
@@ -268,13 +261,6 @@ namespace Emby.Server.Implementations
 
         /// <inheritdoc/>
         public string Name => ApplicationProductName;
-
-        private string CertificatePath { get; set; }
-
-        public X509Certificate2 Certificate { get; private set; }
-
-        /// <inheritdoc/>
-        public bool ListenWithHttps => Certificate is not null && ConfigurationManager.GetNetworkConfiguration().EnableHttps;
 
         public string FriendlyName =>
             string.IsNullOrEmpty(ConfigurationManager.Configuration.ServerName)
@@ -475,17 +461,6 @@ namespace Emby.Server.Implementations
 
             var networkConfiguration = ConfigurationManager.GetNetworkConfiguration();
             HttpPort = networkConfiguration.InternalHttpPort;
-            HttpsPort = networkConfiguration.InternalHttpsPort;
-
-            // Safeguard against invalid configuration
-            if (HttpPort == HttpsPort)
-            {
-                HttpPort = NetworkConfiguration.DefaultHttpPort;
-                HttpsPort = NetworkConfiguration.DefaultHttpsPort;
-            }
-
-            CertificatePath = networkConfiguration.CertificatePath;
-            Certificate = GetCertificate(CertificatePath, networkConfiguration.CertificatePassword);
 
             RegisterServices(serviceCollection);
 
@@ -652,39 +627,6 @@ namespace Emby.Server.Implementations
             FindParts();
         }
 
-        private X509Certificate2 GetCertificate(string path, string password)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                return null;
-            }
-
-            try
-            {
-                if (!File.Exists(path))
-                {
-                    return null;
-                }
-
-                // Don't use an empty string password
-                password = string.IsNullOrWhiteSpace(password) ? null : password;
-
-                var localCert = X509CertificateLoader.LoadPkcs12FromFile(path, password, X509KeyStorageFlags.UserKeySet);
-                if (!localCert.HasPrivateKey)
-                {
-                    Logger.LogError("No private key included in SSL cert {CertificateLocation}.", path);
-                    return null;
-                }
-
-                return localCert;
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError(ex, "Error loading cert from {CertificateLocation}", path);
-                return null;
-            }
-        }
-
         /// <summary>
         /// Dirty hacks.
         /// </summary>
@@ -801,11 +743,10 @@ namespace Emby.Server.Implementations
             var networkConfiguration = ConfigurationManager.GetNetworkConfiguration();
 
             // Don't do anything if these haven't been set yet
-            if (HttpPort != 0 && HttpsPort != 0)
+            if (HttpPort != 0)
             {
                 // Need to restart if ports have changed
-                if (networkConfiguration.InternalHttpPort != HttpPort
-                    || networkConfiguration.InternalHttpsPort != HttpsPort)
+                if (networkConfiguration.InternalHttpPort != HttpPort)
                 {
                     if (ConfigurationManager.Configuration.IsPortAuthorized)
                     {
@@ -817,44 +758,12 @@ namespace Emby.Server.Implementations
                 }
             }
 
-            if (ValidateSslCertificate(networkConfiguration))
-            {
-                requiresRestart = true;
-            }
-
             if (requiresRestart)
             {
                 Logger.LogInformation("App needs to be restarted due to configuration change.");
 
                 NotifyPendingRestart();
             }
-        }
-
-        /// <summary>
-        /// Validates the SSL certificate.
-        /// </summary>
-        /// <param name="networkConfig">The new configuration.</param>
-        /// <exception cref="FileNotFoundException">The certificate path doesn't exist.</exception>
-        private bool ValidateSslCertificate(NetworkConfiguration networkConfig)
-        {
-            var newPath = networkConfig.CertificatePath;
-
-            if (!string.IsNullOrWhiteSpace(newPath)
-                && !string.Equals(CertificatePath, newPath, StringComparison.Ordinal))
-            {
-                if (File.Exists(newPath))
-                {
-                    return true;
-                }
-
-                throw new FileNotFoundException(
-                    string.Format(
-                        CultureInfo.InvariantCulture,
-                        "Certificate file '{0}' does not exist.",
-                        newPath));
-            }
-
-            return false;
         }
 
         /// <summary>
@@ -937,7 +846,7 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(remoteAddr, out var port);
-            return GetLocalApiUrl(smart.Trim('/'), null, port);
+            return GetLocalApiUrl(smart.Trim('/'), port);
         }
 
         /// <inheritdoc/>
@@ -946,15 +855,21 @@ namespace Emby.Server.Implementations
             // Return the host in the HTTP request as the API URL if not configured otherwise
             if (ConfigurationManager.GetNetworkConfiguration().EnablePublishedServerUriByRequest)
             {
-                int? requestPort = request.Host.Port;
-                if (requestPort is null
-                    || (requestPort == 80 && string.Equals(request.Scheme, "http", StringComparison.OrdinalIgnoreCase))
-                    || (requestPort == 443 && string.Equals(request.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+                int requestPort = request.Host.Port ?? -1;
+                if ((requestPort == 80 && string.Equals(request.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                    || (requestPort == 443 && string.Equals(request.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
                 {
                     requestPort = -1;
                 }
 
-                return GetLocalApiUrl(request.Host.Host, request.Scheme, requestPort);
+                // The client may have used a reverse proxy or a mapped port, so this address does not have to match a local binding.
+                return new UriBuilder
+                {
+                    Scheme = request.Scheme,
+                    Host = request.Host.Host,
+                    Port = requestPort,
+                    Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
+                }.ToString().TrimEnd('/');
             }
 
             return GetSmartApiUrl(request.HttpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback);
@@ -971,21 +886,19 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(hostname, out var port);
-            return GetLocalApiUrl(smart.Trim('/'), null, port);
+            return GetLocalApiUrl(smart.Trim('/'), port);
         }
 
         /// <inheritdoc/>
-        public string GetApiUrlForLocalAccess(IPAddress ipAddress = null, bool allowHttps = true)
+        public string GetApiUrlForLocalAccess(IPAddress ipAddress = null)
         {
             // With an empty source, the port will be null
             var smart = NetManager.GetBindAddress(ipAddress, out _, false);
-            var scheme = !allowHttps ? Uri.UriSchemeHttp : null;
-            int? port = !allowHttps ? HttpPort : null;
-            return GetLocalApiUrl(smart, scheme, port);
+            return GetLocalApiUrl(smart);
         }
 
         /// <inheritdoc/>
-        public string GetLocalApiUrl(string hostname, string scheme = null, int? port = null)
+        public string GetLocalApiUrl(string hostname, int? port = null)
         {
             // If the smartAPI isn't already a complete URL then treat it as a host or ip.
             if (hostname.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
@@ -996,13 +909,11 @@ namespace Emby.Server.Implementations
 
             // NOTE: If no BaseUrl is set then UriBuilder appends a trailing slash, but if there is no BaseUrl it does
             // not. For consistency, always trim the trailing slash.
-            scheme ??= ListenWithHttps ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
-            var isHttps = string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
             return new UriBuilder
             {
-                Scheme = scheme,
+                Scheme = Uri.UriSchemeHttp,
                 Host = hostname,
-                Port = port ?? (isHttps ? HttpsPort : HttpPort),
+                Port = port ?? HttpPort,
                 Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
             }.ToString().TrimEnd('/');
         }

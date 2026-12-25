@@ -22,17 +22,6 @@ namespace MediaBrowser.Controller
         int HttpPort { get; }
 
         /// <summary>
-        /// Gets the HTTPS port.
-        /// </summary>
-        /// <value>The HTTPS port.</value>
-        int HttpsPort { get; }
-
-        /// <summary>
-        /// Gets a value indicating whether the server should listen on an HTTPS port.
-        /// </summary>
-        bool ListenWithHttps { get; }
-
-        /// <summary>
         /// Gets the name of the friendly.
         /// </summary>
         /// <value>The name of the friendly.</value>
@@ -68,25 +57,16 @@ namespace MediaBrowser.Controller
         /// Gets an URL that can be used to access the API over LAN.
         /// </summary>
         /// <param name="ipAddress">An optional IP address to use.</param>
-        /// <param name="allowHttps">A value indicating whether to allow HTTPS.</param>
         /// <returns>The API URL.</returns>
-        string GetApiUrlForLocalAccess(IPAddress ipAddress = null, bool allowHttps = true);
+        string GetApiUrlForLocalAccess(IPAddress ipAddress = null);
 
         /// <summary>
         /// Gets a local (LAN) URL that can be used to access the API.
-        /// Note: if passing non-null scheme or port it is up to the caller to ensure they form the correct pair.
         /// </summary>
         /// <param name="hostname">The hostname to use in the URL.</param>
-        /// <param name="scheme">
-        /// The scheme to use for the URL. If null, the scheme will be selected automatically,
-        /// preferring HTTPS, if available.
-        /// </param>
-        /// <param name="port">
-        /// The port to use for the URL. If null, the port will be selected automatically,
-        /// preferring the HTTPS port, if available.
-        /// </param>
+        /// <param name="port">The port to use for the URL. If null, the internal HTTP port is used.</param>
         /// <returns>The API URL.</returns>
-        string GetLocalApiUrl(string hostname, string scheme = null, int? port = null);
+        string GetLocalApiUrl(string hostname, int? port = null);
 
         string ExpandVirtualPath(string path);
 

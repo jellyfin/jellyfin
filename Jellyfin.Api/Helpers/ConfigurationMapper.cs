@@ -274,14 +274,8 @@ public static class ConfigurationMapper
         return new NetworkConfigurationDto
         {
             BaseUrl = config.BaseUrl,
-            EnableHttps = config.EnableHttps,
-            RequireHttps = config.RequireHttps,
-            CertificatePath = config.CertificatePath,
-            CertificatePassword = config.CertificatePassword,
             InternalHttpPort = config.InternalHttpPort,
-            InternalHttpsPort = config.InternalHttpsPort,
             PublicHttpPort = config.PublicHttpPort,
-            PublicHttpsPort = config.PublicHttpsPort,
             AutoDiscovery = config.AutoDiscovery,
             EnableUPnP = config.EnableUPnP,
             EnableIPv4 = config.EnableIPv4,
@@ -309,15 +303,8 @@ public static class ConfigurationMapper
         return new NetworkConfiguration
         {
             BaseUrl = dto.BaseUrl,
-            EnableHttps = dto.EnableHttps,
-            RequireHttps = dto.RequireHttps,
-            // The web client sends null for blank certificate fields.
-            CertificatePath = dto.CertificatePath!,
-            CertificatePassword = dto.CertificatePassword!,
             InternalHttpPort = dto.InternalHttpPort,
-            InternalHttpsPort = dto.InternalHttpsPort,
             PublicHttpPort = dto.PublicHttpPort,
-            PublicHttpsPort = dto.PublicHttpsPort,
             AutoDiscovery = dto.AutoDiscovery,
             EnableUPnP = dto.EnableUPnP,
             EnableIPv4 = dto.EnableIPv4,
