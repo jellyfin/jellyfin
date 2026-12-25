@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.HttpServer;
+using MediaBrowser.Controller.Net.WebSocketMessages.Outbound;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -71,6 +72,64 @@ namespace Jellyfin.Server.Implementations.Tests.HttpServer
 
             Assert.True(closed);
             Assert.Equal(1, socket.SendAttempts);
+        }
+
+        [Fact]
+        public async Task Dispose_WithSendsInFlight_FailsThemInsteadOfHanging()
+        {
+            // A stalled peer keeps one send in flight and the others queued behind it. Disposing the
+            // connection, as the keep-alive watchdog does, has to release all of them.
+            var socket = new StalledWebSocket();
+            var con = new WebSocketConnection(new NullLogger<WebSocketConnection>(), socket, null!, null!);
+            var message = new OutboundKeepAliveMessage();
+            var inFlight = con.SendAsync(message, CancellationToken.None);
+            var queued = con.SendAsync(message, CancellationToken.None);
+
+            await Task.Run(con.Dispose, TestContext.Current.CancellationToken);
+
+            var timeout = TimeSpan.FromSeconds(5);
+            await Assert.ThrowsAsync<WebSocketException>(() => inFlight.WaitAsync(timeout, TestContext.Current.CancellationToken));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => queued.WaitAsync(timeout, TestContext.Current.CancellationToken));
+        }
+
+        /// <summary>
+        /// A socket whose sends only finish, by failing, once it is disposed.
+        /// </summary>
+        internal sealed class StalledWebSocket : WebSocket
+        {
+            private readonly TaskCompletionSource _send = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private bool _disposed;
+
+            public override WebSocketCloseStatus? CloseStatus => null;
+
+            public override string? CloseStatusDescription => null;
+
+            public override WebSocketState State => _disposed ? WebSocketState.Aborted : WebSocketState.Open;
+
+            public override string? SubProtocol => null;
+
+            public override void Abort() => Dispose();
+
+            public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+                => Task.CompletedTask;
+
+            public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+                => Task.CompletedTask;
+
+            public override void Dispose()
+            {
+                _disposed = true;
+                _send.TrySetException(new WebSocketException(WebSocketError.ConnectionClosedPrematurely));
+            }
+
+            public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
+                => throw new NotSupportedException();
+
+            public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return _send.Task;
+            }
         }
 
         /// <summary>
