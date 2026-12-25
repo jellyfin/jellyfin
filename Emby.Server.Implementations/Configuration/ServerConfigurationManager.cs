@@ -233,17 +233,16 @@ namespace Emby.Server.Implementations.Configuration
         private T LoadBoundConfiguration<T>(string key)
             where T : class, new()
         {
-            var configurationEntry = _knownConfigurations[key];
-            var value = _configuration.GetSection(configurationEntry.SectionKey).Get(configurationEntry.Type) as T;
-            return value ?? new T();
+            return _configuration.GetSection(_knownConfigurations[key].SectionKey).GetOptions<T>();
         }
 
         private object LoadKnownConfiguration(string key)
         {
             var configurationEntry = _knownConfigurations[key];
-            return _configuration.GetSection(configurationEntry.SectionKey).Get(configurationEntry.Type)
-                ?? Activator.CreateInstance(configurationEntry.Type)
+            var configuration = Activator.CreateInstance(configurationEntry.Type)
                 ?? throw new InvalidOperationException("Configuration type can't be Nullable<T>.");
+            _configuration.GetSection(configurationEntry.SectionKey).BindOptions(configuration);
+            return configuration;
         }
 
         private object LoadPluginConfiguration(string key)

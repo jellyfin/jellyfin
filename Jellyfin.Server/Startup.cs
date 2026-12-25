@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
+using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.EntryPoints;
 using Emby.Server.Implementations.Localization;
 using Jellyfin.Api.Middleware;
@@ -75,10 +76,10 @@ namespace Jellyfin.Server
                 options.HttpsPort = _serverApplicationHost.HttpsPort;
             });
 
-            var serverConfiguration = _configuration.GetSection(JellyfinConfigurationConstants.ServerConfigurationKey).Get<ServerConfiguration>() ?? new ServerConfiguration();
+            var serverConfiguration = _configuration.GetSection(JellyfinConfigurationConstants.ServerConfigurationKey).GetOptions<ServerConfiguration>();
             services.AddJellyfinApi(
                 _serverApplicationHost.GetApiPluginAssemblies(),
-                _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).Get<NetworkConfiguration>() ?? new NetworkConfiguration(),
+                _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>(),
                 serverConfiguration);
             services.AddJellyfinDbContext(_configuration, _applicationPaths);
             services.AddJellyfinApiSwagger();
@@ -186,7 +187,7 @@ namespace Jellyfin.Server
             app.UseBaseUrlRedirection();
 
             // Wrap rest of configuration so everything only listens on BaseUrl.
-            var config = _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).Get<NetworkConfiguration>() ?? new NetworkConfiguration();
+            var config = _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>();
             app.Map(config.BaseUrl, mainApp =>
             {
                 if (env.IsDevelopment())

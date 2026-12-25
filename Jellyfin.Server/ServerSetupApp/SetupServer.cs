@@ -93,8 +93,7 @@ public sealed class SetupServer : IDisposable
 
         ThrowIfDisposed();
         var retryAfterValue = TimeSpan.FromSeconds(5);
-        var config = new NetworkConfiguration();
-        _startupConfiguration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).Bind(config);
+        var config = _startupConfiguration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>();
         _startupServer?.Dispose();
         _startupServer = Host.CreateDefaultBuilder(["hostBuilder:reloadConfigOnChange=false"])
             .UseConsoleLifetime()

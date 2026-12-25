@@ -1,4 +1,5 @@
 using System.IO;
+using Emby.Server.Implementations.Configuration;
 using Jellyfin.Database.Implementations.DbConfiguration;
 using Jellyfin.Server.Configuration;
 using MediaBrowser.Common.Configuration;
@@ -25,9 +26,11 @@ public static class JellyfinOptionsServiceCollectionExtensions
         string filePath)
         where TModel : class, new()
     {
-        return services.Configure<TModel>(
-                configuration.GetSection(sectionName))
-                .AddSingleton<IWritableOptions<TModel>>(sp =>
+        var section = configuration.GetSection(sectionName);
+        return services
+            .AddSingleton<IOptionsChangeTokenSource<TModel>>(new ConfigurationChangeTokenSource<TModel>(section))
+            .Configure<TModel>(section.BindOptions)
+            .AddSingleton<IWritableOptions<TModel>>(sp =>
             new WritableOptions<TModel>(
                 sp.GetRequiredService<IOptionsMonitor<TModel>>(),
                 (IConfigurationRoot)sp.GetRequiredService<IConfiguration>(),

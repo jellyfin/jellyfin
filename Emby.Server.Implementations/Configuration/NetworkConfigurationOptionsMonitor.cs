@@ -27,7 +27,7 @@ internal sealed class NetworkConfigurationOptionsMonitor : IOptionsMonitor<Netwo
 
     /// <inheritdoc/>
     public NetworkConfiguration CurrentValue
-        => _configuration.GetSection(SectionKey).Get<NetworkConfiguration>() ?? new NetworkConfiguration();
+        => _configuration.GetSection(SectionKey).GetOptions<NetworkConfiguration>();
 
     /// <inheritdoc/>
     public NetworkConfiguration Get(string? name) => CurrentValue;

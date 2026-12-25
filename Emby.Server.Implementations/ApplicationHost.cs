@@ -286,13 +286,13 @@ namespace Emby.Server.Implementations
 
         /// <inheritdoc/>
         public bool ListenWithHttps => Certificate is not null
-            && (_networkConfigMonitor?.CurrentValue ?? _startupConfig.GetSection("NetworkConfiguration").Get<NetworkConfiguration>() ?? new NetworkConfiguration()).EnableHttps;
+            && (_networkConfigMonitor?.CurrentValue ?? _startupConfig.GetSection("NetworkConfiguration").GetOptions<NetworkConfiguration>()).EnableHttps;
 
         public string FriendlyName
         {
             get
             {
-                var name = (_serverConfigMonitor?.CurrentValue ?? _startupConfig.GetSection("ServerConfiguration").Get<ServerConfiguration>() ?? new ServerConfiguration()).ServerName;
+                var name = (_serverConfigMonitor?.CurrentValue ?? _startupConfig.GetSection("ServerConfiguration").GetOptions<ServerConfiguration>()).ServerName;
                 return string.IsNullOrEmpty(name) ? Environment.MachineName : name;
             }
         }
@@ -485,12 +485,12 @@ namespace Emby.Server.Implementations
             NetManager = new NetworkManager(new NetworkConfigurationOptionsMonitor(_startupConfig), _startupConfig, LoggerFactory.CreateLogger<NetworkManager>());
 
             // Initialize runtime stat collection
-            if (_startupConfig.GetSection("ServerConfiguration").Get<ServerConfiguration>()?.EnableMetrics is true)
+            if (_startupConfig.GetSection("ServerConfiguration").GetOptions<ServerConfiguration>().EnableMetrics)
             {
                 _disposableParts.Add(DotNetRuntimeStatsBuilder.Default().StartCollecting());
             }
 
-            var networkConfiguration = _startupConfig.GetSection("NetworkConfiguration").Get<NetworkConfiguration>() ?? new NetworkConfiguration();
+            var networkConfiguration = _startupConfig.GetSection("NetworkConfiguration").GetOptions<NetworkConfiguration>();
             HttpPort = networkConfiguration.InternalHttpPort;
             HttpsPort = networkConfiguration.InternalHttpsPort;
 

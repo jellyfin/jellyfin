@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Server.Configuration;
@@ -108,7 +109,7 @@ internal class JellyfinMigrationService
                 .AddJsonFile(systemJsonPath)
                 .Build()
                 .GetSection(JellyfinConfigurationConstants.ServerConfigurationKey)
-                .Get<ServerConfiguration>() ?? new ServerConfiguration();
+                .GetOptions<ServerConfiguration>();
         }
         else
         {
