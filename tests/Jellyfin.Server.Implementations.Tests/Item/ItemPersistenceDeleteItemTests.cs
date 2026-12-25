@@ -82,6 +82,33 @@ public sealed class ItemPersistenceDeleteItemTests : SqliteDbTestFixture
         Assert.Empty(assertContext.BaseItems.Where(e => e.Id.Equals(_owner) || e.Id.Equals(_extra)));
     }
 
+    [Fact]
+    public void DeleteRenamedCollectionFolder_PreservesMediaAndItsOtherMembership()
+    {
+        Seed((_owner, null, null), (_extra, null, null), (_child, null, _extra));
+        using (var context = CreateDbContext())
+        {
+            foreach (var parent in new[] { _owner, _extra })
+            {
+                context.AncestorIds.Add(new AncestorId
+                {
+                    ItemId = _child,
+                    ParentItemId = parent,
+                    Item = null!,
+                    ParentItem = null!
+                });
+            }
+            context.SaveChanges();
+        }
+
+        _service.DeleteRenamedCollectionFolder(_owner);
+
+        using var verify = CreateDbContext();
+        Assert.Empty(verify.BaseItems.Where(item => item.Id == _owner));
+        Assert.Equal(_extra, verify.BaseItems.Single(item => item.Id == _child).ParentId);
+        Assert.Equal(_extra, verify.AncestorIds.Single(row => row.ItemId == _child).ParentItemId);
+    }
+
     private void Seed(params (Guid Id, Guid? OwnerId, Guid? ParentId)[] items)
     {
         using var context = CreateDbContext();

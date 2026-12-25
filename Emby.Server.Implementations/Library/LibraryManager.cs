@@ -272,6 +272,21 @@ namespace Emby.Server.Implementations.Library
 
         public bool IsScanRunning { get; private set; }
 
+        /// <inheritdoc />
+        public bool CanRemoveMissingItem(string? path, string? libraryRoot)
+        {
+            return !string.IsNullOrEmpty(path)
+                && !string.IsNullOrEmpty(libraryRoot)
+                && _fileSystem.ContainsSubPath(libraryRoot, path)
+                && IsLibraryRootAvailable(libraryRoot);
+        }
+
+        /// <inheritdoc />
+        public bool IsLibraryRootAvailable(string? libraryRoot)
+        {
+            return !string.IsNullOrEmpty(libraryRoot) && _fileSystem.HasDirectoryEntries(libraryRoot);
+        }
+
         /// <summary>
         /// Adds the parts.
         /// </summary>
@@ -477,7 +492,19 @@ namespace Emby.Server.Implementations.Library
                 {
                     if (!string.IsNullOrEmpty(alt.Path) && !_fileSystem.FileExists(alt.Path))
                     {
-                        missingAlternates.Add(alt);
+                        if (!GetLibraryOptions(alt).RemoveMissingItemsAutomatically)
+                        {
+                            alternateVersions.Add(alt);
+                        }
+                        else if (CanRemoveMissingItem(alt.Path, alt.GetTopParent()?.Path))
+                        {
+                            missingAlternates.Add(alt);
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Keeping missing alternate version {Path}: library root is unavailable", alt.Path);
+                            alternateVersions.Add(alt);
+                        }
                     }
                     else
                     {
@@ -1458,24 +1485,16 @@ namespace Emby.Server.Implementations.Library
                 allowRemoveRoot: removeRoot,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
 
-            // Quickly scan CollectionFolders for changes
-            var toDelete = new List<Guid>();
             foreach (var child in rootFolder.Children!.OfType<Folder>())
             {
-                // If the user has somehow deleted the collection directory, remove the metadata from the database.
-                if (child is CollectionFolder collectionFolder && !Directory.Exists(collectionFolder.Path))
+                // A missing definition says nothing about the availability of its media.
+                if (child is CollectionFolder && !IsLibraryRootAvailable(child.Path))
                 {
-                    toDelete.Add(collectionFolder.Id);
+                    _logger.LogWarning("Keeping library {LibraryId}: definition unavailable at {Path}", child.Id, child.Path);
+                    continue;
                 }
-                else
-                {
-                    await child.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-                }
-            }
 
-            if (toDelete.Count > 0)
-            {
-                _persistenceService.DeleteItem(toDelete.ToArray());
+                await child.RefreshMetadata(cancellationToken).ConfigureAwait(false);
             }
 
             ClearIgnoreRuleCache();
@@ -4055,6 +4074,14 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
+        /// <inheritdoc />
+        public void RetireRenamedVirtualFolder(CollectionFolder folder)
+        {
+            _persistenceService.DeleteRenamedCollectionFolder(folder.Id);
+            _cache.TryRemove(folder.Id, out _);
+            GetUserRootFolder().Children = null;
+        }
+
         public async Task RemoveVirtualFolder(string name, bool refreshLibrary)
         {
             if (string.IsNullOrWhiteSpace(name))
@@ -4071,12 +4098,20 @@ namespace Emby.Server.Implementations.Library
                 throw new FileNotFoundException("The media folder does not exist");
             }
 
+            var folder = GetUserRootFolder().Children.OfType<CollectionFolder>()
+                .SingleOrDefault(f => _fileSystem.AreEqual(f.Path, path));
             LibraryMonitor.Stop();
 
             try
             {
                 Directory.Delete(path, true);
                 _directoryService.Invalidate(path);
+                if (folder is not null)
+                {
+                    _persistenceService.DeleteItem([folder.Id]);
+                    _cache.TryRemove(folder.Id, out _);
+                    GetUserRootFolder().Children = null;
+                }
             }
             finally
             {
