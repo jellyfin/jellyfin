@@ -64,8 +64,9 @@ namespace MediaBrowser.Controller
         /// Gets a local (LAN) URL that can be used to access the API.
         /// </summary>
         /// <param name="hostname">The hostname to use in the URL.</param>
+        /// <param name="port">The port to use for the URL. If null, the internal HTTP port is used.</param>
         /// <returns>The API URL.</returns>
-        string GetLocalApiUrl(string hostname);
+        string GetLocalApiUrl(string hostname, int? port = null);
 
         string ExpandVirtualPath(string path);
 

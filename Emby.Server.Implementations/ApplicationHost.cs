@@ -846,7 +846,7 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(remoteAddr, out var port);
-            return GetLocalApiUrl(smart.Trim('/'));
+            return GetLocalApiUrl(smart.Trim('/'), port);
         }
 
         /// <inheritdoc/>
@@ -886,7 +886,7 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(hostname, out var port);
-            return GetLocalApiUrl(smart.Trim('/'));
+            return GetLocalApiUrl(smart.Trim('/'), port);
         }
 
         /// <inheritdoc/>
@@ -898,7 +898,7 @@ namespace Emby.Server.Implementations
         }
 
         /// <inheritdoc/>
-        public string GetLocalApiUrl(string hostname)
+        public string GetLocalApiUrl(string hostname, int? port = null)
         {
             // If the smartAPI isn't already a complete URL then treat it as a host or ip.
             if (hostname.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
@@ -913,7 +913,7 @@ namespace Emby.Server.Implementations
             {
                 Scheme = Uri.UriSchemeHttp,
                 Host = hostname,
-                Port = HttpPort,
+                Port = port ?? HttpPort,
                 Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
             }.ToString().TrimEnd('/');
         }
