@@ -44,7 +44,8 @@ public class BackupService : IBackupService
 
     private readonly Version _backupEngineVersion = new Version(0, 2, 0);
 
-    private static readonly ReaderWriterLockSlim _manifestFileLock = new();
+    // Held across awaits, so this cannot be a lock that has to be released by the thread that acquired it.
+    private static readonly SemaphoreSlim _manifestFileLock = new(1, 1);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="BackupService"/> class.
@@ -317,9 +318,9 @@ public class BackupService : IBackupService
 
         var backupPath = Path.Combine(backupFolder, $"jellyfin-backup-{manifest.DateCreated.ToLocalTime():yyyyMMddHHmmss}.zip");
 
+        await _manifestFileLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            _manifestFileLock.EnterWriteLock();
             _logger.LogInformation("Attempting to create a new backup at {BackupPath}", backupPath);
             var fileStream = File.OpenWrite(backupPath);
             await using (fileStream.ConfigureAwait(false))
@@ -504,7 +505,7 @@ public class BackupService : IBackupService
         }
         finally
         {
-            _manifestFileLock.ExitWriteLock();
+            _manifestFileLock.Release();
         }
     }
 
@@ -569,13 +570,13 @@ public class BackupService : IBackupService
 
     private static async ValueTask<BackupManifest?> GetManifest(string archivePath)
     {
+        if (!await _manifestFileLock.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false))
+        {
+            return null;
+        }
+
         try
         {
-            if (!_manifestFileLock.TryEnterReadLock(TimeSpan.FromSeconds(10)))
-            {
-                return null;
-            }
-
             var archiveStream = File.OpenRead(archivePath);
             await using (archiveStream.ConfigureAwait(false))
             {
@@ -595,7 +596,7 @@ public class BackupService : IBackupService
         }
         finally
         {
-            _manifestFileLock.ExitReadLock();
+            _manifestFileLock.Release();
         }
     }
 
