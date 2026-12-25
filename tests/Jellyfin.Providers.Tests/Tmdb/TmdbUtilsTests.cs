@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.Plugins.Tmdb;
@@ -127,11 +128,106 @@ namespace Jellyfin.Providers.Tests.Tmdb
         [InlineData("WALL E", "wall e")]
         [InlineData("8½", "8½")]
         [InlineData("Ocean's Eleven", "ocean s eleven")]
+        // Titles that merely hold the same letters keep the form they had before the umlauts fold.
+        [InlineData("Queen", "queen")]
+        [InlineData("Michael", "michael")]
+        [InlineData("Mission Impossible", "mission impossible")]
+        // German umlauts are spelled as digraphs in file names, so both spellings fold to the same form.
+        [InlineData("Die Brücke", "die bruecke")]
+        [InlineData("Die Bruecke", "die bruecke")]
+        [InlineData("Die Straße", "die strasse")]
         [InlineData(null, "")]
         [InlineData("   ", "")]
         public static void NormalizeTitle_Valid_Success(string? title, string expected)
         {
             Assert.Equal(expected, TmdbUtils.NormalizeTitle(title));
+        }
+
+        [Theory]
+        [InlineData("Die Bruecke", "Die Brücke")]
+        [InlineData("Das Boese", "Das Böse")]
+        // Every digraph is replaced at once, so one lookup costs one extra search request.
+        [InlineData("Der Baer und die Buehne", "Der Bär und die Bühne")]
+        [InlineData("BRUECKE", "BRÜCKE")]
+        // The eszett is not respelled: TMDb folds it on its own and "ss" is far too common.
+        [InlineData("Die Strasse", null)]
+        [InlineData("STRASSE", null)]
+        // An ordinary word holding the same letters is respelled as well; the spelling is only
+        // searched when the name itself found nothing.
+        [InlineData("Michael", "Michäl")]
+        // A name spelled with umlauts has no digraph to replace.
+        [InlineData("Die Brücke", null)]
+        [InlineData("Mulan", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        public static void GetUmlautSearchName_Valid_Success(string? name, string? expected)
+        {
+            Assert.Equal(expected, TmdbUtils.GetUmlautSearchName(name));
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_SearchesOnceAndKeepsTheMatch()
+        {
+            var searched = new List<string>();
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched.Add(name);
+                IReadOnlyList<SearchMovie> results = name == "Der Bär und die Bühne" ? [Movie(9, "Der Bär und die Bühne", "Der Bär und die Bühne", 1990)] : [];
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>(results);
+            }
+
+            var results = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                Array.Empty<SearchMovie>(),
+                "Der Baer und die Buehne",
+                "Der Baer und die Buehne",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(["Der Bär und die Bühne"], searched);
+            Assert.Equal(9, Assert.Single(results!).Id);
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_KeepsResultsWithTheName()
+        {
+            var searched = 0;
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched++;
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>([]);
+            }
+
+            IReadOnlyList<SearchMovie> results = [Movie(7, "Michael", "Michael", 1996)];
+            var returned = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                results,
+                "Michael",
+                "Michael",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(0, searched);
+            Assert.Same(results, returned);
+        }
+
+        [Fact]
+        public static async Task SearchWithUmlautFallbackAsync_SkipsNamesWithoutDigraph()
+        {
+            var searched = 0;
+            Task<IReadOnlyList<SearchMovie>?> Search(string name)
+            {
+                searched++;
+                return Task.FromResult<IReadOnlyList<SearchMovie>?>([]);
+            }
+
+            var returned = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                Array.Empty<SearchMovie>(),
+                "Mulan",
+                "Mulan",
+                Search,
+                TmdbUtils.HasTitleMatch);
+
+            Assert.Equal(0, searched);
+            Assert.Empty(returned!);
         }
 
         [Theory]
@@ -183,6 +279,33 @@ namespace Jellyfin.Providers.Tests.Tmdb
             Assert.Null(TmdbUtils.FindBestMatch((IReadOnlyList<SearchTv>?)null, "Doc", 2025));
         }
 
+        [Fact]
+        public static void HasTitleMatch_Movies_MatchesDigraphSpellingOfUmlaut()
+        {
+            IReadOnlyList<SearchMovie> results = [Movie(1566, "Die Brücke", "Die Brücke", 1959), Movie(1, "The Bridge", "The Bridge", 1959)];
+
+            Assert.True(TmdbUtils.HasTitleMatch(results, "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch([Movie(1, "The Bridge", "The Bridge", 1959)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch(Array.Empty<SearchMovie>(), "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch((IReadOnlyList<SearchMovie>?)null, "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch(results, null));
+            Assert.False(TmdbUtils.HasTitleMatch(results, "  "));
+        }
+
+        [Fact]
+        public static void HasTitleMatch_Movies_MatchesEszettSpelling()
+        {
+            Assert.True(TmdbUtils.HasTitleMatch([Movie(2, "Die Straße", "Die Straße", 1959)], "Die Strasse"));
+        }
+
+        [Fact]
+        public static void HasTitleMatch_Series_MatchesOriginalName()
+        {
+            Assert.True(TmdbUtils.HasTitleMatch([Series(100, "The Bridge", "Die Brücke", 1959)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch([Series(101, "Doc", "Doc", 2001)], "Die Bruecke"));
+            Assert.False(TmdbUtils.HasTitleMatch((IReadOnlyList<SearchTv>?)null, "Die Bruecke"));
+        }
+
         public static TheoryData<string, string, int, IReadOnlyList<SearchMovie>, int> FindBestMatch_Movies_TestData()
             => new()
             {
@@ -231,6 +354,13 @@ namespace Jellyfin.Providers.Tests.Tmdb
                     "Ściany mają uszy (1966)", "Ściany mają uszy", 1966,
                     [Movie(1, "Something Else", "Something Else", 1966), Movie(2, "Walls Have Ears", "Ściany mają uszy", 1966)],
                     2
+                },
+                // The name spells the umlaut as a digraph while TMDb indexes the title with the umlaut.
+                // The matching title has to outrank the same-year result TMDb returned first.
+                {
+                    "Umlaut digraph in name", "Die Bruecke", 1959,
+                    [Movie(1, "The Bridge", "The Bridge", 1959), Movie(1566, "Die Brücke", "Die Brücke", 1959)],
+                    1566
                 },
                 // Regional release dates straddle the new year, so a year that is off by one still matches.
                 {

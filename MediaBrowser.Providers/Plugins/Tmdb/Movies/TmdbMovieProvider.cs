@@ -118,6 +118,12 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
                 movieResults = await _tmdbClientManager
                     .SearchMovieAsync(searchInfo.Name, searchInfo.Year ?? 0, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken)
                     .ConfigureAwait(false);
+                movieResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                    movieResults,
+                    searchInfo.Name,
+                    searchInfo.Name,
+                    umlautName => _tmdbClientManager.SearchMovieAsync(umlautName, searchInfo.Year ?? 0, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken),
+                    TmdbUtils.HasTitleMatch).ConfigureAwait(false);
             }
 
             if (movieResults is null)
@@ -167,6 +173,15 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.Movies
                 var searchYear = info.Year ?? parsedName.Year ?? 0;
 
                 var searchResults = await _tmdbClientManager.SearchMovieAsync(cleanedName, searchYear, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken).ConfigureAwait(false);
+
+                // TMDb does not know the digraph spelling of German umlauts, so a name such as
+                // "Die Bruecke" only finds the film once it is searched as "Die Brücke".
+                searchResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                    searchResults,
+                    cleanedName,
+                    parsedName.Name,
+                    umlautName => _tmdbClientManager.SearchMovieAsync(umlautName, searchYear, info.MetadataLanguage, info.MetadataCountryCode, cancellationToken),
+                    TmdbUtils.HasTitleMatch).ConfigureAwait(false);
 
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 

@@ -112,6 +112,12 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
 
             var tvSearchResults = await _tmdbClientManager.SearchSeriesAsync(searchInfo.Name, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
+            tvSearchResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                tvSearchResults,
+                searchInfo.Name,
+                searchInfo.Name,
+                umlautName => _tmdbClientManager.SearchSeriesAsync(umlautName, searchInfo.MetadataLanguage, searchInfo.MetadataCountryCode, cancellationToken: cancellationToken),
+                TmdbUtils.HasTitleMatch).ConfigureAwait(false);
             if (tvSearchResults is null)
             {
                 return [];
@@ -206,6 +212,15 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
                 var cleanedName = TmdbUtils.CleanName(parsedName.Name);
                 var searchYear = info.Year ?? parsedName.Year ?? 0;
                 var searchResults = await _tmdbClientManager.SearchSeriesAsync(cleanedName, info.MetadataLanguage, info.MetadataCountryCode, searchYear, cancellationToken).ConfigureAwait(false);
+
+                // TMDb does not know the digraph spelling of German umlauts, so a name such as
+                // "Die Bruecke" only finds the show once it is searched as "Die Brücke".
+                searchResults = await TmdbUtils.SearchWithUmlautFallbackAsync(
+                    searchResults,
+                    cleanedName,
+                    parsedName.Name,
+                    umlautName => _tmdbClientManager.SearchSeriesAsync(umlautName, info.MetadataLanguage, info.MetadataCountryCode, searchYear, cancellationToken),
+                    TmdbUtils.HasTitleMatch).ConfigureAwait(false);
 
                 var match = TmdbUtils.FindBestMatch(searchResults, parsedName.Name, searchYear);
 
