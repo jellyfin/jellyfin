@@ -71,6 +71,42 @@ public class FindExtrasTests
     }
 
     [Fact]
+    public void FindExtras_MixedMovieFolder_FindsOnlyTrailersNamedForOwner()
+    {
+        var owner = new Movie { Name = "Up", Path = "/movies/Up.mkv", IsInMixedFolder = true };
+        var paths = new[]
+        {
+            "/movies/Up.mkv",
+            "/movies/Up-trailer.mkv",
+            "/movies/Up - trailer2.mkv",
+            "/movies/Up in the Air-trailer.mkv",
+            "/movies/Another-trailer.mkv",
+            "/movies/trailer.mkv",
+            "/movies/Up-extra.mkv"
+        };
+        var files = paths.Select(path => new FileSystemMetadata { FullName = path, IsDirectory = false }).ToList();
+        var extras = _libraryManager.FindExtras(owner, files, new DirectoryService(_fileSystemMock.Object)).ToList();
+
+        Assert.Equal(2, extras.Count);
+        Assert.All(extras, extra => Assert.Equal(ExtraType.Trailer, extra.ExtraType));
+        Assert.Contains(extras, extra => extra.Path == "/movies/Up-trailer.mkv");
+        Assert.Contains(extras, extra => extra.Path == "/movies/Up - trailer2.mkv");
+    }
+
+    [Fact]
+    public void MixedMovieFolder_MovieSearchesContainingFolderForTrailers()
+    {
+        var owner = new TestableMovie
+        {
+            Path = "/movies/Up.mkv",
+            ParentId = Guid.NewGuid(),
+            IsInMixedFolder = true
+        };
+
+        Assert.True(owner.SearchesForExtras);
+    }
+
+    [Fact]
     public void FindExtras_SeparateMovieFolder_FindsCorrectExtras()
     {
         var owner = new Movie { Name = "Up", Path = "/movies/Up/Up.mkv" };
@@ -647,5 +683,10 @@ public class FindExtrasTests
         Assert.Equal("/movies/Up/trailers/Official.mkv", extras[0].Path);
         Assert.Equal("/movies/Up/trailers/Official.mp4", extras[1].Path);
         Assert.Equal("/movies/Up/trailers/Teaser.mkv", extras[2].Path);
+    }
+
+    private sealed class TestableMovie : Movie
+    {
+        public bool SearchesForExtras => SearchesContainingFolderForExtras;
     }
 }
