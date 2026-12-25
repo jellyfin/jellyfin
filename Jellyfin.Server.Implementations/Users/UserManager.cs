@@ -146,7 +146,7 @@ namespace Jellyfin.Server.Implementations.Users
         {
             if (string.IsNullOrWhiteSpace(name))
             {
-                throw new ArgumentException("Invalid username", nameof(name));
+                return null;
             }
 
             using var dbContext = _dbProvider.CreateDbContext();
@@ -532,7 +532,7 @@ namespace Jellyfin.Server.Implementations.Users
             if (string.IsNullOrWhiteSpace(username))
             {
                 _logger.LogInformation("Authentication request without username has been denied (IP: {IP}).", remoteEndPoint);
-                throw new ArgumentNullException(nameof(username));
+                throw new AuthenticationException("Invalid username or password entered.");
             }
 
             bool success;
