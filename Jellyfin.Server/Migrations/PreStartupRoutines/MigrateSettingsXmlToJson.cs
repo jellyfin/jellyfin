@@ -99,6 +99,7 @@ internal class MigrateSettingsXmlToJson : IAsyncMigrationRoutine
     /// <inheritdoc/>
     public Task PerformAsync(CancellationToken cancellationToken)
     {
+        // database.xml is not in this list: it is migrated in Program.ApplyStartupMigrationAsync, before the database is opened.
         Migrate<BrandingOptions>(
             Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "branding.xml"),
             Path.Combine(_applicationPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.BrandingJsonFile),

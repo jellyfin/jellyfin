@@ -161,20 +161,8 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
     {
         const int Port = 18097;
 
-        // A server that has been set up before, but still has its settings in XML files.
-        WriteServerConfiguration(wizardCompleted: false);
-        await CreateService().CheckFirstTimeRunOrMigration(_paths, new StartupOptions());
-        await using (var context = await CreateDbContextAsync())
-        {
-            var removed = await context.Database.ExecuteSqlRawAsync(
-                "DELETE FROM __EFMigrationsHistory WHERE MigrationId LIKE '%MigrateSettingsXmlToJson'",
-                TestContext.Current.CancellationToken);
-            Assert.Equal(1, removed);
-        }
-
-        WriteServerConfiguration(wizardCompleted: true);
+        await SetUpServerWithXmlSettingsAsync();
         new MyXmlSerializer().SerializeToFile(new NetworkConfiguration { InternalHttpPort = Port }, Path.Combine(_paths.ConfigurationDirectoryPath, "network.xml"));
-        await StartupHelpers.InitLoggingConfigFile(_paths);
         var startupConfig = Program.CreateAppConfiguration(new StartupOptions(), _paths);
         using var disposable = startupConfig as IDisposable;
 
@@ -184,6 +172,41 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_paths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.NetworkJsonFile)));
         var network = startupConfig.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>();
         Assert.Equal(Port, network.InternalHttpPort);
+    }
+
+    [Fact]
+    public async Task ApplyStartupMigration_DatabaseSettingsInXml_AreMigrated()
+    {
+        await SetUpServerWithXmlSettingsAsync();
+        WriteDatabaseXml(new DatabaseConfigurationOptions { DatabaseType = "Jellyfin-SQLite", LockingBehavior = DatabaseLockingBehaviorTypes.Optimistic });
+        var startupConfig = Program.CreateAppConfiguration(new StartupOptions(), _paths);
+        using var disposable = startupConfig as IDisposable;
+
+        await Program.ApplyStartupMigrationAsync(_paths, startupConfig, new StartupOptions());
+
+        var database = startupConfig.GetSection(JellyfinConfigurationConstants.DatabaseConfigurationKey).GetOptions<DatabaseConfigurationOptions>();
+        Assert.Equal(DatabaseLockingBehaviorTypes.Optimistic, database.LockingBehavior);
+    }
+
+    [Fact]
+    public async Task ApplyStartupMigration_CustomDatabaseInXml_DoesNotFallBackToSqlite()
+    {
+        const string PluginName = "MissingDatabasePlugin";
+
+        // The SQLite database still exists, as it does after switching to another database.
+        await SetUpServerWithXmlSettingsAsync();
+        Directory.CreateDirectory(_paths.PluginsPath);
+        WriteDatabaseXml(new DatabaseConfigurationOptions
+        {
+            DatabaseType = "PLUGIN_PROVIDER",
+            CustomProviderOptions = new CustomDatabaseOptions { PluginName = PluginName, PluginAssembly = PluginName, ConnectionString = string.Empty }
+        });
+        var startupConfig = Program.CreateAppConfiguration(new StartupOptions(), _paths);
+        using var disposable = startupConfig as IDisposable;
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => Program.ApplyStartupMigrationAsync(_paths, startupConfig, new StartupOptions()));
+
+        Assert.Contains(PluginName, exception.Message, StringComparison.Ordinal);
     }
 
     public void Dispose()
@@ -207,6 +230,29 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
     private void WriteServerConfiguration(bool wizardCompleted)
     {
         new MyXmlSerializer().SerializeToFile(new ServerConfiguration { IsStartupWizardCompleted = wizardCompleted }, _paths.SystemConfigurationFilePath);
+    }
+
+    private void WriteDatabaseXml(DatabaseConfigurationOptions options)
+        => new MyXmlSerializer().SerializeToFile(options, Path.Combine(_paths.ConfigurationDirectoryPath, "database.xml"));
+
+    /// <summary>
+    /// Creates a server that has been set up before, but still has its settings in XML files.
+    /// </summary>
+    private async Task SetUpServerWithXmlSettingsAsync()
+    {
+        WriteServerConfiguration(wizardCompleted: false);
+        await CreateService().CheckFirstTimeRunOrMigration(_paths, new StartupOptions());
+        await using (var context = await CreateDbContextAsync())
+        {
+            var removed = await context.Database.ExecuteSqlRawAsync(
+                "DELETE FROM __EFMigrationsHistory WHERE MigrationId LIKE '%MigrateSettingsXmlToJson'",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(1, removed);
+        }
+
+        File.Delete(Path.Combine(_paths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.DatabaseJsonFile));
+        WriteServerConfiguration(wizardCompleted: true);
+        await StartupHelpers.InitLoggingConfigFile(_paths);
     }
 
     private JellyfinMigrationService CreateService()

@@ -19,6 +19,7 @@ using Jellyfin.Server.Implementations.Extensions;
 using Jellyfin.Server.Implementations.StorageHelpers;
 using Jellyfin.Server.Implementations.SystemBackupService;
 using Jellyfin.Server.Migrations;
+using Jellyfin.Server.Migrations.PreStartupRoutines;
 using Jellyfin.Server.Migrations.Stages;
 using Jellyfin.Server.ServerSetupApp;
 using MediaBrowser.Common.Configuration;
@@ -322,6 +323,18 @@ namespace Jellyfin.Server
         public static async Task ApplyStartupMigrationAsync(ServerApplicationPaths appPaths, IConfiguration startupConfig, StartupOptions startupOptions)
         {
             _migrationLogger = StartupLogger.Logger.BeginGroup<JellyfinMigrationService>($"Migration Service");
+
+            // The migrations are tracked in the database, so its settings have to be migrated before any of them can run.
+            var databaseXmlPath = Path.Combine(appPaths.ConfigurationDirectoryPath, "database.xml");
+            if (File.Exists(databaseXmlPath))
+            {
+                MigrateSettingsXmlToJson.Migrate<DatabaseConfigurationOptions>(
+                    databaseXmlPath,
+                    Path.Combine(appPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.DatabaseJsonFile),
+                    JellyfinConfigurationConstants.DatabaseConfigurationKey,
+                    _logger);
+                ((IConfigurationRoot)startupConfig).Reload();
+            }
 
             var migrationStartupServiceProvider = new ServiceCollection()
                 .AddLogging(d => d.AddSerilog())
