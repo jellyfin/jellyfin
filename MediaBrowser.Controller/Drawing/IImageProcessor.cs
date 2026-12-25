@@ -61,10 +61,10 @@ namespace MediaBrowser.Controller.Drawing
         /// <summary>
         /// Gets the image cache tag.
         /// </summary>
-        /// <param name="baseItemPath">The items basePath.</param>
+        /// <param name="path">The item or image path used to identify the cached image.</param>
         /// <param name="imageDateModified">The image last modification date.</param>
         /// <returns>Guid.</returns>
-        string? GetImageCacheTag(string baseItemPath, DateTime imageDateModified);
+        string? GetImageCacheTag(string path, DateTime imageDateModified);
 
         /// <summary>
         /// Gets the image cache tag.

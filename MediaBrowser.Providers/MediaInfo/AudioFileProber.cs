@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +23,7 @@ using MediaBrowser.Model.Extensions;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
 using static Jellyfin.Extensions.StringExtensions;
+using ChapterInfo = MediaBrowser.Model.Entities.ChapterInfo;
 
 namespace MediaBrowser.Providers.MediaInfo
 {
@@ -158,10 +160,74 @@ namespace MediaBrowser.Providers.MediaInfo
 
             _mediaStreamRepository.SaveMediaStreams(audio.Id, mediaStreams, cancellationToken);
 
-            if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 })
+            if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 } chapters)
             {
-                _chapterManager.SaveChapters(audio, mediaInfo.Chapters);
+                RestoreChapterImages(chapters, _chapterManager.GetChapters(audio.Id), options.DirectoryService);
+                _chapterManager.SaveChapters(audio, chapters);
             }
+        }
+
+        private static void RestoreChapterImages(ChapterInfo[] chapters, IReadOnlyList<ChapterInfo> saved, IDirectoryService directoryService)
+        {
+            if (saved.All(c => string.IsNullOrEmpty(c.ImagePath)))
+            {
+                return;
+            }
+
+            // Reserve matching titles first. Multiple chapter starts can round to the same millisecond.
+            var savedByTitle = saved.ToLookup(c => (c.StartPositionTicks, c.Name));
+            var matched = new HashSet<ChapterInfo>();
+            foreach (var group in chapters.GroupBy(c => (c.StartPositionTicks, c.Name)))
+            {
+                foreach (var (chapter, previous) in group.Zip(savedByTitle[group.Key]))
+                {
+                    matched.Add(chapter);
+                    matched.Add(previous);
+                    RestoreChapterImage(chapter, previous, directoryService);
+                }
+            }
+
+            // A title may have been renamed. Use the saved order only when both sides have the same
+            // number of unmatched chapters at this start.
+            var remaining = saved.Where(c => !matched.Contains(c)).ToLookup(c => c.StartPositionTicks);
+            foreach (var group in chapters.Where(c => !matched.Contains(c)).GroupBy(c => c.StartPositionTicks))
+            {
+                var previousChapters = remaining[group.Key];
+                if (group.Count() == previousChapters.Count())
+                {
+                    foreach (var (chapter, previous) in group.Zip(previousChapters))
+                    {
+                        RestoreChapterImage(chapter, previous, directoryService);
+                    }
+                }
+            }
+        }
+
+        private static void RestoreChapterImage(ChapterInfo chapter, ChapterInfo previous, IDirectoryService directoryService)
+        {
+            if (!string.IsNullOrEmpty(chapter.ImagePath) || string.IsNullOrEmpty(previous.ImagePath))
+            {
+                return;
+            }
+
+            var path = previous.ImagePath;
+            try
+            {
+                if (directoryService.GetFile(path) is null
+                    && Path.GetDirectoryName(path) is { Length: > 0 } parent
+                    && directoryService.GetDirectory(parent) is not null
+                    && !directoryService.GetFilePaths(parent).Contains(path, StringComparer.Ordinal))
+                {
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Keep the association when the metadata directory cannot be read.
+            }
+
+            chapter.ImagePath = path;
+            chapter.ImageDateModified = previous.ImageDateModified;
         }
 
         /// <summary>
