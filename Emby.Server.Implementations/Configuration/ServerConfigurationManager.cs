@@ -267,7 +267,7 @@ namespace Emby.Server.Implementations.Configuration
             }
             catch (Exception ex)
             {
-                // A file edited by hand is reloaded on the thread of the file watcher, where an exception would end the server.
+                // An exception would stop the reload before all files are read, and saving any setting would fail.
                 _logger.LogError(ex, "Error applying the configured cache and metadata paths");
             }
         }

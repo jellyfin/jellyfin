@@ -118,12 +118,20 @@ namespace Emby.Server.Implementations.Localization
             }
         }
 
-        private static void OnConfigurationUpdated(ServerConfiguration configuration)
+        private void OnConfigurationUpdated(ServerConfiguration configuration)
         {
             var uiCulture = configuration.UICulture;
             if (!string.IsNullOrEmpty(uiCulture))
             {
-                CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo(uiCulture);
+                try
+                {
+                    CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo(uiCulture);
+                }
+                catch (CultureNotFoundException ex)
+                {
+                    // This runs while the settings are saved, so an exception would make the save fail.
+                    _logger.LogWarning(ex, "The configured language {UICulture} is unknown to this system", uiCulture);
+                }
             }
         }
 
