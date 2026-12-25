@@ -170,6 +170,15 @@ namespace Jellyfin.Server
             IWebHostEnvironment env,
             IConfiguration appConfig)
         {
+            var dedicatedMetricsPort = MetricsExtensions.GetDedicatedMetricsPort(
+                _serverConfigurationManager.Configuration,
+                _serverApplicationHost.HttpPort,
+                _serverApplicationHost.ListenWithHttps ? _serverApplicationHost.HttpsPort : null);
+            if (dedicatedMetricsPort.HasValue)
+            {
+                app.UseDedicatedMetricsPort(dedicatedMetricsPort.Value);
+            }
+
             app.UseBaseUrlRedirection();
 
             // Wrap rest of configuration so everything only listens on BaseUrl.
@@ -248,7 +257,7 @@ namespace Jellyfin.Server
                 mainApp.UseEndpoints(endpoints =>
                 {
                     endpoints.MapControllers();
-                    if (_serverConfigurationManager.Configuration.EnableMetrics)
+                    if (_serverConfigurationManager.Configuration.EnableMetrics && !dedicatedMetricsPort.HasValue)
                     {
                         endpoints.MapMetrics();
                     }
