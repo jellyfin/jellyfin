@@ -1218,12 +1218,6 @@ namespace Emby.Server.Implementations.Library
         }
 
         /// <inheritdoc />
-        public Guid GetPersonId(string name)
-        {
-            return GetItemByNameId<Person>(Person.GetPath(name));
-        }
-
-        /// <inheritdoc />
         public Person? GetPerson(string name)
         {
             var path = Person.GetPath(name);
@@ -1233,34 +1227,17 @@ namespace Emby.Server.Implementations.Library
                 return item;
             }
 
-            return null;
-        }
-
-        /// <inheritdoc />
-        public Person GetOrCreatePerson(string name)
-        {
-            var existing = GetPerson(name);
-            if (existing is not null)
+            // The id hashes the name as written, so a different spelling hashes elsewhere. Only the id
+            // is read here, and the full item is loaded by it.
+            var spellingId = GetItemIds(new InternalItemsQuery
             {
-                return existing;
-            }
-
-            var path = Person.GetPath(name);
-            var info = Directory.CreateDirectory(path);
-            var item = new Person
-            {
+                IncludeItemTypes = [BaseItemKind.Person],
                 Name = name,
-                Id = GetItemByNameId<Person>(path),
-                DateCreated = info.CreationTimeUtc,
-                DateModified = info.LastWriteTimeUtc,
-                Path = path
-            };
+                OrderBy = [(ItemSortBy.DateCreated, SortOrder.Ascending)],
+                Limit = 1
+            }).FirstOrDefault();
 
-            item.PresentationUniqueKey = item.CreatePresentationUniqueKey();
-
-            CreateItem(item, null);
-
-            return item;
+            return spellingId.IsEmpty() ? null : GetItemById(spellingId) as Person;
         }
 
         /// <summary>
@@ -3706,11 +3683,11 @@ namespace Emby.Server.Implementations.Library
                 {
                     try
                     {
-                        return GetPerson(i.Name);
+                        return i.PersonItemId.IsEmpty() ? null : GetItemById(i.PersonItemId) as Person;
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "error retrieving BaseItem for person: {0}", i.Name);
+                        _logger.LogError(ex, "Error retrieving the item for person {Name}", i.Name);
                         return null;
                     }
                 })
@@ -3767,9 +3744,214 @@ namespace Emby.Server.Implementations.Library
             if (people is not null)
             {
                 people = people.Where(e => e is not null).ToArray();
+
+                var personEntities = ResolvePeople(item, people);
                 _peopleRepository.UpdatePeople(item.Id, people);
-                await SavePeopleMetadataAsync(people, cancellationToken).ConfigureAwait(false);
+                await SavePeopleMetadataAsync(personEntities, people, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private Dictionary<Guid, Person> ResolvePeople(BaseItem item, IReadOnlyList<PersonInfo> people)
+        {
+            // The ids are part of the key, because one name can be two humans on the same release.
+            var byCredit = new Dictionary<(string CleanName, string Ids, Guid LinkedId), Person>();
+            var attempted = new HashSet<(string CleanName, string Ids, Guid LinkedId)>();
+            var resolved = new Dictionary<Guid, Person>();
+
+            // What this pass knows about an item before SavePeopleMetadataAsync has written it down.
+            var claimedIds = new Dictionary<Guid, Dictionary<string, string>>();
+            IReadOnlyList<PersonInfo>? existingCredits = null;
+            IReadOnlyList<PersonInfo> GetExistingCredits()
+                => existingCredits ??= _peopleRepository.GetPeopleByItems([item.Id]).GetValueOrDefault(item.Id) ?? [];
+
+            foreach (var person in people)
+            {
+                if (string.IsNullOrEmpty(person.Name))
+                {
+                    continue;
+                }
+
+                var cleanName = person.Name.GetCleanValue();
+                var linkedId = GetLinkedPersonItemId(person, cleanName, GetExistingCredits, resolved.ContainsKey);
+                var key = (cleanName, GetProviderIdSignature(person.ProviderIds), linkedId);
+                if (attempted.Add(key))
+                {
+                    // The id identifies the human, the spelling only how this release wrote it down.
+                    var entity = (linkedId.IsEmpty() ? null : GetItemById(linkedId) as Person)
+                        ?? FindPersonByProviderIds(person)
+                        ?? GetOrCreatePerson(person.Name, person.ProviderIds, claimedIds);
+                    if (entity is not null)
+                    {
+                        byCredit[key] = entity;
+                        resolved[entity.Id] = entity;
+                        ClaimProviderIds(claimedIds, entity.Id, person.ProviderIds);
+                    }
+                }
+
+                if (byCredit.TryGetValue(key, out var personEntity))
+                {
+                    person.PersonItemId = personEntity.Id;
+                }
+            }
+
+            return resolved;
+        }
+
+        // The person this credit is already linked to, so a save that carries no provider ids (the
+        // metadata editor, an NFO) cannot move it off a person those ids resolved it to earlier.
+        private static Guid GetLinkedPersonItemId(PersonInfo person, string cleanName, Func<IReadOnlyList<PersonInfo>> getExistingCredits, Func<Guid, bool> isTaken)
+        {
+            var hasProviderIds = person.ProviderIds.Values.Any(v => !string.IsNullOrWhiteSpace(v));
+            if (person.PersonItemId.IsEmpty() && hasProviderIds)
+            {
+                return Guid.Empty;
+            }
+
+            var sameName = getExistingCredits()
+                .Where(e => !e.PersonItemId.IsEmpty() && string.Equals(e.Name.GetCleanValue(), cleanName, StringComparison.Ordinal))
+                .ToList();
+
+            // A link the caller carries only counts while the name still matches, or a renamed cast entry keeps the old person.
+            if (!person.PersonItemId.IsEmpty())
+            {
+                return sameName.Any(e => e.PersonItemId.Equals(person.PersonItemId)) ? person.PersonItemId : Guid.Empty;
+            }
+
+            var candidates = sameName.Where(e => e.Type == person.Type).ToList();
+            if (candidates.Count == 0)
+            {
+                candidates = sameName;
+            }
+
+            // Two humans of one name are told apart by the role each of them plays.
+            var role = person.Role?.Trim() ?? string.Empty;
+            var sameRole = candidates.Where(e => string.Equals(e.Role ?? string.Empty, role, StringComparison.OrdinalIgnoreCase)).ToList();
+            var linkedIds = (sameRole.Count > 0 ? sameRole : candidates).Select(e => e.PersonItemId).Distinct().ToList();
+
+            // Without even that they keep the order they were credited in, one credit each.
+            return linkedIds.Count == 1 ? linkedIds[0] : linkedIds.FirstOrDefault(e => !isTaken(e));
+        }
+
+        private static void ClaimProviderIds(Dictionary<Guid, Dictionary<string, string>> claimedIds, Guid itemId, IReadOnlyDictionary<string, string> providerIds)
+        {
+            if (!claimedIds.TryGetValue(itemId, out var claimed))
+            {
+                claimedIds[itemId] = claimed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            foreach (var (provider, value) in providerIds)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    claimed.TryAdd(provider, value);
+                }
+            }
+        }
+
+        // The provider that says the item is somebody else, from its own ids or those it was given in this pass.
+        private static string? FindIdentityConflict(
+            BaseItem item,
+            IReadOnlyDictionary<string, string> providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
+        {
+            var conflict = item.FindConflictingProvider(providerIds);
+            if (conflict is not null || claimedIds is null || !claimedIds.TryGetValue(item.Id, out var claimed))
+            {
+                return conflict;
+            }
+
+            return new PersonInfo { ProviderIds = claimed }.FindConflictingProvider(providerIds);
+        }
+
+        private static string GetProviderIdSignature(IReadOnlyDictionary<string, string>? providerIds)
+        {
+            if (providerIds is null || providerIds.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return string.Join(
+                '|',
+                providerIds.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => e.Key + '=' + e.Value));
+        }
+
+        // What a second entity of one name is filed under; the by-name types read it back off the path.
+        internal static string GetIdentitySuffix(string provider, string value)
+        {
+            return " [" + provider + "-" + value + "]";
+        }
+
+        // All of them, oldest first, because the first may belong to another entity.
+        private IReadOnlyList<BaseItem> FindByCleanName(BaseItemKind kind, string name)
+        {
+            return GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = [kind],
+                Name = name,
+                OrderBy = [(ItemSortBy.DateCreated, SortOrder.Ascending)],
+                DtoOptions = new DtoOptions(true)
+            });
+        }
+
+        // The entity of this name the ids do not rule out, or the suffix to file a new one under when
+        // every entity of this name belongs to somebody else. Neither when the ids decide nothing.
+        private (BaseItem? Match, string? IdentitySuffix) FindCreditIdentity(
+            BaseItemKind kind,
+            string name,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds,
+            Func<BaseItem, bool> isPreferred)
+        {
+            if (providerIds is null || providerIds.Count == 0)
+            {
+                return (null, null);
+            }
+
+            string? conflict = null;
+            foreach (var entity in FindByCleanName(kind, name).OrderBy(e => isPreferred(e) ? 0 : 1))
+            {
+                var entityConflict = FindIdentityConflict(entity, providerIds, claimedIds);
+                if (entityConflict is null)
+                {
+                    return (entity, null);
+                }
+
+                conflict ??= entityConflict;
+            }
+
+            return (null, conflict is null ? null : GetIdentitySuffix(conflict, providerIds[conflict]));
+        }
+
+        private Person? FindPersonByProviderIds(PersonInfo person)
+        {
+            if (person.ProviderIds.Count == 0)
+            {
+                return null;
+            }
+
+            var providerIds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (provider, value) in person.ProviderIds)
+            {
+                if (!string.IsNullOrWhiteSpace(provider) && !string.IsNullOrWhiteSpace(value))
+                {
+                    providerIds[provider] = value;
+                }
+            }
+
+            if (providerIds.Count == 0)
+            {
+                return null;
+            }
+
+            // Oldest first, so a library holding two people for one human resolves to a stable one.
+            return GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.Person],
+                HasAnyProviderId = providerIds,
+                OrderBy = [(ItemSortBy.DateCreated, SortOrder.Ascending)],
+                Limit = 1,
+                DtoOptions = new DtoOptions(true)
+            }).OfType<Person>().FirstOrDefault();
         }
 
         public async Task<ItemImageInfo> ConvertImageToLocal(BaseItem item, ItemImageInfo image, int imageIndex, bool removeOnFailure)
@@ -3909,51 +4091,115 @@ namespace Emby.Server.Implementations.Library
             }
         }
 
-        private async Task SavePeopleMetadataAsync(IEnumerable<PersonInfo> people, CancellationToken cancellationToken)
+        /// <inheritdoc />
+        public Person? GetOrCreatePerson(string name)
         {
-            foreach (var person in people)
+            return GetOrCreatePerson(name, null, null);
+        }
+
+        private Person? GetOrCreatePerson(
+            string name,
+            IReadOnlyDictionary<string, string>? providerIds,
+            Dictionary<Guid, Dictionary<string, string>>? claimedIds)
+        {
+            var spelledId = GetItemByNameId<Person>(Person.GetPath(name));
+            var (match, suffix) = FindCreditIdentity(BaseItemKind.Person, name, providerIds, claimedIds, e => e.Id.Equals(spelledId));
+            var personEntity = match as Person ?? (suffix is null ? GetPerson(name) : null);
+            if (personEntity is not null)
+            {
+                return personEntity;
+            }
+
+            personEntity = CreatePerson(name, suffix);
+            if (personEntity is not null)
+            {
+                CreateItems([personEntity], null, CancellationToken.None);
+            }
+
+            return personEntity;
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<string> GetUnlinkedPeopleNames()
+        {
+            return _peopleRepository.GetUnlinkedPeopleNames();
+        }
+
+        /// <inheritdoc />
+        public int LinkPeopleToItem(string name, Guid personItemId)
+        {
+            return _peopleRepository.LinkPeopleToItem(name, personItemId);
+        }
+
+        // Null when the person's folder cannot be created.
+        private Person? CreatePerson(string name, string? identitySuffix)
+        {
+            try
+            {
+                // Into the path only: the name stays what the entity is called, and the id follows the folder.
+                var path = Person.GetPath(name + identitySuffix);
+                var info = Directory.CreateDirectory(path);
+                var personEntity = new Person()
+                {
+                    Name = name,
+                    Id = GetItemByNameId<Person>(path),
+                    DateCreated = info.CreationTimeUtc,
+                    DateModified = info.LastWriteTimeUtc,
+                    Path = path
+                };
+
+                personEntity.PresentationUniqueKey = personEntity.CreatePresentationUniqueKey();
+                return personEntity;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to create person {Name}", name);
+                return null;
+            }
+        }
+
+        private async Task SavePeopleMetadataAsync(
+            IReadOnlyDictionary<Guid, Person> personEntities,
+            IReadOnlyList<PersonInfo> people,
+            CancellationToken cancellationToken)
+        {
+            // One person can hold several credits on the same item.
+            foreach (var credits in people.GroupBy(e => e.PersonItemId))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                if (!personEntities.TryGetValue(credits.Key, out var personEntity))
+                {
+                    continue;
+                }
+
                 var itemUpdateType = ItemUpdateType.MetadataDownload;
                 var saveEntity = false;
-                var personEntity = GetPerson(person.Name);
 
-                if (personEntity is null)
+                foreach (var person in credits)
                 {
-                    try
+                    foreach (var id in person.ProviderIds)
                     {
-                        personEntity = GetOrCreatePerson(person.Name);
-                        saveEntity = true;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Failed to create person {Name}", person.Name);
-                        continue;
-                    }
-                }
-
-                foreach (var id in person.ProviderIds)
-                {
-                    if (!string.Equals(personEntity.GetProviderId(id.Key), id.Value, StringComparison.OrdinalIgnoreCase))
-                    {
-                        personEntity.SetProviderId(id.Key, id.Value);
-                        saveEntity = true;
-                    }
-                }
-
-                if (!string.IsNullOrWhiteSpace(person.ImageUrl) && !personEntity.HasImage(ImageType.Primary))
-                {
-                    personEntity.SetImage(
-                        new ItemImageInfo
+                        if (!string.Equals(personEntity.GetProviderId(id.Key), id.Value, StringComparison.OrdinalIgnoreCase))
                         {
-                            Path = person.ImageUrl,
-                            Type = ImageType.Primary
-                        },
-                        0);
+                            personEntity.SetProviderId(id.Key, id.Value);
+                            saveEntity = true;
+                        }
+                    }
 
-                    saveEntity = true;
-                    itemUpdateType = ItemUpdateType.ImageUpdate;
+                    if (!string.IsNullOrWhiteSpace(person.ImageUrl) && !personEntity.HasImage(ImageType.Primary))
+                    {
+                        personEntity.SetImage(
+                            new ItemImageInfo
+                            {
+                                Path = person.ImageUrl,
+                                Type = ImageType.Primary
+                            },
+                            0);
+
+                        saveEntity = true;
+                        itemUpdateType = ItemUpdateType.ImageUpdate;
+                    }
                 }
 
                 if (saveEntity)
