@@ -120,7 +120,7 @@ namespace Emby.Server.Implementations.Images
                 mimeType = MediaTypeNames.Image.Png;
             }
 
-            await ProviderManager.SaveImage(item, outputPath, mimeType, imageType, null, false, cancellationToken).ConfigureAwait(false);
+            await ProviderManager.SaveImage(item, outputPath, mimeType, imageType, null, item is MusicAlbum ? null : false, cancellationToken).ConfigureAwait(false);
 
             return ItemUpdateType.ImageUpdate;
         }
