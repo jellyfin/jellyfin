@@ -101,7 +101,7 @@ public static class RequestHelpers
             return false;
         }
 
-        return isAdministrator;
+        return true;
     }
 
     /// <summary>

@@ -115,8 +115,9 @@ namespace MediaBrowser.Model.Users
 
         public string[] AllowedTags { get; set; }
 
+        // Clients still use this to decide whether users can edit their own profile.
         [Obsolete("Deprecated Feature")]
-        public bool EnableUserPreferenceAccess { get; set; }
+        public bool EnableUserPreferenceAccess { get; set; } = true;
 
         public AccessSchedule[] AccessSchedules { get; set; }
 
