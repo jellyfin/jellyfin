@@ -12,7 +12,7 @@ namespace Jellyfin.Server.Filters;
 /// <summary>
 /// Filter to remove ignored enum values.
 /// </summary>
-public class IgnoreEnumSchemaFilter : ISchemaFilter
+public class EnumIgnoreSchemaFilter : ISchemaFilter
 {
     /// <inheritdoc />
     public void Apply(IOpenApiSchema schema, SchemaFilterContext context)
@@ -25,7 +25,7 @@ public class IgnoreEnumSchemaFilter : ISchemaFilter
                 return;
             }
 
-            if (schema is not OpenApiSchema concreteSchema)
+            if (schema is not OpenApiSchema { Enum.Count: > 0 } concreteSchema)
             {
                 return;
             }
