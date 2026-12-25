@@ -318,7 +318,7 @@ public class BackupService : IBackupService
 
         var backupPath = Path.Combine(backupFolder, $"jellyfin-backup-{manifest.DateCreated.ToLocalTime():yyyyMMddHHmmss}.zip");
 
-        await _manifestFileLock.WaitAsync().ConfigureAwait(false);
+        await _manifestFileLock.WaitAsync(_hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
         try
         {
             _logger.LogInformation("Attempting to create a new backup at {BackupPath}", backupPath);
@@ -570,7 +570,7 @@ public class BackupService : IBackupService
 
     private static async ValueTask<BackupManifest?> GetManifest(string archivePath)
     {
-        if (!await _manifestFileLock.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false))
+        if (!await _manifestFileLock.WaitAsync(TimeSpan.FromSeconds(10), _hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false))
         {
             return null;
         }
