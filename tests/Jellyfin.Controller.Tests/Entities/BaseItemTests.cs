@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -541,6 +542,102 @@ public class BaseItemTests
         libraryManager.Verify(
             x => x.FindExtras(episode, It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()),
             expectSearch ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task RefreshMetadataForOwnedVideo_MovieResolvedForPart_CreatesVideoAndPreservesShortcut()
+    {
+        const string PartPath = "/movies/Movie/Movie.part2.strm";
+        var parent = new Folder { Id = Guid.NewGuid(), Path = "/movies" };
+        var owner = new Video
+        {
+            Id = Guid.NewGuid(),
+            ParentId = parent.Id,
+            Path = "/movies/Movie/Movie.part1.strm"
+        };
+        var resolvedMovie = new Movie
+        {
+            Path = PartPath,
+            Name = "Part 2",
+            VideoType = VideoType.VideoFile,
+            IsShortcut = true
+        };
+
+        var previousLibrary = BaseItem.LibraryManager;
+        var previousFileSystem = BaseItem.FileSystem;
+        var previousLogger = BaseItem.Logger;
+        var previousMediaSourceManager = BaseItem.MediaSourceManager;
+        var previousProviderManager = BaseItem.ProviderManager;
+
+        var fileSystem = new Mock<IFileSystem>();
+        fileSystem.Setup(x => x.FileExists(PartPath)).Returns(true);
+        fileSystem.Setup(x => x.GetFileSystemInfo(PartPath))
+            .Returns(new FileSystemMetadata { FullName = PartPath });
+
+        var mediaSourceManager = new Mock<IMediaSourceManager>();
+        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
+
+        var providerManager = new Mock<IProviderManager>();
+        providerManager.Setup(x => x.RefreshSingleItem(
+                It.IsAny<BaseItem>(),
+                It.IsAny<MetadataRefreshOptions>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ItemUpdateType.None);
+
+        BaseItem? createdItem = null;
+        var partId = Guid.NewGuid();
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(x => x.GetItemById(parent.Id)).Returns(parent);
+        libraryManager.Setup(x => x.GetItemById(partId)).Returns((BaseItem?)null);
+        libraryManager.Setup(x => x.GetNewItemId(PartPath, typeof(Video))).Returns(partId);
+        libraryManager.Setup(x => x.GetContentType(owner)).Returns((CollectionType?)null);
+        libraryManager.Setup(x => x.ResolvePath(
+                It.IsAny<FileSystemMetadata>(),
+                parent,
+                null,
+                null))
+            .Returns(resolvedMovie);
+        libraryManager.Setup(x => x.CreateItem(It.IsAny<BaseItem>(), parent))
+            .Callback<BaseItem, BaseItem?>((item, _) => createdItem = item);
+
+        try
+        {
+            BaseItem.FileSystem = fileSystem.Object;
+            BaseItem.Logger = Microsoft.Extensions.Logging.Abstractions.NullLogger<BaseItem>.Instance;
+            BaseItem.MediaSourceManager = mediaSourceManager.Object;
+            BaseItem.ProviderManager = providerManager.Object;
+            BaseItem.LibraryManager = libraryManager.Object;
+
+            var method = typeof(Video).GetMethod(
+                "RefreshMetadataForOwnedVideo",
+                BindingFlags.Instance | BindingFlags.NonPublic,
+                null,
+                [typeof(MetadataRefreshOptions), typeof(bool), typeof(string), typeof(Type), typeof(CancellationToken)],
+                null);
+            Assert.NotNull(method);
+
+            await (Task)method!.Invoke(
+                owner,
+                [
+                    new MetadataRefreshOptions(Mock.Of<IDirectoryService>()),
+                    true,
+                    PartPath,
+                    typeof(Video),
+                    TestContext.Current.CancellationToken
+                ])!;
+
+            var video = Assert.IsType<Video>(createdItem);
+            Assert.NotSame(resolvedMovie, video);
+            Assert.True(video.IsShortcut);
+        }
+        finally
+        {
+            BaseItem.LibraryManager = previousLibrary;
+            BaseItem.FileSystem = previousFileSystem;
+            BaseItem.Logger = previousLogger;
+            BaseItem.MediaSourceManager = previousMediaSourceManager;
+            BaseItem.ProviderManager = previousProviderManager;
+        }
     }
 
     private static (Video Primary, Video Alt1, Video Alt2) SetupVersionGroup()
