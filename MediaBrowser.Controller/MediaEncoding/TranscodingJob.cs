@@ -19,6 +19,7 @@ public sealed class TranscodingJob : IDisposable
 
     private int _activeRequestCount;
     private Timer? _killTimer;
+    private volatile bool _stopRequested;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TranscodingJob"/> class.
@@ -92,6 +93,13 @@ public sealed class TranscodingJob : IDisposable
     /// Gets or sets exit code.
     /// </summary>
     public int ExitCode { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the transcode ran to completion on its own.
+    /// This is <c>false</c> if the job was stopped, because ffmpeg exits with code 0 after
+    /// being told to quit even though its output is truncated.
+    /// </summary>
+    public bool HasCompletedSuccessfully => HasExited && ExitCode == 0 && !_stopRequested;
 
     /// <summary>
     /// Gets or sets a value indicating whether is user paused.
@@ -295,6 +303,8 @@ public sealed class TranscodingJob : IDisposable
     /// </summary>
     public void Stop()
     {
+        _stopRequested = true;
+
         lock (_processLock)
         {
 #pragma warning disable CA1849 // Can't await in lock block

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net.Http;
 using System.Net.Mime;
@@ -7,6 +8,7 @@ using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Streaming;
+using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
@@ -132,13 +134,18 @@ public static class FileStreamResponseHelpers
         // Use the command line args with a dummy playlist path
         var outputPath = state.OutputFilePath;
 
-        httpContext.Response.Headers[HeaderNames.AcceptRanges] = "none";
-
         var contentType = state.GetMimeType(outputPath);
 
         // Headers only
         if (isHeadRequest)
         {
+            var existingJob = transcodeManager.GetTranscodingJob(outputPath, transcodingJobType);
+            if (TryOpenCompletedTranscode(existingJob, outputPath, contentType, out var headResult))
+            {
+                return headResult;
+            }
+
+            httpContext.Response.Headers[HeaderNames.AcceptRanges] = "none";
             httpContext.Response.Headers[HeaderNames.ContentType] = contentType;
             return new OkResult();
         }
@@ -158,12 +165,70 @@ public static class FileStreamResponseHelpers
             }
             else
             {
-                job = transcodeManager.OnTranscodeBeginRequest(outputPath, TranscodingJobType.Progressive);
+                job = transcodeManager.OnTranscodeBeginRequest(outputPath, transcodingJobType);
                 state.Dispose();
             }
 
+            // The file is opened while the lock is held so it can't be deleted out from under us.
+            if (TryOpenCompletedTranscode(job, outputPath, contentType, out var completedResult))
+            {
+                httpContext.Response.OnCompleted(() =>
+                {
+                    transcodeManager.OnTranscodeEndRequest(job);
+                    return Task.CompletedTask;
+                });
+
+                return completedResult;
+            }
+
+            httpContext.Response.Headers[HeaderNames.AcceptRanges] = "none";
             var stream = new ProgressiveFileStream(outputPath, job, transcodeManager);
             return new FileStreamResult(stream, contentType);
         }
+    }
+
+    /// <summary>
+    /// Opens a transcode's output as a seekable, range-enabled file, if ffmpeg finished it on its own.
+    /// </summary>
+    /// <remarks>
+    /// A file without a tracked job is never treated as complete: it may belong to a job that is
+    /// being stopped, which leaves the output truncated.
+    /// </remarks>
+    /// <param name="job">The transcoding job that writes the file, if any.</param>
+    /// <param name="path">The path to the output file.</param>
+    /// <param name="contentType">The content type of the file.</param>
+    /// <param name="result">The file result, if the file was opened.</param>
+    /// <returns><c>true</c> if the transcode is complete and its file was opened.</returns>
+    private static bool TryOpenCompletedTranscode(
+        [NotNullWhen(true)] TranscodingJob? job,
+        string path,
+        string contentType,
+        [NotNullWhen(true)] out FileStreamResult? result)
+    {
+        result = null;
+        if (job?.HasCompletedSuccessfully != true)
+        {
+            return false;
+        }
+
+        FileStream stream;
+        try
+        {
+            // FileShare.Delete lets transcode cleanup remove the file while it is still being served.
+            stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                IODefaults.FileStreamBufferSize,
+                FileOptions.Asynchronous);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+
+        result = new FileStreamResult(stream, contentType) { EnableRangeProcessing = true };
+        return true;
     }
 }
