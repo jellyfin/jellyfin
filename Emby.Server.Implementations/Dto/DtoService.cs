@@ -707,6 +707,7 @@ namespace Emby.Server.Implementations.Dto
                 PlayCount = data.PlayCount,
                 Rating = data.Rating,
                 Played = data.Played,
+                ExcludedFromResume = data.ExcludedFromResume,
                 PartiallyPlayed = data.PartiallyPlayed,
                 LastPlayedDate = data.LastPlayedDate,
                 SkipCount = data.SkipCount,
