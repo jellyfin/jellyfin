@@ -910,7 +910,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             }
 
             // Builds the input, filter, and encoder arguments for a decode/encode combination, without mutating buildOptions.
-            (string InputArg, string FilterParam, string VidEncoder) BuildArgs(EncodingOptions buildOptions, bool useHwEncode, bool keyFrameOnly)
+            (string InputArg, string FilterParam, string VidEncoder) BuildArgs(EncodingOptions buildOptions, bool useHwEncode)
             {
                 var encoder = useHwEncode ? encodingHelper.GetVideoEncoder(jobState, buildOptions) : jobState.OutputVideoCodec;
 
@@ -943,8 +943,10 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     throw new InvalidOperationException("EncodingHelper returned empty or invalid filter parameters.");
                 }
 
-                // Normalize invalid PTS from containers for non keyframe only mode
-                if (!keyFrameOnly)
+                // Normalize invalid PTS from containers for non keyframe only mode.
+                // Retries in keyframe only mode keep the original PTS: setpts counts frames from 0 again whenever
+                // the filter graph is rebuilt, which breaks streams that rebuild it mid-stream.
+                if (!enableKeyFrameOnlyExtraction)
                 {
                     var fpsFilterIndex = filter.IndexOf("fps=", StringComparison.Ordinal);
                     if (fpsFilterIndex >= 0)
@@ -1026,7 +1028,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 string inputArg, filterParam, vidEncoder;
                 try
                 {
-                    (inputArg, filterParam, vidEncoder) = BuildArgs(attempt.OptionsFactory(), attempt.UseHwEncode, attempt.KeyFrameOnly);
+                    (inputArg, filterParam, vidEncoder) = BuildArgs(attempt.OptionsFactory(), attempt.UseHwEncode);
                 }
                 catch (InvalidOperationException ex) when (!isFinalAttempt)
                 {
