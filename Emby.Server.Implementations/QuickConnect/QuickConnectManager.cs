@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
@@ -108,6 +109,50 @@ namespace Emby.Server.Implementations.QuickConnect
             }
 
             return result;
+        }
+
+        /// <inheritdoc/>
+        public IReadOnlyList<QuickConnectPendingRequest> GetPendingRequests()
+        {
+            AssertActive();
+            ExpireRequests();
+
+            return _currentRequests.Values
+                .Where(x => !x.Authenticated)
+                .OrderByDescending(x => x.DateAdded)
+                .Select(x => new QuickConnectPendingRequest(
+                    x.Code,
+                    x.DeviceName,
+                    x.AppName,
+                    x.AppVersion,
+                    x.DateAdded))
+                .ToList();
+        }
+
+        /// <inheritdoc/>
+        public bool CancelRequest(string code)
+        {
+            AssertActive();
+            ExpireRequests();
+
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                return false;
+            }
+
+            var trimmedCode = code.Trim();
+            if (!_currentRequests.TryGetValue(trimmedCode, out var result) || result.Authenticated)
+            {
+                return false;
+            }
+
+            if (_currentRequests.TryRemove(trimmedCode, out _))
+            {
+                _logger.LogDebug("Cancelled pending request {Code}", trimmedCode);
+                return true;
+            }
+
+            return false;
         }
 
         /// <summary>
