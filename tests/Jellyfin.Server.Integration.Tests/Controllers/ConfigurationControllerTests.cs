@@ -166,6 +166,27 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.NotEqual(missingPath, (string?)saved[nameof(EncodingOptions.TranscodingTempPath)]);
     }
 
+    [Fact]
+    public async Task UpdateConfiguration_UnknownUICulture_IsSaved()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var configuration = await GetServerConfiguration(client);
+        var original = configuration.ToJsonString();
+
+        try
+        {
+            // Which names are unknown depends on the platform, but this one is not valid anywhere.
+            configuration[nameof(ServerConfiguration.UICulture)] = "not a culture";
+
+            await PostConfiguration(client, string.Empty, configuration.ToJsonString());
+        }
+        finally
+        {
+            await PostConfiguration(client, string.Empty, original);
+        }
+    }
+
     private static string GetUrl(string key)
     {
         return string.IsNullOrEmpty(key) ? "/System/Configuration" : "/System/Configuration/" + key;
