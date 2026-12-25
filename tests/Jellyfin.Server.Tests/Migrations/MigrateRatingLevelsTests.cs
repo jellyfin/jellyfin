@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Locking;
@@ -173,7 +174,7 @@ public sealed class MigrateRatingLevelsTests : IDisposable
     }
 
     [Fact]
-    public void Perform_RatedCollectionFolder_UsesItsOwnLibraryCountryCode()
+    public async Task Perform_RatedCollectionFolder_UsesItsOwnLibraryCountryCode()
     {
         var userRootId = Guid.Parse("77777777-7777-7777-7777-777777777777");
         using (var context = CreateDbContext())
@@ -189,7 +190,7 @@ public sealed class MigrateRatingLevelsTests : IDisposable
                 ParentId = userRootId,
                 CustomRating = "TV-14"
             });
-            context.SaveChanges();
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
         _libraryManager.Setup(m => m.GetVirtualFolders(false)).Returns(

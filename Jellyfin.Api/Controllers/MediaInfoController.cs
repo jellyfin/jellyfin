@@ -12,6 +12,7 @@ using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -34,6 +35,8 @@ public class MediaInfoController : BaseJellyfinApiController
     private readonly ILogger<MediaInfoController> _logger;
     private readonly MediaInfoHelper _mediaInfoHelper;
     private readonly IUserManager _userManager;
+    private readonly VideoPlaybackHelper _videoPlaybackHelper;
+    private readonly ILiveStreamPlaybackManager? _liveStreams;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MediaInfoController"/> class.
@@ -44,13 +47,39 @@ public class MediaInfoController : BaseJellyfinApiController
     /// <param name="logger">Instance of the <see cref="ILogger{MediaInfoController}"/> interface.</param>
     /// <param name="mediaInfoHelper">Instance of the <see cref="MediaInfoHelper"/>.</param>
     /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface..</param>
+    /// <param name="videoPlaybackHelper">The video playback admission helper.</param>
     public MediaInfoController(
         IMediaSourceManager mediaSourceManager,
         IDeviceManager deviceManager,
         ILibraryManager libraryManager,
         ILogger<MediaInfoController> logger,
         MediaInfoHelper mediaInfoHelper,
-        IUserManager userManager)
+        IUserManager userManager,
+        VideoPlaybackHelper videoPlaybackHelper)
+        : this(mediaSourceManager, deviceManager, libraryManager, logger, mediaInfoHelper, userManager, videoPlaybackHelper, null)
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MediaInfoController"/> class.
+    /// </summary>
+    /// <param name="mediaSourceManager">Instance of the <see cref="IMediaSourceManager"/> interface.</param>
+    /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
+    /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
+    /// <param name="logger">Instance of the <see cref="ILogger{MediaInfoController}"/> interface.</param>
+    /// <param name="mediaInfoHelper">Instance of the <see cref="MediaInfoHelper"/>.</param>
+    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface..</param>
+    /// <param name="videoPlaybackHelper">The video playback admission helper.</param>
+    /// <param name="liveStreams">The ownership of opened inputs.</param>
+    public MediaInfoController(
+        IMediaSourceManager mediaSourceManager,
+        IDeviceManager deviceManager,
+        ILibraryManager libraryManager,
+        ILogger<MediaInfoController> logger,
+        MediaInfoHelper mediaInfoHelper,
+        IUserManager userManager,
+        VideoPlaybackHelper videoPlaybackHelper,
+        ILiveStreamPlaybackManager? liveStreams)
     {
         _mediaSourceManager = mediaSourceManager;
         _deviceManager = deviceManager;
@@ -58,6 +87,8 @@ public class MediaInfoController : BaseJellyfinApiController
         _logger = logger;
         _mediaInfoHelper = mediaInfoHelper;
         _userManager = userManager;
+        _videoPlaybackHelper = videoPlaybackHelper;
+        _liveStreams = liveStreams;
     }
 
     /// <summary>
@@ -65,13 +96,17 @@ public class MediaInfoController : BaseJellyfinApiController
     /// </summary>
     /// <param name="itemId">The item id.</param>
     /// <param name="userId">The user id.</param>
+    /// <param name="playbackInstanceId">The stable playback identifier to reuse when changing encodings.</param>
     /// <response code="200">Playback info returned.</response>
     /// <response code="404">Item not found.</response>
     /// <returns>A <see cref="Task"/> containing a <see cref="PlaybackInfoResponse"/> with the playback information.</returns>
     [HttpGet("Items/{itemId}/PlaybackInfo")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<PlaybackInfoResponse>> GetPlaybackInfo([FromRoute, Required] Guid itemId, [FromQuery] Guid? userId)
+    public async Task<ActionResult<PlaybackInfoResponse>> GetPlaybackInfo(
+        [FromRoute, Required] Guid itemId,
+        [FromQuery] Guid? userId,
+        [FromQuery, MaxLength(128)] string? playbackInstanceId = null)
     {
         userId = RequestHelpers.GetUserId(User, userId);
         var user = userId.IsNullOrEmpty()
@@ -83,7 +118,15 @@ public class MediaInfoController : BaseJellyfinApiController
             return NotFound();
         }
 
-        return await _mediaInfoHelper.GetPlaybackInfo(item, user, Request).ConfigureAwait(false);
+        var info = await _mediaInfoHelper.GetPlaybackInfo(item, user, Request).ConfigureAwait(false);
+        if (info.ErrorCode is null && info.PlaySessionId is not null)
+        {
+            info.PlaybackInstanceId = _videoPlaybackHelper.RegisterPlayback(HttpContext, item.Id, info.PlaySessionId, playbackInstanceId);
+            await _mediaInfoHelper.EnsurePlaybackSources(HttpContext, item, user, info).ConfigureAwait(false);
+        }
+
+        _mediaInfoHelper.RewriteBoundedRemoteSources(HttpContext, item.Id, item.MediaType, info.PlaySessionId, info.MediaSources);
+        return info;
     }
 
     /// <summary>
@@ -109,6 +152,7 @@ public class MediaInfoController : BaseJellyfinApiController
     /// <param name="allowVideoStreamCopy">Whether to allow to copy the video stream. Default: true.</param>
     /// <param name="allowAudioStreamCopy">Whether to allow to copy the audio stream. Default: true.</param>
     /// <param name="playbackInfoDto">The playback info.</param>
+    /// <param name="playbackInstanceId">The stable playback identifier to reuse when changing encodings.</param>
     /// <response code="200">Playback info returned.</response>
     /// <response code="404">Item not found.</response>
     /// <returns>A <see cref="Task"/> containing a <see cref="PlaybackInfoResponse"/> with the playback info.</returns>
@@ -131,7 +175,8 @@ public class MediaInfoController : BaseJellyfinApiController
         [FromQuery, ParameterObsolete] bool? enableTranscoding,
         [FromQuery, ParameterObsolete] bool? allowVideoStreamCopy,
         [FromQuery, ParameterObsolete] bool? allowAudioStreamCopy,
-        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PlaybackInfoDto? playbackInfoDto)
+        [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] PlaybackInfoDto? playbackInfoDto,
+        [FromQuery, ParameterObsolete, MaxLength(128)] string? playbackInstanceId = null)
     {
         var profile = playbackInfoDto?.DeviceProfile;
         _logger.LogDebug("GetPostedPlaybackInfo profile: {@Profile}", profile);
@@ -148,6 +193,7 @@ public class MediaInfoController : BaseJellyfinApiController
         // Copy params from posted body
         // TODO clean up when breaking API compatibility.
         userId ??= playbackInfoDto?.UserId;
+        playbackInstanceId ??= playbackInfoDto?.PlaybackInstanceId;
         userId = RequestHelpers.GetUserId(User, userId);
         maxStreamingBitrate ??= playbackInfoDto?.MaxStreamingBitrate;
         startTimeTicks ??= playbackInfoDto?.StartTimeTicks;
@@ -184,6 +230,12 @@ public class MediaInfoController : BaseJellyfinApiController
         if (info.ErrorCode is not null)
         {
             return info;
+        }
+
+        if (info.PlaySessionId is not null)
+        {
+            info.PlaybackInstanceId = _videoPlaybackHelper.RegisterPlayback(HttpContext, item.Id, info.PlaySessionId, playbackInstanceId);
+            await _mediaInfoHelper.EnsurePlaybackSources(HttpContext, item, user, info).ConfigureAwait(false);
         }
 
         if (profile is not null)
@@ -245,6 +297,7 @@ public class MediaInfoController : BaseJellyfinApiController
             }
         }
 
+        _mediaInfoHelper.RewriteBoundedRemoteSources(HttpContext, item.Id, item.MediaType, info.PlaySessionId, info.MediaSources);
         return info;
     }
 
@@ -309,13 +362,28 @@ public class MediaInfoController : BaseJellyfinApiController
     /// Closes a media source.
     /// </summary>
     /// <param name="liveStreamId">The livestream id.</param>
+    /// <param name="playSessionId">The encoding alias, if supplied by the client.</param>
     /// <response code="204">Livestream closed.</response>
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("LiveStreams/Close")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<ActionResult> CloseLiveStream([FromQuery, Required] string liveStreamId)
+    public async Task<ActionResult> CloseLiveStream([FromQuery, Required] string liveStreamId, [FromQuery] string? playSessionId = null)
     {
-        await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
+        if (User.GetIsApiKey())
+        {
+            await _mediaSourceManager.CloseLiveStream(liveStreamId).ConfigureAwait(false);
+        }
+        else
+        {
+            var owner = User.GetPlaybackOwnerId();
+            if (_liveStreams is null || string.IsNullOrEmpty(owner))
+            {
+                throw new MediaBrowser.Controller.Net.SecurityException("A verified live playback owner is required.");
+            }
+
+            await _liveStreams.CloseOwnedAsync(User.GetUserId(), owner, liveStreamId, playSessionId).ConfigureAwait(false);
+        }
+
         return NoContent();
     }
 
