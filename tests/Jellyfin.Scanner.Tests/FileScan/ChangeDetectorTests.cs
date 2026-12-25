@@ -245,7 +245,7 @@ public class ChangeDetectorTests
         AddKnownFile("Same.mkv");
         AddKnownFile("Gone.mkv");
 
-        var result = await DetectAsync(ScanMode.Full, Found("Same.mkv"));
+        var result = await DetectAsync(ScanMode.ScanAll, Found("Same.mkv"));
 
         Assert.Equal([FileChangeKind.Changed, FileChangeKind.Removed], result.Select(r => r.Kind));
     }
@@ -364,13 +364,13 @@ public class ChangeDetectorTests
     // Whatever is next to it, the file itself did not change.
     private async Task<bool> NeedsRefreshAsync(ScannedFile file)
     {
-        var result = Assert.Single(await DetectFilesAsync(ScanMode.Incremental, file));
+        var result = Assert.Single(await DetectFilesAsync(ScanMode.ScanChanged, file));
         Assert.Equal(FileChangeKind.Unchanged, result.ChangeKind);
         return result.NeedsRefresh;
     }
 
     private Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(params ScannedFile[] files)
-        => DetectAsync(ScanMode.Incremental, files);
+        => DetectAsync(ScanMode.ScanChanged, files);
 
     private async Task<List<(string Path, FileChangeKind Kind, Guid? ItemId)>> DetectAsync(ScanMode mode, params ScannedFile[] files)
         => (await DetectFilesAsync(mode, files)).Select(f => (Path.GetRelativePath(_root, f.Path), f.ChangeKind, f.KnownItemId)).ToList();

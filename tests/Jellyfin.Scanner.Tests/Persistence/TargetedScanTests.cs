@@ -82,7 +82,7 @@ public class TargetedScanTests
 
             await host.ScanAsync();
             var paths = Apply(host, changes);
-            await host.ScanAsync(isTargeted ? new ScanRequest { Mode = ScanMode.Path, RootPaths = paths } : new ScanRequest());
+            await host.ScanAsync(isTargeted ? new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = paths } : new ScanRequest());
 
             // Nothing is left to do.
             await host.ScanAsync();
@@ -103,13 +103,13 @@ public class TargetedScanTests
         await host.ScanAsync();
         var moved = host.GetItem<Movie>(Movie).Id;
         var paths = Apply(host, "A (2000)>Sub/Moved (2000)");
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = paths });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = paths });
         Assert.Equal(moved, host.GetItem<Movie>("Sub/Moved (2000)/A (2000).mkv").Id);
 
         // The server looks the owner of a trailer up by its ID while the trailer is enriched.
         host.AddFile(Movie, 7777);
         host.AddFile(Trailer, 8888);
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("A (2000)")] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("A (2000)")] });
 
         var added = host.GetItem<Movie>(Movie);
         Assert.NotEqual(moved, added.Id);

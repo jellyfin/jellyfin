@@ -79,7 +79,7 @@ public sealed class FileChangeQueueTests : IDisposable
         Assert.Empty(_requests);
         Advance(1);
         var request = Assert.Single(_requests);
-        Assert.Equal(ScanMode.Path, request.Mode);
+        Assert.Equal(ScanMode.ScanPaths, request.Mode);
         Assert.Equal([GetPath("/media/Show/1.mkv"), GetPath("/media/Show/2.mkv")], request.RootPaths.Order());
 
         Advance(1000);

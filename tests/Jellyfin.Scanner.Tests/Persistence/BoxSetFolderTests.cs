@@ -138,7 +138,7 @@ public class BoxSetFolderTests
         var parentId = host.GetItem<Movie>(movie).ParentId;
 
         host.FileSystem.AddFile(host.GetPath(changed), 2048, System.DateTime.UtcNow.AddMinutes(1));
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(changed)] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(changed)] });
 
         Assert.Equal(id, Assert.Single(host.GetItems().OfType<BoxSet>()).Id);
         Assert.Equal(parentId, host.GetItem<Movie>(movie).ParentId);
@@ -146,11 +146,11 @@ public class BoxSetFolderTests
     }
 
     [Theory]
-    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Incremental)]
-    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Full)]
-    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.Path)]
-    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.Incremental)]
-    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.Path)]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.ScanChanged)]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.ScanAll)]
+    [InlineData("Set [boxset]/A (2000)/A (2000).mkv", "Set [boxset]/A (2000)", ScanMode.ScanPaths)]
+    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.ScanChanged)]
+    [InlineData("Set [boxset]/A (2000).mkv", "Set [boxset]/A (2000).mkv", ScanMode.ScanPaths)]
     public async Task LastMovieDeleted_KeepsTheBoxSet(string movie, string deleted, ScanMode mode)
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, "B (2000)/B (2000).mkv\n" + movie));
@@ -158,7 +158,7 @@ public class BoxSetFolderTests
         var id = host.GetItems().OfType<BoxSet>().Single().Id;
 
         host.Remove(deleted);
-        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.Path ? [host.GetPath(deleted)] : [] });
+        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.ScanPaths ? [host.GetPath(deleted)] : [] });
 
         Assert.Equal(id, Assert.Single(host.GetItems().OfType<BoxSet>()).Id);
         Assert.Single(host.GetItems().OfType<Movie>());

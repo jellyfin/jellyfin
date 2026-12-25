@@ -110,7 +110,7 @@ public class MixedLibraryEpisodeTests
         await host.ScanAsync();
 
         host.AddFile("Firefly/Unaired/Serenity.mkv", 5555);
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Firefly/Unaired")] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Firefly/Unaired")] });
 
         Assert.Equal(2, host.GetItems().OfType<Episode>().Count());
         Assert.Equal("Alien (1979)", Assert.Single(host.GetItems().OfType<Movie>()).Name);
@@ -129,7 +129,7 @@ public class MixedLibraryEpisodeTests
         host.Remove("Firefly/Unaired/Serenity.mkv");
 
         // It logs that it cannot read the folder, which the host does not allow.
-        var request = new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Firefly/Unaired")] };
+        var request = new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Firefly/Unaired")] };
         Assert.Equal(ScanStatus.Completed, (await host.Scanner.RunAsync(request, null, CancellationToken.None)).Status);
 
         Assert.Contains(host.GetItems().OfType<Episode>(), e => e.Path == host.GetPath("Firefly/Unaired/Pilot.mkv") && ids.Contains(e.Id));
@@ -172,7 +172,7 @@ public class MixedLibraryEpisodeTests
         host.AddFile("Films/Book One/Firefly S01E01.mkv", 5555);
         host.AddText("Films/Book One/season.nfo", "<season><seasonnumber>1</seasonnumber></season>");
         await host.ScanAsync();
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
 
         Assert.Empty(ids.Except(host.GetItems().Select(i => i.Id)));
         Assert.Equal(["Firefly [-] > 1 [-] > 1", "Movie Films/Aliens (1986).mkv", "Movie Films/Seven (1995).mkv"], Describe(host));
@@ -258,7 +258,7 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(expected.Split(" | "), Describe(host));
 
         Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Equal(expected.Split(" | "), Describe(host));
     }
 
@@ -323,7 +323,7 @@ public class MixedLibraryEpisodeTests
         Assert.Equal(expected.Split(" | "), Describe(host));
         Assert.All(host.GetItems().OfType<Series>().Where(s => s.Path is null), s => Assert.Null(s.ProductionYear));
         Assert.Single(await host.ScanAsync(), r => r.Plan.IsEmpty);
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Equal(expected.Split(" | "), Describe(host));
     }
 
@@ -357,7 +357,7 @@ public class MixedLibraryEpisodeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [episode.Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });

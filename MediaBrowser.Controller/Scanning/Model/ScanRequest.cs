@@ -15,19 +15,19 @@ public sealed record ScanRequest
     public IReadOnlyList<Guid> LibraryIds { get; init; } = [];
 
     /// <summary>
-    /// Gets the paths to scan. Only used by <see cref="ScanMode.Path"/>; each path must lie inside one of the libraries.
+    /// Gets the paths to scan. Only used by <see cref="ScanMode.ScanPaths"/>; each path must lie inside one of the libraries.
     /// </summary>
     public IReadOnlyList<string> RootPaths { get; init; } = [];
 
     /// <summary>
-    /// Gets the items to refresh. Only used by <see cref="ScanMode.MetadataOnly"/> and <see cref="ScanMode.ImagesOnly"/>.
+    /// Gets the items to refresh. Only used by <see cref="ScanMode.EnrichMetadata"/> and <see cref="ScanMode.EnrichImages"/>.
     /// </summary>
     public IReadOnlyList<Guid> ItemIds { get; init; } = [];
 
     /// <summary>
     /// Gets the scan mode.
     /// </summary>
-    public ScanMode Mode { get; init; } = ScanMode.Incremental;
+    public ScanMode Mode { get; init; } = ScanMode.ScanChanged;
 
     /// <summary>
     /// Gets the refresh options.

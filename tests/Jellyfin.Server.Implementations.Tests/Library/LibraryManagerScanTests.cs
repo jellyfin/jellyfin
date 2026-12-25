@@ -44,7 +44,7 @@ public class LibraryManagerScanTests
         var exception = await Record.ExceptionAsync(() => manager.ValidateMediaLibraryInternal(progress, CancellationToken.None));
 
         Assert.Equal(expectedException, exception?.GetType());
-        scanner.Verify(s => s.RunAsync(It.Is<ScanRequest>(r => r.Mode == ScanMode.Incremental && r.LibraryIds.Count == 0), progress, CancellationToken.None), Times.Once);
+        scanner.Verify(s => s.RunAsync(It.Is<ScanRequest>(r => r.Mode == ScanMode.ScanChanged && r.LibraryIds.Count == 0), progress, CancellationToken.None), Times.Once);
 
         // The scanner itself decides about the monitor.
         monitor.Verify(m => m.Stop(), Times.Never);

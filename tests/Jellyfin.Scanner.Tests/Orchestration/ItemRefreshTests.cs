@@ -106,7 +106,7 @@ public class ItemRefreshTests
 
         await host.GetService<IProviderManager>().RefreshSingleItem(season, CreateOptions(host, mode), TestContext.Current.CancellationToken);
         season.AddChild(new Episode { Id = Guid.NewGuid(), Name = "Missing", IndexNumber = 1, ParentIndexNumber = 2, IsVirtualItem = true, SeasonId = season.Id, SeriesId = series.Id, SeriesName = series.Name });
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
 
         Assert.True(host.GetItems().OfType<Season>().Single(s => s.IndexNumber == 2).IsVirtualItem);
         Assert.Single(host.GetItems().OfType<Episode>(), e => e.IsVirtualItem);
@@ -150,9 +150,9 @@ public class ItemRefreshTests
 
     // Series are sorted by it. The file can also have been deleted in the web client, which a full scan finds out.
     [Theory]
-    [InlineData(ScanMode.Incremental, false)]
-    [InlineData(ScanMode.Full, false)]
-    [InlineData(ScanMode.Full, true)]
+    [InlineData(ScanMode.ScanChanged, false)]
+    [InlineData(ScanMode.ScanAll, false)]
+    [InlineData(ScanMode.ScanAll, true)]
     public async Task DeletedEpisode_IsNoLongerTheNewestOfTheSeries(ScanMode mode, bool isDeletedByUser)
     {
         await using var host = await CreateAsync(new FixtureLibrary("Shows", CollectionType.tvshows, FirstEpisode));

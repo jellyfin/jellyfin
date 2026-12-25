@@ -132,8 +132,8 @@ public class DeletionTests
     /// <param name="mode">The mode of the scans.</param>
     /// <returns>A task.</returns>
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task ExtraMovedAwayFromEverything_IsDeletedUntilItBelongsToSomething(ScanMode mode)
     {
         const string Trailer = "New/New S01E01-trailer.mkv";
@@ -255,9 +255,9 @@ public class DeletionTests
 
     // While a folder is copied, the sample is often there first.
     [Theory]
-    [InlineData(CollectionType.movies, ScanMode.Incremental)]
-    [InlineData(CollectionType.movies, ScanMode.Full)]
-    [InlineData(null, ScanMode.Incremental)]
+    [InlineData(CollectionType.movies, ScanMode.ScanChanged)]
+    [InlineData(CollectionType.movies, ScanMode.ScanAll)]
+    [InlineData(null, ScanMode.ScanChanged)]
     public async Task Sample_IsReplacedByTheVideoItIsOf(CollectionType? type, ScanMode mode)
     {
         const string Sample = "Up (2009)/Up (2009) sample.mkv";

@@ -193,7 +193,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
         try
         {
             _logger.LogInformation("Changes in {Paths} will be scanned", paths);
-            var result = await _scanner.Value.QueueScan(new ScanRequest { Mode = ScanMode.Path, RootPaths = paths }).ConfigureAwait(false);
+            var result = await _scanner.Value.QueueScan(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = paths }).ConfigureAwait(false);
             if (result.Error is not null)
             {
                 _logger.LogError(result.Error, "Error scanning changes in {Paths}", paths);
@@ -209,7 +209,7 @@ internal sealed class FileChangeQueue : IFileChangeQueue, IDisposable
 
     private async Task<List<string>> GetNotIgnoredAsync(IReadOnlyCollection<string> paths)
     {
-        var request = new ScanRequest { Mode = ScanMode.Path, RootPaths = paths.ToList() };
+        var request = new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = paths.ToList() };
         var scope = _scopes.Create(request.CorrelationId);
         await using (scope.ConfigureAwait(false))
         {

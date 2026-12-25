@@ -81,7 +81,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
 
         var state = new PlanState(input);
         _versions.AddItems(state);
-        LoadStored(state, request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly);
+        LoadStored(state, request.Mode is ScanMode.EnrichMetadata or ScanMode.EnrichImages);
         RepeatContentOfReidentifiedContainers(state);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -94,7 +94,7 @@ internal sealed class PersistencePlanner : IPersistencePlanner
         _references.Update(state);
         _versions.Update(state);
         _deletions.Plan(state);
-        _newestMedia.Update(state, request.Mode == ScanMode.Full);
+        _newestMedia.Update(state, request.Mode == ScanMode.ScanAll);
 
         var operations = CreateOperations(state);
         var outdatedIds = state.Items.Where(i => i.NeedsRepeat).Select(i => i.Id).ToList();

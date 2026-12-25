@@ -131,7 +131,7 @@ public class UserDataTests
         if (isRefreshed)
         {
             var options = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true };
-            request = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [id], RefreshOptions = options };
+            request = new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [id], RefreshOptions = options };
         }
         else
         {

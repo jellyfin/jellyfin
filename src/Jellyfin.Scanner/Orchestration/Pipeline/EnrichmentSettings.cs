@@ -40,7 +40,7 @@ internal static class EnrichmentSettings
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var isImagesOnly = context.Request.Mode == ScanMode.ImagesOnly;
+        var isImagesOnly = context.Request.Mode == ScanMode.EnrichImages;
         var refresh = context.Request.RefreshOptions;
         return new EnrichmentOptions
         {

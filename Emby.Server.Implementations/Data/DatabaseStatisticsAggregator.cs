@@ -45,7 +45,7 @@ public class DatabaseStatisticsAggregator : IScanAggregator
     {
         ArgumentNullException.ThrowIfNull(result);
 
-        if (result.Request.Mode is ScanMode.Full or ScanMode.Incremental)
+        if (result.Request.Mode is ScanMode.ScanAll or ScanMode.ScanChanged)
         {
             await _databaseProvider.RefreshStatistics(cancellationToken).ConfigureAwait(false);
         }

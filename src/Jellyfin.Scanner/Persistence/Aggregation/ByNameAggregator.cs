@@ -192,7 +192,7 @@ internal abstract class ByNameAggregator<T> : IScanAggregator
         return byId.Where(n => !existing.Contains(n.Key)).Select(n => CreateInsert(n.Key, n.Value)).ToList();
     }
 
-    private static bool IsOfLibraries(ScanRequest request) => request.Mode is ScanMode.Full or ScanMode.Incremental;
+    private static bool IsOfLibraries(ScanRequest request) => request.Mode is ScanMode.ScanAll or ScanMode.ScanChanged;
 
     private IReadOnlyList<BaseItem> GetUnused(HashSet<string> names)
         => names.Count == 0

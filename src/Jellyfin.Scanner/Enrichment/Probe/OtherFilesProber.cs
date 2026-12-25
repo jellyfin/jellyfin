@@ -134,7 +134,7 @@ internal sealed class OtherFilesProber
     private bool NeedsProbe(VideoItem? stored, FileSystemMetadata info, ProbeProvider provider, EnrichmentRun run)
         => stored is null
             || run.IsForced
-            || run.Context.Request.Mode == ScanMode.Full
+            || run.Context.Request.Mode == ScanMode.ScanAll
 
             // The provider only looks at the date, and a copy can keep that of another file.
             || (!info.IsDirectory && _files.HasChanged(stored.DateModified, stored.Size, info.LastWriteTimeUtc, info.Length))

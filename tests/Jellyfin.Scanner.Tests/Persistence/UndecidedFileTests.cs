@@ -161,7 +161,7 @@ public class UndecidedFileTests
         }
         else
         {
-            await ScanAsync(host, new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [movie.Id] });
+            await ScanAsync(host, new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [movie.Id] });
         }
 
         _series.Search = _ => [new() { Name = "Firefly" }];

@@ -359,12 +359,12 @@ public class ScanPipelineTests
         };
 
         await host.ScanAsync();
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
 
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Show 1")] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Show 1")] });
         Assert.NotNull(host.Plans.EndOfItems);
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<Series>("Show 1").Id] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [host.GetItem<Series>("Show 1").Id] });
         Assert.Null(host.Plans.EndOfItems);
         Assert.Equal((2, 2), (statistics.Invocations.Count, updates));
     }

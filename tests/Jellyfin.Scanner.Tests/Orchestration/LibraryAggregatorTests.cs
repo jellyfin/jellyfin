@@ -41,9 +41,9 @@ public class LibraryAggregatorTests
                 .Order());
 
     [Theory]
-    [InlineData(ScanMode.Full, 1)]
-    [InlineData(ScanMode.Incremental, 1)]
-    [InlineData(ScanMode.Path, 0)]
+    [InlineData(ScanMode.ScanAll, 1)]
+    [InlineData(ScanMode.ScanChanged, 1)]
+    [InlineData(ScanMode.ScanPaths, 0)]
     public async Task LibraryWithoutPoster_IsRefreshed(ScanMode mode, int refreshes)
     {
         var withPoster = new CollectionFolder { Id = Guid.NewGuid(), Name = "Movies" };
@@ -73,7 +73,7 @@ public class LibraryAggregatorTests
             [new DatabaseStatisticsAggregator(database.Object), broken.Object],
             NullLogger<PersistenceRunner>.Instance);
 
-        Assert.Empty(await runner.CompleteAsync(CreateResult(ScanMode.Full), new FileScanScopeFactory([]).Create(Guid.NewGuid()), TestContext.Current.CancellationToken));
+        Assert.Empty(await runner.CompleteAsync(CreateResult(ScanMode.ScanAll), new FileScanScopeFactory([]).Create(Guid.NewGuid()), TestContext.Current.CancellationToken));
 
         broken.Verify(a => a.CompleteScanAsync(It.IsAny<ScanResult>(), It.IsAny<CancellationToken>()), Times.Once);
         database.Verify(d => d.RefreshStatistics(It.IsAny<CancellationToken>()), Times.Once);

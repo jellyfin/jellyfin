@@ -45,7 +45,7 @@ public class InterceptorTests
 
         // It is stored by now, and being left out is not the same as being gone.
         _interceptor.File = _ => null;
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Equal(["Alien (1979)", "Brazil (1985)"], GetNames<Movie>(host));
     }
 

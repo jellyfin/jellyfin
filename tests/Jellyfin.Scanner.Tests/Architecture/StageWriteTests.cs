@@ -46,11 +46,11 @@ public class StageWriteTests
         });
         await using var host = await PersistenceHost.CreateAsync(library);
         Mock.Get(host.GetService<IServerApplicationPaths>()).Setup(p => p.ArtistsPath).Returns(Path.GetDirectoryName(_artistFolder)!);
-        await AssertWritesNothingAsync(ScanMode.Incremental);
+        await AssertWritesNothingAsync(ScanMode.ScanChanged);
 
         await host.ScanAsync();
         host.Events.Clear();
-        await AssertWritesNothingAsync(ScanMode.Full);
+        await AssertWritesNothingAsync(ScanMode.ScanAll);
 
         async Task AssertWritesNothingAsync(ScanMode mode)
         {

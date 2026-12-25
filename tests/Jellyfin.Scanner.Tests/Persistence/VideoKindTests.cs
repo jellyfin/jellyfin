@@ -45,7 +45,7 @@ public class VideoKindTests
             Assert.Equal((type, isoType), _probes[host.GetPath(version)]);
 
             // Neither a full scan nor a refresh forgets it. The refresh does not look at the files.
-            await host.ScanAsync(ScanMode.Full);
+            await host.ScanAsync(ScanMode.ScanAll);
             Assert.Equal((type, isoType, format), GetKind(host, version));
             await host.GetService<IProviderManager>().RefreshFullItem(
                 host.LibraryManager.GetItemById(GetVideo(host, version).PrimaryVersionId ?? GetVideo(host, version).Id)!,

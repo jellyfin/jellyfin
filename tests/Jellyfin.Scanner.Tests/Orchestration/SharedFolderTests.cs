@@ -69,7 +69,7 @@ public class SharedFolderTests
         await ScanAsync(host, new ScanRequest { LibraryIds = [GetLibraryId(host, "First")] });
         var stored = host.GetSnapshot();
 
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Full, LibraryIds = [GetLibraryId(host, "Second")] });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanAll, LibraryIds = [GetLibraryId(host, "Second")] });
 
         Assert.Equal(stored, host.GetSnapshot());
     }
@@ -150,14 +150,14 @@ public class SharedFolderTests
 
     // Series are only grouped if they are in the same libraries, so the second library makes one series into two.
     [Theory]
-    [InlineData("A shared folder", true, true, ScanMode.Incremental)]
-    [InlineData("A shared folder", true, false, ScanMode.Incremental)]
-    [InlineData("Shared folder", true, true, ScanMode.Incremental)]
-    [InlineData("Shared folder", false, true, ScanMode.Incremental)]
-    [InlineData("A shared folder", true, true, ScanMode.Full)]
-    [InlineData("A shared folder", false, true, ScanMode.Full)]
-    [InlineData("A shared folder", false, false, ScanMode.Full)]
-    [InlineData("Shared folder", false, false, ScanMode.Full)]
+    [InlineData("A shared folder", true, true, ScanMode.ScanChanged)]
+    [InlineData("A shared folder", true, false, ScanMode.ScanChanged)]
+    [InlineData("Shared folder", true, true, ScanMode.ScanChanged)]
+    [InlineData("Shared folder", false, true, ScanMode.ScanChanged)]
+    [InlineData("A shared folder", true, true, ScanMode.ScanAll)]
+    [InlineData("A shared folder", false, true, ScanMode.ScanAll)]
+    [InlineData("A shared folder", false, false, ScanMode.ScanAll)]
+    [InlineData("Shared folder", false, false, ScanMode.ScanAll)]
     public async Task RemovedLibrary_LeavesTheOtherFolderOfAGroupedSeries(string sharedFolder, bool hasNewEpisode, bool hasNewSharedEpisode, ScanMode mode)
     {
         const string Series = "Firefly [tvdbid=1]";
@@ -239,15 +239,15 @@ public class SharedFolderTests
     // Nobody but the user has these. The other library must not take the items for new ones, also if it comes first in the list,
     // which is sorted by name.
     [Theory]
-    [InlineData("Second", "", false, ScanMode.Incremental)]
-    [InlineData("Second", "", true, ScanMode.Incremental)]
-    [InlineData("Second", "Sub", false, ScanMode.Incremental)]
-    [InlineData("Second", "Sub", true, ScanMode.Incremental)]
-    [InlineData("Second", "", false, ScanMode.Full)]
-    [InlineData("Second", "Sub", true, ScanMode.Full)]
-    [InlineData("Action", "", false, ScanMode.Incremental)]
-    [InlineData("Action", "", true, ScanMode.Incremental)]
-    [InlineData("Action", "Sub", true, ScanMode.Incremental)]
+    [InlineData("Second", "", false, ScanMode.ScanChanged)]
+    [InlineData("Second", "", true, ScanMode.ScanChanged)]
+    [InlineData("Second", "Sub", false, ScanMode.ScanChanged)]
+    [InlineData("Second", "Sub", true, ScanMode.ScanChanged)]
+    [InlineData("Second", "", false, ScanMode.ScanAll)]
+    [InlineData("Second", "Sub", true, ScanMode.ScanAll)]
+    [InlineData("Action", "", false, ScanMode.ScanChanged)]
+    [InlineData("Action", "", true, ScanMode.ScanChanged)]
+    [InlineData("Action", "Sub", true, ScanMode.ScanChanged)]
     public async Task AddedLibrary_KeepsWhatAUserHasEdited(string name, string folder, bool scansAll, ScanMode mode)
     {
         await using var host = await CreateAsync(CollectionType.movies);
@@ -299,7 +299,7 @@ public class SharedFolderTests
         AddLibrary(host, "Second", folder, type);
         await UpdateAsync(host);
         await ScanAsync(host, new ScanRequest());
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Full, LibraryIds = [GetLibraryId(host, "Second")] });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanAll, LibraryIds = [GetLibraryId(host, "Second")] });
 
         Assert.Equal(stored, host.GetSnapshot());
         Assert.Equal(host.GetItems().Single(i => i.Path == host.GetPath(folder)).Id, Assert.Single(GetLibrary(host, "Second").GetPhysicalFolders()).Id);
@@ -333,7 +333,7 @@ public class SharedFolderTests
         await ScanAsync(host, new ScanRequest());
 
         host.AddFile(Photo);
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(Photo)] });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(Photo)] });
 
         Assert.IsType<PhotoAlbum>(Assert.Single(GetLibrary(host, "Second").GetPhysicalFolders()));
         Assert.Contains(host.GetPath(Photo), GetLibrary(host, "Second").Children.Select(i => i.Path));
@@ -375,7 +375,7 @@ public class SharedFolderTests
 
         var libraries = host.GetService<ScanLibraries>();
         Assert.Equal(new[] { first, second }.Order(), libraries.GetIds(new ScanRequest { LibraryIds = [second] }).Order());
-        Assert.Equal(new[] { first, second }.Order(), libraries.GetIds(new ScanRequest { Mode = ScanMode.Path, LibraryIds = [second], RootPaths = [host.GetPath(New)] }).Order());
+        Assert.Equal(new[] { first, second }.Order(), libraries.GetIds(new ScanRequest { Mode = ScanMode.ScanPaths, LibraryIds = [second], RootPaths = [host.GetPath(New)] }).Order());
         Assert.Equal([third], libraries.GetIds(new ScanRequest { LibraryIds = [third] }));
 
         await ScanAsync(host, new ScanRequest { LibraryIds = [second] });
@@ -407,7 +407,7 @@ public class SharedFolderTests
 
         await ScanAsync(host, new ScanRequest
         {
-            Mode = ScanMode.Full,
+            Mode = ScanMode.ScanAll,
             LibraryIds = [GetLibraryId(host, "Second")],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -437,7 +437,7 @@ public class SharedFolderTests
         host.FileSystem.Remove(host.GetPath("Sub"));
         await ScanAsync(host, new ScanRequest
         {
-            Mode = replacesAll ? ScanMode.Full : ScanMode.Incremental,
+            Mode = replacesAll ? ScanMode.ScanAll : ScanMode.ScanChanged,
             LibraryIds = [GetLibraryId(host, "Second")],
             RefreshOptions = replacesAll ? new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } : ScanRefreshOptions.Default
         });
@@ -482,7 +482,7 @@ public class SharedFolderTests
 
         await ScanAsync(host, new ScanRequest
         {
-            Mode = ScanMode.Full,
+            Mode = ScanMode.ScanAll,
             LibraryIds = [GetLibraryId(host, "Second")],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -615,7 +615,7 @@ public class SharedFolderTests
         var libraries = host.GetService<ScanLibraries>();
         var inner = Create(new ScanRequest { LibraryIds = [GetLibraryId(host, "Second")] }, 1);
         var outer = Create(new ScanRequest { LibraryIds = [GetLibraryId(host, "First")] }, 2);
-        var path = Create(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Other (2003)")] }, 3);
+        var path = Create(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Other (2003)")] }, 3);
 
         Assert.Null(RequestMerger.Merge(inner, outer));
         Assert.Null(RequestMerger.Merge(inner, path));
@@ -661,11 +661,11 @@ public class SharedFolderTests
         };
 
         host.AddFile(Film, 4321);
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(Film)] });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(Film)] });
         Assert.Equal(0, updates);
 
         host.AddFile("Empty/New (2001)/New (2001).mkv");
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Empty/New (2001)")] });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Empty/New (2001)")] });
         Assert.Equal(1, updates);
     }
 
@@ -695,7 +695,7 @@ public class SharedFolderTests
         AddLibrary(host, "Second", "Sub", CollectionType.movies);
         await UpdateAsync(host);
         host.AddFile(New);
-        await ScanAsync(host, new ScanRequest { Mode = ScanMode.Full });
+        await ScanAsync(host, new ScanRequest { Mode = ScanMode.ScanAll });
         var id = Edit(host);
         var added = host.GetItem<Movie>(New).Id;
 
@@ -733,7 +733,7 @@ public class SharedFolderTests
 
         await ScanAsync(host, new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [GetLibraryId(host, "Second")],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -825,7 +825,7 @@ public class SharedFolderTests
     private static ScanRequest ReplaceAll(PersistenceHost host, string library)
         => new()
         {
-            Mode = ScanMode.Full,
+            Mode = ScanMode.ScanAll,
             LibraryIds = [GetLibraryId(host, library)],
             RefreshOptions = new ScanRefreshOptions
             {

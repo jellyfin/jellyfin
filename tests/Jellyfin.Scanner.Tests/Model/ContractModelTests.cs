@@ -76,7 +76,7 @@ public class ContractModelTests
     {
         var request = new ScanRequest();
 
-        Assert.Equal(ScanMode.Incremental, request.Mode);
+        Assert.Equal(ScanMode.ScanChanged, request.Mode);
         Assert.NotEqual(Guid.Empty, request.CorrelationId);
         Assert.True(request.RefreshOptions.EnableRemoteProviders);
     }

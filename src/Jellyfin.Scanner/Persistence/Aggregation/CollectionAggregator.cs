@@ -111,7 +111,7 @@ internal sealed class CollectionAggregator : IScanAggregator
         return null;
     }
 
-    private static bool IsOfLibraries(ScanRequest request) => request.Mode is ScanMode.Full or ScanMode.Incremental;
+    private static bool IsOfLibraries(ScanRequest request) => request.Mode is ScanMode.ScanAll or ScanMode.ScanChanged;
 
     private IEnumerable<BaseItem> GetFolders() => _libraryManager.RootFolder.Children.Where(l => _libraryManager.GetLibraryOptions(l).AutomaticallyAddToCollection);
 

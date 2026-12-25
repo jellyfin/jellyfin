@@ -165,12 +165,12 @@ public class ByNameTests
 
     // The server finds a person by the ID that follows from the name in the credits, whatever name somebody gives the person.
     [Theory]
-    [InlineData("Renamed", "Actor", ScanMode.Incremental)]
-    [InlineData("Renamed", "Actor", ScanMode.Full)]
-    [InlineData("Renamed", "ACTOR", ScanMode.Incremental)]
-    [InlineData("Director", "Actor", ScanMode.Incremental)]
-    [InlineData("actor", "Actor", ScanMode.Incremental)]
-    [InlineData("Actor", "Actor", ScanMode.Incremental)]
+    [InlineData("Renamed", "Actor", ScanMode.ScanChanged)]
+    [InlineData("Renamed", "Actor", ScanMode.ScanAll)]
+    [InlineData("Renamed", "ACTOR", ScanMode.ScanChanged)]
+    [InlineData("Director", "Actor", ScanMode.ScanChanged)]
+    [InlineData("actor", "Actor", ScanMode.ScanChanged)]
+    [InlineData("Actor", "Actor", ScanMode.ScanChanged)]
     public async Task RenamedPerson_IsStillInTheCredits(string newName, string creditedName, ScanMode mode)
     {
         var library = CreateMovies();
@@ -323,7 +323,7 @@ public class ByNameTests
         AssertAllNamesHaveItems(host);
 
         Task ScanFolderAsync(string folder, ScanRefreshOptions? options = null)
-            => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(folder)], RefreshOptions = options ?? ScanRefreshOptions.Default });
+            => host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(folder)], RefreshOptions = options ?? ScanRefreshOptions.Default });
     }
 
     [Fact]
@@ -352,7 +352,7 @@ public class ByNameTests
         Assert.Equal(new[] { artist.Name, "Various" }.Order(StringComparer.Ordinal), GetNames<MusicArtist>(host));
         Assert.Equal(["Pop"], GetNames<MusicGenre>(host));
 
-        Task ScanArtistAsync() => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("Artist")] });
+        Task ScanArtistAsync() => host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("Artist")] });
     }
 
     /// <summary>
@@ -400,7 +400,7 @@ public class ByNameTests
         await ScanFolderAsync("B (2000)");
         collections.VerifyNoOtherCalls();
 
-        Task ScanFolderAsync(string folder) => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(folder)] });
+        Task ScanFolderAsync(string folder) => host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(folder)] });
     }
 
     [Fact]
@@ -433,7 +433,7 @@ public class ByNameTests
             .AddSingleton<IMetadataProvider>(new FakeCustomProvider<Studio>("Images", AddImage))))
         {
             // A file that the library monitor found does not wait for this.
-            await ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath("B (2000)")] });
+            await ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath("B (2000)")] });
             Assert.Empty(refreshed);
 
             await ScanAsync(new ScanRequest());

@@ -97,7 +97,7 @@ internal sealed class ScanLibraries
     {
         var libraries = GetLibraries();
         var ids = AddThoseWithTheFolders(request.LibraryIds, libraries);
-        if (request.Mode == ScanMode.Path)
+        if (request.Mode == ScanMode.ScanPaths)
         {
             return libraries
                 .Select(l => l.Folder)

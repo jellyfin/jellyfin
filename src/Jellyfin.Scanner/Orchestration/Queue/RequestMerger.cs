@@ -23,7 +23,7 @@ internal static class RequestMerger
     /// </summary>
     /// <param name="request">The request.</param>
     /// <returns><c>true</c> if it is.</returns>
-    public static bool IsRefresh(ScanRequest request) => request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
+    public static bool IsRefresh(ScanRequest request) => request.Mode is ScanMode.EnrichMetadata or ScanMode.EnrichImages;
 
     /// <summary>
     /// Merges two scans that have not started.
@@ -52,14 +52,14 @@ internal static class RequestMerger
         var (first, second) = a.Sequence < b.Sequence ? (a, b) : (b, a);
         return a.Request.Mode switch
         {
-            ScanMode.Path when a.LibraryIds.Overlaps(b.LibraryIds) => Create(first, second, first.Request with
+            ScanMode.ScanPaths when a.LibraryIds.Overlaps(b.LibraryIds) => Create(first, second, first.Request with
             {
                 LibraryIds = a.Request.LibraryIds.Count == 0 || b.Request.LibraryIds.Count == 0 ? [] : first.Request.LibraryIds.Union(second.Request.LibraryIds).ToList(),
                 RootPaths = first.Request.RootPaths.Union(second.Request.RootPaths, StringComparer.Ordinal).ToList()
             }),
 
             // One item that somebody waits for must not get stuck behind many others.
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly when a.Request.Priority == b.Request.Priority => Create(first, second, first.Request with
+            ScanMode.EnrichMetadata or ScanMode.EnrichImages when a.Request.Priority == b.Request.Priority => Create(first, second, first.Request with
             {
                 ItemIds = first.Request.ItemIds.Union(second.Request.ItemIds).ToList()
             }),
@@ -67,11 +67,11 @@ internal static class RequestMerger
         };
     }
 
-    private static bool IsWalk(ScanRequest request) => request.Mode is ScanMode.Full or ScanMode.Incremental;
+    private static bool IsWalk(ScanRequest request) => request.Mode is ScanMode.ScanAll or ScanMode.ScanChanged;
 
     private static bool Covers(QueuedScan large, QueuedScan small)
         => IsWalk(large.Request)
-            && (small.Request.Mode is ScanMode.Path or ScanMode.Incremental || (small.Request.Mode == ScanMode.Full && large.Request.Mode == ScanMode.Full))
+            && (small.Request.Mode is ScanMode.ScanPaths or ScanMode.ScanChanged || (small.Request.Mode == ScanMode.ScanAll && large.Request.Mode == ScanMode.ScanAll))
             && (IsForAllLibraries(large.Request) || (!IsForAllLibraries(small.Request) && GetRequestedIds(small).All(large.Request.LibraryIds.Contains)))
             && (large.Request.RefreshOptions == small.Request.RefreshOptions
                 || (small.Request.RefreshOptions == ScanRefreshOptions.Default && IncludesDefault(large.Request.RefreshOptions)));

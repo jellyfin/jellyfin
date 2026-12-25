@@ -54,14 +54,14 @@ public class FileCheckTests
             }
         };
 
-        await ScanAsync("first", ScanMode.Incremental);
+        await ScanAsync("first", ScanMode.ScanChanged);
         foreach (var path in paths)
         {
             host.FileSystem.AddFile(path, 5000, InMemoryFileSystem.Timestamp.AddDays(1));
         }
 
-        await ScanAsync("changed", ScanMode.Incremental);
-        await ScanAsync("full", ScanMode.Full);
+        await ScanAsync("changed", ScanMode.ScanChanged);
+        await ScanAsync("full", ScanMode.ScanAll);
 
         async Task ScanAsync(string name, ScanMode mode)
         {
@@ -105,10 +105,10 @@ public class FileCheckTests
         };
         await host.ScanAsync(state switch
         {
-            "full" => new ScanRequest { Mode = ScanMode.Full },
+            "full" => new ScanRequest { Mode = ScanMode.ScanAll },
             "refreshed" => new ScanRequest
             {
-                Mode = ScanMode.MetadataOnly,
+                Mode = ScanMode.EnrichMetadata,
                 ItemIds = [host.GetItems().Single(i => i.Path == host.GetPath(First)).Id],
                 RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh }
             },

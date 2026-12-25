@@ -59,7 +59,7 @@ public class LibraryPosterAggregator : IScanAggregator
     {
         ArgumentNullException.ThrowIfNull(result);
 
-        if (result.Request.Mode is not (ScanMode.Full or ScanMode.Incremental))
+        if (result.Request.Mode is not (ScanMode.ScanAll or ScanMode.ScanChanged))
         {
             return null;
         }

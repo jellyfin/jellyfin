@@ -199,7 +199,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
     /// </summary>
     /// <param name="mode">The mode. Only new and changed files are looked at, unless it is a full scan.</param>
     /// <returns>What was written for the items, as if it was one plan, followed by what was written at the end of the scan.</returns>
-    public Task<IReadOnlyList<PersistenceResult>> ScanAsync(ScanMode mode = ScanMode.Incremental) => ScanAsync(new ScanRequest { Mode = mode });
+    public Task<IReadOnlyList<PersistenceResult>> ScanAsync(ScanMode mode = ScanMode.ScanChanged) => ScanAsync(new ScanRequest { Mode = mode });
 
     /// <summary>
     /// Runs a scan.
@@ -244,7 +244,7 @@ internal sealed class PersistenceHost : IAsyncDisposable
     /// </summary>
     /// <param name="mode">The mode.</param>
     /// <returns>What Stage 4 gets.</returns>
-    public async Task<(PersistenceInput Input, ScanRequest Request)> CreateInputAsync(ScanMode mode = ScanMode.Incremental)
+    public async Task<(PersistenceInput Input, ScanRequest Request)> CreateInputAsync(ScanMode mode = ScanMode.ScanChanged)
     {
         var context = ScanContextFactory.Create(
             FileSystem,

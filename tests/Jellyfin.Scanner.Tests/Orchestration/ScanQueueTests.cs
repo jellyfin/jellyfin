@@ -60,7 +60,7 @@ public sealed class ScanQueueTests : IDisposable
         Assert.Empty(_queue.GetScans());
         var running = await StartAsync(_movies);
         var normal = Paths("/movies/a");
-        var urgent = Walk(_movies) with { Mode = ScanMode.Full, Priority = RefreshPriority.High, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } };
+        var urgent = Walk(_movies) with { Mode = ScanMode.ScanAll, Priority = RefreshPriority.High, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } };
         _ = _queue.AddAsync(normal with { RefreshOptions = new ScanRefreshOptions { EnableRemoteProviders = false } });
         _ = _queue.AddAsync(urgent);
 
@@ -97,8 +97,8 @@ public sealed class ScanQueueTests : IDisposable
         _runner.LibrariesByContent[other] = _movies;
         _runner.IncludedItems[artist] = [album];
         var running = await StartRefreshAsync();
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [artist] });
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [other] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [artist] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [other] });
 
         // The two refreshes wait as one.
         var scans = _queue.GetScans();
@@ -140,8 +140,8 @@ public sealed class ScanQueueTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ScanMode.Full)]
-    [InlineData(ScanMode.Incremental)]
+    [InlineData(ScanMode.ScanAll)]
+    [InlineData(ScanMode.ScanChanged)]
     public async Task PathInWaitingScan_IsDropped(ScanMode mode)
     {
         var running = await StartAsync(_movies);
@@ -225,17 +225,17 @@ public sealed class ScanQueueTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ScanMode.Full, ScanMode.Incremental, 1)]
-    [InlineData(ScanMode.Incremental, ScanMode.Full, 1)]
-    [InlineData(ScanMode.Full, ScanMode.Full, 1)]
-    [InlineData(ScanMode.Full, ScanMode.MetadataOnly, 2)]
-    [InlineData(ScanMode.MetadataOnly, ScanMode.ImagesOnly, 2)]
-    [InlineData(ScanMode.MetadataOnly, ScanMode.MetadataOnly, 1)]
+    [InlineData(ScanMode.ScanAll, ScanMode.ScanChanged, 1)]
+    [InlineData(ScanMode.ScanChanged, ScanMode.ScanAll, 1)]
+    [InlineData(ScanMode.ScanAll, ScanMode.ScanAll, 1)]
+    [InlineData(ScanMode.ScanAll, ScanMode.EnrichMetadata, 2)]
+    [InlineData(ScanMode.EnrichMetadata, ScanMode.EnrichImages, 2)]
+    [InlineData(ScanMode.EnrichMetadata, ScanMode.EnrichMetadata, 1)]
     public async Task Modes_AreMergedIfOneDoesTheOther(ScanMode first, ScanMode second, int expectedScans)
     {
         var items = new[] { Guid.NewGuid(), Guid.NewGuid() };
         Array.ForEach(items, i => _runner.LibrariesByContent[i] = _movies);
-        var running = await (first == ScanMode.MetadataOnly ? StartRefreshAsync() : StartAsync(_movies));
+        var running = await (first == ScanMode.EnrichMetadata ? StartRefreshAsync() : StartAsync(_movies));
         _ = _queue.AddAsync(Create(first, items[0]));
         _ = _queue.AddAsync(Create(second, items[1]));
 
@@ -243,20 +243,20 @@ public sealed class ScanQueueTests : IDisposable
         if (expectedScans == 1)
         {
             var merged = _runner.Started[1];
-            Assert.Equal(first == ScanMode.MetadataOnly ? ScanMode.MetadataOnly : ScanMode.Full, merged.Mode);
-            Assert.Equal(first == ScanMode.MetadataOnly ? items : [], merged.ItemIds);
+            Assert.Equal(first == ScanMode.EnrichMetadata ? ScanMode.EnrichMetadata : ScanMode.ScanAll, merged.Mode);
+            Assert.Equal(first == ScanMode.EnrichMetadata ? items : [], merged.ItemIds);
         }
 
         static ScanRequest Create(ScanMode mode, Guid item)
-            => mode is ScanMode.Full or ScanMode.Incremental
+            => mode is ScanMode.ScanAll or ScanMode.ScanChanged
                 ? new ScanRequest { Mode = mode, LibraryIds = [_movies] }
                 : new ScanRequest { Mode = mode, ItemIds = [item] };
     }
 
     // A scan can take hours. Two refreshes of the same library still run one after the other, and so do two scans.
     [Theory]
-    [InlineData(ScanMode.MetadataOnly)]
-    [InlineData(ScanMode.ImagesOnly)]
+    [InlineData(ScanMode.EnrichMetadata)]
+    [InlineData(ScanMode.EnrichImages)]
     public async Task Refresh_RunsNextToAScan(ScanMode mode)
     {
         var item = Guid.NewGuid();
@@ -280,9 +280,9 @@ public sealed class ScanQueueTests : IDisposable
         var items = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
         Array.ForEach(items, i => _runner.LibrariesByContent[i] = _movies);
         var running = await StartRefreshAsync();
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[0]], Priority = RefreshPriority.Low });
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[2]] });
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [items[1]], Priority = RefreshPriority.High });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [items[0]], Priority = RefreshPriority.Low });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [items[2]] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [items[1]], Priority = RefreshPriority.High });
 
         Assert.Equal(3, await RunAllAsync(running));
         Assert.Equal([RefreshPriority.Normal, RefreshPriority.High, RefreshPriority.Normal, RefreshPriority.Low], _runner.Started.Select(r => r.Priority));
@@ -298,7 +298,7 @@ public sealed class ScanQueueTests : IDisposable
         _ = _queue.AddAsync(Paths("/movies/b") with { Priority = RefreshPriority.High });
 
         await RunAllAsync(running);
-        Assert.Equal([ScanMode.Incremental, ScanMode.Incremental, ScanMode.Path], _runner.Started.Select(r => r.Mode));
+        Assert.Equal([ScanMode.ScanChanged, ScanMode.ScanChanged, ScanMode.ScanPaths], _runner.Started.Select(r => r.Mode));
     }
 
     [Fact]
@@ -312,7 +312,7 @@ public sealed class ScanQueueTests : IDisposable
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Single(_runner.Started);
         Assert.Equal(2, await RunAllAsync(running));
-        Assert.Equal(ScanMode.Incremental, _runner.Started[1].Mode);
+        Assert.Equal(ScanMode.ScanChanged, _runner.Started[1].Mode);
     }
 
     [Fact]
@@ -333,7 +333,7 @@ public sealed class ScanQueueTests : IDisposable
         _runner.LibrariesByContent[person] = Guid.Empty;
         _ = _queue.AddAsync(new ScanRequest());
         await _runner.WaitForStartAsync(1);
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [person] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [person] });
         Assert.Equal([person], (await _runner.WaitForStartAsync(2)).ItemIds);
     }
 
@@ -346,7 +346,7 @@ public sealed class ScanQueueTests : IDisposable
         var direct = _queue.RunAsync(Walk(_movies), new SynchronousProgress(progress.Add), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, await RunAllAsync(running));
-        Assert.Equal(ScanMode.Incremental, _runner.Started[1].Mode);
+        Assert.Equal(ScanMode.ScanChanged, _runner.Started[1].Mode);
         Assert.Equal(ScanStatus.Completed, (await direct).Status);
         Assert.Equal([50], progress);
     }
@@ -364,7 +364,7 @@ public sealed class ScanQueueTests : IDisposable
         Assert.Equal(ScanStatus.Cancelled, (await direct).Status);
         _runner.End(running);
         var pathScan = await _runner.WaitForStartAsync(2);
-        Assert.Equal(ScanMode.Path, pathScan.Mode);
+        Assert.Equal(ScanMode.ScanPaths, pathScan.Mode);
 
         // While it runs.
         using var secondCancellation = new CancellationTokenSource();
@@ -481,7 +481,7 @@ public sealed class ScanQueueTests : IDisposable
 
     private static ScanRequest Walk(params Guid[] libraries) => new() { LibraryIds = libraries };
 
-    private static ScanRequest Paths(params string[] paths) => new() { Mode = ScanMode.Path, RootPaths = paths };
+    private static ScanRequest Paths(params string[] paths) => new() { Mode = ScanMode.ScanPaths, RootPaths = paths };
 
     private async Task<ScanRequest> StartAsync(params Guid[] libraries)
     {
@@ -494,7 +494,7 @@ public sealed class ScanQueueTests : IDisposable
     {
         var item = Guid.NewGuid();
         _runner.LibrariesByContent[item] = _movies;
-        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item] });
+        _ = _queue.AddAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [item] });
         return await _runner.WaitForStartAsync(1);
     }
 

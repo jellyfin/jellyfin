@@ -60,7 +60,7 @@ internal sealed class ItemRefresher : IItemRefresher
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(options);
 
-        var request = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options) };
+        var request = new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options) };
         var libraryIds = _libraryManager.GetCollectionFolders(item).Select(f => f.Id).Where(id => !id.Equals(item.Id)).ToList();
         var libraryId = item is CollectionFolder ? item.Id : libraryIds.FirstOrDefault();
         var libraryOptions = _libraryManager.GetLibraryOptions(item);

@@ -48,7 +48,7 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
 
     public ScanTargets GetTargets(ScanRequest request)
     {
-        IReadOnlyCollection<Guid> itemIds = request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly
+        IReadOnlyCollection<Guid> itemIds = request.Mode is ScanMode.EnrichMetadata or ScanMode.EnrichImages
             ? request.ItemIds.SelectMany(i => IncludedItems.GetValueOrDefault(i, []).Prepend(i)).ToHashSet()
             : [];
         return new ScanTargets(GetLibraryIds(request), itemIds);
@@ -57,8 +57,8 @@ internal sealed class FakeScanRunner : IScanRunner, IDisposable
     private IReadOnlySet<Guid> GetLibraryIds(ScanRequest request)
         => request.Mode switch
         {
-            ScanMode.Path => request.RootPaths.Select(p => LibrariesByContent[p]).ToHashSet(),
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly => request.ItemIds.Select(i => LibrariesByContent[i]).ToHashSet(),
+            ScanMode.ScanPaths => request.RootPaths.Select(p => LibrariesByContent[p]).ToHashSet(),
+            ScanMode.EnrichMetadata or ScanMode.EnrichImages => request.ItemIds.Select(i => LibrariesByContent[i]).ToHashSet(),
             _ => (request.LibraryIds.Count == 0 ? Libraries : request.LibraryIds).ToHashSet()
         };
 

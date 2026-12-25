@@ -29,10 +29,10 @@ public class AlbumTests
     private readonly Dictionary<string, int> _minutes = new(StringComparer.Ordinal);
 
     [Theory]
-    [InlineData("Band/Album/1.mp3", "Band/Album/2.mp3", ScanMode.Incremental)]
-    [InlineData("Band/Album/1.mp3", "Band/Album/2.mp3", ScanMode.Full)]
-    [InlineData("Band/Album/CD1/1.mp3", "Band/Album/CD2/1.mp3", ScanMode.Incremental)]
-    [InlineData("Band/Album/CD1/1.mp3", "Band/Album/CD1/2.mp3", ScanMode.Incremental)]
+    [InlineData("Band/Album/1.mp3", "Band/Album/2.mp3", ScanMode.ScanChanged)]
+    [InlineData("Band/Album/1.mp3", "Band/Album/2.mp3", ScanMode.ScanAll)]
+    [InlineData("Band/Album/CD1/1.mp3", "Band/Album/CD2/1.mp3", ScanMode.ScanChanged)]
+    [InlineData("Band/Album/CD1/1.mp3", "Band/Album/CD1/2.mp3", ScanMode.ScanChanged)]
     public async Task AddedSong_UpdatesAlbum(string first, string second, ScanMode mode)
     {
         await using var host = await CreateAsync(first);
@@ -47,9 +47,9 @@ public class AlbumTests
     }
 
     [Theory]
-    [InlineData("Band/Album/1.mp3", ScanMode.Incremental)]
-    [InlineData("Band/Album/1.mp3", ScanMode.Full)]
-    [InlineData("Band/Album/CD1/1.mp3", ScanMode.Incremental)]
+    [InlineData("Band/Album/1.mp3", ScanMode.ScanChanged)]
+    [InlineData("Band/Album/1.mp3", ScanMode.ScanAll)]
+    [InlineData("Band/Album/CD1/1.mp3", ScanMode.ScanChanged)]
     public async Task ChangedSong_UpdatesAlbum(string song, ScanMode mode)
     {
         await using var host = await CreateAsync(song);

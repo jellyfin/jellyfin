@@ -80,8 +80,8 @@ public static class ScanProgressHelper
 
         bool IsIncluded(ActiveScan scan) => scan.Request.Mode switch
         {
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly => scan.ItemIds.Any(ids.Contains),
-            ScanMode.Path => scan.Request.RootPaths.Any(root => paths.Exists(path => fileSystem.AreEqual(root, path) || fileSystem.ContainsSubPath(root, path))),
+            ScanMode.EnrichMetadata or ScanMode.EnrichImages => scan.ItemIds.Any(ids.Contains),
+            ScanMode.ScanPaths => scan.Request.RootPaths.Any(root => paths.Exists(path => fileSystem.AreEqual(root, path) || fileSystem.ContainsSubPath(root, path))),
             _ => scan.LibraryIds.Any(libraryIds.Contains)
         };
     }

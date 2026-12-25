@@ -81,7 +81,7 @@ public sealed class BenchmarkServer(string workPath, string name, string dataPat
         var environment = new Dictionary<string, string>
         {
             ["ACTION"] = "scan",
-            ["MODE"] = scenario == "full" ? "Full" : "Incremental",
+            ["MODE"] = scenario == "full" ? "ScanAll" : "ScanChanged",
             ["IDLE"] = idleSeconds.ToString(null as IFormatProvider),
             ["RESULT"] = resultPath
         };

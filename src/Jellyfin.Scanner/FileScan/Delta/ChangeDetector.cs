@@ -85,7 +85,7 @@ internal sealed class ChangeDetector
 
             seen.Add(knownFile.ItemId);
 
-            var isChanged = context.Request.Mode == ScanMode.Full || HasFileChanged(file, knownFile);
+            var isChanged = context.Request.Mode == ScanMode.ScanAll || HasFileChanged(file, knownFile);
             yield return file with
             {
                 ChangeKind = isChanged ? FileChangeKind.Changed : FileChangeKind.Unchanged,

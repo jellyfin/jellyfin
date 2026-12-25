@@ -105,7 +105,7 @@ public class ChapterTests
     private static Task RefreshAsync(PersistenceHost host, MetadataRefreshMode mode)
         => host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [host.GetItem<Movie>(Film).Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = mode, ImageRefreshMode = mode }
         });

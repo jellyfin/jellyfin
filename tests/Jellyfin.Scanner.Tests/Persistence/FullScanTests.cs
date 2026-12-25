@@ -53,7 +53,7 @@ public class FullScanTests
         await host.ScanAsync();
         var before = host.GetSnapshot();
 
-        var result = (await host.ScanAsync(ScanMode.Full))[0];
+        var result = (await host.ScanAsync(ScanMode.ScanAll))[0];
 
         Assert.Equal(before, host.GetSnapshot());
         Assert.DoesNotContain(result.Plan.Operations, o => o.Kind != PersistenceOperationKind.Update);

@@ -35,18 +35,18 @@ public class ListFileTests
 
     // The songs are in a folder below the playlist, or next to it.
     [Theory]
-    [InlineData(ScanMode.Incremental, List)]
-    [InlineData(ScanMode.Incremental, "Abba/Gold/Gold.m3u")]
-    [InlineData(ScanMode.Full, List)]
-    [InlineData(ScanMode.Full, "Abba/Gold/Gold.m3u")]
-    [InlineData(ScanMode.Path, List)]
-    [InlineData(ScanMode.Path, "Abba/Gold/Gold.m3u")]
+    [InlineData(ScanMode.ScanChanged, List)]
+    [InlineData(ScanMode.ScanChanged, "Abba/Gold/Gold.m3u")]
+    [InlineData(ScanMode.ScanAll, List)]
+    [InlineData(ScanMode.ScanAll, "Abba/Gold/Gold.m3u")]
+    [InlineData(ScanMode.ScanPaths, List)]
+    [InlineData(ScanMode.ScanPaths, "Abba/Gold/Gold.m3u")]
     public async Task NewPlaylistFile_HasTheSongsFoundWithIt(ScanMode mode, string list)
     {
         var file = new PlaylistFile { Songs = [First, Second, First] };
         await using var host = await CreateAsync(file, First, Second, list);
 
-        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.Path ? [host.GetPath("Abba")] : [] });
+        await host.ScanAsync(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.ScanPaths ? [host.GetPath("Abba")] : [] });
 
         AssertEntries(host, list, First, Second, First);
 

@@ -31,10 +31,10 @@ public class PlaylistsFolderTests
     private static readonly string _path = Path.Combine(FixtureLibrary.MemoryRoot, "config", "data", "playlists");
 
     [Theory]
-    [InlineData(ScanMode.Incremental, true)]
-    [InlineData(ScanMode.Incremental, false)]
-    [InlineData(ScanMode.Full, true)]
-    [InlineData(ScanMode.Full, false)]
+    [InlineData(ScanMode.ScanChanged, true)]
+    [InlineData(ScanMode.ScanChanged, false)]
+    [InlineData(ScanMode.ScanAll, true)]
+    [InlineData(ScanMode.ScanAll, false)]
     public async Task PlaylistOfAUser_StaysAsItIs(ScanMode mode, bool hasFile)
     {
         await using var host = await CreateAsync();
@@ -90,8 +90,8 @@ public class PlaylistsFolderTests
 
     // Only the database knows what is in the playlists. It can have been restored without the folder, which the server then creates anew.
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task EmptyPlaylistsFolder_KeepsThePlaylists(ScanMode mode)
     {
         await using var host = await CreateAsync();
@@ -118,8 +118,8 @@ public class PlaylistsFolderTests
     }
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Path)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanPaths)]
     public async Task EditedFile_UpdatesThePlaylist_ButNotItsOwnerOrContent(ScanMode mode)
     {
         PlaylistUserPermissions[] shares = [new(Guid.NewGuid())];
@@ -129,7 +129,7 @@ public class PlaylistsFolderTests
 
         var file = Path.Combine(list.Path, "playlist.xml");
         host.FileSystem.AddFile(file, 2048, DateTime.UtcNow.AddMinutes(1));
-        await host.Scanner.QueueScan(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.Path ? [file] : [] });
+        await host.Scanner.QueueScan(new ScanRequest { Mode = mode, RootPaths = mode == ScanMode.ScanPaths ? [file] : [] });
 
         var stored = Assert.Single(host.GetItems().OfType<Playlist>());
         Assert.Equal((list.Id, "From the file", list.OwnerUserId, false), (stored.Id, stored.Overview, stored.OwnerUserId, stored.OpenAccess));
@@ -144,7 +144,7 @@ public class PlaylistsFolderTests
         var (gone, left) = (AddPlaylist(host, "Gone", true), AddPlaylist(host, "Left", true));
 
         host.FileSystem.Remove(gone.Path);
-        await host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.Path, RootPaths = [gone.Path] });
+        await host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [gone.Path] });
 
         Assert.Equal([left.Id], host.GetItems().OfType<Playlist>().Select(l => l.Id));
     }
@@ -176,7 +176,7 @@ public class PlaylistsFolderTests
         await host.Scanner.QueueScan(new ScanRequest { LibraryIds = [host.LibraryId] });
         Assert.Empty(host.GetItems().OfType<Playlist>());
 
-        await host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.Path, RootPaths = [Path.Combine(_path, "New")] });
+        await host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [Path.Combine(_path, "New")] });
         Assert.Single(host.GetItems().OfType<Playlist>());
     }
 
@@ -220,7 +220,7 @@ public class PlaylistsFolderTests
         return list;
     }
 
-    private static async Task ScanAsync(PersistenceHost host, ScanMode mode = ScanMode.Incremental)
+    private static async Task ScanAsync(PersistenceHost host, ScanMode mode = ScanMode.ScanChanged)
     {
         var result = await host.Scanner.QueueScan(new ScanRequest { Mode = mode }).WaitAsync(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken);
         Assert.True(host.Errors.Count == 0, string.Join(Environment.NewLine, host.Errors));

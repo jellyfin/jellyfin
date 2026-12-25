@@ -41,8 +41,8 @@ internal sealed class RefreshReporter
         // The progress of a library is that of its root folders. A scan of some changed files is over before anybody looks.
         IReadOnlyList<BaseItem> items = request.Mode switch
         {
-            ScanMode.Path => [],
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly => Get<BaseItem>(request.ItemIds),
+            ScanMode.ScanPaths => [],
+            ScanMode.EnrichMetadata or ScanMode.EnrichImages => Get<BaseItem>(request.ItemIds),
             _ => Get<CollectionFolder>(_libraries.GetIds(request)).SelectMany(l => l.GetPhysicalFolders()).DistinctBy(f => f.Id).ToList<BaseItem>()
         };
         foreach (var item in items)

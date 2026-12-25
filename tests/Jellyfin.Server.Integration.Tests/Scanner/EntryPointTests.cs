@@ -51,7 +51,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
         await SendAsync("Library/Refresh");
 
         await WaitForItemAsync("Movie", "Casablanca (1942)");
-        AssertScans(ScanMode.Incremental);
+        AssertScans(ScanMode.ScanChanged);
         Assert.False(LibraryManager.IsScanRunning);
     }
 
@@ -64,7 +64,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
         await SendAsync($"Items/{library.Id}/Refresh?metadataRefreshMode=Default&imageRefreshMode=Default");
 
         await WaitForItemAsync("MusicAlbum", "Second Album");
-        AssertScans(ScanMode.Incremental);
+        AssertScans(ScanMode.ScanChanged);
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
 
         await WaitForItemAsync("Episode", "Dollhouse S01E03");
         await WaitForAsync(async () => (await FindAsync("Episode", "Dollhouse S01E02")).Count == 0);
-        AssertScans(ScanMode.Path, ScanMode.MetadataOnly);
+        AssertScans(ScanMode.ScanPaths, ScanMode.EnrichMetadata);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
         // Not from memory.
         LibraryManager.UnregisterItem(movie.Id);
         Assert.Equal("tt0088846", LibraryManager.GetItemById(movie.Id)!.ProviderIds["Imdb"]);
-        AssertScans(ScanMode.MetadataOnly);
+        AssertScans(ScanMode.EnrichMetadata);
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
 
         await WaitForAsync(async () => (await FindAsync("Movie", "Nosferatu (1922)")).Count == 0 && (await FindAsync("Movie", "Metropolis (1927)")).Count == 0);
         Assert.Single(await FindAsync("Movie", "Alien (1979)"));
-        AssertScans(ScanMode.Incremental);
+        AssertScans(ScanMode.ScanChanged);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
             var items = await GetItemsAsync($"Items?userId={{0}}&recursive=true&includeItemTypes=Episode&enableUserData=true&parentId={library.Id}");
             Assert.True(items.Single(i => i.Id.Equals(episode.Id)).UserData.Played);
             Assert.DoesNotContain(await GetItemsAsync("UserViews?userId={0}"), v => v.Name == "Shows");
-            AssertScans(ScanMode.Incremental);
+            AssertScans(ScanMode.ScanChanged);
         }
         finally
         {
@@ -169,7 +169,7 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
             Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
 
             var scan = Assert.Single((await _server.GetAsync<ItemRefreshProgressDto>($"Items/{movies.Single().Id}/Refresh")).Scans);
-            Assert.Equal((ScanState.Running, ScanMode.MetadataOnly), (scan.State, scan.Mode));
+            Assert.Equal((ScanState.Running, ScanMode.EnrichMetadata), (scan.State, scan.Mode));
             Assert.Equal([movies.Single().Id], scan.ItemIds);
             Assert.Equal([library.Id], scan.LibraryIds);
             Assert.NotNull(scan.StartTime);

@@ -72,7 +72,7 @@ public class EnrichmentSettingsTests
     private static ScanRefreshOptions Create(string? folder, ScanRefreshOptions options, string? path, string[]? containers = null, bool isNew = false)
     {
         var root = new LibraryScanRoot { LibraryId = Guid.NewGuid(), Path = _root, StartPath = folder is null ? null : GetPath(folder), LibraryOptions = new LibraryOptions() };
-        var context = new ScanContext(new ScanRequest { Mode = ScanMode.Full, RefreshOptions = options }, root, Mock.Of<FileScanScope>(), Mock.Of<IDirectoryService>());
+        var context = new ScanContext(new ScanRequest { Mode = ScanMode.ScanAll, RefreshOptions = options }, root, Mock.Of<FileScanScope>(), Mock.Of<IDirectoryService>());
         var item = new IdentifiedItem
         {
             Item = new Season { Path = path is null ? null : GetPath(path), DateLastRefreshed = isNew ? default : InMemoryFileSystem.Timestamp },

@@ -82,8 +82,8 @@ public class FolderListingTests
     }
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task FolderThatDisappearsDuringTheScan_KeepsItsItems(ScanMode mode)
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Shows", CollectionType.tvshows, "A/Season 1/A S01E01.mkv\nB/Season 1/B S01E01.mkv"));

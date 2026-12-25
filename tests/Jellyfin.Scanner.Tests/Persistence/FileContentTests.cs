@@ -39,8 +39,8 @@ public class FileContentTests
     private const string FilmNfo = "Heat (1995)/Heat (1995).nfo";
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task TagsOfASong_AreReadOnce(ScanMode mode)
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Music", CollectionType.music, Song), AddProviders);

@@ -126,7 +126,7 @@ public sealed class ApiReadTests : IClassFixture<ScannedServer>
         Assert.Equal(["Farscape S01E01"], GetEpisodes());
 
         _server.AddFiles("Shows/Farscape/Farscape S01E02.mkv");
-        var result = await _server.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [ScannedServer.GetPath("Shows/Farscape")] });
+        var result = await _server.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [ScannedServer.GetPath("Shows/Farscape")] });
         Assert.Equal(1, result.ItemsAdded);
         Assert.Equal(["Farscape S01E01", "Farscape S01E02"], GetEpisodes());
         Assert.Equal(2, (await GetItemsAsync($"Shows/{series.Id}/Episodes?userId={{0}}")).Count);

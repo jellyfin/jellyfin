@@ -65,7 +65,7 @@ public class RefreshQueueTests
 
         var request = Assert.Single(await RefreshAsync(host, host.GetItem<Movie>(Film).Id, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh, o => o.RegenerateTrickplay = true), RefreshPriority.High, 1));
 
-        Assert.Equal((ScanMode.MetadataOnly, RefreshPriority.High), (request.Mode, request.Priority));
+        Assert.Equal((ScanMode.EnrichMetadata, RefreshPriority.High), (request.Mode, request.Priority));
         Assert.Equal([host.GetItem<Movie>(Film).Id], request.ItemIds);
         Assert.Equal(new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ImageRefreshMode = MetadataRefreshMode.FullRefresh, RegenerateTrickplay = true }, request.RefreshOptions);
     }
@@ -78,16 +78,16 @@ public class RefreshQueueTests
 
         var requests = await RefreshAsync(host, series.Id, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh, o => o.ReplaceAllMetadata = true), RefreshPriority.Normal, 2);
 
-        Assert.Equal([ScanMode.Path, ScanMode.MetadataOnly], requests.Select(r => r.Mode));
+        Assert.Equal([ScanMode.ScanPaths, ScanMode.EnrichMetadata], requests.Select(r => r.Mode));
         Assert.Equal((ScanRefreshOptions.Default, series.Path), (requests[0].RefreshOptions, requests[0].RootPaths.Single()));
         Assert.Equal((true, series.Id), (requests[1].RefreshOptions.ReplaceAllMetadata, requests[1].ItemIds.Single()));
     }
 
     [Theory]
-    [InlineData(MetadataRefreshMode.Default, false, ScanMode.Incremental)]
-    [InlineData(MetadataRefreshMode.None, false, ScanMode.Incremental)]
-    [InlineData(MetadataRefreshMode.Default, true, ScanMode.Full)]
-    [InlineData(MetadataRefreshMode.FullRefresh, false, ScanMode.Full)]
+    [InlineData(MetadataRefreshMode.Default, false, ScanMode.ScanChanged)]
+    [InlineData(MetadataRefreshMode.None, false, ScanMode.ScanChanged)]
+    [InlineData(MetadataRefreshMode.Default, true, ScanMode.ScanAll)]
+    [InlineData(MetadataRefreshMode.FullRefresh, false, ScanMode.ScanAll)]
     public async Task Library_IsScanned(MetadataRefreshMode refreshMode, bool replaceAllImages, ScanMode expected)
     {
         await using var host = await CreateAsync(CollectionType.movies, Film);
@@ -154,7 +154,7 @@ public class RefreshQueueTests
 
         var requests = await RefreshAsync(host, host.LibraryId, CreateOptions(host.FileSystem, MetadataRefreshMode.FullRefresh), RefreshPriority.Normal, 2);
 
-        Assert.Equal([ScanMode.Full, ScanMode.MetadataOnly], requests.Select(r => r.Mode));
+        Assert.Equal([ScanMode.ScanAll, ScanMode.EnrichMetadata], requests.Select(r => r.Mode));
         Assert.Equal(((CollectionFolder)host.LibraryManager.GetItemById(host.LibraryId)!).PhysicalFolderIds, requests[1].ItemIds);
         Assert.Single(requests[1].ItemIds);
     }

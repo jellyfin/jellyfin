@@ -42,13 +42,13 @@ public class ScanModeTests
         var library = CreateShows();
         var seen = CountMetadataReads(library, E1, E2, Other);
         await using var host = await PersistenceHost.CreateAsync(library);
-        await host.ScanAsync(ScanMode.Incremental);
+        await host.ScanAsync(ScanMode.ScanChanged);
         Assert.Equal([Other, E1, E2], seen.Order(StringComparer.Ordinal));
 
         seen.Clear();
         host.AddFile(E2, 9999);
         host.Remove("Other");
-        await host.ScanAsync(ScanMode.Incremental);
+        await host.ScanAsync(ScanMode.ScanChanged);
 
         // Its metadata file did not change, so it is not read again.
         Assert.Empty(seen);
@@ -73,7 +73,7 @@ public class ScanModeTests
 
         isBroken = true;
         host.AddFile("Show/Season 1/Show S01E03.mkv");
-        var result = await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.Incremental }, null, TestContext.Current.CancellationToken);
+        var result = await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.ScanChanged }, null, TestContext.Current.CancellationToken);
 
         Assert.Equal((ScanStatus.Completed, null, 1, 0), (result.Status, result.Error, result.ItemsAdded, result.ItemsRemoved));
         host.GetItem<Episode>("Show/Season 1/Show S01E03.mkv");
@@ -95,12 +95,12 @@ public class ScanModeTests
         Assert.Equal((3, 0), (host.LastScan!.FilesScanned, host.Plans.Results.Count));
         var identified = 0;
         host.Scanner.ProgressChanged += (_, e) => identified = e.Progress.Identified;
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Equal(3, identified);
         Assert.Empty(seen);
 
         // The options decide about the metadata of known files.
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Full, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanAll, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true } });
         Assert.Equal([Other, E2], seen.Order(StringComparer.Ordinal));
         Assert.Equal("New", host.GetItem<Episode>(E1).Overview);
     }
@@ -178,7 +178,7 @@ public class ScanModeTests
         host.Remove(E2);
         var options = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true };
 
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [episode.Id], RefreshOptions = options });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [episode.Id], RefreshOptions = options });
         Assert.Equal(("New 1", episode.SeriesId, episode.SeasonId, episode.ParentId), GetPlace(host.GetItem<Episode>(E1)));
         Assert.NotEqual("New 2", host.GetItem<Episode>(E2).Name);
         Assert.Equal([episode.Id], Assert.Single(host.Plans.Results).Updated);
@@ -186,12 +186,12 @@ public class ScanModeTests
         Assert.Equal(3, GetEpisodes(host).Count);
 
         // A container with all that is in it.
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<Series>("Show").Id], RefreshOptions = options });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [host.GetItem<Series>("Show").Id], RefreshOptions = options });
         Assert.Equal("New 2", host.GetItem<Episode>(E2).Name);
         Assert.NotEqual("New 3", host.GetItem<Episode>(Other).Name);
 
         // And a library.
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.LibraryId], RefreshOptions = options });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [host.LibraryId], RefreshOptions = options });
         Assert.Equal("New 3", host.GetItem<Episode>(Other).Name);
         Assert.Equal(3, GetEpisodes(host).Count);
 
@@ -210,7 +210,7 @@ public class ScanModeTests
         library.SetMetadata("Show", i => i.Name = "New Name");
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [host.GetItem<Series>("Show").Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -229,7 +229,7 @@ public class ScanModeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [movie.Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -251,7 +251,7 @@ public class ScanModeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [guest.Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -269,7 +269,7 @@ public class ScanModeTests
         await using var host = await PersistenceHost.CreateAsync(CreateGuestLibrary());
         await host.ScanAsync();
 
-        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id] });
+        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [GetGuest(host).Id] });
 
         Assert.Contains(host.LibraryId, targets.LibraryIds);
     }
@@ -281,7 +281,7 @@ public class ScanModeTests
         await host.ScanAsync();
         var guest = GetGuest(host);
 
-        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [guest.Id] });
+        var targets = host.GetService<IScanRunner>().GetTargets(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [guest.Id] });
 
         // The other album is not one of the guest.
         Assert.Equal(new HashSet<Guid> { guest.Id, host.GetItem<MusicAlbum>("Artist/Album").Id }, targets.ItemIds.ToHashSet());
@@ -306,9 +306,9 @@ public class ScanModeTests
             canGoOn.Wait(_timeout);
         });
         var options = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh };
-        var refresh = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [GetGuest(host).Id], RefreshOptions = options };
+        var refresh = new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [GetGuest(host).Id], RefreshOptions = options };
 
-        var scanned = host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [host.GetItem<MusicAlbum>("Artist/Album").Id], RefreshOptions = options });
+        var scanned = host.Scanner.QueueScan(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [host.GetItem<MusicAlbum>("Artist/Album").Id], RefreshOptions = options });
         Assert.True(isBusy.Wait(_timeout, TestContext.Current.CancellationToken));
         var refreshed = host.Scanner.QueueScan(refresh);
         try
@@ -337,7 +337,7 @@ public class ScanModeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [host.GetItem<Movie>(Movie).Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -354,7 +354,7 @@ public class ScanModeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [person.Id, Guid.NewGuid()],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh }
         });
@@ -378,7 +378,7 @@ public class ScanModeTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.ImagesOnly,
+            Mode = ScanMode.EnrichImages,
             ItemIds = [host.GetItem<Movie>(Movie).Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh, ImageRefreshMode = MetadataRefreshMode.FullRefresh, ReplaceAllMetadata = true }
         });
@@ -535,7 +535,7 @@ public class ScanModeTests
     private static void Touch(PersistenceHost host, string path) => host.FileSystem.AddFile(host.GetPath(path), 1, DateTime.UtcNow);
 
     private static Task ScanPathsAsync(PersistenceHost host, params string[] paths)
-        => host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = paths.Select(p => System.IO.Path.GetFullPath(host.GetPath(p))).ToList() });
+        => host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = paths.Select(p => System.IO.Path.GetFullPath(host.GetPath(p))).ToList() });
 
     private static List<string> GetEpisodes(PersistenceHost host) => host.GetItems().OfType<Episode>().Select(e => GetRelativePath(host, e)).Order(StringComparer.Ordinal).ToList();
 

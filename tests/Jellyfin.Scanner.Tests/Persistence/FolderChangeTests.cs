@@ -113,7 +113,7 @@ public class FolderChangeTests
         await using var host = await CreateAsync(type, before);
 
         Change(host, change);
-        await host.ScanAsync(new ScanRequest { Mode = ScanMode.Path, RootPaths = [host.GetPath(changed)] });
+        await host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [host.GetPath(changed)] });
 
         Assert.Equal(Describe(expected), Describe(host));
         Assert.Empty(host.Errors);

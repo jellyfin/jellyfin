@@ -161,7 +161,7 @@ public class OwnFolderTests
             host.AddText(path, content);
         }
 
-        await host.ScanAsync(ScanMode.Incremental);
+        await host.ScanAsync(ScanMode.ScanChanged);
         Assert.Empty(host.Errors);
         return host;
     }

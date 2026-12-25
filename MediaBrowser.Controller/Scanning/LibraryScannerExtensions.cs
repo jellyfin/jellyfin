@@ -28,8 +28,8 @@ public static class LibraryScannerExtensions
         // There is never more than one, because a library is only scanned once at a time.
         return scans.FirstOrDefault(s => s.StartedUtc is not null && s.Request.Mode switch
         {
-            ScanMode.Path => false,
-            ScanMode.MetadataOnly or ScanMode.ImagesOnly => s.Request.ItemIds.Any(library.PhysicalFolderIds.Contains),
+            ScanMode.ScanPaths => false,
+            ScanMode.EnrichMetadata or ScanMode.EnrichImages => s.Request.ItemIds.Any(library.PhysicalFolderIds.Contains),
             _ => s.LibraryIds.Contains(library.Id)
         })?.Progress;
     }

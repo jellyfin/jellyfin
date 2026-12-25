@@ -37,7 +37,7 @@ Some things have to wait until everything else is stored. They come at the end o
 
 1. Playlists and box sets in a library folder are read, because their files can name anything in any library.
 2. Genres, studios, people and artists that nothing uses any more are deleted, and automatic collections are updated.
-3. New genres, studios, and artists without a folder get their metadata and images. The image of a genre is made from the images of its items. This only happens in `Full` and `Incremental` scans that may ask online providers.
+3. New genres, studios, and artists without a folder get their metadata and images. The image of a genre is made from the images of its items. This only happens in `ScanAll` and `ScanChanged` scans that may ask online providers.
 
 An album is refreshed as a whole when one of its songs is new or changed, because its runtime, artists and genres come from the songs. A deleted song only counts the next time.
 
@@ -55,7 +55,7 @@ If the main version is deleted, one of the others takes its place. It gets the w
 | It holds one movie, music video or home video, and no other media, also not further down | The folder of that video. A `poster.jpg` in it is about the video, and for a movie, `movie.nfo` and the year and IDs in the folder name are as well. Deleting the video deletes the folder. Extras do not count as other media, and neither do folders with other files, such as `Subtitles` |
 | It is directly in the server's `data/playlists` folder | A playlist, whatever its name. `data/playlists` counts as a library that is part of every scan of all libraries. What is in these playlists comes from the database, not from their `playlist.xml` |
 
-If a folder becomes something else, the unchanged files in it follow. For example, a folder with songs is an album, but it is an artist as soon as there is an album in it. Only a `Full` scan notices that an `artist.nfo`, `tvshow.nfo` or `season.nfo` was deleted.
+If a folder becomes something else, the unchanged files in it follow. For example, a folder with songs is an album, but it is an artist as soon as there is an album in it. Only a `ScanAll` scan notices that an `artist.nfo`, `tvshow.nfo` or `season.nfo` was deleted.
 
 ### Modes
 
@@ -63,13 +63,13 @@ A request has one of these modes:
 
 | Mode | What is scanned |
 | --- | --- |
-| `Full` | Every file in the requested libraries, changed or not |
-| `Incremental` | Only new, changed and removed files in the requested libraries |
-| `Path` | Only the given paths. The library monitor uses this for changed files |
-| `MetadataOnly` | No files. The given items get their metadata again |
-| `ImagesOnly` | No files. The given items get their images again |
+| `ScanAll` | Every file in the requested libraries, changed or not |
+| `ScanChanged` | Only new, changed and removed files in the requested libraries |
+| `ScanPaths` | Only the given paths. The library monitor uses this for changed files |
+| `EnrichMetadata` | No files. The given items get their metadata again |
+| `EnrichImages` | No files. The given items get their images again |
 
-A `Path` scan costs about as much as what is in the path, not as much as the library. It only reads the files in the path from the database, but all folders of the library, because a series can have been moved from anywhere. At the end, it only checks the names and collections of the items that it has changed or deleted. If it finds a new item, it also looks for extras that were there first, such as the trailer of a new movie.
+A `ScanPaths` scan costs about as much as what is in the path, not as much as the library. It only reads the files in the path from the database, but all folders of the library, because a series can have been moved from anywhere. At the end, it only checks the names and collections of the items that it has changed or deleted. If it finds a new item, it also looks for extras that were there first, such as the trailer of a new movie.
 
 ### Files that can be a movie or an episode
 
@@ -139,12 +139,12 @@ A refresh of something that is made from files goes through the scan queue:
 
 | What is refreshed | What is queued |
 | --- | --- |
-| An item | `MetadataOnly` |
-| A folder, such as a series | A `Path` scan that looks for new files, then `MetadataOnly` |
-| The same after "Identify" | `MetadataOnly`, then the `Path` scan. New files are then looked up with the IDs that the user has picked |
+| An item | `EnrichMetadata` |
+| A folder, such as a series | A `ScanPaths` scan that looks for new files, then `EnrichMetadata` |
+| The same after "Identify" | `EnrichMetadata`, then the `ScanPaths` scan. New files are then looked up with the IDs that the user has picked |
 | A library | A scan of the whole library |
 
-`MetadataOnly` and `ImagesOnly` do not look for files, so they can run next to a scan of the same library. "Identify" therefore does not wait for a scan. Two of them for the same library run one after the other.
+`EnrichMetadata` and `EnrichImages` do not look for files, so they can run next to a scan of the same library. "Identify" therefore does not wait for a scan. Two of them for the same library run one after the other.
 
 Some things are not made from files, so no scan finds them: user views, channels, Live TV, and the libraries themselves. `IItemRefresher` refreshes one such item right away, with Stages 3 and 4. It does not wait for running scans. It also probes an item that is about to be played, because that cannot wait for a scan.
 
@@ -400,7 +400,7 @@ To run something after a scan, implement `IScanAggregator.CompleteScanAsync`:
 - It is called once everything is stored, in the order of `Order`. If one aggregator fails, the others still run.
 - It can return a plan with changes to the library, or `null`.
 - It can refresh single items with `IProviderManager.RefreshSingleItem`.
-- It is also called after `Path` scans, which run whenever the library monitor finds a change. To leave those out, check `result.Request.Mode`. If it has to run then too, only look at what the scan has changed. `AggregateSubtreeAsync` gets every plan for that. Going through the whole library would take longer than the scan.
+- It is also called after `ScanPaths` scans, which run whenever the library monitor finds a change. To leave those out, check `result.Request.Mode`. If it has to run then too, only look at what the scan has changed. `AggregateSubtreeAsync` gets every plan for that. Going through the whole library would take longer than the scan.
 - The next scan of the same library waits for it. Slow work on single items belongs in an `IPostProcessingJobHandler`.
 
 `LibraryPosterAggregator` and `DatabaseStatisticsAggregator` in `Emby.Server.Implementations` are short examples.
@@ -459,7 +459,7 @@ These are gone. A plugin that uses one of them has to be changed and built again
 | `IItemResolver`, `IMultiItemResolver`, `ItemResolver<T>`, `MultiItemResolverResult`, `ItemResolveArgs` | `IFileClassificationProvider`, and `IContainerResolver` for containers |
 | `IMetadataService`, `MetadataService<TItem, TLookup>` | `IMetadataEnricher` |
 | `IMetadataContainer`, `Series.RefreshAllMetadata`, `MusicAlbum.RefreshAllMetadata` | `IProviderManager.RefreshFullItem` |
-| `ILibraryManager.ResolvePath`, `ResolvePaths`, `ResolveAlternateVersion`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `Path` for new ones |
+| `ILibraryManager.ResolvePath`, `ResolvePaths`, `ResolveAlternateVersion`, `FindExtras` | `ILibraryManager.FindByPath` for stored items, `ILibraryScanner.QueueScan` with the mode `ScanPaths` for new ones |
 | `ILibraryManager.IgnoreFile`, `ClearIgnoreRuleCache` | Nothing. Rules are read again for each scan |
 | `ILibraryManager.NormalizeRootPathList` | Nothing. The scanner works out the folders of a library itself |
 | `ILibraryManager.DeleteOrphanedCredits`, `IPeopleRepository.DeleteOrphanedCredits` | Nothing. A credit is deleted together with its last use |
@@ -467,7 +467,7 @@ These are gone. A plugin that uses one of them has to be changed and built again
 | `BaseItem.ChangedExternally` | `IProviderManager.QueueRefresh`, which it called |
 | `BaseItem.ReattachUserDataAsync` | `ILibraryManager.ReattachUserDataAsync` |
 | `BaseItem.SupportsOwnedItems`, `SearchesContainingFolderForExtras`, `GetOwnedVersionIds`, `GetOwnerIdForExtra`, `RefreshedOwnedItems`, `RefreshMetadataForOwnedItem`, `RefreshMetadataForOwnedVideo` | Nothing. A scan stores extras and versions together with the item they belong to. An `IFileClassificationProvider` decides what is an extra |
-| `Folder.ValidateChildren`, `ValidateChildrenInternal` | `ILibraryScanner.QueueScan` with the mode `Path` |
+| `Folder.ValidateChildren`, `ValidateChildrenInternal` | `ILibraryScanner.QueueScan` with the mode `ScanPaths` |
 | `Folder.GetNonCachedChildren`, `SupportsShortcutChildren`, `RefreshLinkedChildren`, `BaseItem.GetFileSystemChildren` | `IFileScanProvider` to find files, `IContainerResolver` for the folders they are in |
 | `Folder.ReleaseCachedChildren` | Nothing. A scan does not load the children of folders |
 | `Folder.LimitedConcurrencyLibraryScheduler`, `ILimitedConcurrencyLibraryScheduler`, `LimitedConcurrencyLibraryScheduler` | The `MaxDegreeOfParallelism` [settings](#settings) of the stages |

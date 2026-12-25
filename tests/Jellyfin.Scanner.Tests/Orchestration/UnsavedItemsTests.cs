@@ -205,7 +205,7 @@ public class UnsavedItemsTests
             }
         };
 
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
 
         Assert.Equal("Mine", found);
     }

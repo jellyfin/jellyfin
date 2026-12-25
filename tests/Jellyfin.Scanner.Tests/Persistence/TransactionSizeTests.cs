@@ -27,15 +27,15 @@ public class TransactionSizeTests
     private const int MaxSaves = 101;
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task MoviesInOnePlainFolder_AreNotOneTransaction(ScanMode mode)
     {
         await using var host = await PersistenceHost.CreateAsync(CreateLibrary(Movies("All")));
         await host.ScanAsync();
-        if (mode == ScanMode.Full)
+        if (mode == ScanMode.ScanAll)
         {
-            await host.ScanAsync(ScanMode.Full);
+            await host.ScanAsync(ScanMode.ScanAll);
         }
 
         AssertSmallTransactions(host);

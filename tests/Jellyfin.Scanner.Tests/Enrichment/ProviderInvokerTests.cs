@@ -233,7 +233,7 @@ public class ProviderInvokerTests
         return host.EnrichAsync(
             EnrichmentHost.Identify(item),
             host.CreateOptions(refreshOptions),
-            new ScanContext(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [chosenId], RefreshOptions = refreshOptions }, context.Root, context.Scope, context.DirectoryService));
+            new ScanContext(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [chosenId], RefreshOptions = refreshOptions }, context.Root, context.Scope, context.DirectoryService));
     }
 
     private static IEnumerable<object> CreateProviders() =>

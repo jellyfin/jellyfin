@@ -50,7 +50,7 @@ public class RefreshDuringScanTests
 
         // Either the scan is not done with another movie, or it is just looking up this one.
         _isSlow = isScanAhead ? i => IsNamed(i, "Slow") : i => IsNamed(i, "Alien") && i.GetProviderId(MetadataProvider.Tmdb) is null;
-        var scan = await StartScanAsync(host, new ScanRequest { Mode = ScanMode.Full, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh } });
+        var scan = await StartScanAsync(host, new ScanRequest { Mode = ScanMode.ScanAll, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh } });
 
         await IdentifyAsync(host, id, "348");
 
@@ -130,10 +130,10 @@ public class RefreshDuringScanTests
             RefreshPriority.High);
         await _hasStarted.Task.WaitAsync(_timeout, TestContext.Current.CancellationToken);
 
-        Assert.Equal([ScanMode.Path], host.Scanner.GetScans().Select(s => s.Request.Mode));
+        Assert.Equal([ScanMode.ScanPaths], host.Scanner.GetScans().Select(s => s.Request.Mode));
         _mayGoOn.SetResult();
         await isDone.Task.WaitAsync(_timeout, TestContext.Current.CancellationToken);
-        Assert.Equal([ScanMode.Path, ScanMode.MetadataOnly], modes);
+        Assert.Equal([ScanMode.ScanPaths, ScanMode.EnrichMetadata], modes);
     }
 
     private static bool IsNamed(ItemLookupInfo info, string name) => info.Name.StartsWith(name, StringComparison.Ordinal);

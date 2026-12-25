@@ -67,7 +67,7 @@ public class ConcurrentEditTests
         _edit = () => EditAsync<Movie>(host, id, m => (m.Tags, m.CustomRating) = (["Mine"], "PG"));
 
         await (isScan
-            ? host.ScanAsync(new ScanRequest { Mode = ScanMode.Full, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh } })
+            ? host.ScanAsync(new ScanRequest { Mode = ScanMode.ScanAll, RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = MetadataRefreshMode.FullRefresh } })
             : RefreshAsync(host, host.GetItem<Movie>(Alien)));
 
         Assert.Null(_edit);
@@ -102,10 +102,10 @@ public class ConcurrentEditTests
 
     // A scan has loaded the series long before it gets to the episodes. Whoever edits it can have loaded it before that.
     [Theory]
-    [InlineData(ScanMode.Incremental, NewEpisode)]
-    [InlineData(ScanMode.Full, NewEpisode)]
-    [InlineData(ScanMode.Incremental, Episode)]
-    [InlineData(ScanMode.Incremental, Episode, OtherEpisode)]
+    [InlineData(ScanMode.ScanChanged, NewEpisode)]
+    [InlineData(ScanMode.ScanAll, NewEpisode)]
+    [InlineData(ScanMode.ScanChanged, Episode)]
+    [InlineData(ScanMode.ScanChanged, Episode, OtherEpisode)]
     public async Task SeriesEditedWhileItsEpisodesAreScanned_KeepsTheEdit(ScanMode mode, params string[] changed)
     {
         await using var host = await CreateAsync<Episode, EpisodeInfo>(CollectionType.tvshows, () => new Episode { Overview = "Found" }, Episode, OtherEpisode);

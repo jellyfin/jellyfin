@@ -27,7 +27,7 @@ public class ScanProgressHelperTests
     public void Describe_RunningAndQueued()
     {
         var started = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-        var running = Scan(new ScanRequest { Mode = ScanMode.Full }, _movies, _shows) with
+        var running = Scan(new ScanRequest { Mode = ScanMode.ScanAll }, _movies, _shows) with
         {
             StartedUtc = started,
             Progress = new ScanProgress
@@ -43,9 +43,9 @@ public class ScanProgressHelperTests
             }
         };
 
-        var result = ScanProgressHelper.Describe([running, Scan(new ScanRequest { Mode = ScanMode.Path, RootPaths = ["/media/movies"] }, _movies)]);
+        var result = ScanProgressHelper.Describe([running, Scan(new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = ["/media/movies"] }, _movies)]);
 
-        Assert.Equal((running.Request.CorrelationId, ScanState.Running, ScanMode.Full, started), (result[0].Id, result[0].State, result[0].Mode, result[0].StartTime));
+        Assert.Equal((running.Request.CorrelationId, ScanState.Running, ScanMode.ScanAll, started), (result[0].Id, result[0].State, result[0].Mode, result[0].StartTime));
         Assert.Equal((ScanStage.Enrichment, 42d, 6, 5, 4, 3, 2), (result[0].Stage, result[0].Progress, result[0].DetectedCount, result[0].IdentifiedCount, result[0].EnrichedCount, result[0].PersistedCount, result[0].DispatchedCount));
         Assert.Equal([_movies, _shows], result[0].LibraryIds);
         Assert.Equal((ScanState.Waiting, null, null, 0d), (result[1].State, result[1].StartTime, result[1].Stage, result[1].Progress));
@@ -71,7 +71,7 @@ public class ScanProgressHelperTests
     [Fact]
     public void FindForItem_InLibraryScans()
     {
-        Assert.True(IsFound(_movie, new ScanRequest { Mode = ScanMode.Full }, _movies, _shows));
+        Assert.True(IsFound(_movie, new ScanRequest { Mode = ScanMode.ScanAll }, _movies, _shows));
         Assert.True(IsFound(_library, new ScanRequest { LibraryIds = [_movies] }, _movies));
         Assert.False(IsFound(_movie, new ScanRequest { LibraryIds = [_shows] }, _shows));
         Assert.False(IsFound(_library, new ScanRequest { LibraryIds = [_shows] }, _shows));
@@ -82,11 +82,11 @@ public class ScanProgressHelperTests
     [InlineData("/media/movies/alien", true)]
     [InlineData("/media/movies/alien 2", false)]
     public void FindForItem_InPathScans(string path, bool expected)
-        => Assert.Equal(expected, IsFound(_movie, new ScanRequest { Mode = ScanMode.Path, RootPaths = [path] }, _movies));
+        => Assert.Equal(expected, IsFound(_movie, new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [path] }, _movies));
 
     [Theory]
-    [InlineData(ScanMode.MetadataOnly)]
-    [InlineData(ScanMode.ImagesOnly)]
+    [InlineData(ScanMode.EnrichMetadata)]
+    [InlineData(ScanMode.EnrichImages)]
     public void FindForItem_InItemScans(ScanMode mode)
     {
         Assert.True(IsFound(_movie, new ScanRequest { Mode = mode, ItemIds = [_movie.Id] }, _movies));
@@ -98,8 +98,8 @@ public class ScanProgressHelperTests
     }
 
     [Theory]
-    [InlineData(ScanMode.MetadataOnly)]
-    [InlineData(ScanMode.ImagesOnly)]
+    [InlineData(ScanMode.EnrichMetadata)]
+    [InlineData(ScanMode.EnrichImages)]
     public void FindForItem_InRefreshOfItsArtistWithoutAFolder(ScanMode mode)
     {
         var artist = Guid.NewGuid();
@@ -115,7 +115,7 @@ public class ScanProgressHelperTests
     public void Describe_ItemsThatARefreshIncludes()
     {
         var (artist, album) = (Guid.NewGuid(), Guid.NewGuid());
-        var refresh = Scan(new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [artist] }) with { ItemIds = [artist, album] };
+        var refresh = Scan(new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [artist] }) with { ItemIds = [artist, album] };
 
         Assert.Equal([artist, album], Assert.Single(ScanProgressHelper.Describe([refresh])).ItemIds);
     }

@@ -28,7 +28,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Scanner.Orchestration.Modes;
 
 /// <summary>
-/// <see cref="ScanMode.Full"/>, <see cref="ScanMode.Incremental"/> and <see cref="ScanMode.Path"/>: runs Stage 1, Stage 2 and
+/// <see cref="ScanMode.ScanAll"/>, <see cref="ScanMode.ScanChanged"/> and <see cref="ScanMode.ScanPaths"/>: runs Stage 1, Stage 2 and
 /// Stage 2.5, one library after the other.
 /// </summary>
 /// <remarks>
@@ -141,7 +141,7 @@ internal sealed class FileSource : ISubtreeSource
 
         var request = run.Request;
         IReadOnlyList<ScanLibrary> libraries;
-        if (request.Mode == ScanMode.Path)
+        if (request.Mode == ScanMode.ScanPaths)
         {
             libraries = _libraries.Get(request.LibraryIds).Select(l => _pathScopes.Limit(l, request.RootPaths)).Where(l => l.Roots.Count > 0).ToList();
         }

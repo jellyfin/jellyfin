@@ -24,7 +24,7 @@ public class QueryCountTests
 
     [Fact]
     public async Task ChangedSeasons_AreLoadedTogether()
-        => AssertNoneGrows(await CountSeasonsAsync(2, ScanMode.Incremental), await CountSeasonsAsync(8, ScanMode.Incremental));
+        => AssertNoneGrows(await CountSeasonsAsync(2, ScanMode.ScanChanged), await CountSeasonsAsync(8, ScanMode.ScanChanged));
 
     [Fact]
     public async Task ChangedAlbums_AreLoadedTogether()
@@ -32,7 +32,7 @@ public class QueryCountTests
 
     [Fact]
     public async Task FullScan_LoadsItemsTogether()
-        => AssertNoneGrows(await CountSeasonsAsync(2, ScanMode.Full), await CountSeasonsAsync(8, ScanMode.Full));
+        => AssertNoneGrows(await CountSeasonsAsync(2, ScanMode.ScanAll), await CountSeasonsAsync(8, ScanMode.ScanAll));
 
     // It has all folders and files, so loading it takes longer the larger a library is.
     [Theory]

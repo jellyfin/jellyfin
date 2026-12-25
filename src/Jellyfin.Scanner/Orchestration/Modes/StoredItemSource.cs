@@ -17,7 +17,7 @@ using MediaBrowser.Model.IO;
 namespace Jellyfin.Scanner.Orchestration.Modes;
 
 /// <summary>
-/// <see cref="ScanMode.MetadataOnly"/> and <see cref="ScanMode.ImagesOnly"/>: takes the items from the database instead of the disk.
+/// <see cref="ScanMode.EnrichMetadata"/> and <see cref="ScanMode.EnrichImages"/>: takes the items from the database instead of the disk.
 /// Includes everything in a requested container.
 /// </summary>
 internal sealed class StoredItemSource : ISubtreeSource

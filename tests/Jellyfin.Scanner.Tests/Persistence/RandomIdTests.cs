@@ -30,8 +30,8 @@ public class RandomIdTests
     ];
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task Rescan_ChangesNothing(ScanMode mode)
     {
         await using var host = await CreateAsync(new FixtureLibrary("Movies", CollectionType.movies, string.Join('\n', _movies)));

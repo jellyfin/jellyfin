@@ -57,7 +57,7 @@ public class LibraryMonitorTests
             }
         };
 
-        var longScan = host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.Full }, null, TestContext.Current.CancellationToken);
+        var longScan = host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.ScanAll }, null, TestContext.Current.CancellationToken);
         Assert.True(isLongScanBusy.Wait(TimeSpan.FromSeconds(20), TestContext.Current.CancellationToken));
 
         // The folder has been searched already.
@@ -72,7 +72,7 @@ public class LibraryMonitorTests
 
         Assert.Equal(host.GetItem<Movie>(B).Id, host.GetItems().Single(i => i.Path == host.GetPath(C)).OwnerId);
         var second = results.Last();
-        Assert.Equal((ScanMode.Path, 1, 1), (second.Request.Mode, second.FilesScanned, second.ItemsAdded));
+        Assert.Equal((ScanMode.ScanPaths, 1, 1), (second.Request.Mode, second.FilesScanned, second.ItemsAdded));
         Assert.Empty(host.Errors);
     }
 

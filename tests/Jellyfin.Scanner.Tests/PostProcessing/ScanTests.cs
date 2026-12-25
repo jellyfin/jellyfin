@@ -119,7 +119,7 @@ public class ScanTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [host.GetItem<Movie>(A).Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = mode, RegenerateTrickplay = isWanted }
         });

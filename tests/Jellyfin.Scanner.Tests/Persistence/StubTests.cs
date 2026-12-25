@@ -39,7 +39,7 @@ public class StubTests
         movie.IsPlaceHolder = false;
         host.Save(movie);
 
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
 
         Assert.True(host.GetItem<Movie>(Stub).IsPlaceHolder);
     }

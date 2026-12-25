@@ -114,5 +114,5 @@ internal sealed class EnrichmentRun
     /// <summary>
     /// Gets a value indicating whether the item was loaded from the database for a refresh, and not found by a scan of files.
     /// </summary>
-    public bool IsRefreshOfStoredItem => Context.Request.Mode is ScanMode.MetadataOnly or ScanMode.ImagesOnly;
+    public bool IsRefreshOfStoredItem => Context.Request.Mode is ScanMode.EnrichMetadata or ScanMode.EnrichImages;
 }

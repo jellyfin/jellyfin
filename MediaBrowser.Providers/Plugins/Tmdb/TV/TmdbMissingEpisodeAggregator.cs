@@ -67,7 +67,7 @@ public class TmdbMissingEpisodeAggregator : IScanAggregator
 
         // Virtual episodes of libraries that no longer want them are deleted by the scheduled task.
         var configuration = Plugin.Instance?.Configuration;
-        if (result.Request.Mode is not (ScanMode.Full or ScanMode.Incremental)
+        if (result.Request.Mode is not (ScanMode.ScanAll or ScanMode.ScanChanged)
             || configuration is null
             || (!configuration.ImportUnairedEpisodes && !configuration.ImportMissingEpisodes)
             || configuration.EnabledMissingEpisodeLibraries.Length == 0)

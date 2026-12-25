@@ -314,7 +314,7 @@ internal sealed class ScanPipeline : IScanRunner
         }
 
         // Stages 3 and 4 for new genres, studios and artists. Without remote providers, they wait for a scan that has them.
-        if (run.Request.Mode is ScanMode.Full or ScanMode.Incremental && run.Request.RefreshOptions.EnableRemoteProviders)
+        if (run.Request.Mode is ScanMode.ScanAll or ScanMode.ScanChanged && run.Request.RefreshOptions.EnableRemoteProviders)
         {
             await _newNames.RunAsync(run.DirectoryService, new EndProgress(run.Progress), cancellationToken).ConfigureAwait(false);
         }

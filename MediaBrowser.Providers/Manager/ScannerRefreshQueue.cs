@@ -133,7 +133,7 @@ internal sealed class ScannerRefreshQueue : IDisposable
         foreach (var request in CreateRequests(item, options, RefreshPriority.High))
         {
             // Whoever identifies an item waits for that, and not for a scan of its library that has to end first.
-            if (request.Mode == ScanMode.Path && options.SearchResult is not null)
+            if (request.Mode == ScanMode.ScanPaths && options.SearchResult is not null)
             {
                 _ = _scanner.Value.QueueScan(request);
                 continue;
@@ -171,7 +171,7 @@ internal sealed class ScannerRefreshQueue : IDisposable
             var isFull = IncludesMoreThanDefault(options);
             yield return new ScanRequest
             {
-                Mode = isFull ? ScanMode.Full : ScanMode.Incremental,
+                Mode = isFull ? ScanMode.ScanAll : ScanMode.ScanChanged,
                 LibraryIds = [library.Id],
                 RefreshOptions = isFull ? ScanRefreshOptions.Create(options) : GetFileScanOptions(options),
                 Priority = priority
@@ -180,13 +180,13 @@ internal sealed class ScannerRefreshQueue : IDisposable
             // There are no media files in collections.
             if (isFull && library.CollectionType == CollectionType.boxsets)
             {
-                yield return new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = library.PhysicalFolderIds, RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
+                yield return new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = library.PhysicalFolderIds, RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
             }
 
             yield break;
         }
 
-        var refresh = new ScanRequest { Mode = ScanMode.MetadataOnly, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
+        var refresh = new ScanRequest { Mode = ScanMode.EnrichMetadata, ItemIds = [item.Id], RefreshOptions = ScanRefreshOptions.Create(options), Priority = priority };
         if (item is not Folder || !item.IsFileProtocol)
         {
             yield return refresh;
@@ -194,7 +194,7 @@ internal sealed class ScannerRefreshQueue : IDisposable
         }
 
         // The providers find what is new in the folder with the IDs of the item, so they have to be right by then.
-        var search = new ScanRequest { Mode = ScanMode.Path, RootPaths = [item.Path], RefreshOptions = GetFileScanOptions(options), Priority = priority };
+        var search = new ScanRequest { Mode = ScanMode.ScanPaths, RootPaths = [item.Path], RefreshOptions = GetFileScanOptions(options), Priority = priority };
         var isIdentified = options.SearchResult is null;
         yield return isIdentified ? search : refresh;
         yield return isIdentified ? refresh : search;

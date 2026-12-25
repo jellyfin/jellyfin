@@ -17,7 +17,7 @@ internal static class ScanContextFactory
         IFileSystem fileSystem,
         string rootPath,
         CollectionType? collectionType = null,
-        ScanMode mode = ScanMode.Incremental,
+        ScanMode mode = ScanMode.ScanChanged,
         string[]? libraryPaths = null,
         FileScanScope? scope = null,
         Guid? libraryId = null)

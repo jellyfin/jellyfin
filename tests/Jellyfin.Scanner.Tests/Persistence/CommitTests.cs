@@ -159,7 +159,7 @@ public class CommitTests
 
         saver.Saved.Clear();
         await host.ScanAsync();
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
         Assert.Empty(saver.Saved);
 
         host.Move("A (2000)", "A");

@@ -145,13 +145,13 @@ public class VersionTests
 
     // The remaining version is stored as the main one before the scan has looked for the deleted file everywhere.
     [Theory]
-    [InlineData(ScanMode.Incremental, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
-    [InlineData(ScanMode.Full, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
-    [InlineData(ScanMode.Full, Second)]
-    [InlineData(ScanMode.Full, Second, null, Third)]
-    [InlineData(ScanMode.Incremental, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
-    [InlineData(ScanMode.Full, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
-    [InlineData(ScanMode.Full, "Show/Season 1/Show S01E01 - B.mkv")]
+    [InlineData(ScanMode.ScanChanged, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
+    [InlineData(ScanMode.ScanAll, Second, "Dune (1984)/Dune (1984) - A2.mkv")]
+    [InlineData(ScanMode.ScanAll, Second)]
+    [InlineData(ScanMode.ScanAll, Second, null, Third)]
+    [InlineData(ScanMode.ScanChanged, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
+    [InlineData(ScanMode.ScanAll, "Show/Season 1/Show S01E01 - B.mkv", "Show/Season 1/Show S01E01 - A2.mkv")]
+    [InlineData(ScanMode.ScanAll, "Show/Season 1/Show S01E01 - B.mkv")]
     public async Task RemovedPrimary_IsReplacedByWhatWasStoredBefore(ScanMode mode, string version, string? added = null, params string[] others)
     {
         var first = version.Replace("- B", "- A", StringComparison.Ordinal);
@@ -176,8 +176,8 @@ public class VersionTests
     }
 
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task RemovedPrimaryAndVersion_AreReplacedByTheLastOne(ScanMode mode)
     {
         await using var host = await CreateAsync(First, Second, Third, Unrelated);
@@ -192,8 +192,8 @@ public class VersionTests
 
     // A user linked it by hand. It was never the main one, so it does not become that now.
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task RemovedPrimary_LeavesLinkedVersionToTheLocalOne(ScanMode mode)
     {
         await using var host = await CreateAsync(First, Second, Unrelated);
@@ -295,8 +295,8 @@ public class VersionTests
 
     // The server keeps a downloaded poster in a folder of the item, which is deleted together with it.
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task RemovedPrimary_LeavesThePosterToTheVersion(ScanMode mode)
     {
         await using var host = await PersistenceHost.CreateAsync(new FixtureLibrary("Library", CollectionType.movies, First + "\n" + Second), s =>
@@ -496,7 +496,7 @@ public class VersionTests
 
         await host.ScanAsync(new ScanRequest
         {
-            Mode = ScanMode.MetadataOnly,
+            Mode = ScanMode.EnrichMetadata,
             ItemIds = [host.GetItem<Movie>(First).Id],
             RefreshOptions = new ScanRefreshOptions { MetadataRefreshMode = mode }
         });
@@ -537,7 +537,7 @@ public class VersionTests
         Assert.Empty(_probes);
 
         // Not the method of the host, which takes every logged error for a failure.
-        async Task ScanAsync() => Assert.Equal(ScanStatus.Completed, (await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.Incremental }, null, TestContext.Current.CancellationToken)).Status);
+        async Task ScanAsync() => Assert.Equal(ScanStatus.Completed, (await host.Scanner.RunAsync(new ScanRequest { Mode = ScanMode.ScanChanged }, null, TestContext.Current.CancellationToken)).Status);
     }
 
     private static MediaInfo Create(int height) => new()

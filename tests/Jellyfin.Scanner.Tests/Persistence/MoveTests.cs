@@ -191,8 +191,8 @@ public class MoveTests
 
     // A full scan has the moved file in the same plan.
     [Theory]
-    [InlineData(ScanMode.Incremental)]
-    [InlineData(ScanMode.Full)]
+    [InlineData(ScanMode.ScanChanged)]
+    [InlineData(ScanMode.ScanAll)]
     public async Task NewFileInOldPlace_GetsOwnId(ScanMode mode)
     {
         await using var host = await CreateAsync(OldPath);
@@ -208,9 +208,9 @@ public class MoveTests
     }
 
     [Theory]
-    [InlineData(ScanMode.Incremental, false)]
-    [InlineData(ScanMode.Incremental, true)]
-    [InlineData(ScanMode.Full, false)]
+    [InlineData(ScanMode.ScanChanged, false)]
+    [InlineData(ScanMode.ScanChanged, true)]
+    [InlineData(ScanMode.ScanAll, false)]
     public async Task NewSeriesInOldPlace_GetsOwnIds(ScanMode mode, bool hasMovedOneNewEpisode)
     {
         const string Episode = "Show/Season 1/Show S01E01.mkv";
@@ -307,7 +307,7 @@ public class MoveTests
         host.Save(playlist);
         await host.SetPlayedAsync(video);
 
-        await host.ScanAsync(ScanMode.Full);
+        await host.ScanAsync(ScanMode.ScanAll);
 
         var after = host.GetItem<Movie>(OldPath);
         Assert.Equal((movie.Id, video.DateCreated), (after.Id, after.DateCreated));
