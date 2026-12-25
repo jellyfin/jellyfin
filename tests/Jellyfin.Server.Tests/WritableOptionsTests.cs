@@ -1,9 +1,16 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using AutoFixture;
+using AutoFixture.Kernel;
+using Emby.Server.Implementations.Configuration;
 using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Extensions;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.LiveTv;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -22,12 +29,69 @@ public sealed class WritableOptionsTests : IDisposable
         var configuration = new ConfigurationBuilder()
             .SetBasePath(_directory)
             .AddJsonFile(JellyfinConfigurationConstants.SystemJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.EncodingJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.NetworkJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.BrandingJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.DatabaseJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.LiveTvJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.XbmcMetadataJsonFile, optional: true, reloadOnChange: false)
+            .AddJsonFile(JellyfinConfigurationConstants.MetadataJsonFile, optional: true, reloadOnChange: false)
             .Build();
-        _services = new ServiceCollection()
+        var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(configuration)
-            .AddJellyfinOptions(configuration, _directory)
-            .BuildServiceProvider();
+            .AddJellyfinOptions(configuration, _directory);
+
+        // The validators would refuse the made-up paths of these tests.
+        foreach (var validator in services.Where(s => IsGeneric(s.ServiceType, typeof(IWritableOptionsValidator<>))).ToList())
+        {
+            services.Remove(validator);
+        }
+
+        _services = services.BuildServiceProvider();
         _options = _services.GetRequiredService<IWritableOptions<ServerConfiguration>>();
+    }
+
+    /// <summary>
+    /// Gets every settings type the server registers, once with one entry in each list and once with empty lists.
+    /// </summary>
+    /// <returns>The settings types and the number of entries.</returns>
+    public static TheoryData<Type, int> SettingsTypes()
+    {
+        var data = new TheoryData<Type, int>();
+        var services = new ServiceCollection().AddJellyfinOptions(new ConfigurationBuilder().Build(), string.Empty);
+        foreach (var type in services.Select(s => s.ServiceType).Where(t => IsGeneric(t, typeof(IWritableOptions<>))))
+        {
+            data.Add(type.GetGenericArguments()[0], 1);
+            data.Add(type.GetGenericArguments()[0], 0);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(SettingsTypes))]
+    public void Update_EverySetting_IsReadBackUnchanged(Type settingsType, int entriesPerList)
+    {
+        typeof(WritableOptionsTests)
+            .GetMethod(nameof(AssertReadBackUnchanged), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .MakeGenericMethod(settingsType)
+            .Invoke(this, BindingFlags.DoNotWrapExceptions, null, [entriesPerList], null);
+    }
+
+    [Fact]
+    public void Update_ListsInsideListEntries_AreReadBackUnchanged()
+    {
+        var options = _services.GetRequiredService<IWritableOptions<LiveTvOptions>>();
+
+        options.Update(c => c.ListingProviders = [new ListingsProviderInfo { NewsCategories = ["news"], MovieCategories = [] }]);
+        options.Update(_ => { });
+        options.Update(_ => { });
+        options.Update(_ => { });
+
+        var provider = Assert.Single(options.Value.ListingProviders);
+        Assert.Equal(["news"], provider.NewsCategories);
+        Assert.Empty(provider.MovieCategories);
+        Assert.Equal(new ListingsProviderInfo().KidsCategories, provider.KidsCategories);
     }
 
     [Fact]
@@ -68,5 +132,27 @@ public sealed class WritableOptionsTests : IDisposable
     {
         _services.Dispose();
         Directory.Delete(_directory, true);
+    }
+
+    private static bool IsGeneric(Type type, Type definition)
+        => type.IsGenericType && type.GetGenericTypeDefinition() == definition;
+
+    private void AssertReadBackUnchanged<T>(int entriesPerList)
+        where T : class, new()
+    {
+        var options = _services.GetRequiredService<IWritableOptions<T>>();
+        var expected = (T)new SpecimenContext(new Fixture { RepeatCount = entriesPerList }).Resolve(typeof(T));
+
+        options.Update(current =>
+        {
+            foreach (var property in typeof(T).GetProperties().Where(p => p.CanWrite))
+            {
+                property.SetValue(current, property.GetValue(expected));
+            }
+        });
+        Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(options.Value));
+
+        options.Update(_ => { });
+        Assert.Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(options.Value));
     }
 }
