@@ -7596,7 +7596,7 @@ namespace MediaBrowser.Controller.MediaEncoding
             }
             else
             {
-                state.AudioStream = GetMediaStream(mediaStreams, null, MediaStreamType.Audio, true);
+                state.AudioStream = GetMediaStream(mediaStreams, state.BaseRequest.AudioStreamIndex, MediaStreamType.Audio, true);
             }
 
             state.MediaSource = mediaSource;
@@ -7932,6 +7932,16 @@ namespace MediaBrowser.Controller.MediaEncoding
         public string GetProgressiveAudioFullCommandLine(EncodingJobInfo state, EncodingOptions encodingOptions, string outputPath)
         {
             var audioTranscodeParams = new List<string>();
+
+            if (state.BaseRequest.AudioStreamIndex.HasValue && state.AudioStream is { Index: >= 0 })
+            {
+                var streamIndex = FindIndex(state.MediaSource.MediaStreams, state.AudioStream);
+                if (streamIndex >= 0)
+                {
+                    var inputIndex = state.AudioStream.IsExternal ? 1 : 0;
+                    audioTranscodeParams.Add(string.Format(CultureInfo.InvariantCulture, "-map {0}:{1}", inputIndex, streamIndex));
+                }
+            }
 
             var bitrate = state.OutputAudioBitrate;
             var channels = state.OutputAudioChannels;

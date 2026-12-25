@@ -217,6 +217,38 @@ public class EncodingHelperTests
     }
 
     [Theory]
+    [InlineData(1, "0:1")]
+    [InlineData(2, "0:2")]
+    [InlineData(3, "1:0")]
+    public void GetProgressiveAudioFullCommandLine_RequestedAudioStream_MapsSelectedTrack(int requestedIndex, string expectedMapping)
+    {
+        var state = BuildAudioState("aac", 48000, "aac");
+        state.IsInputVideo = true;
+        state.BaseRequest.AudioStreamIndex = requestedIndex;
+        var mediaSource = new MediaSourceInfo
+        {
+            Container = "mkv",
+            Path = "/media/video.mkv",
+            Protocol = MediaProtocol.File,
+            MediaStreams =
+            [
+                new MediaStream { Index = 0, Type = MediaStreamType.Video, Codec = "h264" },
+                new MediaStream { Index = 1, Type = MediaStreamType.Audio, Codec = "aac", Channels = 2 },
+                new MediaStream { Index = 2, Type = MediaStreamType.Audio, Codec = "aac", Channels = 2 },
+                new MediaStream { Index = 3, Type = MediaStreamType.Audio, Codec = "aac", Channels = 2, IsExternal = true, Path = "/media/external.aac" }
+            ]
+        };
+        var helper = CreateHelper();
+        var options = new EncodingOptions();
+
+        helper.AttachMediaSourceInfo(state, options, mediaSource, "/Audio/test/stream");
+        var args = helper.GetProgressiveAudioFullCommandLine(state, options, "/tmp/out");
+
+        Assert.Equal(requestedIndex, state.AudioStream.Index);
+        Assert.Contains(" -map " + expectedMapping + " ", args, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("aac", 44100, 44100)] // non-opus: requested rate must be preserved (issue #17026)
     [InlineData("aac", 48000, 48000)]
     [InlineData("mp3", 22050, 22050)]
