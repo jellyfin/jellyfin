@@ -29,7 +29,7 @@ public sealed class PublishedServerUrlTests
             // The test server replaces Kestrel, so its configuration only runs when the options are read.
             _ = factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
 
-            Assert.Equal("http://192.168.0.5:8096", appHost.GetLocalApiUrl("192.168.0.5", Uri.UriSchemeHttp));
+            Assert.Equal("http://192.168.0.5:8096", appHost.GetLocalApiUrl("192.168.0.5"));
             Assert.EndsWith(":8096", appHost.GetApiUrlForLocalAccess(), StringComparison.Ordinal);
         }
         finally

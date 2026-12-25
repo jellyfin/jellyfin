@@ -809,7 +809,7 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(remoteAddr, out var port);
-            return GetLocalApiUrl(smart.Trim('/'), null);
+            return GetLocalApiUrl(smart.Trim('/'));
         }
 
         /// <inheritdoc/>
@@ -849,20 +849,19 @@ namespace Emby.Server.Implementations
             }
 
             string smart = NetManager.GetBindAddress(hostname, out var port);
-            return GetLocalApiUrl(smart.Trim('/'), null);
+            return GetLocalApiUrl(smart.Trim('/'));
         }
 
         /// <inheritdoc/>
-        public string GetApiUrlForLocalAccess(IPAddress ipAddress = null, bool allowHttps = true)
+        public string GetApiUrlForLocalAccess(IPAddress ipAddress = null)
         {
             // With an empty source, the port will be null
             var smart = NetManager.GetBindAddress(ipAddress, out _, false);
-            var scheme = !allowHttps ? Uri.UriSchemeHttp : null;
-            return GetLocalApiUrl(smart, scheme);
+            return GetLocalApiUrl(smart);
         }
 
         /// <inheritdoc/>
-        public string GetLocalApiUrl(string hostname, string scheme = null)
+        public string GetLocalApiUrl(string hostname)
         {
             // If the smartAPI doesn't start with http then treat it as a host or ip.
             if (hostname.StartsWith("http", StringComparison.OrdinalIgnoreCase))

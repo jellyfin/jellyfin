@@ -18,15 +18,13 @@ public sealed class LocalApiUrlTests : IClassFixture<JellyfinApplicationFactory>
     }
 
     [Theory]
-    [InlineData("localhost", "http", "", "http://localhost:8096")]
-    [InlineData("localhost", "http", "jellyfin", "http://localhost:8096/jellyfin")]
-    [InlineData("localhost", null, "", "http://localhost:8096")]
-    [InlineData("localhost", "https", "", "http://localhost:8096")]
-    [InlineData("192.168.0.5", "http", "", "http://192.168.0.5:8096")]
-    [InlineData("192.168.0.5", null, "jellyfin", "http://192.168.0.5:8096/jellyfin")]
-    [InlineData("[fd00::5]", "http", "", "http://[fd00::5]:8096")]
-    [InlineData("https://jellyfin.example.com/", null, "jellyfin", "https://jellyfin.example.com")]
-    public void GetLocalApiUrl_AnyHost_UsesHttpAndInternalPort(string hostname, string? scheme, string baseUrl, string expected)
+    [InlineData("localhost", "", "http://localhost:8096")]
+    [InlineData("localhost", "jellyfin", "http://localhost:8096/jellyfin")]
+    [InlineData("192.168.0.5", "", "http://192.168.0.5:8096")]
+    [InlineData("192.168.0.5", "jellyfin", "http://192.168.0.5:8096/jellyfin")]
+    [InlineData("[fd00::5]", "", "http://[fd00::5]:8096")]
+    [InlineData("https://jellyfin.example.com/", "jellyfin", "https://jellyfin.example.com")]
+    public void GetLocalApiUrl_AnyHost_UsesHttpAndInternalPort(string hostname, string baseUrl, string expected)
     {
         var appHost = _factory.Services.GetRequiredService<IServerApplicationHost>();
         _factory.Services.GetRequiredService<IServerConfigurationManager>().GetNetworkConfiguration().BaseUrl = baseUrl;
@@ -34,6 +32,6 @@ public sealed class LocalApiUrlTests : IClassFixture<JellyfinApplicationFactory>
         // The test server replaces Kestrel, so its configuration only runs when the options are read.
         _ = _factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
 
-        Assert.Equal(expected, appHost.GetLocalApiUrl(hostname, scheme));
+        Assert.Equal(expected, appHost.GetLocalApiUrl(hostname));
     }
 }
