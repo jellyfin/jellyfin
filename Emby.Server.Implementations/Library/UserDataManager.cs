@@ -171,6 +171,11 @@ namespace Emby.Server.Implementations.Library
                 userData.Rating = userDataDto.Rating.Value;
             }
 
+            if (userDataDto.ProgressState is not null)
+            {
+                userData.ProgressState = userDataDto.ProgressState;
+            }
+
             SaveUserData(user, item, userData, reason, CancellationToken.None);
         }
 
@@ -195,6 +200,7 @@ namespace Emby.Server.Implementations.Library
                 Rating = dto.Rating,
                 UserId = userId,
                 SubtitleStreamIndex = dto.SubtitleStreamIndex,
+                ProgressState = dto.ProgressState,
             };
         }
 
@@ -215,6 +221,7 @@ namespace Emby.Server.Implementations.Library
                 LastSkippedDate = dto.LastSkippedDate,
                 Rating = dto.Rating,
                 SubtitleStreamIndex = dto.SubtitleStreamIndex,
+                ProgressState = dto.ProgressState,
             };
         }
 
@@ -477,7 +484,8 @@ namespace Emby.Server.Implementations.Library
                 SkipCount = data.SkipCount,
                 LastSkippedDate = data.LastSkippedDate,
                 ItemId = itemId,
-                Key = data.Key
+                Key = data.Key,
+                ProgressState = data.ProgressState
             };
         }
 
