@@ -275,6 +275,7 @@ namespace MediaBrowser.Controller.Entities.TV
         internal override ItemUpdateType UpdateFromResolvedItem(BaseItem newItem)
         {
             var updateType = base.UpdateFromResolvedItem(newItem);
+            // A rescan can recover the number for seasons saved before their folder names were recognized.
             if (!IndexNumber.HasValue && newItem.IndexNumber.HasValue)
             {
                 IndexNumber = newItem.IndexNumber;
