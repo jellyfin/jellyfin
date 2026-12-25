@@ -35,7 +35,9 @@ public static class JellyfinOptionsServiceCollectionExtensions
                 sp.GetRequiredService<IOptionsMonitor<TModel>>(),
                 (IConfigurationRoot)sp.GetRequiredService<IConfiguration>(),
                 sectionName,
-                filePath));
+                filePath))
+            // The default IOptions<T> keeps the first value it reads, so saved changes would need a restart.
+            .AddSingleton<IOptions<TModel>>(sp => sp.GetRequiredService<IWritableOptions<TModel>>());
     }
 
     /// <summary>

@@ -6,6 +6,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Jellyfin.Server.Tests;
@@ -50,6 +51,17 @@ public sealed class WritableOptionsTests : IDisposable
         _options.Update(c => c.CorsHosts = corsHosts);
 
         Assert.Equal(corsHosts, _options.Value.CorsHosts);
+    }
+
+    [Fact]
+    public void Update_IOptionsAlreadyRead_ReturnsNewValue()
+    {
+        var options = _services.GetRequiredService<IOptions<ServerConfiguration>>();
+        Assert.True(options.Value.QuickConnectAvailable);
+
+        _options.Update(c => c.QuickConnectAvailable = false);
+
+        Assert.False(options.Value.QuickConnectAvailable);
     }
 
     public void Dispose()
