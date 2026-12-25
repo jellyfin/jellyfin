@@ -11,7 +11,6 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Server.Extensions;
@@ -40,7 +39,7 @@ public static class WebHostBuilderExtensions
         IServerAddressesFeature serverAddressesFeature)
     {
         return builder
-            .UseKestrel((builderContext, options) =>
+            .UseKestrel(options =>
             {
                 var addressess = appHost.NetManager.GetAllBindInterfaces(false);
                 SetupJellyfinWebServer(
@@ -49,7 +48,6 @@ public static class WebHostBuilderExtensions
                     startupConfig,
                     appPaths,
                     logger,
-                    builderContext,
                     options);
 
                 serverAddressesFeature.Addresses.Clear();
@@ -82,43 +80,20 @@ public static class WebHostBuilderExtensions
     /// <param name="startupConfig">The startup config.</param>
     /// <param name="appPaths">The app paths.</param>
     /// <param name="logger">A logger.</param>
-    /// <param name="builderContext">The kestrel build pipeline context.</param>
     /// <param name="options">The kestrel server options.</param>
-    /// <exception cref="InvalidOperationException">Will be thrown when a https port is set but no or an invalid certificate is provided.</exception>
     public static void SetupJellyfinWebServer(
         IReadOnlyList<IPData> addresses,
         int httpPort,
         IConfiguration startupConfig,
         IApplicationPaths appPaths,
         ILogger logger,
-        WebHostBuilderContext builderContext,
         KestrelServerOptions options)
     {
-        bool flagged = false;
-
         foreach (var netAdd in addresses)
         {
             var address = netAdd.Address;
             logger.LogInformation("Kestrel is listening on {Address}", address.Equals(IPAddress.IPv6Any) ? "all interfaces" : address);
             options.Listen(netAdd.Address, httpPort);
-            if (builderContext.HostingEnvironment.IsDevelopment())
-            {
-                try
-                {
-                    options.Listen(
-                        address,
-                        8090,
-                        listenOptions => listenOptions.UseHttps());
-                }
-                catch (InvalidOperationException)
-                {
-                    if (!flagged)
-                    {
-                        logger.LogWarning("Failed to listen to HTTPS using the ASP.NET Core HTTPS development certificate. Please ensure it has been installed and set as trusted");
-                        flagged = true;
-                    }
-                }
-            }
         }
 
         // Bind to unix socket (only on unix systems)
