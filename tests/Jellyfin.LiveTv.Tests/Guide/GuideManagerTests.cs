@@ -1,5 +1,6 @@
 using System;
 using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using Jellyfin.LiveTv.Guide;
 using MediaBrowser.Common.Configuration;
@@ -91,5 +92,6 @@ public sealed class GuideManagerTests : IDisposable
             Mock.Of<ITunerHostManager>(),
             Mock.Of<IRecordingsManager>(),
             _schedulesDirect.Object,
-            null!);
+            null!,
+            Mock.Of<IHttpClientFactory>());
 }
