@@ -568,7 +568,7 @@ public class BackupService : IBackupService
         return manifests.ToArray();
     }
 
-    private static async ValueTask<BackupManifest?> GetManifest(string archivePath)
+    private async ValueTask<BackupManifest?> GetManifest(string archivePath)
     {
         if (!await _manifestFileLock.WaitAsync(TimeSpan.FromSeconds(10), _hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false))
         {
