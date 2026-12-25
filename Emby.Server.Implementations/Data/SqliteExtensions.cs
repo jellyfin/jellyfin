@@ -59,7 +59,9 @@ namespace Emby.Server.Implementations.Data
             }
 
             using var command = sqliteConnection.CreateCommand();
+#pragma warning disable CA2100 // Review SQL queries for security vulnerabilities
             command.CommandText = commandText;
+#pragma warning restore CA2100 // Review SQL queries for security vulnerabilities
             using (var reader = command.ExecuteReader())
             {
                 while (reader.Read())
@@ -72,7 +74,9 @@ namespace Emby.Server.Implementations.Data
         public static void Execute(this SqliteConnection sqliteConnection, string commandText)
         {
             using var command = sqliteConnection.CreateCommand();
+#pragma warning disable CA2100 // Review SQL queries for security vulnerabilities
             command.CommandText = commandText;
+#pragma warning restore CA2100 // Review SQL queries for security vulnerabilities
             command.ExecuteNonQuery();
         }
 
@@ -264,7 +268,9 @@ namespace Emby.Server.Implementations.Data
         public static SqliteCommand PrepareStatement(this SqliteConnection sqliteConnection, string sql)
         {
             var command = sqliteConnection.CreateCommand();
+#pragma warning disable CA2100 // Review SQL queries for security vulnerabilities
             command.CommandText = sql;
+#pragma warning restore CA2100 // Review SQL queries for security vulnerabilities
             return command;
         }
     }
