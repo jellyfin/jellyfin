@@ -276,4 +276,46 @@ public class FFProbeVideoInfoTests
         {
             ReplaceAllMetadata = replaceAllMetadata
         };
+
+    [Theory]
+    [InlineData("00:05:00.000")]
+    [InlineData("00:05:00")]
+    [InlineData("1:02:03.5")]
+    [InlineData("5:00")]
+    public void IsTimeChapterName_Time_ReturnsTrue(string name)
+    {
+        Assert.True(FFProbeVideoInfo.IsTimeChapterName(name));
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("12")]
+    [InlineData("41")]
+    [InlineData("1.5")]
+    [InlineData("Chapter 1")]
+    [InlineData("The Raft")]
+    [InlineData("Act 2: The Crate")]
+    public void IsTimeChapterName_NotTime_ReturnsFalse(string name)
+    {
+        Assert.False(FFProbeVideoInfo.IsTimeChapterName(name));
+    }
+
+    [Fact]
+    public void NormalizeChapterNames_KeepsNumbersAndTitles_RenamesTimesAndEmptyNames()
+    {
+        var chapters = new[]
+        {
+            new ChapterInfo { Name = "1" },
+            new ChapterInfo { Name = "The Raft" },
+            new ChapterInfo { Name = "00:05:00.000" },
+            new ChapterInfo { Name = string.Empty }
+        };
+
+        _fFProbeVideoInfo.NormalizeChapterNames(chapters);
+
+        Assert.Equal("1", chapters[0].Name);
+        Assert.Equal("The Raft", chapters[1].Name);
+        Assert.NotEqual("00:05:00.000", chapters[2].Name);
+        Assert.False(string.IsNullOrWhiteSpace(chapters[3].Name));
+    }
 }
