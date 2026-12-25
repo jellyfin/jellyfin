@@ -11,7 +11,6 @@ using System.Threading.Tasks;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.BaseItemManager;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -26,6 +25,7 @@ using MediaBrowser.Providers.Manager;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.Protected;
 using Xunit;
@@ -704,9 +704,7 @@ namespace Jellyfin.Providers.Tests.Manager
             ILibraryManager? libraryManager = null,
             IHttpClientFactory? httpClientFactory = null)
         {
-            var serverConfigurationManager = new Mock<IServerConfigurationManager>(MockBehavior.Strict);
-            serverConfigurationManager.Setup(i => i.Configuration)
-                .Returns(serverConfiguration ?? new ServerConfiguration());
+            var serverConfig = serverConfiguration ?? new ServerConfiguration();
 
             if (libraryManager is null)
             {
@@ -721,7 +719,8 @@ namespace Jellyfin.Providers.Tests.Manager
             var providerManager = new ProviderManager(
                 httpClientFactory ?? Mock.Of<IHttpClientFactory>(),
                 Mock.Of<ISubtitleManager>(),
-                serverConfigurationManager.Object,
+                Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfig),
+                Mock.Of<IOptions<XbmcMetadataOptions>>(),
                 Mock.Of<ILibraryMonitor>(),
                 _logger,
                 Mock.Of<IFileSystem>(),

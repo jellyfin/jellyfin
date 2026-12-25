@@ -10,12 +10,12 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Configuration;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Emby.Server.Implementations.Library.Search;
 
@@ -37,7 +37,7 @@ public class SqlSearchProvider : IInternalSearchProvider
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _userManager;
     private readonly IItemQueryHelpers _queryHelpers;
-    private readonly IServerConfigurationManager _configurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlSearchProvider"/> class.
@@ -47,21 +47,21 @@ public class SqlSearchProvider : IInternalSearchProvider
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="queryHelpers">The shared item query helpers.</param>
-    /// <param name="configurationManager">The configuration manager.</param>
+    /// <param name="serverConfig">The server configuration.</param>
     public SqlSearchProvider(
         IDbContextFactory<JellyfinDbContext> dbProvider,
         IItemTypeLookup itemTypeLookup,
         ILibraryManager libraryManager,
         IUserManager userManager,
         IItemQueryHelpers queryHelpers,
-        IServerConfigurationManager configurationManager)
+        IOptionsMonitor<ServerConfiguration> serverConfig)
     {
         _dbProvider = dbProvider;
         _itemTypeLookup = itemTypeLookup;
         _libraryManager = libraryManager;
         _userManager = userManager;
         _queryHelpers = queryHelpers;
-        _configurationManager = configurationManager;
+        _serverConfig = serverConfig;
     }
 
     /// <inheritdoc/>
@@ -106,7 +106,7 @@ public class SqlSearchProvider : IInternalSearchProvider
 
         // Great benefit for users with metadata in non-latin script
         // since SortName is among other things stored transliterated.
-        var sortNameShape = BaseItem.GetSortName(rawSearchTerm, true, _configurationManager.Configuration);
+        var sortNameShape = BaseItem.GetSortName(rawSearchTerm, true, _serverConfig.CurrentValue);
         var likeSortName = string.IsNullOrWhiteSpace(sortNameShape) ? null : $"%{sortNameShape}%";
 
         var limit = query.Limit ?? DefaultSearchLimit;

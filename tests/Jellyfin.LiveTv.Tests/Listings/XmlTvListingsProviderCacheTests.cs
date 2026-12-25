@@ -7,11 +7,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.LiveTv.Listings;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.LiveTv;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Moq.Protected;
 using Xunit;
@@ -125,12 +125,9 @@ public sealed class XmlTvListingsProviderCacheTests : IDisposable
         var appPaths = new Mock<IServerApplicationPaths>();
         appPaths.SetupGet(x => x.CachePath).Returns(_cachePath);
 
-        var config = new Mock<IServerConfigurationManager>();
-        config.SetupGet(x => x.ApplicationPaths).Returns(appPaths.Object);
-        config.SetupGet(x => x.Configuration).Returns(new ServerConfiguration());
-
         return new XmlTvListingsProvider(
-            config.Object,
+            Options.Create(new ServerConfiguration()),
+            appPaths.Object,
             httpClientFactory.Object,
             NullLogger<XmlTvListingsProvider>.Instance);
     }

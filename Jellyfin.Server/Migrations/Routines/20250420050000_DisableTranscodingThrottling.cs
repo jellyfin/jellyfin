@@ -2,7 +2,9 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Server.Migrations.Routines
 {
@@ -13,25 +15,22 @@ namespace Jellyfin.Server.Migrations.Routines
     internal class DisableTranscodingThrottling : IAsyncMigrationRoutine
     {
         private readonly ILogger<DisableTranscodingThrottling> _logger;
-        private readonly IConfigurationManager _configManager;
+        private readonly IWritableOptions<EncodingOptions> _encodingOptions;
 
-        public DisableTranscodingThrottling(ILogger<DisableTranscodingThrottling> logger, IConfigurationManager configManager)
+        public DisableTranscodingThrottling(ILogger<DisableTranscodingThrottling> logger, IWritableOptions<EncodingOptions> encodingOptions)
         {
             _logger = logger;
-            _configManager = configManager;
+            _encodingOptions = encodingOptions;
         }
 
         /// <inheritdoc/>
         public Task PerformAsync(CancellationToken cancellationToken)
         {
             // Set EnableThrottling to false since it wasn't used before and may introduce issues
-            var encoding = _configManager.GetEncodingOptions();
-            if (encoding.EnableThrottling)
+            if (_encodingOptions.Value.EnableThrottling)
             {
                 _logger.LogInformation("Disabling transcoding throttling during migration");
-                encoding.EnableThrottling = false;
-
-                _configManager.SaveConfiguration("encoding", encoding);
+                _encodingOptions.Update(o => o.EnableThrottling = false);
             }
 
             return Task.CompletedTask;

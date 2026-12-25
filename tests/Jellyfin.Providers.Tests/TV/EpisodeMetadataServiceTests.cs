@@ -6,10 +6,12 @@ using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Providers.TV;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -159,7 +161,7 @@ public sealed class EpisodeMetadataServiceTests : IDisposable
     {
         public TestEpisodeMetadataService()
             : base(
-                Mock.Of<IServerConfigurationManager>(),
+                Mock.Of<IOptions<MetadataConfiguration>>(),
                 NullLogger<EpisodeMetadataService>.Instance,
                 Mock.Of<IProviderManager>(),
                 Mock.Of<IFileSystem>(),

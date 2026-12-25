@@ -2,13 +2,15 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.MediaEncoding.Encoder;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -79,12 +81,13 @@ public class ProcessWrapperTests
     private static MediaEncoder CreateEncoder()
         => new(
             Mock.Of<ILogger<MediaEncoder>>(),
-            Mock.Of<IServerConfigurationManager>(),
+            Mock.Of<IWritableOptions<EncodingOptions>>(),
             Mock.Of<IFileSystem>(),
             Mock.Of<IBlurayExaminer>(),
             Mock.Of<ILocalizationManager>(),
             new ConfigurationBuilder().Build(),
-            Mock.Of<IServerConfigurationManager>());
+            Mock.Of<IOptions<ServerConfiguration>>(),
+            Mock.Of<IApplicationPaths>());
 
     // Writes to stdout and exits immediately with a non-zero code, standing in for the ffprobe that
     // rejects a file outright - the process that used to win the race against its own caller.

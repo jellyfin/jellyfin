@@ -10,7 +10,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.ServerSetupApp;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.IO;
@@ -28,7 +28,7 @@ internal class ConsolidateLocalizedUserViews : IAsyncMigrationRoutine
 {
     private readonly IStartupLogger<ConsolidateLocalizedUserViews> _logger;
     private readonly ILibraryManager _libraryManager;
-    private readonly IServerConfigurationManager _configurationManager;
+    private readonly IServerApplicationPaths _appPaths;
     private readonly IFileSystem _fileSystem;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
 
@@ -37,19 +37,19 @@ internal class ConsolidateLocalizedUserViews : IAsyncMigrationRoutine
     /// </summary>
     /// <param name="logger">The startup logger.</param>
     /// <param name="libraryManager">The library manager.</param>
-    /// <param name="configurationManager">The server configuration manager.</param>
+    /// <param name="appPaths">The server application paths.</param>
     /// <param name="fileSystem">The file system.</param>
     /// <param name="dbProvider">The database context factory.</param>
     public ConsolidateLocalizedUserViews(
         IStartupLogger<ConsolidateLocalizedUserViews> logger,
         ILibraryManager libraryManager,
-        IServerConfigurationManager configurationManager,
+        IServerApplicationPaths appPaths,
         IFileSystem fileSystem,
         IDbContextFactory<JellyfinDbContext> dbProvider)
     {
         _logger = logger;
         _libraryManager = libraryManager;
-        _configurationManager = configurationManager;
+        _appPaths = appPaths;
         _fileSystem = fileSystem;
         _dbProvider = dbProvider;
     }
@@ -79,7 +79,7 @@ internal class ConsolidateLocalizedUserViews : IAsyncMigrationRoutine
 
                 var viewType = group.Key;
                 var folderName = _fileSystem.GetValidFilename(viewType.ToString());
-                var path = Path.Combine(_configurationManager.ApplicationPaths.InternalMetadataPath, "views", folderName);
+                var path = Path.Combine(_appPaths.InternalMetadataPath, "views", folderName);
 
                 // Only the views created for a view type as a whole are named after it. The per user and
                 // per parent ones get a folder of their own, and carry no children to lose. Match on the

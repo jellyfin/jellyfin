@@ -400,7 +400,6 @@ public class EncodingHelperTests
         var mediaEncoder = new Mock<IMediaEncoder>();
         var subtitleEncoder = new Mock<ISubtitleEncoder>();
         var config = new Mock<IConfiguration>();
-        var configurationManager = new Mock<IConfigurationManager>();
         var pathManager = new Mock<IPathManager>();
 
         return new EncodingHelper(
@@ -408,7 +407,6 @@ public class EncodingHelperTests
             mediaEncoder.Object,
             subtitleEncoder.Object,
             config.Object,
-            configurationManager.Object,
             pathManager.Object);
     }
 }

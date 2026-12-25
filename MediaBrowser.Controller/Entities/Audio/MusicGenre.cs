@@ -82,7 +82,7 @@ namespace MediaBrowser.Controller.Entities.Audio
         {
             var validName = normalizeName ? GetItemByNameFolderName(name) : name;
 
-            return System.IO.Path.Combine(ConfigurationManager.ApplicationPaths.MusicGenrePath, validName);
+            return System.IO.Path.Combine(ServerApplicationPaths.MusicGenrePath, validName);
         }
 
         private string GetRebasedPath()

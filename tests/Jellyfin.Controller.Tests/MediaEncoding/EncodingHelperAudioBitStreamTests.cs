@@ -7,7 +7,6 @@ using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using Xunit;
-using IConfigurationManager = MediaBrowser.Common.Configuration.IConfigurationManager;
 
 namespace Jellyfin.Controller.Tests.MediaEncoding
 {
@@ -34,7 +33,6 @@ namespace Jellyfin.Controller.Tests.MediaEncoding
                 mediaEncoder.Object,
                 Mock.Of<ISubtitleEncoder>(),
                 Mock.Of<IConfiguration>(),
-                Mock.Of<IConfigurationManager>(),
                 Mock.Of<IPathManager>());
         }
 

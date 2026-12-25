@@ -4,11 +4,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Server.ServerSetupApp;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Server.Migrations.Routines;
 
@@ -19,7 +20,7 @@ namespace Jellyfin.Server.Migrations.Routines;
 internal class FixLibrarySubtitleDownloadLanguages : IAsyncMigrationRoutine
 {
     private readonly ILocalizationManager _localizationManager;
-    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger _logger;
 
@@ -27,19 +28,19 @@ internal class FixLibrarySubtitleDownloadLanguages : IAsyncMigrationRoutine
     /// Initializes a new instance of the <see cref="FixLibrarySubtitleDownloadLanguages"/> class.
     /// </summary>
     /// <param name="localizationManager">The Localization manager.</param>
-    /// <param name="serverConfigurationManager">The server configuration manager.</param>
+    /// <param name="serverConfig">The server configuration.</param>
     /// <param name="startupLogger">The startup logger for Startup UI integration.</param>
     /// <param name="libraryManager">The Library manager.</param>
     /// <param name="logger">The logger.</param>
     public FixLibrarySubtitleDownloadLanguages(
         ILocalizationManager localizationManager,
-        IServerConfigurationManager serverConfigurationManager,
+        IOptionsMonitor<ServerConfiguration> serverConfig,
         IStartupLogger<FixLibrarySubtitleDownloadLanguages> startupLogger,
         ILibraryManager libraryManager,
         ILogger<FixLibrarySubtitleDownloadLanguages> logger)
     {
         _localizationManager = localizationManager;
-        _serverConfigurationManager = serverConfigurationManager;
+        _serverConfig = serverConfig;
         _libraryManager = libraryManager;
         _logger = startupLogger.With(logger);
     }
@@ -78,7 +79,7 @@ internal class FixLibrarySubtitleDownloadLanguages : IAsyncMigrationRoutine
             // metadata language is the only remaining hint of which variant the user actually picked.
             var preferredLanguage = _localizationManager.FindLanguageInfo(
                 string.IsNullOrEmpty(options.PreferredMetadataLanguage)
-                    ? _serverConfigurationManager.Configuration.PreferredMetadataLanguage
+                    ? _serverConfig.CurrentValue.PreferredMetadataLanguage
                     : options.PreferredMetadataLanguage);
 
             var cultures = options.SubtitleDownloadLanguages

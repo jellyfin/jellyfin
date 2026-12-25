@@ -7,11 +7,11 @@ using Emby.Server.Implementations.Data;
 using Emby.Server.Implementations.Library.Search;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Tests.Item;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
@@ -74,9 +74,7 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
         var userManager = new Mock<IUserManager>();
         userManager.Setup(u => u.GetUserById(_user.Id)).Returns(_user);
 
-        var serverConfigurationManager = new Mock<IServerConfigurationManager>();
-        serverConfigurationManager.Setup(scm => scm.Configuration)
-            .Returns(new ServerConfiguration());
+        var serverConfiguration = new ServerConfiguration();
 
         _provider = new SqlSearchProvider(
             CreateDbContextFactory(),
@@ -84,7 +82,7 @@ public sealed class SqlSearchProviderTests : SqliteDbTestFixture
             _libraryManager.Object,
             userManager.Object,
             CreateBaseItemRepository(itemTypeLookup),
-            serverConfigurationManager.Object);
+            Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfiguration));
     }
 
     [Fact]

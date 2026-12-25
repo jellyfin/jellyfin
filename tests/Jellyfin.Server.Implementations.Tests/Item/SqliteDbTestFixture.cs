@@ -7,13 +7,13 @@ using Jellyfin.Database.Providers.Sqlite;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace Jellyfin.Server.Implementations.Tests.Item;
@@ -70,14 +70,11 @@ public abstract class SqliteDbTestFixture : IDisposable
 
     protected BaseItemRepository CreateBaseItemRepository(ItemTypeLookup itemTypeLookup, ILocalizationManager? localizationManager = null)
     {
-        var serverConfigurationManager = new Mock<IServerConfigurationManager>();
-        serverConfigurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-
         return new BaseItemRepository(
             CreateDbContextFactory(),
             new Mock<IServerApplicationHost>().Object,
             itemTypeLookup,
-            serverConfigurationManager.Object,
+            Options.Create(new ServerConfiguration()),
             localizationManager ?? Mock.Of<ILocalizationManager>(),
             NullLogger<BaseItemRepository>.Instance);
     }

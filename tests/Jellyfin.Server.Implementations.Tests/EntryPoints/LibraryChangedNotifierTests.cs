@@ -3,13 +3,13 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.EntryPoints;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -22,7 +22,6 @@ public class LibraryChangedNotifierTests
     private static readonly TimeSpan _flushTimeout = TimeSpan.FromSeconds(15);
 
     private readonly Mock<ILibraryManager> _libraryManager = new();
-    private readonly Mock<IServerConfigurationManager> _configurationManager = new();
     private readonly Mock<ISessionManager> _sessionManager = new();
     private readonly Mock<IUserManager> _userManager = new();
     private readonly Mock<IProviderManager> _providerManager = new();
@@ -32,8 +31,6 @@ public class LibraryChangedNotifierTests
 
     public LibraryChangedNotifierTests()
     {
-        _configurationManager.SetupGet(e => e.Configuration).Returns(_configuration);
-
         // Reading the session list is the first thing a flush does, so it stands in for "a batch was
         // sent" without having to mock a whole user library behind it.
         _sessionManager.SetupGet(e => e.Sessions)
@@ -91,7 +88,7 @@ public class LibraryChangedNotifierTests
     private LibraryChangedNotifier CreateNotifier()
         => new(
             _libraryManager.Object,
-            _configurationManager.Object,
+            Options.Create(_configuration),
             _sessionManager.Object,
             _userManager.Object,
             NullLogger<LibraryChangedNotifier>.Instance,

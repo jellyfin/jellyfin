@@ -3,12 +3,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Model.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace Emby.Server.Implementations.Library.SimilarItems;
 
@@ -18,19 +18,19 @@ namespace Emby.Server.Implementations.Library.SimilarItems;
 public class LiveTvProgramSimilarItemsProvider : ILocalSimilarItemsProvider<LiveTvProgram>
 {
     private readonly ILibraryManager _libraryManager;
-    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LiveTvProgramSimilarItemsProvider"/> class.
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
-    /// <param name="serverConfigurationManager">The server configuration manager.</param>
+    /// <param name="serverConfig">The server configuration.</param>
     public LiveTvProgramSimilarItemsProvider(
         ILibraryManager libraryManager,
-        IServerConfigurationManager serverConfigurationManager)
+        IOptionsMonitor<ServerConfiguration> serverConfig)
     {
         _libraryManager = libraryManager;
-        _serverConfigurationManager = serverConfigurationManager;
+        _serverConfig = serverConfig;
     }
 
     /// <inheritdoc/>
@@ -51,7 +51,7 @@ public class LiveTvProgramSimilarItemsProvider : ILocalSimilarItemsProvider<Live
             // Movie-like program
             var itemTypes = new List<BaseItemKind> { BaseItemKind.Movie };
 
-            if (_serverConfigurationManager.Configuration.EnableExternalContentInSuggestions)
+            if (_serverConfig.CurrentValue.EnableExternalContentInSuggestions)
             {
                 itemTypes.Add(BaseItemKind.Trailer);
                 itemTypes.Add(BaseItemKind.LiveTvProgram);

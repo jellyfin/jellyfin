@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -15,6 +14,7 @@ using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -24,7 +24,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
 {
     private readonly ItemPersistenceService _service;
     private readonly ILibraryManager? _previousLibraryManager;
-    private readonly IServerConfigurationManager? _previousConfigurationManager;
+    private readonly IOptions<ServerConfiguration>? _previousServerConfigOptions;
     private readonly IRecordingsManager? _previousRecordingsManager;
     private readonly Guid _userId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
@@ -32,7 +32,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
     {
         // BaseItem resolves these through process-wide statics; restored in Dispose.
         _previousLibraryManager = BaseItem.LibraryManager;
-        _previousConfigurationManager = BaseItem.ConfigurationManager;
+        _previousServerConfigOptions = BaseItem.ServerConfigOptions;
         _previousRecordingsManager = Video.RecordingsManager;
 
         var libraryManager = new Mock<ILibraryManager>();
@@ -40,9 +40,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
             .Returns([]);
         BaseItem.LibraryManager = libraryManager.Object;
 
-        var configurationManager = new Mock<IServerConfigurationManager>();
-        configurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        BaseItem.ConfigurationManager = configurationManager.Object;
+        BaseItem.ServerConfigOptions = Options.Create(new ServerConfiguration());
 
         // Video.SourceType consults this before it can produce user data keys.
         Video.RecordingsManager = new Mock<IRecordingsManager>().Object;
@@ -56,7 +54,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
     protected override void Dispose(bool disposing)
     {
         BaseItem.LibraryManager = _previousLibraryManager!;
-        BaseItem.ConfigurationManager = _previousConfigurationManager!;
+        BaseItem.ServerConfigOptions = _previousServerConfigOptions!;
         Video.RecordingsManager = _previousRecordingsManager!;
         base.Dispose(disposing);
     }

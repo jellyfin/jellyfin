@@ -4,7 +4,7 @@ using System.Threading;
 using AutoFixture;
 using AutoFixture.AutoMoq;
 using Emby.Naming.Common;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -13,7 +13,9 @@ using MediaBrowser.Controller.MediaSegments;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Sorting;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -35,8 +37,8 @@ public sealed class ResolveAlternateVersionTests : IDisposable
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        fixture.Freeze<Mock<IServerConfigurationManager>>()
-            .Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
+        fixture.Freeze<Mock<IServerApplicationPaths>>()
+            .Setup(p => p.ProgramDataPath).Returns("/data");
         _persistenceServiceMock = fixture.Freeze<Mock<IItemPersistenceService>>();
         var itemRepositoryMock = fixture.Freeze<Mock<IItemRepository>>();
         fixture.Freeze<Mock<IFileSystem>>()
@@ -69,7 +71,8 @@ public sealed class ResolveAlternateVersionTests : IDisposable
 
         BaseItem.FileSystem ??= fixture.Create<IFileSystem>();
         BaseItem.MediaSegmentManager ??= fixture.Create<IMediaSegmentManager>();
-        BaseItem.ConfigurationManager ??= fixture.Create<IServerConfigurationManager>();
+        BaseItem.ServerConfigOptions ??= Options.Create(new ServerConfiguration());
+        BaseItem.ServerApplicationPaths ??= fixture.Create<IServerApplicationPaths>();
         Video.RecordingsManager ??= fixture.Create<IRecordingsManager>();
 
         var primary = new Movie

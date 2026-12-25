@@ -2,12 +2,12 @@ using System;
 using System.IO;
 using Jellyfin.Api.Controllers;
 using MediaBrowser.Common.Configuration;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -19,7 +19,6 @@ namespace Jellyfin.Api.Tests.Controllers;
 public sealed class HlsSegmentControllerTests
 {
     private readonly Mock<IFileSystem> _fileSystem = new();
-    private readonly Mock<IServerConfigurationManager> _config = new();
     private readonly Mock<ITranscodeManager> _transcodeManager = new();
     private readonly string _transcodePath;
 
@@ -27,10 +26,6 @@ public sealed class HlsSegmentControllerTests
     {
         _transcodePath = Path.Combine(Path.GetTempPath(), "jellyfin-hls-segment-tests");
         Directory.CreateDirectory(_transcodePath);
-
-        _config.Setup(c => c.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions { TranscodingTempPath = _transcodePath });
-        _config.SetupGet(c => c.CommonApplicationPaths).Returns(Mock.Of<IApplicationPaths>());
     }
 
     private HlsSegmentController CreateController(string requestPath)
@@ -38,7 +33,11 @@ public sealed class HlsSegmentControllerTests
         var httpContext = new DefaultHttpContext();
         httpContext.Request.Path = requestPath;
 
-        return new HlsSegmentController(_fileSystem.Object, _config.Object, _transcodeManager.Object)
+        return new HlsSegmentController(
+            _fileSystem.Object,
+            Options.Create(new EncodingOptions { TranscodingTempPath = _transcodePath }),
+            Mock.Of<IApplicationPaths>(),
+            _transcodeManager.Object)
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext }
         };

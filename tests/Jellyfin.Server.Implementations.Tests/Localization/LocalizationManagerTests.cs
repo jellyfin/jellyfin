@@ -3,11 +3,11 @@ using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Localization;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -695,10 +695,7 @@ namespace Jellyfin.Server.Implementations.Tests.Localization
 
         private LocalizationManager Setup(ServerConfiguration config, ILogger<LocalizationManager>? logger = null)
         {
-            var mockConfiguration = new Mock<IServerConfigurationManager>();
-            mockConfiguration.SetupGet(x => x.Configuration).Returns(config);
-
-            return new LocalizationManager(mockConfiguration.Object, logger ?? new NullLogger<LocalizationManager>());
+            return new LocalizationManager(Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == config), logger ?? new NullLogger<LocalizationManager>());
         }
     }
 }

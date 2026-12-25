@@ -4,13 +4,13 @@ using System.Linq;
 using System.Threading;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using DbLinkedChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType;
@@ -29,14 +29,14 @@ public sealed class ItemPersistenceAlternateVersionTests : SqliteDbTestFixture
 
     private readonly ItemPersistenceService _service;
     private readonly ILibraryManager? _previousLibraryManager;
-    private readonly IServerConfigurationManager? _previousConfigurationManager;
+    private readonly IOptions<ServerConfiguration>? _previousServerConfigOptions;
     private readonly IRecordingsManager? _previousRecordingsManager;
 
     public ItemPersistenceAlternateVersionTests()
     {
         // BaseItem resolves these through process-wide statics; restored in Dispose.
         _previousLibraryManager = BaseItem.LibraryManager;
-        _previousConfigurationManager = BaseItem.ConfigurationManager;
+        _previousServerConfigOptions = BaseItem.ServerConfigOptions;
         _previousRecordingsManager = Video.RecordingsManager;
 
         var libraryManager = new Mock<ILibraryManager>();
@@ -44,9 +44,7 @@ public sealed class ItemPersistenceAlternateVersionTests : SqliteDbTestFixture
             .Returns([]);
         BaseItem.LibraryManager = libraryManager.Object;
 
-        var configurationManager = new Mock<IServerConfigurationManager>();
-        configurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        BaseItem.ConfigurationManager = configurationManager.Object;
+        BaseItem.ServerConfigOptions = Options.Create(new ServerConfiguration());
 
         // Video.SourceType asks this whether the file is an in-progress recording.
         Video.RecordingsManager = new Mock<IRecordingsManager>().Object;
@@ -65,7 +63,7 @@ public sealed class ItemPersistenceAlternateVersionTests : SqliteDbTestFixture
     protected override void Dispose(bool disposing)
     {
         BaseItem.LibraryManager = _previousLibraryManager!;
-        BaseItem.ConfigurationManager = _previousConfigurationManager!;
+        BaseItem.ServerConfigOptions = _previousServerConfigOptions!;
         Video.RecordingsManager = _previousRecordingsManager!;
         base.Dispose(disposing);
     }

@@ -5,8 +5,10 @@ using Jellyfin.Api.Controllers;
 using Jellyfin.Api.Models.StartupDtos;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Users;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Xunit;
@@ -17,13 +19,14 @@ public class StartupControllerTests
 {
     private readonly StartupController _subject;
     private readonly Mock<IUserManager> _mockUserManager;
-    private readonly Mock<IServerConfigurationManager> _mockConfig;
 
     public StartupControllerTests()
     {
         _mockUserManager = new Mock<IUserManager>();
-        _mockConfig = new Mock<IServerConfigurationManager>();
-        _subject = new StartupController(_mockConfig.Object, _mockUserManager.Object);
+        _subject = new StartupController(
+            Mock.Of<IWritableOptions<ServerConfiguration>>(),
+            Mock.Of<IWritableOptions<NetworkConfiguration>>(),
+            _mockUserManager.Object);
     }
 
     private static User CreateUser(string username)

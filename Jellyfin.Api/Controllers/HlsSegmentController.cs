@@ -6,13 +6,14 @@ using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
 using Jellyfin.Api.Helpers;
 using MediaBrowser.Common.Configuration;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Net;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Api.Controllers;
 
@@ -24,22 +25,26 @@ namespace Jellyfin.Api.Controllers;
 public class HlsSegmentController : BaseJellyfinApiController
 {
     private readonly IFileSystem _fileSystem;
-    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IOptions<EncodingOptions> _encodingOptions;
+    private readonly IApplicationPaths _appPaths;
     private readonly ITranscodeManager _transcodeManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="HlsSegmentController"/> class.
     /// </summary>
     /// <param name="fileSystem">Instance of the <see cref="IFileSystem"/> interface.</param>
-    /// <param name="serverConfigurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="encodingOptions">The encoding options.</param>
+    /// <param name="appPaths">The application paths.</param>
     /// <param name="transcodeManager">Instance of the <see cref="ITranscodeManager"/> interface.</param>
     public HlsSegmentController(
         IFileSystem fileSystem,
-        IServerConfigurationManager serverConfigurationManager,
+        IOptions<EncodingOptions> encodingOptions,
+        IApplicationPaths appPaths,
         ITranscodeManager transcodeManager)
     {
         _fileSystem = fileSystem;
-        _serverConfigurationManager = serverConfigurationManager;
+        _encodingOptions = encodingOptions;
+        _appPaths = appPaths;
         _transcodeManager = transcodeManager;
     }
 
@@ -145,7 +150,7 @@ public class HlsSegmentController : BaseJellyfinApiController
             return BadRequest("Invalid segment.");
         }
 
-        var transcodeFolderPath = _serverConfigurationManager.GetTranscodePath();
+        var transcodeFolderPath = EncodingConfigurationExtensions.GetTranscodePath(_encodingOptions.Value, _appPaths);
         var filePaths = _fileSystem.GetFilePaths(transcodeFolderPath);
         // Add . to start of segment container for future use.
         segmentContainer = segmentContainer.Insert(0, ".");
@@ -169,7 +174,7 @@ public class HlsSegmentController : BaseJellyfinApiController
 
     private string? ValidateTranscodePath(string filename)
     {
-        var transcodePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_serverConfigurationManager.GetTranscodePath()));
+        var transcodePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(EncodingConfigurationExtensions.GetTranscodePath(_encodingOptions.Value, _appPaths)));
         var file = Path.GetFullPath(filename, transcodePath);
         // Require a separator after the transcode path so a sibling like "<transcodePath>-evil" can't pass.
         if (!file.StartsWith(transcodePath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))

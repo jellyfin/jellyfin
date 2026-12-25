@@ -2,11 +2,11 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.IO;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -34,13 +34,9 @@ public class FileRefresherTests
                 .Returns(workingItem)
                 .Callback(() => workingItemFound.TrySetResult());
 
-            var configurationManager = new Mock<IServerConfigurationManager>(MockBehavior.Loose);
-            configurationManager.Setup(x => x.Configuration)
-                .Returns(new ServerConfiguration { LibraryMonitorDelay = 1 });
-
             using var refresher = new FileRefresher(
                 failingPath,
-                configurationManager.Object,
+                Options.Create(new ServerConfiguration { LibraryMonitorDelay = 1 }),
                 libraryManager.Object,
                 NullLogger.Instance);
             refresher.AddPath(workingPath);

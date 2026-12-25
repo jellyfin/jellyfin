@@ -1,12 +1,12 @@
 using System;
 using AutoFixture;
 using AutoFixture.AutoMoq;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Providers.MediaInfo;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -18,16 +18,13 @@ public class FFProbeVideoInfoTests
 
     public FFProbeVideoInfoTests()
     {
-        var serverConfiguration = new ServerConfiguration()
+        var serverOptions = Options.Create(new ServerConfiguration()
         {
             DummyChapterDuration = (int)TimeSpan.FromMinutes(5).TotalSeconds
-        };
-        var serverConfig = new Mock<IServerConfigurationManager>();
-        serverConfig.Setup(c => c.Configuration)
-            .Returns(serverConfiguration);
+        });
 
         IFixture fixture = new Fixture().Customize(new AutoMoqCustomization { ConfigureMembers = true });
-        fixture.Inject(serverConfig);
+        fixture.Inject(serverOptions);
         _fFProbeVideoInfo = fixture.Create<FFProbeVideoInfo>();
     }
 

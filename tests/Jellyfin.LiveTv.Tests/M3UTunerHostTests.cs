@@ -5,14 +5,15 @@ using System.Threading.Tasks;
 using Jellyfin.LiveTv.TunerHosts;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.LiveTv;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -34,14 +35,16 @@ namespace Jellyfin.LiveTv.Tests
             mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.Http);
 
             var host = new TestableM3UTunerHost(
-                Mock.Of<IServerConfigurationManager>(),
+                Mock.Of<IOptions<LiveTvOptions>>(),
+                Mock.Of<IServerApplicationPaths>(),
                 mediaSourceManager.Object,
                 Mock.Of<ILogger<M3UTunerHost>>(),
                 Mock.Of<IFileSystem>(),
                 Mock.Of<IHttpClientFactory>(),
                 Mock.Of<IServerApplicationHost>(),
                 Mock.Of<INetworkManager>(),
-                Mock.Of<IStreamHelper>());
+                Mock.Of<IStreamHelper>(),
+                Mock.Of<IOptions<EncodingOptions>>());
 
             var sources = await host.GetMediaSources(
                 new TunerHostInfo { TunerCount = 0, EnableStreamLooping = false },
@@ -53,15 +56,17 @@ namespace Jellyfin.LiveTv.Tests
         private sealed class TestableM3UTunerHost : M3UTunerHost
         {
             public TestableM3UTunerHost(
-                IServerConfigurationManager config,
+                IOptions<LiveTvOptions> config,
+                IServerApplicationPaths appPaths,
                 IMediaSourceManager mediaSourceManager,
                 ILogger<M3UTunerHost> logger,
                 IFileSystem fileSystem,
                 IHttpClientFactory httpClientFactory,
                 IServerApplicationHost appHost,
                 INetworkManager networkManager,
-                IStreamHelper streamHelper)
-                : base(config, mediaSourceManager, logger, fileSystem, httpClientFactory, appHost, networkManager, streamHelper)
+                IStreamHelper streamHelper,
+                IOptions<EncodingOptions> encodingOptions)
+                : base(config, appPaths, mediaSourceManager, logger, fileSystem, httpClientFactory, appHost, networkManager, streamHelper, encodingOptions)
             {
             }
 

@@ -15,7 +15,7 @@ using MediaBrowser.Common.Extensions;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.ClientEvent;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Net;
 using MediaBrowser.Model.System;
@@ -23,6 +23,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Api.Controllers;
 
@@ -36,7 +37,7 @@ public class SystemController : BaseJellyfinApiController
     private readonly ILogger<SystemController> _logger;
     private readonly IServerApplicationHost _appHost;
     private readonly IApplicationPaths _appPaths;
-    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
     private readonly IClientEventLogger _clientEventLogger;
     private readonly IFileSystem _fileSystem;
     private readonly INetworkManager _networkManager;
@@ -48,7 +49,7 @@ public class SystemController : BaseJellyfinApiController
     /// <param name="logger">Instance of <see cref="ILogger{SystemController}"/> interface.</param>
     /// <param name="appPaths">Instance of <see cref="IServerApplicationPaths"/> interface.</param>
     /// <param name="appHost">Instance of <see cref="IServerApplicationHost"/> interface.</param>
-    /// <param name="serverConfigurationManager">Instance of <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="serverConfig">Instance of <see cref="IOptionsMonitor{ServerConfiguration}"/> interface.</param>
     /// <param name="clientEventLogger">Instance of <see cref="IClientEventLogger"/> interface.</param>
     /// <param name="fileSystem">Instance of <see cref="IFileSystem"/> interface.</param>
     /// <param name="networkManager">Instance of <see cref="INetworkManager"/> interface.</param>
@@ -57,7 +58,7 @@ public class SystemController : BaseJellyfinApiController
         ILogger<SystemController> logger,
         IServerApplicationHost appHost,
         IServerApplicationPaths appPaths,
-        IServerConfigurationManager serverConfigurationManager,
+        IOptionsMonitor<ServerConfiguration> serverConfig,
         IClientEventLogger clientEventLogger,
         IFileSystem fileSystem,
         INetworkManager networkManager,
@@ -66,7 +67,7 @@ public class SystemController : BaseJellyfinApiController
         _logger = logger;
         _appHost = appHost;
         _appPaths = appPaths;
-        _serverConfigurationManager = serverConfigurationManager;
+        _serverConfig = serverConfig;
         _clientEventLogger = clientEventLogger;
         _fileSystem = fileSystem;
         _networkManager = networkManager;
@@ -207,7 +208,7 @@ public class SystemController : BaseJellyfinApiController
     [RequestSizeLimit(MaxDocumentSize)]
     public async Task<ActionResult<ClientLogDocumentResponseDto>> CreateLog()
     {
-        if (!_serverConfigurationManager.Configuration.AllowClientLogUpload)
+        if (!_serverConfig.CurrentValue.AllowClientLogUpload)
         {
             return Forbid();
         }

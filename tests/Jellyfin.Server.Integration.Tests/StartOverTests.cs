@@ -4,11 +4,12 @@ using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Emby.Server.Implementations.Serialization;
 using Jellyfin.Api.Models.UserDtos;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Extensions.Json;
+using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Implementations.Users;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Model.Configuration;
@@ -52,7 +53,7 @@ public sealed class StartOverTests : IDisposable
     public async Task DeletedDatabase_WizardStillCompleted_RefusesToStart()
     {
         var paths = await SetUpServerAndDeleteDatabaseAsync();
-        var systemConfiguration = await File.ReadAllBytesAsync(paths.SystemConfigurationFilePath, TestContext.Current.CancellationToken);
+        var systemConfiguration = await File.ReadAllBytesAsync(GetSystemConfigurationPath(paths), TestContext.Current.CancellationToken);
 
         using var factory = new SameRootApplicationFactory(_root);
         var exception = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
@@ -61,7 +62,7 @@ public sealed class StartOverTests : IDisposable
         Assert.NotNull(guard);
         Assert.Contains("the database does not exist", guard.Message, StringComparison.Ordinal);
         Assert.Empty(Directory.GetFiles(paths.DataPath, "jellyfin.db*"));
-        Assert.Equal(systemConfiguration, await File.ReadAllBytesAsync(paths.SystemConfigurationFilePath, TestContext.Current.CancellationToken));
+        Assert.Equal(systemConfiguration, await File.ReadAllBytesAsync(GetSystemConfigurationPath(paths), TestContext.Current.CancellationToken));
     }
 
     public void Dispose()
@@ -77,12 +78,15 @@ public sealed class StartOverTests : IDisposable
         }
     }
 
+    private static string GetSystemConfigurationPath(IApplicationPaths paths)
+        => Path.Combine(paths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.SystemJsonFile);
+
     private static void SetWizardCompleted(IApplicationPaths paths, bool completed)
     {
-        var serializer = new MyXmlSerializer();
-        var configuration = (ServerConfiguration)serializer.DeserializeFromFile(typeof(ServerConfiguration), paths.SystemConfigurationFilePath)!;
-        configuration.IsStartupWizardCompleted = completed;
-        serializer.SerializeToFile(configuration, paths.SystemConfigurationFilePath);
+        var path = GetSystemConfigurationPath(paths);
+        var root = JsonNode.Parse(File.ReadAllText(path))!;
+        root[JellyfinConfigurationConstants.ServerConfigurationKey]![nameof(ServerConfiguration.IsStartupWizardCompleted)] = completed;
+        File.WriteAllText(path, root.ToJsonString());
     }
 
     private async Task<IApplicationPaths> SetUpServerAndDeleteDatabaseAsync()

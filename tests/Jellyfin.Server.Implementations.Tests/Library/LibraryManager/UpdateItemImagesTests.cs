@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using AutoFixture;
 using AutoFixture.AutoMoq;
 using Emby.Naming.Common;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
@@ -36,8 +36,8 @@ public sealed class UpdateItemImagesTests : IDisposable
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        fixture.Freeze<Mock<IServerConfigurationManager>>()
-            .Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
+        fixture.Freeze<Mock<IServerApplicationPaths>>()
+            .Setup(p => p.ProgramDataPath).Returns("/data");
         fixture.Freeze<Mock<IImageProcessor>>()
             .Setup(p => p.GetImageDimensions(It.IsAny<BaseItem>(), It.IsAny<ItemImageInfo>()))
             .Returns(new ImageDimensions(1000, 1500));

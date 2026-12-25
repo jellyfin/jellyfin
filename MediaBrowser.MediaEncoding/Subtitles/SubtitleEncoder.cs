@@ -18,16 +18,17 @@ using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Common.Net;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Nikse.SubtitleEdit.Core.Common;
 using Nikse.SubtitleEdit.Core.SubtitleFormats;
 using UtfUnknown;
@@ -44,7 +45,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly ISubtitleParser _subtitleParser;
         private readonly IPathManager _pathManager;
-        private readonly IServerConfigurationManager _serverConfigurationManager;
+        private readonly IOptions<EncodingOptions> _serverConfigurationManager;
 
         /// <summary>
         /// The _semaphoreLocks.
@@ -63,7 +64,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             IMediaSourceManager mediaSourceManager,
             ISubtitleParser subtitleParser,
             IPathManager pathManager,
-            IServerConfigurationManager serverConfigurationManager)
+            IOptions<EncodingOptions> serverConfigurationManager)
         {
             _logger = logger;
             _fileSystem = fileSystem;
@@ -911,7 +912,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
                 // Begin draining stderr before waiting for exit; a full stderr pipe buffer would otherwise deadlock ffmpeg.
                 var standardErrorTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
-                var timeoutMinutes = _serverConfigurationManager.GetEncodingOptions().SubtitleExtractionTimeoutMinutes;
+                var timeoutMinutes = _serverConfigurationManager.Value.SubtitleExtractionTimeoutMinutes;
                 using var waitSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 waitSource.CancelAfter(TimeSpan.FromMinutes(timeoutMinutes));
 

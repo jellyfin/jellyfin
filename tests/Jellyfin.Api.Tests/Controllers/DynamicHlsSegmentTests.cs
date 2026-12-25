@@ -11,7 +11,6 @@ using AutoFixture.AutoMoq;
 using Jellyfin.Api.Controllers;
 using Jellyfin.Api.Helpers;
 using MediaBrowser.Common.Configuration;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
@@ -28,6 +27,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -45,11 +45,8 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
 
     public DynamicHlsSegmentTests()
     {
-        var configuration = new Mock<IServerConfigurationManager>();
-        configuration.Setup(x => x.GetConfiguration("encoding"))
-            .Returns(new EncodingOptions { TranscodingTempPath = _directory.FullName });
-        configuration.SetupGet(x => x.CommonApplicationPaths).Returns(Mock.Of<IApplicationPaths>());
-        _fixture.Inject(configuration.Object);
+        _fixture.Inject(Options.Create(new EncodingOptions { TranscodingTempPath = _directory.FullName }));
+        _fixture.Inject(Mock.Of<IApplicationPaths>());
         _fixture.Inject<ILoggerFactory>(NullLoggerFactory.Instance);
         _fixture.Inject<ILogger<DynamicHlsController>>(NullLogger<DynamicHlsController>.Instance);
 
@@ -118,7 +115,8 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
             _fixture.Create<IMediaSourceManager>(),
             _fixture.Create<IUserManager>(),
             _fixture.Create<ILibraryManager>(),
-            _fixture.Create<IServerConfigurationManager>(),
+            _fixture.Create<IOptions<EncodingOptions>>(),
+            _fixture.Create<IApplicationPaths>(),
             _fixture.Create<IMediaEncoder>(),
             _fixture.Create<EncodingHelper>(),
             _manager,

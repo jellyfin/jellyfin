@@ -6,8 +6,10 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Implementations.SystemBackupService;
 using Jellyfin.Server.Migrations.Stages;
 using Jellyfin.Server.ServerSetupApp;
@@ -18,6 +20,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Server.Migrations;
@@ -96,9 +99,25 @@ internal class JellyfinMigrationService
         var logger = _startupLogger.With(_loggerFactory.CreateLogger<JellyfinMigrationService>()).BeginGroup($"Migration Startup");
         logger.LogInformation("Initialise Migration service.");
         var xmlSerializer = new MyXmlSerializer();
-        var serverConfig = File.Exists(appPaths.SystemConfigurationFilePath)
-            ? (ServerConfiguration)xmlSerializer.DeserializeFromFile(typeof(ServerConfiguration), appPaths.SystemConfigurationFilePath)!
-            : new ServerConfiguration();
+        // The XML file only exists until MigrateSettingsXmlToJson has replaced it.
+        var systemJsonPath = Path.Combine(appPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.SystemJsonFile);
+        var systemConfigurationPath = File.Exists(systemJsonPath) ? systemJsonPath : appPaths.SystemConfigurationFilePath;
+        ServerConfiguration serverConfig;
+        if (File.Exists(systemJsonPath))
+        {
+            serverConfig = new ConfigurationBuilder()
+                .AddJsonFile(systemJsonPath)
+                .Build()
+                .GetSection(JellyfinConfigurationConstants.ServerConfigurationKey)
+                .GetOptions<ServerConfiguration>();
+        }
+        else
+        {
+            serverConfig = File.Exists(appPaths.SystemConfigurationFilePath)
+                ? (ServerConfiguration)xmlSerializer.DeserializeFromFile(typeof(ServerConfiguration), appPaths.SystemConfigurationFilePath)!
+                : new ServerConfiguration();
+        }
+
         if (!serverConfig.IsStartupWizardCompleted || startupOptions.StartupMode is Configuration.StartupMode.SeedSystem)
         {
             logger.LogInformation("System initialization detected. Seed data. Startup mode is: {StartupMode}", startupOptions.StartupMode ?? Configuration.StartupMode.MediaServer);
@@ -138,7 +157,7 @@ internal class JellyfinMigrationService
             var startupMode = startupOptions.StartupMode ?? Configuration.StartupMode.MediaServer;
             if (startupMode == Configuration.StartupMode.MediaServer && string.IsNullOrWhiteSpace(startupOptions.RestoreArchive))
             {
-                await EnsureExistingDatabaseAsync(appPaths, logger).ConfigureAwait(false);
+                await EnsureExistingDatabaseAsync(systemConfigurationPath, logger).ConfigureAwait(false);
             }
 
             // migrate any existing migration.xml files
@@ -196,7 +215,7 @@ internal class JellyfinMigrationService
     /// Stops the startup of a server that has been set up before but whose database is missing or empty. Running the migrations
     /// against such a database fails part way through, and seeding it would leave a server nobody can log in to.
     /// </summary>
-    private async Task EnsureExistingDatabaseAsync(IApplicationPaths appPaths, ILogger logger)
+    private async Task EnsureExistingDatabaseAsync(string systemConfigurationPath, ILogger logger)
     {
         string? problem = null;
         var dbContext = await _dbContextFactory.CreateDbContextAsync().ConfigureAwait(false);
@@ -234,7 +253,7 @@ internal class JellyfinMigrationService
             "This server has been set up before (IsStartupWizardCompleted is true in {0}), but {1}. Jellyfin will not start an existing server with an empty database. "
             + "To continue, either restore the previous database; or start over and keep this server's settings by setting IsStartupWizardCompleted to false in {0} "
             + "(users, watch history and everything else stored in the database will not come back); or set up a new server with empty configuration and data directories.",
-            appPaths.SystemConfigurationFilePath,
+            systemConfigurationPath,
             problem);
         logger.LogCritical("{Message}", message);
         throw new InvalidOperationException(message);

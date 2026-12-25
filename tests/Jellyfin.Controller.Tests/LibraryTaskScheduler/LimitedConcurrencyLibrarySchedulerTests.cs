@@ -4,11 +4,11 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.LibraryTaskScheduler;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -185,14 +185,10 @@ namespace Jellyfin.Controller.Tests.LibraryTaskScheduler
             var lifetime = new Mock<IHostApplicationLifetime>();
             lifetime.SetupGet(x => x.ApplicationStopping).Returns(() => appStopping.Token);
 
-            var configurationManager = new Mock<IServerConfigurationManager>();
-            configurationManager.SetupGet(x => x.Configuration)
-                .Returns(new ServerConfiguration { LibraryScanFanoutConcurrency = fanout });
-
             return new LimitedConcurrencyLibraryScheduler(
                 lifetime.Object,
                 NullLogger<LimitedConcurrencyLibraryScheduler>.Instance,
-                configurationManager.Object,
+                Options.Create(new ServerConfiguration { LibraryScanFanoutConcurrency = fanout }),
                 gracePeriod ?? _shortGracePeriod);
         }
 

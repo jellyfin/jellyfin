@@ -13,7 +13,6 @@ using Jellyfin.Server.Migrations.Routines;
 using Jellyfin.Server.ServerSetupApp;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.IO;
@@ -164,9 +163,6 @@ public sealed class ConsolidateLocalizedUserViewsTests : IDisposable
         var applicationPaths = new Mock<IServerApplicationPaths>();
         applicationPaths.Setup(e => e.InternalMetadataPath).Returns(MetadataPath);
 
-        var configurationManager = new Mock<IServerConfigurationManager>();
-        configurationManager.Setup(e => e.ApplicationPaths).Returns(applicationPaths.Object);
-
         var fileSystem = new Mock<IFileSystem>();
         fileSystem.Setup(e => e.GetValidFilename(It.IsAny<string>())).Returns((string name) => name);
 
@@ -195,7 +191,7 @@ public sealed class ConsolidateLocalizedUserViewsTests : IDisposable
         return new ConsolidateLocalizedUserViews(
             new StartupLogger<ConsolidateLocalizedUserViews>(NullLogger<ConsolidateLocalizedUserViews>.Instance),
             libraryManager.Object,
-            configurationManager.Object,
+            applicationPaths.Object,
             fileSystem.Object,
             factory.Object);
     }
