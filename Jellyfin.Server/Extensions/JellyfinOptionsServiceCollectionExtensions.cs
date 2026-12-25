@@ -60,6 +60,7 @@ public static class JellyfinOptionsServiceCollectionExtensions
         return services
             .AddSingleton<IWritableOptionsValidator<ServerConfiguration>, ServerPathsValidator>()
             .AddSingleton<IWritableOptionsValidator<EncodingOptions>, EncodingOptionsValidator>()
+            .AddSingleton<IWritableOptionsValidator<NetworkConfiguration>, NetworkConfigurationValidator>()
             .AddWritableConfigEntry<ServerConfiguration>(
                 configuration,
                 JellyfinConfigurationConstants.ServerConfigurationKey,

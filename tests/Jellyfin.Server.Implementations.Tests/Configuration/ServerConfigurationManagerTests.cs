@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Emby.Server.Implementations;
 using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Configuration;
@@ -32,6 +34,17 @@ public sealed class ServerConfigurationManagerTests : IDisposable
         Assert.Equal(new NetworkConfiguration().VirtualInterfaceNames, network.VirtualInterfaceNames);
     }
 
+    [Fact]
+    public void SaveConfiguration_RefusedByPluginStore_IsNotSaved()
+    {
+        var manager = CreateManager();
+        manager.AddParts([new PluginConfigurationFactory()]);
+
+        Assert.Throws<InvalidOperationException>(() => manager.SaveConfiguration("plugin", new MetadataConfiguration()));
+
+        Assert.False(File.Exists(Path.Combine(_directory, "plugin.xml")));
+    }
+
     public void Dispose()
     {
         Directory.Delete(_directory, true);
@@ -46,5 +59,21 @@ public sealed class ServerConfigurationManagerTests : IDisposable
             .Build();
         var paths = new ServerApplicationPaths(_directory, _directory, _directory, _directory, _directory);
         return new ServerConfigurationManager(paths, NullLoggerFactory.Instance, new MyXmlSerializer(), configuration);
+    }
+
+    private sealed class PluginConfigurationFactory : IConfigurationFactory
+    {
+        public IEnumerable<ConfigurationStore> GetConfigurations() => [new PluginConfigurationStore()];
+    }
+
+    private sealed class PluginConfigurationStore : ConfigurationStore, IValidatingConfiguration
+    {
+        public PluginConfigurationStore()
+        {
+            Key = "plugin";
+            ConfigurationType = typeof(MetadataConfiguration);
+        }
+
+        public void Validate(object oldConfig, object newConfig) => throw new InvalidOperationException("Refused by the plugin.");
     }
 }

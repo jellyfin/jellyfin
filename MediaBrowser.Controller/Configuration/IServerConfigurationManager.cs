@@ -6,7 +6,7 @@ namespace MediaBrowser.Controller.Configuration
     /// <summary>
     /// Interface IServerConfigurationManager.
     /// </summary>
-    [System.Obsolete("see IConfigurationManager")]
+    [System.Obsolete("Use IOptions<T> to read settings, IOptionsMonitor<T> to observe changes and IWritableOptions<T> to save them, see IConfigurationManager.")]
     public interface IServerConfigurationManager : IConfigurationManager
     {
         /// <summary>

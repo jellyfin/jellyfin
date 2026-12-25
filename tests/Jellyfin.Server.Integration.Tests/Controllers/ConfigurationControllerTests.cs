@@ -167,6 +167,24 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
     }
 
     [Fact]
+    public async Task UpdateConfiguration_MissingCertificate_IsRejected()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var missingPath = Path.Combine(paths.ProgramDataPath, "missing.pfx");
+
+        var configuration = JsonNode.Parse(await client.GetStringAsync(GetUrl("network"), TestContext.Current.CancellationToken))!;
+        configuration[nameof(NetworkConfiguration.CertificatePath)] = missingPath;
+        using var content = new StringContent(configuration.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json);
+        using var response = await client.PostAsync(GetUrl("network"), content, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var saved = JsonNode.Parse(await client.GetStringAsync(GetUrl("network"), TestContext.Current.CancellationToken))!;
+        Assert.NotEqual(missingPath, (string?)saved[nameof(NetworkConfiguration.CertificatePath)]);
+    }
+
+    [Fact]
     public async Task UpdateConfiguration_UnknownUICulture_IsSaved()
     {
         var client = _factory.CreateClient();

@@ -179,11 +179,7 @@ namespace Emby.Server.Implementations.Configuration
                 throw new ArgumentException("Expected configuration type is " + configurationType.Name, nameof(configuration));
             }
 
-            if (string.Equals(key, "encoding", StringComparison.OrdinalIgnoreCase))
-            {
-                // Plugins change the object they got from here, so only the stored settings show what is new.
-                new EncodingOptionsValidator().Validate(LoadBoundConfiguration<EncodingOptions>(key), (EncodingOptions)configuration);
-            }
+            ValidateConfiguration(key, configuration);
 
             NamedConfigurationUpdating?.Invoke(this, new ConfigurationUpdateEventArgs(key, configuration));
 
@@ -247,6 +243,30 @@ namespace Emby.Server.Implementations.Configuration
                     ConfigurationType = pair.Value.Type
                 })
                 .ToArray();
+        }
+
+        private void ValidateConfiguration(string key, object configuration)
+        {
+            if (!_knownConfigurations.ContainsKey(key))
+            {
+                if (GetConfigurationStore(key) is IValidatingConfiguration validatingStore)
+                {
+                    validatingStore.Validate(GetConfiguration(key), configuration);
+                }
+
+                return;
+            }
+
+            // Plugins change the object they got from here, so only the stored settings show what is new.
+            switch (configuration)
+            {
+                case EncodingOptions encodingOptions:
+                    new EncodingOptionsValidator().Validate(LoadBoundConfiguration<EncodingOptions>(key), encodingOptions);
+                    break;
+                case NetworkConfiguration networkConfiguration:
+                    new NetworkConfigurationValidator().Validate(LoadBoundConfiguration<NetworkConfiguration>(key), networkConfiguration);
+                    break;
+            }
         }
 
         private void OnConfigurationReloaded()

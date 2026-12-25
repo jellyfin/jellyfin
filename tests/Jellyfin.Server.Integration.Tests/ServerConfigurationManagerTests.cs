@@ -2,10 +2,12 @@ using System;
 using System.IO;
 using System.Text.Json.Nodes;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 #pragma warning disable CS0618 // The obsolete configuration manager still has to work for plugins.
@@ -83,6 +85,32 @@ public sealed class ServerConfigurationManagerTests : IClassFixture<JellyfinAppl
 
         Assert.Throws<InvalidOperationException>(() => manager.SaveConfiguration("encoding", encoding));
         Assert.NotEqual(NewPath, options.Value.EncoderAppPath);
+    }
+
+    [Fact]
+    public void SaveConfiguration_MissingCertificate_IsRejected()
+    {
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        var options = _factory.Services.GetRequiredService<IWritableOptions<NetworkConfiguration>>();
+        var missingPath = Path.Combine(manager.ApplicationPaths.ProgramDataPath, "missing.pfx");
+
+        var network = (NetworkConfiguration)manager.GetConfiguration("network");
+        network.CertificatePath = missingPath;
+
+        Assert.Throws<FileNotFoundException>(() => manager.SaveConfiguration("network", network));
+        Assert.NotEqual(missingPath, options.Value.CertificatePath);
+    }
+
+    [Fact]
+    public void OptionsMonitor_SettingsSavedByServer_NotifiesListener()
+    {
+        var options = _factory.Services.GetRequiredService<IWritableOptions<ServerConfiguration>>();
+        string? observed = null;
+        using var registration = _factory.Services.GetRequiredService<IOptionsMonitor<ServerConfiguration>>().OnChange(c => observed = c.MetadataCountryCode);
+
+        options.Update(c => c.MetadataCountryCode = "CH");
+
+        Assert.Equal("CH", observed);
     }
 
     [Fact]
