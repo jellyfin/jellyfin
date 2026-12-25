@@ -119,6 +119,7 @@ namespace Jellyfin.Server
                 Assembly.GetEntryAssembly()!.GetName().Version!.ToString(3));
 
             StartupHelpers.LogEnvironmentInfo(_logger, appPaths);
+            StartupHelpers.WarnAboutUnusedHttpsSettings(_logger, appPaths, startupConfig);
 
             // If hosting the web client, validate the client content path
             if (startupConfig.HostWebClient())
