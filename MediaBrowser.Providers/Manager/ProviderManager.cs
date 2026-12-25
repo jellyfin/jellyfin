@@ -233,7 +233,7 @@ namespace MediaBrowser.Providers.Manager
                 }
 
                 // some providers don't correctly report media type, extract from url if no extension found
-                if (contentType is null || contentType.Equals(MediaTypeNames.Application.Octet, StringComparison.OrdinalIgnoreCase))
+                if (MimeTypeUtils.IsGenericBinary(contentType))
                 {
                     // Strip query parameters from url to get actual path.
                     contentType = MimeTypes.GetMimeType(new Uri(url).GetLeftPart(UriPartial.Path));

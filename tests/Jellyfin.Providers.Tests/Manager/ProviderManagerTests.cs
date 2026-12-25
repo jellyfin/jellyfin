@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -521,6 +522,58 @@ namespace Jellyfin.Providers.Tests.Manager
 
             Assert.Equal(expectedStatus, ex.StatusCode);
             Assert.Equal(Body, ex.ResponseBody);
+        }
+
+        [Theory]
+        [InlineData("application/octet-stream")]
+        [InlineData("binary/octet-stream")]
+        public async Task SaveImage_GenericContentType_UsesTheUrlExtension(string contentType)
+        {
+            var messageHandler = new Mock<HttpMessageHandler>();
+            messageHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xE0])
+                    {
+                        Headers = { ContentType = new MediaTypeHeaderValue(contentType) }
+                    }
+                });
+
+            var httpClientFactory = new Mock<IHttpClientFactory>();
+            httpClientFactory.Setup(x => x.CreateClient(It.IsAny<string>()))
+                .Returns(() => new HttpClient(messageHandler.Object));
+
+            using var providerManager = GetProviderManager(httpClientFactory: httpClientFactory.Object);
+
+            var ex = await Record.ExceptionAsync(
+                () => providerManager.SaveImage(new Movie(), "https://cdn.example/still.jpg?v=1", ImageType.Primary, null, CancellationToken.None));
+
+            Assert.False(ex is HttpResponseBodyException, ex?.Message);
+        }
+
+        [Fact]
+        public async Task SaveImage_GenericContentTypeWithoutImageExtension_IsRefused()
+        {
+            var messageHandler = new Mock<HttpMessageHandler>();
+            messageHandler.Protected()
+                .Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([0x00])
+                    {
+                        Headers = { ContentType = new MediaTypeHeaderValue("binary/octet-stream") }
+                    }
+                });
+
+            var httpClientFactory = new Mock<IHttpClientFactory>();
+            httpClientFactory.Setup(x => x.CreateClient(It.IsAny<string>()))
+                .Returns(() => new HttpClient(messageHandler.Object));
+
+            using var providerManager = GetProviderManager(httpClientFactory: httpClientFactory.Object);
+
+            await Assert.ThrowsAsync<HttpResponseBodyException>(
+                () => providerManager.SaveImage(new Movie(), "https://cdn.example/download", ImageType.Primary, null, CancellationToken.None));
         }
 
         private static void GetMetadataProviders_CanRefreshMetadata_Tester(
