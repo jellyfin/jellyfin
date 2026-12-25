@@ -722,6 +722,7 @@ public partial class TrickplayManager : ITrickplayManager
             trickPlayItems = await dbContext.TrickplayInfos
                 .AsNoTracking()
                 .OrderBy(i => i.ItemId)
+                .ThenBy(i => i.Width)
                 .Skip(offset)
                 .Take(limit)
                 .ToListAsync()
