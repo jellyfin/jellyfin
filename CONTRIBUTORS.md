@@ -9,6 +9,7 @@
  - [AndreCarvalho](https://github.com/AndreCarvalho)
  - [anthonylavado](https://github.com/anthonylavado)
  - [Artiume](https://github.com/Artiume)
+ - [AtakanUk](https://github.com/AtakanUk)
  - [AThomsen](https://github.com/AThomsen)
  - [barongreenback](https://github.com/BaronGreenback)
  - [barronpm](https://github.com/barronpm)
