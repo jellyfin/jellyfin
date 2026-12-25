@@ -603,9 +603,10 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             {
                 var inputPath = _mediaEncoder.GetInputArgument(mksFile, mediaSource);
                 var outputStreams = new Dictionary<string, MediaStream>();
+                // An MKS can start at its first cue; -copyts keeps the cues on the video's timeline.
                 var args = string.Format(
                     CultureInfo.InvariantCulture,
-                    "-y -i {0}",
+                    "-y -i {0} -copyts",
                     inputPath);
 
                 foreach (var subtitleStream in subtitleStreams)
