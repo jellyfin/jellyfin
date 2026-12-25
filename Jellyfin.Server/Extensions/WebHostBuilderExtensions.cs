@@ -60,14 +60,6 @@ public static class WebHostBuilderExtensions
                     return;
                 }
 
-                var smartUrl = startupConfig[MediaBrowser.Controller.Extensions.ConfigurationExtensions.AddressOverrideKey];
-                if (!string.IsNullOrEmpty(smartUrl))
-                {
-                    logger.LogInformation("Using published server URL from configuration: {SmartUrl}", smartUrl);
-                    serverAddressesFeature.Addresses.Add(smartUrl);
-                    return;
-                }
-
                 foreach (var address in addressess)
                 {
                     var uriBuilder = new UriBuilder
