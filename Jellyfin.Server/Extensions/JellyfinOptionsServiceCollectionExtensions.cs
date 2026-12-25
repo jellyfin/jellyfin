@@ -59,6 +59,7 @@ public static class JellyfinOptionsServiceCollectionExtensions
         // Bind the four core config sections from the JSON files.
         return services
             .AddSingleton<IWritableOptionsValidator<ServerConfiguration>, ServerPathsValidator>()
+            .AddSingleton<IWritableOptionsValidator<EncodingOptions>, EncodingOptionsValidator>()
             .AddWritableConfigEntry<ServerConfiguration>(
                 configuration,
                 JellyfinConfigurationConstants.ServerConfigurationKey,

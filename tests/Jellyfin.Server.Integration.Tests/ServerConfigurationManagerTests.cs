@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Text.Json.Nodes;
 using MediaBrowser.Common.Configuration;
@@ -68,6 +69,20 @@ public sealed class ServerConfigurationManagerTests : IClassFixture<JellyfinAppl
         manager.SaveConfiguration();
 
         Assert.Equal("de", options.Value.PreferredMetadataLanguage);
+    }
+
+    [Fact]
+    public void SaveConfiguration_NewEncoderAppPath_IsRejected()
+    {
+        const string NewPath = "/some/other/program";
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        var options = _factory.Services.GetRequiredService<IWritableOptions<EncodingOptions>>();
+
+        var encoding = (EncodingOptions)manager.GetConfiguration("encoding");
+        encoding.EncoderAppPath = NewPath;
+
+        Assert.Throws<InvalidOperationException>(() => manager.SaveConfiguration("encoding", encoding));
+        Assert.NotEqual(NewPath, options.Value.EncoderAppPath);
     }
 
     [Fact]

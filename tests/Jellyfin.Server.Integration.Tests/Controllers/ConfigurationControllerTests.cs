@@ -130,6 +130,42 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.NotEqual(missingPath, (string?)(await GetServerConfiguration(client))[property]);
     }
 
+    [Fact]
+    public async Task UpdateConfiguration_NewEncoderAppPath_IsRejected()
+    {
+        const string NewPath = "/some/other/program";
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        // The server starts this program, so an admin account must not be enough to replace it.
+        var configuration = JsonNode.Parse(await client.GetStringAsync(GetUrl("encoding"), TestContext.Current.CancellationToken))!;
+        configuration[nameof(EncodingOptions.EncoderAppPath)] = NewPath;
+        using var content = new StringContent(configuration.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json);
+        using var response = await client.PostAsync(GetUrl("encoding"), content, TestContext.Current.CancellationToken);
+
+        Assert.False(response.IsSuccessStatusCode, $"The new path was accepted with status {(int)response.StatusCode}.");
+        var saved = JsonNode.Parse(await client.GetStringAsync(GetUrl("encoding"), TestContext.Current.CancellationToken))!;
+        Assert.NotEqual(NewPath, (string?)saved[nameof(EncodingOptions.EncoderAppPath)]);
+    }
+
+    [Fact]
+    public async Task UpdateConfiguration_MissingTranscodingPath_IsRejected()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var missingPath = Path.Combine(paths.ProgramDataPath, "missing-transcodes");
+
+        var configuration = JsonNode.Parse(await client.GetStringAsync(GetUrl("encoding"), TestContext.Current.CancellationToken))!;
+        configuration[nameof(EncodingOptions.TranscodingTempPath)] = missingPath;
+        using var content = new StringContent(configuration.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json);
+        using var response = await client.PostAsync(GetUrl("encoding"), content, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var saved = JsonNode.Parse(await client.GetStringAsync(GetUrl("encoding"), TestContext.Current.CancellationToken))!;
+        Assert.NotEqual(missingPath, (string?)saved[nameof(EncodingOptions.TranscodingTempPath)]);
+    }
+
     private static string GetUrl(string key)
     {
         return string.IsNullOrEmpty(key) ? "/System/Configuration" : "/System/Configuration/" + key;

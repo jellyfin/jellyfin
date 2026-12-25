@@ -179,6 +179,12 @@ namespace Emby.Server.Implementations.Configuration
                 throw new ArgumentException("Expected configuration type is " + configurationType.Name, nameof(configuration));
             }
 
+            if (string.Equals(key, "encoding", StringComparison.OrdinalIgnoreCase))
+            {
+                // Plugins change the object they got from here, so only the stored settings show what is new.
+                new EncodingOptionsValidator().Validate(LoadBoundConfiguration<EncodingOptions>(key), (EncodingOptions)configuration);
+            }
+
             NamedConfigurationUpdating?.Invoke(this, new ConfigurationUpdateEventArgs(key, configuration));
 
             _configurations[key] = configuration;
