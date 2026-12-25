@@ -53,6 +53,16 @@ namespace Emby.Server.Implementations.Localization
 
         private FrozenDictionary<string, string> _iso6392BtoT = null!;
 
+        // Jellyfin's own pre-12.0 codes for region qualified languages and the legacy OpenSubtitles
+        // ones, still stored in existing configuration and common in file names (movie.pob.srt).
+        private static readonly FrozenDictionary<string, string> _legacyLanguageAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "pob", "pt-br" },
+            { "pb", "pt-br" },
+            { "pop", "pt-pt" },
+            { "es-mx", "es-419" },
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Initializes a new instance of the <see cref="LocalizationManager" /> class.
         /// </summary>
@@ -170,6 +180,7 @@ namespace Emby.Server.Implementations.Localization
         {
             List<CultureDto> list = [];
             Dictionary<string, string> iso6392BtoTdict = new Dictionary<string, string>();
+            HashSet<string> claimedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             using var stream = _assembly.GetManifestResourceStream(CulturesPath);
             if (stream is null)
@@ -223,6 +234,16 @@ namespace Emby.Server.Implementations.Localization
                         iso6392BtoTdict.TryAdd(parts[1], parts[0]);
                     }
 
+                    // Variants (pt-br, es-419, zh-cn, ze, ...) share the ISO 639-2 code of their base
+                    // language, but clients key their language pickers on ThreeLetterISOLanguageName and
+                    // would collapse them onto one option. The first entry to claim a code keeps it, which
+                    // is the same one FindLanguageInfo resolves that code to; the rest fall back to their
+                    // own tag.
+                    if (!claimedCodes.Add(parts[0]) && !string.IsNullOrEmpty(twoCharName))
+                    {
+                        threeLetterNames = [twoCharName, .. threeLetterNames];
+                    }
+
                     list.Add(new CultureDto(name, displayname, twoCharName, threeLetterNames));
                 }
 
@@ -244,6 +265,11 @@ namespace Emby.Server.Implementations.Localization
                 language,
                 static (lang, cultures) =>
                 {
+                    if (_legacyLanguageAliases.TryGetValue(lang, out var alias))
+                    {
+                        lang = alias;
+                    }
+
                     // TODO language should ideally be a ReadOnlySpan but moq cannot mock ref structs
                     for (var i = 0; i < cultures.Count; i++)
                     {
@@ -398,6 +424,7 @@ namespace Emby.Server.Implementations.Localization
                 return null;
             }
 
+            var hasUnknownRating = false;
             foreach (var ratingValue in ratingValues)
             {
                 // A single entry of such a list may be unrated while a later one still resolves
@@ -406,11 +433,21 @@ namespace Emby.Server.Implementations.Localization
                     continue;
                 }
 
-                var score = GetSingleRatingScore(ratingValue, countryCode);
+                // An unknown entry is not worth a warning of its own as long as another entry still resolves
+                var score = GetSingleRatingScore(ratingValue, countryCode, logUnknownRating: false);
                 if (score is not null)
                 {
                     return score;
                 }
+
+                hasUnknownRating = true;
+            }
+
+            if (hasUnknownRating)
+            {
+                _logger.LogWarning(
+                    "None of the ratings in '{Rating}' were found in a known rating system, treating as unrated",
+                    rating);
             }
 
             return null;
@@ -427,7 +464,7 @@ namespace Emby.Server.Implementations.Localization
         /// <summary>
         /// Resolves a single rating value to a score.
         /// </summary>
-        private ParentalRatingScore? GetSingleRatingScore(string rating, string? countryCode)
+        private ParentalRatingScore? GetSingleRatingScore(string rating, string? countryCode, bool logUnknownRating = true)
         {
             // Convert ints directly
             // This may override some of the locale specific age ratings (but those always map to the same age)
@@ -483,9 +520,11 @@ namespace Emby.Server.Implementations.Localization
                 }
             }
 
-            // Try splitting by country prefix separator to handle "US:PG-13", "Germany: FSK-18", "DE-FSK-18"
-            if (TryGetRatingScoreBySeparator(rating, ':', out var result)
-                || TryGetRatingScoreBySeparator(rating, '-', out result))
+            // Try splitting by country prefix separator to handle "US:PG-13", "Germany: FSK-18", "DE-FSK-18".
+            // A '/' marks a list of ratings, which this would split into the first entry's country and the last entry's rating
+            if (!rating.Contains('/', StringComparison.Ordinal)
+                && (TryGetRatingScoreBySeparator(rating, ':', logUnknownRating, out var result)
+                    || TryGetRatingScoreBySeparator(rating, '-', logUnknownRating, out result)))
             {
                 return result;
             }
@@ -493,7 +532,7 @@ namespace Emby.Server.Implementations.Localization
             return null;
         }
 
-        private bool TryGetRatingScoreBySeparator(string rating, char separator, out ParentalRatingScore? result)
+        private bool TryGetRatingScoreBySeparator(string rating, char separator, bool logUnknownRating, out ParentalRatingScore? result)
         {
             result = null;
 
@@ -546,10 +585,13 @@ namespace Emby.Server.Implementations.Localization
                     return true;
                 }
 
-                _logger.LogWarning(
-                    "Rating '{Rating}' not found in the '{CountryCode}' rating system, treating as unrated",
-                    rating,
-                    resolvedCountryCode);
+                if (logUnknownRating)
+                {
+                    _logger.LogWarning(
+                        "Rating '{Rating}' not found in the '{CountryCode}' rating system, treating as unrated",
+                        rating,
+                        resolvedCountryCode);
+                }
 
                 return true;
             }
@@ -561,14 +603,16 @@ namespace Emby.Server.Implementations.Localization
         }
 
         /// <summary>
-        /// Tries to parse a rating as a number, allowing an optional trailing '+' (e.g. "16" or "18+").
+        /// Tries to parse a rating as a number, allowing an optional trailing '+' (e.g. "16" or "18+")
+        /// or a leading '-' (e.g. the French "-12").
         /// </summary>
         /// <param name="ratingValue">Rating value to parse.</param>
         /// <param name="score">Parsed score.</param>
         /// <returns>Returns true if parsing was successful.</returns>
         private static bool TryParseRatingAsScore(ReadOnlySpan<char> ratingValue, out int score)
         {
-            var trimmed = ratingValue.TrimEnd('+');
+            // A leading '-' marks a minimum age ("-12" is French for "not for under 12s"), never a negative score
+            var trimmed = ratingValue.TrimStart('-').TrimEnd('+');
             return int.TryParse(trimmed, out score);
         }
 
