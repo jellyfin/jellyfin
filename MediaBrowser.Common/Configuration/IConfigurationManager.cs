@@ -14,7 +14,7 @@ namespace MediaBrowser.Common.Configuration
     /// Use <see cref="Microsoft.Extensions.Options.IOptionsMonitor{TOptions}"/> to observe every change. Its listeners run several times
     /// per save, at first with the previous values, and also when other settings were saved, so compare the values that matter.
     /// </remarks>
-    [Obsolete("The configuration manager has been deprecated and will be removed in 13.0 in favour of dotnet's built-in options. Use IOptions<T> to read settings, IOptionsMonitor<T> to observe changes and IWritableOptions<T> to save them.")]
+    [Obsolete("The configuration manager has been deprecated and will be removed in 14.0 in favour of dotnet's built-in options. Use IOptions<T> to read settings, IOptionsMonitor<T> to observe changes and IWritableOptions<T> to save them.")]
     public interface IConfigurationManager
     {
         /// <summary>
