@@ -1,5 +1,7 @@
 #pragma warning disable CA1819
 
+using System;
+
 namespace MediaBrowser.Common.Net;
 
 /// <summary>
@@ -15,21 +17,25 @@ public class NetworkConfigurationDto
     /// <summary>
     /// Gets or sets a value indicating whether to use HTTPS.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public bool EnableHttps { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the server should force connections over HTTPS.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public bool RequireHttps { get; set; }
 
     /// <summary>
     /// Gets or sets the filesystem path of an X.509 certificate to use for SSL.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public string? CertificatePath { get; set; }
 
     /// <summary>
     /// Gets or sets the password required to access the X.509 certificate data in the file specified by <see cref="CertificatePath"/>.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public string? CertificatePassword { get; set; }
 
     /// <summary>
@@ -40,6 +46,7 @@ public class NetworkConfigurationDto
     /// <summary>
     /// Gets or sets the internal HTTPS server port.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public int InternalHttpsPort { get; set; }
 
     /// <summary>
@@ -50,6 +57,7 @@ public class NetworkConfigurationDto
     /// <summary>
     /// Gets or sets the public HTTPS port.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public int PublicHttpsPort { get; set; }
 
     /// <summary>
