@@ -7,6 +7,7 @@ using Emby.Server.Implementations.Serialization;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Model.Configuration;
+using MediaBrowser.Model.LiveTv;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -32,6 +33,18 @@ public sealed class ServerConfigurationManagerTests : IDisposable
         Assert.Equal(new ServerConfiguration().SortRemoveWords, manager.Configuration.SortRemoveWords);
         var network = Assert.IsType<NetworkConfiguration>(manager.GetConfiguration("network"));
         Assert.Equal(new NetworkConfiguration().VirtualInterfaceNames, network.VirtualInterfaceNames);
+    }
+
+    [Fact]
+    public void SaveConfiguration_MissingRecordingPath_IsNotSaved()
+    {
+        var manager = CreateManager();
+        var liveTv = (LiveTvOptions)manager.GetConfiguration("livetv");
+        liveTv.RecordingPath = Path.Combine(_directory, "missing");
+
+        Assert.Throws<DirectoryNotFoundException>(() => manager.SaveConfiguration("livetv", liveTv));
+
+        Assert.False(File.Exists(Path.Combine(_directory, "livetv.json")));
     }
 
     [Fact]

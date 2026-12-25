@@ -166,6 +166,27 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.NotEqual(missingPath, (string?)saved[nameof(EncodingOptions.TranscodingTempPath)]);
     }
 
+    [Theory]
+    [InlineData(nameof(LiveTvOptions.RecordingPath))]
+    [InlineData(nameof(LiveTvOptions.MovieRecordingPath))]
+    [InlineData(nameof(LiveTvOptions.SeriesRecordingPath))]
+    public async Task UpdateConfiguration_MissingRecordingPath_IsRejected(string property)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var missingPath = Path.Combine(paths.ProgramDataPath, "missing-" + property);
+
+        var configuration = JsonNode.Parse(await client.GetStringAsync(GetUrl("livetv"), TestContext.Current.CancellationToken))!;
+        configuration[property] = missingPath;
+        using var content = new StringContent(configuration.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json);
+        using var response = await client.PostAsync(GetUrl("livetv"), content, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var saved = JsonNode.Parse(await client.GetStringAsync(GetUrl("livetv"), TestContext.Current.CancellationToken))!;
+        Assert.NotEqual(missingPath, (string?)saved[property]);
+    }
+
     [Fact]
     public async Task UpdateConfiguration_MissingCertificate_IsRejected()
     {

@@ -58,6 +58,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
     private readonly ConcurrentDictionary<string, ActiveRecordingInfo> _activeRecordings = new(StringComparer.OrdinalIgnoreCase);
     private readonly AsyncNonKeyedLocker _recordingDeleteSemaphore = new();
     private readonly IDisposable? _liveTvOptionsOnChange;
+    private RecordingPaths _recordingPaths;
     private bool _disposed;
 
     /// <summary>
@@ -117,6 +118,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
         _seriesTimerManager = seriesTimerManager;
         _recordingsMetadataManager = recordingsMetadataManager;
 
+        _recordingPaths = new RecordingPaths(_configMonitor.CurrentValue);
         _liveTvOptionsOnChange = _configMonitor.OnChange(OnLiveTvConfigurationUpdated);
     }
 
@@ -463,8 +465,15 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
 
     private async void OnLiveTvConfigurationUpdated(LiveTvOptions options, string? name)
     {
-        _ = options;
         _ = name;
+
+        // This runs whenever any setting is saved, but only a new path needs another library.
+        var recordingPaths = new RecordingPaths(options);
+        if (recordingPaths.Equals(Interlocked.Exchange(ref _recordingPaths, recordingPaths)))
+        {
+            return;
+        }
+
         await CreateRecordingFolders().ConfigureAwait(false);
     }
 
@@ -851,6 +860,14 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error running recording post processor");
+        }
+    }
+
+    private sealed record RecordingPaths(string? Default, string? Movies, string? Series)
+    {
+        public RecordingPaths(LiveTvOptions options)
+            : this(options.RecordingPath, options.MovieRecordingPath, options.SeriesRecordingPath)
+        {
         }
     }
 }

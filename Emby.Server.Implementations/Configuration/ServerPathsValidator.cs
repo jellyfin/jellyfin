@@ -17,24 +17,7 @@ public sealed class ServerPathsValidator : IWritableOptionsValidator<ServerConfi
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(updated);
 
-        ValidatePath(current.CachePath, updated.CachePath);
-        ValidatePath(current.MetadataPath, updated.MetadataPath);
-    }
-
-    private static void ValidatePath(string? current, string? updated)
-    {
-        if (string.IsNullOrWhiteSpace(updated) || string.Equals(current, updated, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (!Directory.Exists(updated))
-        {
-            throw new DirectoryNotFoundException($"{updated} does not exist.");
-        }
-
-        var file = Path.Combine(updated, Guid.NewGuid().ToString());
-        File.WriteAllText(file, string.Empty);
-        File.Delete(file);
+        FolderValidator.Validate(current.CachePath, updated.CachePath);
+        FolderValidator.Validate(current.MetadataPath, updated.MetadataPath);
     }
 }

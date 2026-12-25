@@ -266,6 +266,9 @@ namespace Emby.Server.Implementations.Configuration
                 case NetworkConfiguration networkConfiguration:
                     new NetworkConfigurationValidator().Validate(LoadBoundConfiguration<NetworkConfiguration>(key), networkConfiguration);
                     break;
+                case LiveTvOptions liveTvOptions:
+                    new LiveTvOptionsValidator().Validate(LoadBoundConfiguration<LiveTvOptions>(key), liveTvOptions);
+                    break;
             }
         }
 
