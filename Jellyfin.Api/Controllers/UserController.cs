@@ -410,6 +410,12 @@ public class UserController : BaseJellyfinApiController
             }
         }
 
+        // If granting admin access, password needs to be set. Existing administrators keep working without one.
+        if (newPolicy.IsAdministrator && !user.HasPermission(PermissionKind.IsAdministrator) && string.IsNullOrEmpty(user.Password))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, "Administrator accounts always need to have a password.");
+        }
+
         // If disabling
         if (newPolicy.IsDisabled && user.HasPermission(PermissionKind.IsAdministrator))
         {
