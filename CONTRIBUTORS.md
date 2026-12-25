@@ -257,6 +257,7 @@
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
  - [tiagonleal](https://github.com/tiagonleal)
  - [pcc0x](https://github.com/pcc0x)
+ - [adarssh9](https://github.com/adarssh9)
  - [sfmeijer](https://github.com/sfmeijer)
  - [kris-anderson](https://github.com/kris-anderson)
 
