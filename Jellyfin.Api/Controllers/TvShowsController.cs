@@ -232,7 +232,7 @@ public class TvShowsController : BaseJellyfinApiController
 
         if (seasonId.HasValue) // Season id was supplied. Get episodes by season id.
         {
-            var item = _libraryManager.GetItemById<BaseItem>(seasonId.Value);
+            var item = _libraryManager.GetItemById<BaseItem>(seasonId.Value, user);
             if (item is not Season seasonItem)
             {
                 return NotFound("No season exists with Id " + seasonId);
@@ -242,7 +242,7 @@ public class TvShowsController : BaseJellyfinApiController
         }
         else if (season.HasValue) // Season number was supplied. Get episodes by season number
         {
-            var series = _libraryManager.GetItemById<Series>(seriesId);
+            var series = _libraryManager.GetItemById<Series>(seriesId, user);
             if (series is null)
             {
                 return NotFound("Series not found");
@@ -252,13 +252,13 @@ public class TvShowsController : BaseJellyfinApiController
                 .GetSeasons(user, dtoOptions)
                 .FirstOrDefault(i => i.IndexNumber == season.Value);
 
-            episodes = seasonItem is null ?
-                new List<BaseItem>()
+            episodes = seasonItem is null
+                ? new List<BaseItem>()
                 : ((Season)seasonItem).GetEpisodes(user, dtoOptions, shouldIncludeMissingEpisodes);
         }
         else // No season number or season id was supplied. Returning all episodes.
         {
-            if (_libraryManager.GetItemById<BaseItem>(seriesId) is not Series series)
+            if (_libraryManager.GetItemById<BaseItem>(seriesId, user) is not Series series)
             {
                 return NotFound("Series not found");
             }
@@ -275,10 +275,19 @@ public class TvShowsController : BaseJellyfinApiController
                 .ToList();
         }
 
+        Video? requestedVersion = null;
         if (startItemId.HasValue)
         {
+            // The start item may be an alternate version, which is not part of the episode listing; start from its primary episode instead.
+            var startId = startItemId.Value;
+            requestedVersion = _libraryManager.GetItemById<Video>(startId);
+            if (requestedVersion?.PrimaryVersionId is { } primaryVersionId)
+            {
+                startId = primaryVersionId;
+            }
+
             episodes = episodes
-                .SkipWhile(i => !startItemId.Value.Equals(i.Id))
+                .SkipWhile(i => !startId.Equals(i.Id))
                 .ToList();
         }
 
@@ -286,6 +295,19 @@ public class TvShowsController : BaseJellyfinApiController
         if (!adjacentTo.IsNullOrEmpty())
         {
             episodes = UserViewBuilder.FilterForAdjacency(episodes, adjacentTo.Value).ToList();
+        }
+
+        // The start item may be an alternate version, which is not part of the episode listing.
+        // Put it back at the position of its primary episode so clients that use this
+        // listing as a play queue start with the version the user selected.
+        if (requestedVersion is not null
+            && requestedVersion.PrimaryVersionId is { } requestedPrimaryId)
+        {
+            var primaryIndex = episodes.FindIndex(i => i.Id.Equals(requestedPrimaryId));
+            if (primaryIndex >= 0)
+            {
+                episodes[primaryIndex] = requestedVersion;
+            }
         }
 
         if (sortBy == ItemSortBy.Random)

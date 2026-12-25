@@ -1,3 +1,4 @@
+using System;
 using MediaBrowser.Model.Branding;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -28,6 +29,7 @@ public class BrandingController : BaseJellyfinApiController
     /// <returns>An <see cref="OkResult"/> containing the branding configuration.</returns>
     [HttpGet("Configuration")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [Obsolete("Use GetBrandingConfiguration")]
     public ActionResult<BrandingOptionsDto> GetBrandingOptions()
     {
         var opts = _brandingOptions.Value;

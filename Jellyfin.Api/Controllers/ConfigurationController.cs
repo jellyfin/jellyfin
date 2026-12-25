@@ -1,24 +1,16 @@
-using System;
 using System.ComponentModel.DataAnnotations;
-using System.Net.Mime;
-using System.Text.Json;
-using Jellyfin.Api.Attributes;
-using Jellyfin.Extensions.Json;
+using Jellyfin.Api.Helpers;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
-using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.Branding;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.LiveTv;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Api.Controllers;
-
-#pragma warning disable CS0618 // IConfigurationManager is kept only for plugin/legacy named configuration fallback.
 
 /// <summary>
 /// Configuration Controller.
@@ -28,46 +20,40 @@ namespace Jellyfin.Api.Controllers;
 [Tags("System")]
 public class ConfigurationController : BaseJellyfinApiController
 {
-    private readonly IConfigurationManager _configurationManager;
-    private readonly IMediaEncoder _mediaEncoder;
     private readonly IWritableOptions<ServerConfiguration> _serverConfig;
     private readonly IWritableOptions<EncodingOptions> _encodingOptions;
     private readonly IWritableOptions<NetworkConfiguration> _networkOptions;
-    private readonly IWritableOptions<BrandingOptions> _brandingOptions;
-    private readonly IWritableOptions<LiveTvOptions> _liveTvOptions;
+    private readonly IWritableOptions<MetadataConfiguration> _metadataOptions;
     private readonly IWritableOptions<XbmcMetadataOptions> _xbmcMetadataOptions;
-
-    private readonly JsonSerializerOptions _serializerOptions = JsonDefaults.Options;
+    private readonly IWritableOptions<LiveTvOptions> _liveTvOptions;
+    private readonly IWritableOptions<BrandingOptions> _brandingOptions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConfigurationController"/> class.
     /// </summary>
-    /// <param name="configurationManager">Instance of the <see cref="IConfigurationManager"/> interface (used for legacy named configs).</param>
-    /// <param name="mediaEncoder">Instance of the <see cref="IMediaEncoder"/> interface.</param>
     /// <param name="serverConfig">Instance of the <see cref="IWritableOptions{ServerConfiguration}"/> interface.</param>
     /// <param name="encodingOptions">Instance of the <see cref="IWritableOptions{EncodingOptions}"/> interface.</param>
     /// <param name="networkOptions">Instance of the <see cref="IWritableOptions{NetworkConfiguration}"/> interface.</param>
-    /// <param name="brandingOptions">Instance of the <see cref="IWritableOptions{BrandingOptions}"/> interface.</param>
-    /// <param name="liveTvOptions">Instance of the <see cref="IWritableOptions{LiveTvOptions}"/> interface.</param>
+    /// <param name="metadataOptions">Instance of the <see cref="IWritableOptions{MetadataConfiguration}"/> interface.</param>
     /// <param name="xbmcMetadataOptions">Instance of the <see cref="IWritableOptions{XbmcMetadataOptions}"/> interface.</param>
+    /// <param name="liveTvOptions">Instance of the <see cref="IWritableOptions{LiveTvOptions}"/> interface.</param>
+    /// <param name="brandingOptions">Instance of the <see cref="IWritableOptions{BrandingOptions}"/> interface.</param>
     public ConfigurationController(
-        IConfigurationManager configurationManager,
-        IMediaEncoder mediaEncoder,
         IWritableOptions<ServerConfiguration> serverConfig,
         IWritableOptions<EncodingOptions> encodingOptions,
         IWritableOptions<NetworkConfiguration> networkOptions,
-        IWritableOptions<BrandingOptions> brandingOptions,
+        IWritableOptions<MetadataConfiguration> metadataOptions,
+        IWritableOptions<XbmcMetadataOptions> xbmcMetadataOptions,
         IWritableOptions<LiveTvOptions> liveTvOptions,
-        IWritableOptions<XbmcMetadataOptions> xbmcMetadataOptions)
+        IWritableOptions<BrandingOptions> brandingOptions)
     {
-        _configurationManager = configurationManager;
-        _mediaEncoder = mediaEncoder;
         _serverConfig = serverConfig;
         _encodingOptions = encodingOptions;
         _networkOptions = networkOptions;
-        _brandingOptions = brandingOptions;
-        _liveTvOptions = liveTvOptions;
+        _metadataOptions = metadataOptions;
         _xbmcMetadataOptions = xbmcMetadataOptions;
+        _liveTvOptions = liveTvOptions;
+        _brandingOptions = brandingOptions;
     }
 
     /// <summary>
@@ -77,9 +63,9 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <returns>Application configuration.</returns>
     [HttpGet("Configuration")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<ServerConfiguration> GetConfiguration()
+    public ActionResult<ServerConfigurationDto> GetConfiguration()
     {
-        return _serverConfig.Value;
+        return ConfigurationMapper.MapToDto(_serverConfig.Value);
     }
 
     /// <summary>
@@ -91,143 +77,9 @@ public class ConfigurationController : BaseJellyfinApiController
     [HttpPost("Configuration")]
     [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public ActionResult UpdateConfiguration([FromBody, Required] ServerConfiguration configuration)
+    public ActionResult UpdateConfiguration([FromBody, Required] ServerConfigurationDto configuration)
     {
-        _serverConfig.Update(c =>
-        {
-            // Replace all mutable properties by copying fields from the incoming configuration.
-            var incoming = configuration;
-            foreach (var prop in typeof(ServerConfiguration).GetProperties())
-            {
-                if (prop.CanWrite)
-                {
-                    prop.SetValue(c, prop.GetValue(incoming));
-                }
-            }
-        });
-        return NoContent();
-    }
-
-    /// <summary>
-    /// Gets a named configuration.
-    /// </summary>
-    /// <param name="key">Configuration key.</param>
-    /// <response code="200">Configuration returned.</response>
-    /// <returns>Configuration.</returns>
-    [HttpGet("Configuration/{key}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesFile(MediaTypeNames.Application.Json)]
-    public ActionResult<object> GetNamedConfiguration([FromRoute, Required] string key)
-    {
-        return key switch
-        {
-            "encoding" => _encodingOptions.Value,
-            "network" => _networkOptions.Value,
-            "branding" => _brandingOptions.Value,
-            "livetv" => _liveTvOptions.Value,
-            "xbmcmetadata" => _xbmcMetadataOptions.Value,
-            _ => _configurationManager.GetConfiguration(key)
-        };
-    }
-
-    /// <summary>
-    /// Updates named configuration.
-    /// </summary>
-    /// <param name="key">Configuration key.</param>
-    /// <param name="configuration">Configuration.</param>
-    /// <response code="204">Named configuration updated.</response>
-    /// <returns>Update status.</returns>
-    [HttpPost("Configuration/{key}")]
-    [Authorize(Policy = Policies.RequiresElevation)]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public ActionResult UpdateNamedConfiguration([FromRoute, Required] string key, [FromBody, Required] JsonDocument configuration)
-    {
-        switch (key)
-        {
-            case "encoding":
-                var encoding = configuration.Deserialize<EncodingOptions>(_serializerOptions)
-                    ?? throw new ArgumentException("Body doesn't contain a valid encoding configuration");
-                _encodingOptions.Update(c =>
-                {
-                    foreach (var prop in typeof(EncodingOptions).GetProperties())
-                    {
-                        if (prop.CanWrite)
-                        {
-                            prop.SetValue(c, prop.GetValue(encoding));
-                        }
-                    }
-                });
-                break;
-
-            case "network":
-                var network = configuration.Deserialize<NetworkConfiguration>(_serializerOptions)
-                    ?? throw new ArgumentException("Body doesn't contain a valid network configuration");
-                _networkOptions.Update(c =>
-                {
-                    foreach (var prop in typeof(NetworkConfiguration).GetProperties())
-                    {
-                        if (prop.CanWrite)
-                        {
-                            prop.SetValue(c, prop.GetValue(network));
-                        }
-                    }
-                });
-                break;
-
-            case "branding":
-                var branding = configuration.Deserialize<BrandingOptions>(_serializerOptions)
-                    ?? throw new ArgumentException("Body doesn't contain a valid branding configuration");
-                _brandingOptions.Update(c =>
-                {
-                    c.LoginDisclaimer = branding.LoginDisclaimer;
-                    c.CustomCss = branding.CustomCss;
-                    c.SplashscreenEnabled = branding.SplashscreenEnabled;
-                    c.SplashscreenLocation = branding.SplashscreenLocation;
-                });
-                break;
-
-            case "livetv":
-                var liveTv = configuration.Deserialize<LiveTvOptions>(_serializerOptions)
-                    ?? throw new ArgumentException("Body doesn't contain a valid live tv configuration");
-                _liveTvOptions.Update(c =>
-                {
-                    foreach (var prop in typeof(LiveTvOptions).GetProperties())
-                    {
-                        if (prop.CanWrite)
-                        {
-                            prop.SetValue(c, prop.GetValue(liveTv));
-                        }
-                    }
-                });
-                break;
-
-            case "xbmcmetadata":
-                var xbmc = configuration.Deserialize<XbmcMetadataOptions>(_serializerOptions)
-                    ?? throw new ArgumentException("Body doesn't contain a valid xbmc metadata configuration");
-                _xbmcMetadataOptions.Update(c =>
-                {
-                    foreach (var prop in typeof(XbmcMetadataOptions).GetProperties())
-                    {
-                        if (prop.CanWrite)
-                        {
-                            prop.SetValue(c, prop.GetValue(xbmc));
-                        }
-                    }
-                });
-                break;
-
-            default:
-                var configurationType = _configurationManager.GetConfigurationType(key);
-                var deserializedConfiguration = configuration.Deserialize(configurationType, _serializerOptions);
-                if (deserializedConfiguration is null)
-                {
-                    throw new ArgumentException("Body doesn't contain a valid configuration");
-                }
-
-                _configurationManager.SaveConfiguration(key, deserializedConfiguration);
-                break;
-        }
-
+        Replace(_serverConfig, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -242,6 +94,162 @@ public class ConfigurationController : BaseJellyfinApiController
     public ActionResult<MetadataOptions> GetDefaultMetadataOptions()
     {
         return new MetadataOptions();
+    }
+
+    /// <summary>
+    /// Gets encoding configuration.
+    /// </summary>
+    /// <response code="200">Encoding configuration returned.</response>
+    /// <returns>Encoding configuration.</returns>
+    [HttpGet("Configuration/Encoding")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<EncodingOptionsDto> GetEncodingConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_encodingOptions.Value);
+    }
+
+    /// <summary>
+    /// Updates encoding configuration.
+    /// </summary>
+    /// <param name="configuration">Encoding configuration.</param>
+    /// <response code="204">Encoding configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/Encoding")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateEncodingConfiguration([FromBody, Required] EncodingOptionsDto configuration)
+    {
+        Replace(_encodingOptions, ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gets network configuration.
+    /// </summary>
+    /// <response code="200">Network configuration returned.</response>
+    /// <returns>Network configuration.</returns>
+    [HttpGet("Configuration/Network")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<NetworkConfigurationDto> GetNetworkConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_networkOptions.Value);
+    }
+
+    /// <summary>
+    /// Updates network configuration.
+    /// </summary>
+    /// <param name="configuration">Network configuration.</param>
+    /// <response code="204">Network configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/Network")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateNetworkConfiguration([FromBody, Required] NetworkConfigurationDto configuration)
+    {
+        Replace(_networkOptions, ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gets metadata configuration.
+    /// </summary>
+    /// <response code="200">Metadata configuration returned.</response>
+    /// <returns>Metadata configuration.</returns>
+    [HttpGet("Configuration/Metadata")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<MetadataConfigurationDto> GetMetadataConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_metadataOptions.Value);
+    }
+
+    /// <summary>
+    /// Updates metadata configuration.
+    /// </summary>
+    /// <param name="configuration">Metadata configuration.</param>
+    /// <response code="204">Metadata configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/Metadata")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateMetadataConfiguration([FromBody, Required] MetadataConfigurationDto configuration)
+    {
+        Replace(_metadataOptions, ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gets XBMC metadata configuration.
+    /// </summary>
+    /// <response code="200">XBMC metadata configuration returned.</response>
+    /// <returns>XBMC metadata configuration.</returns>
+    [HttpGet("Configuration/XbmcMetadata")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<XbmcMetadataOptionsDto> GetXbmcMetadataConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_xbmcMetadataOptions.Value);
+    }
+
+    /// <summary>
+    /// Updates XBMC metadata configuration.
+    /// </summary>
+    /// <param name="configuration">XBMC metadata configuration.</param>
+    /// <response code="204">XBMC metadata configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/XbmcMetadata")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateXbmcMetadataConfiguration([FromBody, Required] XbmcMetadataOptionsDto configuration)
+    {
+        Replace(_xbmcMetadataOptions, ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gets live TV configuration.
+    /// </summary>
+    /// <response code="200">Live TV configuration returned.</response>
+    /// <returns>Live TV configuration.</returns>
+    [HttpGet("Configuration/LiveTv")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<LiveTvOptionsDto> GetLiveTvConfiguration()
+    {
+        return ConfigurationMapper.MapToDto(_liveTvOptions.Value);
+    }
+
+    /// <summary>
+    /// Updates live TV configuration.
+    /// </summary>
+    /// <param name="configuration">Live TV configuration.</param>
+    /// <response code="204">Live TV configuration updated.</response>
+    /// <returns>Update status.</returns>
+    [HttpPost("Configuration/LiveTv")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult UpdateLiveTvConfiguration([FromBody, Required] LiveTvOptionsDto configuration)
+    {
+        Replace(_liveTvOptions, ConfigurationMapper.MapToInternal(configuration));
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gets branding configuration.
+    /// </summary>
+    /// <response code="200">Branding configuration returned.</response>
+    /// <returns>An <see cref="OkResult"/> containing the branding configuration.</returns>
+    [HttpGet("Configuration/Branding")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<BrandingOptionsDto> GetBrandingConfiguration()
+    {
+        var brandingOptions = _brandingOptions.Value;
+
+        var brandingOptionsDto = new BrandingOptionsDto
+        {
+            LoginDisclaimer = brandingOptions.LoginDisclaimer,
+            CustomCss = brandingOptions.CustomCss,
+            SplashscreenEnabled = brandingOptions.SplashscreenEnabled
+        };
+
+        return brandingOptionsDto;
     }
 
     /// <summary>
@@ -265,6 +273,19 @@ public class ConfigurationController : BaseJellyfinApiController
 
         return NoContent();
     }
-}
 
-#pragma warning restore CS0618
+    private static void Replace<T>(IWritableOptions<T> options, T replacement)
+        where T : class, new()
+    {
+        options.Update(current =>
+        {
+            foreach (var property in typeof(T).GetProperties())
+            {
+                if (property.CanWrite)
+                {
+                    property.SetValue(current, property.GetValue(replacement));
+                }
+            }
+        });
+    }
+}

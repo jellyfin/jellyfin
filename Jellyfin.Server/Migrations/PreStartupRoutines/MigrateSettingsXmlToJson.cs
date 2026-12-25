@@ -19,7 +19,8 @@ namespace Jellyfin.Server.Migrations.PreStartupRoutines;
 /// Migrates the <see cref="BrandingOptions"/> XML file to JSON for use with the
 /// <see cref="Microsoft.Extensions.Configuration.IConfiguration"/> system.
 /// </summary>
-[JellyfinMigration("2025-05-02T00:03:00", nameof(MigrateSettingsXmlToJson), Stage = Stages.JellyfinMigrationStageTypes.PreInitialisation)]
+// Has to stay after every migration that edits one of the XML files, as those are gone afterwards.
+[JellyfinMigration("2026-12-25T12:00:00", nameof(MigrateSettingsXmlToJson), Stage = Stages.JellyfinMigrationStageTypes.PreInitialisation)]
 internal class MigrateSettingsXmlToJson : IAsyncMigrationRoutine
 {
     private readonly ServerApplicationPaths _applicationPaths;
@@ -89,7 +90,10 @@ internal class MigrateSettingsXmlToJson : IAsyncMigrationRoutine
 
         Directory.CreateDirectory(Path.GetDirectoryName(jsonDstPath)!);
         File.WriteAllText(jsonDstPath, root.ToJsonString(_jsonOptions));
-        File.Move(xmlSrcPath, xmlSrcPath + ".backup");
+        if (File.Exists(xmlSrcPath))
+        {
+            File.Move(xmlSrcPath, xmlSrcPath + ".backup");
+        }
     }
 
     /// <inheritdoc/>
@@ -129,6 +133,12 @@ internal class MigrateSettingsXmlToJson : IAsyncMigrationRoutine
             Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "xbmcmetadata.xml"),
             Path.Combine(_applicationPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.XbmcMetadataJsonFile),
             JellyfinConfigurationConstants.XbmcMetadataOptionsKey,
+            _logger);
+
+        Migrate<MetadataConfiguration>(
+            Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "metadata.xml"),
+            Path.Combine(_applicationPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.MetadataJsonFile),
+            JellyfinConfigurationConstants.MetadataConfigurationKey,
             _logger);
 
         return Task.CompletedTask;

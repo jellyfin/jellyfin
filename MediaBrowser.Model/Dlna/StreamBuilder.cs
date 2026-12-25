@@ -25,6 +25,9 @@ namespace MediaBrowser.Model.Dlna
         internal const TranscodeReason VideoCodecReasons = TranscodeReason.VideoResolutionNotSupported | TranscodeReason.AnamorphicVideoNotSupported | TranscodeReason.InterlacedVideoNotSupported | TranscodeReason.VideoBitDepthNotSupported | TranscodeReason.VideoBitrateNotSupported | TranscodeReason.VideoFramerateNotSupported | TranscodeReason.VideoLevelNotSupported | TranscodeReason.RefFramesNotSupported | TranscodeReason.VideoRangeTypeNotSupported | TranscodeReason.VideoProfileNotSupported | TranscodeReason.VideoRotationNotSupported;
         internal const TranscodeReason VideoReasons = TranscodeReason.VideoCodecNotSupported | VideoCodecReasons;
         internal const TranscodeReason DirectStreamReasons = AudioReasons | TranscodeReason.ContainerNotSupported | TranscodeReason.VideoCodecTagNotSupported;
+        internal const TranscodeReason GenericReasons = TranscodeReason.VideoCodecNotSupported | TranscodeReason.AudioCodecNotSupported | TranscodeReason.ContainerNotSupported;
+
+        private const string ManifestContainers = "hls,applehttp,dash";
 
         private readonly ILogger _logger;
         private readonly ITranscoderSupport _transcoderSupport;
@@ -75,6 +78,8 @@ namespace MediaBrowser.Model.Dlna
 
         private StreamInfo? GetOptimalAudioStream(MediaSourceInfo item, MediaOptions options)
         {
+            CheckCompatibility(MediaType.Audio, item, options);
+
             var playlistItem = new StreamInfo
             {
                 ItemId = options.ItemId,
@@ -575,7 +580,9 @@ namespace MediaBrowser.Model.Dlna
                 {
                     foreach (var profile in subtitleProfiles)
                     {
-                        if (profile.Method == SubtitleDeliveryMethod.External && string.Equals(profile.Format, stream.Codec, StringComparison.OrdinalIgnoreCase))
+                        if (profile.Method == SubtitleDeliveryMethod.External
+                            && (IsVobSubMksProfile(profile, stream)
+                                || (!IsVobSubMksDeliveryProfile(profile) && string.Equals(profile.Format, stream.Codec, StringComparison.OrdinalIgnoreCase))))
                         {
                             return stream.Index;
                         }
@@ -645,6 +652,8 @@ namespace MediaBrowser.Model.Dlna
         {
             ArgumentNullException.ThrowIfNull(item);
 
+            CheckCompatibility(MediaType.Video, item, options);
+
             StreamInfo playlistItem = new StreamInfo
             {
                 ItemId = options.ItemId,
@@ -712,6 +721,14 @@ namespace MediaBrowser.Model.Dlna
 
             // Force transcode or remux for BD/DVD folders
             if (item.VideoType == VideoType.Dvd || item.VideoType == VideoType.BluRay)
+            {
+                isEligibleForDirectPlay = false;
+            }
+
+            // A manifest is not a byte stream, so it cannot be handed to the client as one. The variant
+            // and segment URIs inside it are relative to the origin and do not resolve against the
+            // Jellyfin url the client would fetch it from.
+            if (ContainerHelper.ContainsContainer(ManifestContainers, item.Container))
             {
                 isEligibleForDirectPlay = false;
             }
@@ -946,6 +963,10 @@ namespace MediaBrowser.Model.Dlna
             }
 
             playlistItem.VideoCodecs = videoCodecs;
+            if (videoStream is not null && !ContainerHelper.ContainsContainer(videoCodecs, false, videoStream.Codec))
+            {
+                playlistItem.TranscodeReasons |= TranscodeReason.VideoCodecNotSupported;
+            }
 
             // Copy video codec options as a starting point, this applies to transcode and direct-stream
             playlistItem.MaxFramerate = videoStream?.ReferenceFrameRate;
@@ -994,6 +1015,10 @@ namespace MediaBrowser.Model.Dlna
             var directAudioFailures = audioStreamWithSupportedCodec is null ? default : GetCompatibilityAudioCodec(options, item, container ?? string.Empty, audioStreamWithSupportedCodec, null, true, false);
 
             playlistItem.TranscodeReasons |= directAudioFailures;
+            if (audioStream is not null && audioStreamWithSupportedCodec is null)
+            {
+                playlistItem.TranscodeReasons |= TranscodeReason.AudioCodecNotSupported;
+            }
 
             var directAudioStreamSatisfied = audioStreamWithSupportedCodec is not null && !channelsExceedsLimit
                 && directAudioFailures == 0;
@@ -1291,24 +1316,18 @@ namespace MediaBrowser.Model.Dlna
             // Check container conditions
             var containerProfileReasons = GetCompatibilityContainer(options, mediaSource, container, videoStream);
 
-            // Check video conditions
-            var videoCodecProfileReasons = videoStream is null ? default : GetCompatibilityVideoCodec(options, mediaSource, container, videoStream);
+            // FIXME: Throw if DirectPlayErrors has no value?
+            var videoCodecProfileReasons = (videoStream?.DirectPlayErrors ?? 0) & ~GenericReasons;
 
-            // Check audio candidates profile conditions
-            var audioStreamMatches = candidateAudioStreams.ToDictionary(s => s, audioStream => GetCompatibilityAudioCodecDirect(options, mediaSource, container, audioStream, true, mediaSource.IsSecondaryAudio(audioStream) ?? false));
+            // FIXME: Throw if DirectPlayErrors has no value?
+            var audioStreamMatches = candidateAudioStreams.ToDictionary(s => s, audioStream => (audioStream.DirectPlayErrors ?? 0) & ~GenericReasons);
 
-            TranscodeReason subtitleProfileReasons = 0;
-            if (subtitleStream is not null)
+            // FIXME: Throw if DirectPlayErrors has no value?
+            var subtitleProfileReasons = (subtitleStream?.DirectPlayErrors ?? 0) & ~GenericReasons;
+
+            if ((subtitleProfileReasons & TranscodeReason.SubtitleCodecNotSupported) != 0)
             {
-                var subtitleProfile = GetSubtitleProfile(mediaSource, subtitleStream, options.Profile.SubtitleProfiles, PlayMethod.DirectPlay, _transcoderSupport, container, null);
-
-                if (subtitleProfile.Method != SubtitleDeliveryMethod.Drop
-                    && subtitleProfile.Method != SubtitleDeliveryMethod.External
-                    && subtitleProfile.Method != SubtitleDeliveryMethod.Embed)
-                {
-                    _logger.LogDebug("Not eligible for {0} due to unsupported subtitles", PlayMethod.DirectPlay);
-                    subtitleProfileReasons |= TranscodeReason.SubtitleCodecNotSupported;
-                }
+                _logger.LogDebug("Not eligible for {0} due to unsupported subtitles", PlayMethod.DirectPlay);
             }
 
             var containerSupported = false;
@@ -1451,7 +1470,7 @@ namespace MediaBrowser.Model.Dlna
             string? outputContainer,
             MediaStreamProtocol? transcodingSubProtocol)
         {
-            if (!subtitleStream.IsExternal && (playMethod != PlayMethod.Transcode || transcodingSubProtocol != MediaStreamProtocol.hls))
+            if (CanConsiderEmbedSubtitle(subtitleStream, playMethod, transcodingSubProtocol, outputContainer))
             {
                 // Look for supported embedded subs of the same format
                 foreach (var profile in subtitleProfiles)
@@ -1540,6 +1559,19 @@ namespace MediaBrowser.Model.Dlna
             return false;
         }
 
+        private static bool CanConsiderEmbedSubtitle(MediaStream subtitleStream, PlayMethod playMethod, MediaStreamProtocol? transcodingSubProtocol, string? outputContainer)
+        {
+            if (subtitleStream.IsExternal)
+            {
+                return playMethod == PlayMethod.Transcode
+                    && transcodingSubProtocol != MediaStreamProtocol.hls
+                    && IsSubtitleEmbedSupported(outputContainer);
+            }
+
+            return playMethod != PlayMethod.Transcode
+                || transcodingSubProtocol != MediaStreamProtocol.hls;
+        }
+
         private static SubtitleProfile? GetExternalSubtitleProfile(MediaSourceInfo mediaSource, MediaStream subtitleStream, SubtitleProfile[] subtitleProfiles, PlayMethod playMethod, ITranscoderSupport transcoderSupport, bool allowConversion)
         {
             foreach (var profile in subtitleProfiles)
@@ -1559,15 +1591,24 @@ namespace MediaBrowser.Model.Dlna
                     continue;
                 }
 
-                if (!subtitleStream.IsExternal && playMethod == PlayMethod.Transcode && !transcoderSupport.CanExtractSubtitles(subtitleStream.Codec))
+                if (!subtitleStream.IsExternal
+                    && playMethod == PlayMethod.Transcode
+                    && !transcoderSupport.CanExtractSubtitles(subtitleStream.Codec)
+                    && !subtitleStream.IsPgsSubtitleStream
+                    && !subtitleStream.IsVobSubSubtitleStream)
                 {
                     continue;
                 }
 
-                if ((profile.Method == SubtitleDeliveryMethod.External && subtitleStream.IsTextSubtitleStream == MediaStream.IsTextFormat(profile.Format)) ||
+                bool isVobSubMksProfile = IsVobSubMksProfile(profile, subtitleStream);
+
+                if ((profile.Method == SubtitleDeliveryMethod.External
+                        && (isVobSubMksProfile
+                            || (!IsVobSubMksDeliveryProfile(profile) && subtitleStream.IsTextSubtitleStream == MediaStream.IsTextFormat(profile.Format)))) ||
                     (profile.Method == SubtitleDeliveryMethod.Hls && subtitleStream.IsTextSubtitleStream))
                 {
-                    bool requiresConversion = !string.Equals(subtitleStream.Codec, profile.Format, StringComparison.OrdinalIgnoreCase);
+                    bool requiresConversion = !isVobSubMksProfile
+                        && !string.Equals(subtitleStream.Codec, profile.Format, StringComparison.OrdinalIgnoreCase);
 
                     if (!requiresConversion)
                     {
@@ -1593,6 +1634,21 @@ namespace MediaBrowser.Model.Dlna
             }
 
             return null;
+        }
+
+        private static bool IsVobSubMksDeliveryProfile(SubtitleProfile profile)
+        {
+            return MediaStream.IsVobSubFormat(profile.Format)
+                && !string.IsNullOrWhiteSpace(profile.Container)
+                && ContainerHelper.ContainsContainer(profile.Container, "mks");
+        }
+
+        private static bool IsVobSubMksProfile(SubtitleProfile profile, MediaStream subtitleStream)
+        {
+            // FFmpeg cannot mux VobSub back into an .idx/.sub pair, so extracted VobSub streams are exposed as .mks.
+            return IsVobSubMksDeliveryProfile(profile)
+                && subtitleStream.IsVobSubSubtitleStream
+                && (!subtitleStream.IsExternal || subtitleStream.Path?.EndsWith(".mks", StringComparison.OrdinalIgnoreCase) == true);
         }
 
         private bool IsBitrateLimitExceeded(MediaSourceInfo item, long maxBitrate)
@@ -2428,6 +2484,189 @@ namespace MediaBrowser.Model.Dlna
             if (audioStream.IsExternal)
             {
                 failures |= TranscodeReason.AudioIsExternal;
+            }
+
+            return failures;
+        }
+
+        /// <summary>
+        /// Sets compatibility errors (if any) for streams.
+        /// </summary>
+        /// <param name="mediaType">The <see cref="MediaType"/> of object for which to check compatibility.</param>
+        /// <param name="options">The <see cref="MediaOptions"/> object for which to check compatibility.</param>
+        public void CheckCompatibility(MediaType mediaType, MediaOptions options)
+        {
+            foreach (var mediaSource in options.MediaSources)
+            {
+                CheckCompatibility(mediaType, mediaSource, options);
+            }
+        }
+
+        /// <summary>
+        /// Sets compatibility errors (if any) for streams.
+        /// </summary>
+        /// <param name="mediaType">The <see cref="MediaType"/> of object for which to check compatibility.</param>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="options">The <see cref="MediaOptions"/> object for which to check compatibility.</param>
+        public void CheckCompatibility(MediaType mediaType, MediaSourceInfo mediaSource, MediaOptions options)
+        {
+            foreach (var stream in mediaSource.MediaStreams)
+            {
+                stream.DirectPlayErrors ??= GetCompatibility(mediaType, mediaSource, stream, options);
+            }
+        }
+
+        /// <summary>
+        /// Gets stream compatibility errors, if any.
+        /// </summary>
+        /// <param name="mediaType">The <see cref="MediaType"/> of object for which to check compatibility.</param>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="stream">The <see cref="MediaStream"/> for which to check compatibility.</param>
+        /// <param name="options">The <see cref="MediaOptions"/> object for which to check compatibility.</param>
+        /// <returns>Stream compatibility errors, if any.</returns>
+        private TranscodeReason GetCompatibility(MediaType mediaType, MediaSourceInfo mediaSource, MediaStream stream, MediaOptions options)
+        {
+            switch (stream.Type)
+            {
+                case MediaStreamType.Audio:
+                    return GetCompatibilityAudio(options, mediaSource, stream, mediaType == MediaType.Video);
+
+                case MediaStreamType.Video:
+                    return GetCompatibilityVideo(options, mediaSource, stream);
+
+                case MediaStreamType.Subtitle:
+                    var subtitleProfile = GetSubtitleProfile(mediaSource, stream, options.Profile.SubtitleProfiles, PlayMethod.DirectPlay, _transcoderSupport, mediaSource.Container, null);
+
+                    if (subtitleProfile.Method != SubtitleDeliveryMethod.Drop
+                        && subtitleProfile.Method != SubtitleDeliveryMethod.External
+                        && subtitleProfile.Method != SubtitleDeliveryMethod.Embed)
+                    {
+                        return TranscodeReason.SubtitleCodecNotSupported;
+                    }
+
+                    break;
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// Gets video stream compatibility errors, if any.
+        /// </summary>
+        /// <param name="options">Media options.</param>
+        /// <param name="mediaSource">Media source.</param>
+        /// <param name="videoStream">Video stream.</param>
+        /// <returns>Video stream compatibility errors, if any.</returns>
+        private TranscodeReason GetCompatibilityVideo(MediaOptions options, MediaSourceInfo mediaSource, MediaStream videoStream)
+        {
+            var profile = options.Profile;
+            string container = mediaSource.Container;
+            string videoCodec = videoStream.Codec;
+
+            bool containerSupported = false;
+            bool videoSupported = false;
+
+            foreach (var directPlayProfile in profile.DirectPlayProfiles)
+            {
+                if (directPlayProfile.Type == DlnaProfileType.Video)
+                {
+                    bool profileSupportsContainer = directPlayProfile.SupportsContainer(container);
+
+                    if (!videoSupported && profileSupportsContainer)
+                    {
+                        containerSupported = true;
+                    }
+
+                    if (directPlayProfile.SupportsVideoCodec(videoCodec))
+                    {
+                        videoSupported = true;
+                        containerSupported = profileSupportsContainer;
+
+                        if (containerSupported)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            TranscodeReason failures = default;
+
+            if (!containerSupported)
+            {
+                failures |= TranscodeReason.ContainerNotSupported;
+            }
+
+            if (videoSupported)
+            {
+                failures |= GetCompatibilityVideoCodec(options, mediaSource, container, videoStream);
+            }
+            else
+            {
+                failures |= TranscodeReason.VideoCodecNotSupported;
+            }
+
+            return failures;
+        }
+
+        /// <summary>
+        /// Gets audio stream compatibility errors, if any.
+        /// </summary>
+        /// <param name="options">Media options.</param>
+        /// <param name="mediaSource">The <see cref="MediaSourceInfo"/>.</param>
+        /// <param name="audioStream">The <see cref="MediaStream"/> of the audio stream.</param>
+        /// <param name="isVideo">True if source is video.</param>
+        /// <returns>Audio stream compatibility errors, if any.</returns>
+        private TranscodeReason GetCompatibilityAudio(MediaOptions options, MediaSourceInfo mediaSource, MediaStream audioStream, bool isVideo)
+        {
+            var profile = options.Profile;
+            string container = mediaSource.Container;
+            string audioCodec = audioStream.Codec;
+            DlnaProfileType profileType = isVideo ? DlnaProfileType.Video : DlnaProfileType.Audio;
+
+            bool containerSupported = false;
+            bool audioSupported = false;
+
+            foreach (var directPlayProfile in profile.DirectPlayProfiles)
+            {
+                if (directPlayProfile.Type == profileType)
+                {
+                    bool profileSupportsContainer = directPlayProfile.SupportsContainer(container);
+
+                    if (!audioSupported && profileSupportsContainer)
+                    {
+                        containerSupported = true;
+                    }
+
+                    if (directPlayProfile.SupportsAudioCodec(audioCodec))
+                    {
+                        audioSupported = true;
+                        containerSupported = profileSupportsContainer;
+
+                        if (containerSupported)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            TranscodeReason failures = default;
+
+            if (!containerSupported)
+            {
+                failures |= TranscodeReason.ContainerNotSupported;
+            }
+
+            if (audioSupported)
+            {
+                bool isSecondaryAudio = isVideo ? mediaSource.IsSecondaryAudio(audioStream) ?? false : false;
+
+                failures |= GetCompatibilityAudioCodecDirect(options, mediaSource, container, audioStream, isVideo, isSecondaryAudio);
+            }
+            else
+            {
+                failures |= TranscodeReason.AudioCodecNotSupported;
             }
 
             return failures;

@@ -74,10 +74,38 @@ public class SeasonPathParserTests
     [InlineData("The Wonder Years/[The.Wonder.Years.S04.1080p.PDTV.x264-JCH]", "/The Wonder Years", 4, true)]
     [InlineData("The Wonder Years/The.Wonder.Years [S04][1080p.PDTV.x264-JCH]", "/The Wonder Years", 4, true)]
     [InlineData("The Wonder Years/The Wonder Years Season 01 1080p", "/The Wonder Years", 1, true)]
+    [InlineData("/Drive/My Collection/Video A_BV1ERCpY2Es4", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Video B_BV1xoEq6eEq5", "/Drive/My Collection", null, false)]
 
     public void GetSeasonNumberFromPathTest(string path, string? parentPath, int? seasonNumber, bool isSeasonDirectory)
     {
         var result = SeasonPathParser.Parse(path, parentPath, true, true);
+
+        Assert.Equal(result.SeasonNumber is not null, result.Success);
+        Assert.Equal(seasonNumber, result.SeasonNumber);
+        Assert.Equal(isSeasonDirectory, result.IsSeasonFolder);
+    }
+
+    [Theory]
+    [InlineData("/Drive/300 Collection/300 (2006)", "/Drive/300 Collection", null, false)]
+    [InlineData("/Drive/300 Collection/300 Rise of an Empire", "/Drive/300 Collection", null, false)]
+    [InlineData("/Drive/300 Collection/1", "/Drive/300 Collection", null, false)]
+    [InlineData("/Drive/300 Collection/300 Disc 1", "/Drive/300 Collection", null, false)]
+    [InlineData("/Drive/28 Years Later Collection/28 Days Later", "/Drive/28 Years Later Collection", null, false)]
+    [InlineData("/Drive/28 Years Later Collection/28 Weeks Later (2007)", "/Drive/28 Years Later Collection", null, false)]
+    [InlineData("/Drive/28 Years Later Collection/28 Years Later 2025", "/Drive/28 Years Later Collection", null, false)]
+    [InlineData("/Drive/300 Collection/Season 1", "/Drive/300 Collection", 1, true)]
+    [InlineData("/Drive/28 Years Later Collection/Season 01", "/Drive/28 Years Later Collection", 1, true)]
+    [InlineData("/Drive/300 Collection/S01", "/Drive/300 Collection", 1, true)]
+    [InlineData("/Drive/300 Collection/S1", "/Drive/300 Collection", 1, true)]
+    [InlineData("/Drive/My Collection/Video A_BV1ERCpY2Es4", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Video B_BV1xoEq6eEq5", "/Drive/My Collection", null, false)]
+    [InlineData("/Drive/My Collection/Season 1", "/Drive/My Collection", 1, true)]
+    [InlineData("/Drive/My Collection/S04", "/Drive/My Collection", 4, true)]
+
+    public void GetSeasonNumberFromPathMixedLibraryTest(string path, string? parentPath, int? seasonNumber, bool isSeasonDirectory)
+    {
+        var result = SeasonPathParser.Parse(path, parentPath, false, false);
 
         Assert.Equal(result.SeasonNumber is not null, result.Success);
         Assert.Equal(seasonNumber, result.SeasonNumber);

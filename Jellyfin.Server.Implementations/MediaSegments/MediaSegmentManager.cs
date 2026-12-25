@@ -81,6 +81,8 @@ public class MediaSegmentManager : IMediaSegmentManager
 
             foreach (var provider in providers)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (!await provider.Supports(baseItem).ConfigureAwait(false))
                 {
                     _logger.LogDebug("Media Segment provider {ProviderName} does not support item with path {MediaPath}", provider.Name, baseItem.Path);
@@ -127,12 +129,12 @@ public class MediaSegmentManager : IMediaSegmentManager
                         await existingSegments.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
                     }
 
-                    if (segments.Count == 0 && !requestItem.ExistingSegments.Any())
+                    if (segments.Count == 0 && requestItem.ExistingSegments.Count == 0)
                     {
                         _logger.LogDebug("Media Segment provider {ProviderName} did not find any segments for {MediaPath}", provider.Name, baseItem.Path);
                         continue;
                     }
-                    else if (segments.Count == 0 && requestItem.ExistingSegments.Any())
+                    else if (segments.Count == 0 && requestItem.ExistingSegments.Count > 0)
                     {
                         _logger.LogDebug("Media Segment provider {ProviderName} deleted all segments for {MediaPath}", provider.Name, baseItem.Path);
                         continue;
@@ -145,6 +147,15 @@ public class MediaSegmentManager : IMediaSegmentManager
                         segment.ItemId = baseItem.Id;
                         await CreateSegmentAsync(segment, providerId).ConfigureAwait(false);
                     }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogDebug(ex, "Provider {ProviderName} aborted segment extraction for {MediaPath} due to shutdown", provider.Name, baseItem.Path);
+                    break;
                 }
                 catch (Exception ex)
                 {

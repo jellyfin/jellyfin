@@ -44,6 +44,7 @@ namespace Jellyfin.LiveTv
         private readonly ILocalizationManager _localization;
         private readonly IChannelManager _channelManager;
         private readonly IRecordingsManager _recordingsManager;
+        private readonly IMediaSourceManager _mediaSourceManager;
         private readonly LiveTvDtoService _tvDtoService;
         private readonly ILiveTvService[] _services;
 
@@ -57,6 +58,7 @@ namespace Jellyfin.LiveTv
             ILocalizationManager localization,
             IChannelManager channelManager,
             IRecordingsManager recordingsManager,
+            IMediaSourceManager mediaSourceManager,
             LiveTvDtoService liveTvDtoService,
             IEnumerable<ILiveTvService> services)
         {
@@ -70,6 +72,7 @@ namespace Jellyfin.LiveTv
             _channelManager = channelManager;
             _tvDtoService = liveTvDtoService;
             _recordingsManager = recordingsManager;
+            _mediaSourceManager = mediaSourceManager;
             _services = services.ToArray();
 
             var defaultService = _services.OfType<DefaultLiveTvService>().First();
@@ -176,6 +179,11 @@ namespace Jellyfin.LiveTv
         public async Task<BaseItemDto> GetProgram(string id, CancellationToken cancellationToken, User user = null)
         {
             var program = _libraryManager.GetItemById(id);
+
+            if (program is null)
+            {
+                return null;
+            }
 
             var dto = _dtoService.GetBaseItemDto(program, new DtoOptions(), user);
 
@@ -788,9 +796,9 @@ namespace Jellyfin.LiveTv
 
             foreach (var i in timers)
             {
-                var program = string.IsNullOrEmpty(i.Item1.ProgramId) ?
-                    null :
-                    _libraryManager.GetItemById(_tvDtoService.GetInternalProgramId(i.Item1.ProgramId)) as LiveTvProgram;
+                var program = string.IsNullOrEmpty(i.Item1.ProgramId)
+                    ? null
+                    : _libraryManager.GetItemById(_tvDtoService.GetInternalProgramId(i.Item1.ProgramId)) as LiveTvProgram;
 
                 var channel = string.IsNullOrEmpty(i.Item1.ChannelId) ? null : _libraryManager.GetItemById(_tvDtoService.GetInternalChannelId(i.Item2.Name, i.Item1.ChannelId));
 
@@ -882,15 +890,15 @@ namespace Jellyfin.LiveTv
 
             if (string.Equals(query.SortBy, "Priority", StringComparison.OrdinalIgnoreCase))
             {
-                timers = query.SortOrder == SortOrder.Descending ?
-                    timers.OrderBy(i => i.Item1.Priority).ThenByStringDescending(i => i.Item1.Name) :
-                    timers.OrderByDescending(i => i.Item1.Priority).ThenByString(i => i.Item1.Name);
+                timers = query.SortOrder == SortOrder.Descending
+                    ? timers.OrderBy(i => i.Item1.Priority).ThenByStringDescending(i => i.Item1.Name)
+                    : timers.OrderByDescending(i => i.Item1.Priority).ThenByString(i => i.Item1.Name);
             }
             else
             {
-                timers = query.SortOrder == SortOrder.Descending ?
-                    timers.OrderByStringDescending(i => i.Item1.Name) :
-                    timers.OrderByString(i => i.Item1.Name);
+                timers = query.SortOrder == SortOrder.Descending
+                    ? timers.OrderByStringDescending(i => i.Item1.Name)
+                    : timers.OrderByString(i => i.Item1.Name);
             }
 
             var returnArray = timers
@@ -920,15 +928,15 @@ namespace Jellyfin.LiveTv
 
             if (string.Equals(query.SortBy, "Priority", StringComparison.OrdinalIgnoreCase))
             {
-                timers = query.SortOrder == SortOrder.Descending ?
-                    timers.OrderBy(i => i.Item1.Priority).ThenByStringDescending(i => i.Item1.Name) :
-                    timers.OrderByDescending(i => i.Item1.Priority).ThenByString(i => i.Item1.Name);
+                timers = query.SortOrder == SortOrder.Descending
+                    ? timers.OrderBy(i => i.Item1.Priority).ThenByStringDescending(i => i.Item1.Name)
+                    : timers.OrderByDescending(i => i.Item1.Priority).ThenByString(i => i.Item1.Name);
             }
             else
             {
-                timers = query.SortOrder == SortOrder.Descending ?
-                    timers.OrderByStringDescending(i => i.Item1.Name) :
-                    timers.OrderByString(i => i.Item1.Name);
+                timers = query.SortOrder == SortOrder.Descending
+                    ? timers.OrderByStringDescending(i => i.Item1.Name)
+                    : timers.OrderByString(i => i.Item1.Name);
             }
 
             var returnArray = timers
@@ -956,17 +964,19 @@ namespace Jellyfin.LiveTv
 
             var channelIds = items.Select(i => i.Channel.Id).Distinct().ToArray();
 
-            var programs = options.AddCurrentProgram ? _libraryManager.GetItemList(new InternalItemsQuery(user)
-            {
-                IncludeItemTypes = [BaseItemKind.LiveTvProgram],
-                ChannelIds = channelIds,
-                MaxStartDate = now,
-                MinEndDate = now,
-                Limit = channelIds.Length,
-                OrderBy = [(ItemSortBy.StartDate, SortOrder.Ascending)],
-                TopParentIds = [GetInternalLiveTvFolder(CancellationToken.None).Id],
-                DtoOptions = options
-            }) : new List<BaseItem>();
+            var programs = options.AddCurrentProgram
+                ? _libraryManager.GetItemList(new InternalItemsQuery(user)
+                {
+                    IncludeItemTypes = [BaseItemKind.LiveTvProgram],
+                    ChannelIds = channelIds,
+                    MaxStartDate = now,
+                    MinEndDate = now,
+                    Limit = channelIds.Length,
+                    OrderBy = [(ItemSortBy.StartDate, SortOrder.Ascending)],
+                    TopParentIds = [GetInternalLiveTvFolder(CancellationToken.None).Id],
+                    DtoOptions = options
+                })
+                : new List<BaseItem>();
 
             RemoveFields(options);
 
@@ -980,6 +990,13 @@ namespace Jellyfin.LiveTv
                 dto.Number = channel.Number;
                 dto.ChannelNumber = channel.Number;
                 dto.ChannelType = channel.ChannelType;
+
+                var activeStreamCount = _mediaSourceManager.GetLiveStreams(channel.Id).Sum(i => i.ConsumerCount);
+
+                if (activeStreamCount > 0)
+                {
+                    dto.ActiveStreamCount = activeStreamCount;
+                }
 
                 currentChannelsDict[dto.Id] = dto;
 
@@ -1223,6 +1240,14 @@ namespace Jellyfin.LiveTv
                 .Where(IsLiveTvEnabled);
         }
 
+        /// <inheritdoc />
+        public bool IsEnabledForUser(User user)
+        {
+            ArgumentNullException.ThrowIfNull(user);
+
+            return IsLiveTvEnabled(user);
+        }
+
         /// <summary>
         /// Resets the tuner.
         /// </summary>
@@ -1256,7 +1281,7 @@ namespace Jellyfin.LiveTv
 
         public Folder GetInternalLiveTvFolder(CancellationToken cancellationToken)
         {
-            var name = _localization.GetLocalizedString("HeaderLiveTV");
+            var name = _localization.GetServerLocalizedString("HeaderLiveTV");
             return _libraryManager.GetNamedView(name, CollectionType.livetv, name);
         }
 

@@ -2,6 +2,8 @@ using System;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Jellyfin.Api.Models.StartupDtos;
+using Jellyfin.Data;
+using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
@@ -20,6 +22,9 @@ namespace Jellyfin.Api.Controllers;
 [Authorize(Policy = Policies.FirstTimeSetupOrElevated)]
 public class StartupController : BaseJellyfinApiController
 {
+    // only exists for backwards compatibility on the user endpoints
+    private const string DefaultUsername = "jellyfin";
+
     private readonly IWritableOptions<ServerConfiguration> _serverConfig;
     private readonly IWritableOptions<NetworkConfiguration> _networkConfig;
     private readonly IUserManager _userManager;
@@ -47,6 +52,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("Complete")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use CreateUser")]
     public ActionResult CompleteWizard()
     {
         _serverConfig.Update(c => c.IsStartupWizardCompleted = true);
@@ -60,7 +66,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>An <see cref="OkResult"/> containing the initial startup wizard configuration.</returns>
     [HttpGet("Configuration")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [Obsolete("Use configuration endpoints")]
+    [Obsolete("Use GetConfiguration")]
     public ActionResult<StartupConfigurationDto> GetStartupConfiguration()
     {
         return new StartupConfigurationDto
@@ -80,7 +86,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("Configuration")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [Obsolete("Use configuration endpoints")]
+    [Obsolete("Use UpdateConfiguration")]
     public ActionResult UpdateInitialConfiguration([FromBody, Required] StartupConfigurationDto startupConfiguration)
     {
         _serverConfig.Update(c =>
@@ -101,7 +107,7 @@ public class StartupController : BaseJellyfinApiController
     /// <returns>A <see cref="NoContentResult"/> indicating success.</returns>
     [HttpPost("RemoteAccess")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [Obsolete("Use configuration endpoints")]
+    [Obsolete("Use UpdateNamedConfiguration")]
     public ActionResult SetRemoteAccess([FromBody, Required] StartupRemoteAccessDto startupRemoteAccessDto)
     {
         _networkConfig.Update(c => c.EnableRemoteAccess = startupRemoteAccessDto.EnableRemoteAccess);
@@ -116,15 +122,12 @@ public class StartupController : BaseJellyfinApiController
     [HttpGet("User")]
     [HttpGet("FirstUser", Name = "GetFirstUser_2")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    [Obsolete("Use authentication endpoints")]
+    [Obsolete("Use CreateUser")]
     public async Task<StartupUserDto> GetFirstUser()
     {
-        // TODO: Remove this method when startup wizard no longer requires an existing user.
-        await _userManager.InitializeAsync().ConfigureAwait(false);
-        var user = _userManager.GetFirstUser() ?? throw new InvalidOperationException("No user exists after initialization.");
         return new StartupUserDto
         {
-            Name = user.Username
+            Name = _userManager.GetFirstUser()?.Username ?? DefaultUsername
         };
     }
 
@@ -139,12 +142,13 @@ public class StartupController : BaseJellyfinApiController
     /// </returns>
     [HttpPost("User")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [Obsolete("Use CreateUser")]
     public async Task<ActionResult> UpdateStartupUser([FromBody] StartupUserDto startupUserDto)
     {
-        var user = _userManager.GetFirstUser();
-        if (user is null)
+        var user = _userManager.GetUserByName(startupUserDto.Name ?? DefaultUsername);
+        if (user is not null)
         {
-            return NotFound();
+            return Forbid();
         }
 
         if (string.IsNullOrWhiteSpace(startupUserDto.Password))
@@ -152,11 +156,10 @@ public class StartupController : BaseJellyfinApiController
             return BadRequest("Password must not be empty");
         }
 
-        if (startupUserDto.Name is not null)
-        {
-            user.Username = startupUserDto.Name;
-        }
-
+        user = await _userManager.CreateUserAsync(startupUserDto.Name ?? DefaultUsername).ConfigureAwait(false);
+        user.SetPermission(PermissionKind.EnableContentDeletion, true);
+        user.SetPermission(PermissionKind.EnableRemoteControlOfOtherUsers, true);
+        user.SetPermission(PermissionKind.IsAdministrator, true);
         await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
 
         if (!string.IsNullOrEmpty(startupUserDto.Password))

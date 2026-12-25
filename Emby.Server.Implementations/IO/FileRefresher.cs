@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using Emby.Server.Implementations.Library;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
@@ -110,6 +111,11 @@ namespace Emby.Server.Implementations.IO
 
             lock (_timerLock)
             {
+                if (_disposed)
+                {
+                    return;
+                }
+
                 paths = _affectedPaths.ToList();
             }
 
@@ -130,11 +136,12 @@ namespace Emby.Server.Implementations.IO
 
         private void ProcessPathChanges(List<string> paths)
         {
-            IEnumerable<BaseItem> itemsToRefresh = paths
+            var itemsToRefresh = paths
                 .Distinct()
-                .Select(GetAffectedBaseItem)
-                .Where(item => item is not null)
-                .DistinctBy(x => x!.Id)!;  // Removed null values in the previous .Where()
+                .Select(TryGetAffectedBaseItem)
+                .OfType<BaseItem>()
+                .DistinctBy(x => x.Id)
+                .ToList();
 
             foreach (var item in itemsToRefresh)
             {
@@ -156,6 +163,19 @@ namespace Emby.Server.Implementations.IO
             }
         }
 
+        private BaseItem? TryGetAffectedBaseItem(string path)
+        {
+            try
+            {
+                return GetAffectedBaseItem(path);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error finding the item affected by changes to {Path}", path);
+                return null;
+            }
+        }
+
         /// <summary>
         /// Gets the affected base item.
         /// </summary>
@@ -169,7 +189,43 @@ namespace Emby.Server.Implementations.IO
             {
                 item = _libraryManager.FindByPath(path, null);
 
-                path = System.IO.Path.GetDirectoryName(path) ?? string.Empty;
+                if (item is null)
+                {
+                    var parentDir = System.IO.Path.GetDirectoryName(path) ?? string.Empty;
+
+                    // If this path is an untracked directory, look for a known media
+                    // file inside it (eg. a movie file in a movie folder). This prevents
+                    // walking all the way up to the library root when intermediate
+                    // directories like movie folders are not tracked in the DB.
+                    if (!string.IsNullOrEmpty(parentDir) && Directory.Exists(path))
+                    {
+                        try
+                        {
+                            foreach (var file in Directory.EnumerateFiles(path))
+                            {
+                                if (IgnorePatterns.ShouldIgnore(file))
+                                {
+                                    continue;
+                                }
+
+                                var childItem = _libraryManager.FindByPath(file, false);
+                                if (childItem is not null)
+                                {
+                                    item = childItem.OwnerId.Equals(Guid.Empty)
+                                        ? childItem
+                                        : _libraryManager.GetItemById(childItem.OwnerId) ?? childItem;
+                                    break;
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogDebug(ex, "Error enumerating files in {Path}", path);
+                        }
+                    }
+
+                    path = parentDir;
+                }
             }
 
             if (item is not null)

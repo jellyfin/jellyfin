@@ -44,7 +44,8 @@ namespace Emby.Server.Implementations.Configuration
                 ["branding"] = (typeof(BrandingOptions), "BrandingOptions", "branding.json"),
                 ["database"] = (typeof(DatabaseConfigurationOptions), "DatabaseConfiguration", "database.json"),
                 ["livetv"] = (typeof(LiveTvOptions), "LiveTvOptions", "livetv.json"),
-                ["xbmcmetadata"] = (typeof(XbmcMetadataOptions), "XbmcMetadataOptions", "xbmcmetadata.json")
+                ["xbmcmetadata"] = (typeof(XbmcMetadataOptions), "XbmcMetadataOptions", "xbmcmetadata.json"),
+                ["metadata"] = (typeof(MetadataConfiguration), "MetadataConfiguration", "metadata.json")
             };
 
         private readonly ConcurrentDictionary<string, object> _configurations = new(StringComparer.OrdinalIgnoreCase);

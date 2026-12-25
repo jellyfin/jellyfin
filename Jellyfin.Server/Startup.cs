@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -6,6 +7,7 @@ using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
 using Emby.Server.Implementations.EntryPoints;
+using Emby.Server.Implementations.Localization;
 using Jellyfin.Api.Middleware;
 using Jellyfin.Database.Implementations;
 using Jellyfin.LiveTv.Extensions;
@@ -17,6 +19,7 @@ using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Extensions;
 using Jellyfin.Server.HealthChecks;
 using Jellyfin.Server.Implementations.Extensions;
+using Jellyfin.Server.Implementations.Users;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
@@ -25,6 +28,7 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.XbmcMetadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -71,9 +75,11 @@ namespace Jellyfin.Server
                 options.HttpsPort = _serverApplicationHost.HttpsPort;
             });
 
+            var serverConfiguration = _configuration.GetSection(JellyfinConfigurationConstants.ServerConfigurationKey).Get<ServerConfiguration>() ?? new ServerConfiguration();
             services.AddJellyfinApi(
                 _serverApplicationHost.GetApiPluginAssemblies(),
-                _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).Get<NetworkConfiguration>() ?? new NetworkConfiguration());
+                _configuration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).Get<NetworkConfiguration>() ?? new NetworkConfiguration(),
+                serverConfiguration);
             services.AddJellyfinDbContext(_configuration, _applicationPaths);
             services.AddJellyfinApiSwagger();
 
@@ -138,12 +144,32 @@ namespace Jellyfin.Server
                 _configuration,
                 _applicationPaths.ConfigurationDirectoryPath);
 
+            var serverUICulture = serverConfiguration.UICulture;
+            if (string.IsNullOrEmpty(serverUICulture))
+            {
+                serverUICulture = "en-US";
+            }
+
+            CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo(serverUICulture);
+
+            services.Configure<RequestLocalizationOptions>(options =>
+            {
+                var supportedUICultures = LocalizationManager.GetSupportedUICultures();
+                options.SupportedCultures = supportedUICultures;
+                options.SupportedUICultures = supportedUICultures;
+                options.DefaultRequestCulture = new RequestCulture(serverUICulture);
+                options.ApplyCurrentCultureToResponseHeaders = true;
+                options.FallBackToParentCultures = true;
+                options.FallBackToParentUICultures = true;
+            });
+
             services.AddHostedService<RecordingsHost>();
             services.AddHostedService<AutoDiscoveryHost>();
             services.AddHostedService<NfoUserDataSaver>();
             services.AddHostedService<LibraryChangedNotifier>();
             services.AddHostedService<UserDataChangeNotifier>();
             services.AddHostedService<RecordingNotifier>();
+            services.AddHostedService<DeviceAccessHost>();
         }
 
         /// <summary>
@@ -178,6 +204,8 @@ namespace Jellyfin.Server
                 mainApp.UseResponseCompression();
 
                 mainApp.UseCors();
+
+                mainApp.UseRequestLocalization();
 
                 if (config.RequireHttps && _serverApplicationHost.ListenWithHttps)
                 {

@@ -81,6 +81,10 @@ public static class JellyfinOptionsServiceCollectionExtensions
             .AddWritableConfigEntry<XbmcMetadataOptions>(
                 configuration,
                 JellyfinConfigurationConstants.XbmcMetadataOptionsKey,
-                Path.Combine(configDir, JellyfinConfigurationConstants.XbmcMetadataJsonFile));
+                Path.Combine(configDir, JellyfinConfigurationConstants.XbmcMetadataJsonFile))
+            .AddWritableConfigEntry<MetadataConfiguration>(
+                configuration,
+                JellyfinConfigurationConstants.MetadataConfigurationKey,
+                Path.Combine(configDir, JellyfinConfigurationConstants.MetadataJsonFile));
     }
 }

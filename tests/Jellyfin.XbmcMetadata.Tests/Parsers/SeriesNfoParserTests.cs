@@ -45,6 +45,7 @@ namespace Jellyfin.XbmcMetadata.Tests.Parsers
             var item = result.Item;
 
             Assert.Equal("American Gods", item.OriginalTitle);
+            Assert.Equal("en", item.OriginalLanguage);
             Assert.Equal(string.Empty, item.Tagline);
             Assert.Equal(0, item.RunTimeTicks);
             Assert.Equal("46639", item.ProviderIds[MetadataProvider.Tmdb.ToString()]);

@@ -201,14 +201,22 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                await SaveToFileAsync(memoryStream, path).ConfigureAwait(false);
+                await SaveToFileAsync(memoryStream, path, cancellationToken).ConfigureAwait(false);
             }
         }
 
-        private async Task SaveToFileAsync(Stream stream, string path)
+        private async Task SaveToFileAsync(Stream stream, string path, CancellationToken cancellationToken)
         {
             var directory = Path.GetDirectoryName(path) ?? throw new ArgumentException($"Provided path ({path}) is not valid.", nameof(path));
             Directory.CreateDirectory(directory);
+
+            // Compare byte-for-byte before proceeding.
+            if (File.Exists(path) && await stream.IsFileIdenticalAsync(path, cancellationToken).ConfigureAwait(false))
+            {
+                return; // Don't save since .nfo is unchanged.
+            }
+
+            stream.Position = 0;
 
             // On Windows, saving the file will fail if the file is hidden or readonly
             FileSystem.SetAttributes(path, false, false);
@@ -225,7 +233,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
             var filestream = new FileStream(path, fileStreamOptions);
             await using (filestream.ConfigureAwait(false))
             {
-                await stream.CopyToAsync(filestream).ConfigureAwait(false);
+                await stream.CopyToAsync(filestream, cancellationToken).ConfigureAwait(false);
             }
 
             if (ServerConfig.Value.SaveMetadataHidden)
@@ -539,7 +547,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
                 writer.WriteElementString("rating", item.CommunityRating.Value.ToString(CultureInfo.InvariantCulture));
             }
 
-            if (item.ProductionYear.HasValue)
+            if (item.ProductionYear is not null)
             {
                 writer.WriteElementString("year", item.ProductionYear.Value.ToString(CultureInfo.InvariantCulture));
             }
@@ -777,7 +785,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
             if (options.SaveImagePathsInNfo)
             {
-                AddImages(item, writer, libraryManager);
+                AddImages(item, writer);
             }
 
             AddUserData(item, writer, userManager, userDataRepo, options);
@@ -834,7 +842,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
             return url.Replace(YouTubeWatchUrl, "plugin://plugin.video.youtube/play/?video_id=", StringComparison.OrdinalIgnoreCase);
         }
 
-        private void AddImages(BaseItem item, XmlWriter writer, ILibraryManager libraryManager)
+        private void AddImages(BaseItem item, XmlWriter writer)
         {
             writer.WriteStartElement("art");
 
@@ -842,12 +850,12 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
             if (image is not null)
             {
-                writer.WriteElementString("poster", GetImagePathToSave(image, libraryManager));
+                writer.WriteElementString("poster", image.Path);
             }
 
             foreach (var backdrop in item.GetImages(ImageType.Backdrop).OrderBy(b => b.Path?.Trim()))
             {
-                writer.WriteElementString("fanart", GetImagePathToSave(backdrop, libraryManager));
+                writer.WriteElementString("fanart", backdrop.Path);
             }
 
             writer.WriteEndElement();
@@ -962,24 +970,12 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
                     if (image is not null)
                     {
-                        writer.WriteElementString(
-                            "thumb",
-                            GetImagePathToSave(image, libraryManager));
+                        writer.WriteElementString("thumb", image.Path);
                     }
                 }
 
                 writer.WriteEndElement();
             }
-        }
-
-        private string GetImagePathToSave(ItemImageInfo image, ILibraryManager libraryManager)
-        {
-            if (!image.IsLocalFile)
-            {
-                return image.Path;
-            }
-
-            return libraryManager.GetPathAfterNetworkSubstitution(image.Path);
         }
 
         private void AddCustomTags(string path, IReadOnlyCollection<string> xmlTagsUsed, XmlWriter writer, ILogger<BaseNfoSaver> logger)

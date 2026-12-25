@@ -26,6 +26,9 @@ public static class JellyfinConfigurationConstants
     /// <summary>JSON file name for <see cref="MediaBrowser.Model.Configuration.XbmcMetadataOptions"/>.</summary>
     public const string XbmcMetadataJsonFile = "xbmcmetadata.json";
 
+    /// <summary>JSON file name for <see cref="MediaBrowser.Model.Configuration.MetadataConfiguration"/>.</summary>
+    public const string MetadataJsonFile = "metadata.json";
+
     /// <summary>Top-level JSON section key for <see cref="MediaBrowser.Model.Configuration.ServerConfiguration"/>.</summary>
     public const string ServerConfigurationKey = "ServerConfiguration";
 
@@ -46,4 +49,7 @@ public static class JellyfinConfigurationConstants
 
     /// <summary>Top-level JSON section key for <see cref="MediaBrowser.Model.Configuration.XbmcMetadataOptions"/>.</summary>
     public const string XbmcMetadataOptionsKey = "XbmcMetadataOptions";
+
+    /// <summary>Top-level JSON section key for <see cref="MediaBrowser.Model.Configuration.MetadataConfiguration"/>.</summary>
+    public const string MetadataConfigurationKey = "MetadataConfiguration";
 }

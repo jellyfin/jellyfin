@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
+using Jellyfin.Extensions;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -25,6 +26,8 @@ using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PDFtoImage;
+using SharpCompress.Archives;
 
 namespace MediaBrowser.Providers.MediaInfo
 {
@@ -38,12 +41,14 @@ namespace MediaBrowser.Providers.MediaInfo
         ICustomMetadataProvider<Video>,
         ICustomMetadataProvider<Audio>,
         ICustomMetadataProvider<AudioBook>,
+        ICustomMetadataProvider<Book>,
         IHasOrder,
         IForcedProvider,
         IPreRefreshProvider,
         IHasItemChangeMonitor
     {
         private readonly ILogger<ProbeProvider> _logger;
+        private readonly NamingOptions _namingOptions;
         private readonly AudioResolver _audioResolver;
         private readonly SubtitleResolver _subtitleResolver;
         private readonly LyricResolver _lyricResolver;
@@ -85,6 +90,7 @@ namespace MediaBrowser.Providers.MediaInfo
             IMediaStreamRepository mediaStreamRepository)
         {
             _logger = loggerFactory.CreateLogger<ProbeProvider>();
+            _namingOptions = namingOptions;
             _audioResolver = new AudioResolver(loggerFactory.CreateLogger<AudioResolver>(), localization, mediaEncoder, fileSystem, namingOptions);
             _subtitleResolver = new SubtitleResolver(loggerFactory.CreateLogger<SubtitleResolver>(), localization, mediaEncoder, fileSystem, namingOptions);
             _lyricResolver = new LyricResolver(loggerFactory.CreateLogger<LyricResolver>(), localization, mediaEncoder, fileSystem, namingOptions);
@@ -140,6 +146,12 @@ namespace MediaBrowser.Providers.MediaInfo
                 }
             }
 
+            if (IsMissingMediaInfo(item))
+            {
+                _logger.LogDebug("Refreshing {ItemPath} because it has no media information.", item.Path);
+                return true;
+            }
+
             if (video is not null
                 && item.SupportsLocalMetadata
                 && !video.IsPlaceHolder)
@@ -171,6 +183,25 @@ namespace MediaBrowser.Providers.MediaInfo
             }
 
             return false;
+        }
+
+        private static bool IsMissingMediaInfo(BaseItem item)
+        {
+            if (item.RunTimeTicks.HasValue
+                || item.TotalBitrate.HasValue
+                || item.IsVirtualItem
+                || item.IsShortcut
+                || !item.IsFileProtocol)
+            {
+                return false;
+            }
+
+            return item switch
+            {
+                Video video => !video.IsPlaceHolder && video.IsCompleteMedia,
+                Audio => true,
+                _ => false
+            };
         }
 
         /// <inheritdoc />
@@ -213,6 +244,50 @@ namespace MediaBrowser.Providers.MediaInfo
         public Task<ItemUpdateType> FetchAsync(AudioBook item, MetadataRefreshOptions options, CancellationToken cancellationToken)
         {
             return FetchAudioInfo(item, options, cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<ItemUpdateType> FetchAsync(Book item, MetadataRefreshOptions options, CancellationToken cancellationToken)
+        {
+            if (item.IsVirtualItem || !item.IsFileProtocol)
+            {
+                return _cachedTask;
+            }
+
+            long pageCount;
+            var extension = Path.GetExtension(item.Path);
+
+            if (_namingOptions.ComicFileExtensions.Contains(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                // SharpCompress is required to support non-ZIP archives
+                using var stream = File.OpenRead(item.Path);
+                using var archive = ArchiveFactory.OpenArchive(stream);
+                pageCount = archive.Entries.Count(e => !e.IsDirectory);
+            }
+            else if (string.Equals(extension, ".pdf", StringComparison.OrdinalIgnoreCase))
+            {
+#pragma warning disable CA1416
+                using var stream = File.OpenRead(item.Path);
+                pageCount = Conversion.GetPageCount(stream);
+#pragma warning restore CA1416
+            }
+            else if (_namingOptions.ArchiveHtmlFileExtensions.Contains(extension, StringComparison.OrdinalIgnoreCase))
+            {
+                // TODO process CFI and store as a string when multiple progress types are supported
+                // current progress value is percentage stored as a proportion of one second worth of ticks
+                item.RunTimeTicks = TimeSpan.TicksPerSecond;
+                return Task.FromResult(ItemUpdateType.MetadataImport);
+            }
+            else
+            {
+                return _cachedTask;
+            }
+
+            // TODO use page count without modification when multiple progress types are supported
+            // book players report page count and the web client multiplies that value by 10000 to convert the expected milliseconds into ticks
+            item.RunTimeTicks = pageCount * 10000;
+
+            return Task.FromResult(ItemUpdateType.MetadataImport);
         }
 
         /// <summary>
@@ -266,7 +341,7 @@ namespace MediaBrowser.Providers.MediaInfo
         {
             var shortcutPath = File.ReadAllLines(item.Path)
                 .Select(NormalizeStrmLine)
-                .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i) && !i.StartsWith('#'));
+                .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i) && !i.StartsWith('#', StringComparison.Ordinal));
 
             if (string.IsNullOrWhiteSpace(shortcutPath))
             {

@@ -1,10 +1,12 @@
 using Jellyfin.Api.Controllers;
-using Jellyfin.Server.Implementations.SystemBackupService;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.ClientEvent;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -24,6 +26,8 @@ namespace Jellyfin.Api.Tests.Controllers
                 Mock.Of<ILogger<SystemController>>(),
                 Mock.Of<IServerApplicationHost>(),
                 Mock.Of<IServerApplicationPaths>(),
+                Mock.Of<IOptionsMonitor<ServerConfiguration>>(),
+                Mock.Of<IClientEventLogger>(),
                 mockFileSystem.Object,
                 Mock.Of<INetworkManager>(),
                 Mock.Of<ISystemManager>());

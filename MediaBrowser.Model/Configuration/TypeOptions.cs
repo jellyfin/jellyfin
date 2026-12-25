@@ -1,7 +1,6 @@
 #nullable disable
 #pragma warning disable CS1591
 
-using System;
 using System.Collections.Generic;
 using MediaBrowser.Model.Entities;
 
@@ -304,11 +303,13 @@ namespace MediaBrowser.Model.Configuration
 
         public TypeOptions()
         {
-            MetadataFetchers = Array.Empty<string>();
-            MetadataFetcherOrder = Array.Empty<string>();
-            ImageFetchers = Array.Empty<string>();
-            ImageFetcherOrder = Array.Empty<string>();
-            ImageOptions = Array.Empty<ImageOption>();
+            MetadataFetchers = [];
+            MetadataFetcherOrder = [];
+            ImageFetchers = [];
+            ImageFetcherOrder = [];
+            ImageOptions = [];
+            SimilarItemProviders = [];
+            SimilarItemProviderOrder = [];
         }
 
         public string Type { get; set; }
@@ -322,6 +323,10 @@ namespace MediaBrowser.Model.Configuration
         public string[] ImageFetcherOrder { get; set; }
 
         public ImageOption[] ImageOptions { get; set; }
+
+        public string[] SimilarItemProviders { get; set; }
+
+        public string[] SimilarItemProviderOrder { get; set; }
 
         public ImageOption GetImageOptions(ImageType type)
         {
