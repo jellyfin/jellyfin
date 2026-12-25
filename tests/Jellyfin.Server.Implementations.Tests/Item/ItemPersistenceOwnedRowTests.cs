@@ -123,6 +123,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
             {
                 var movie = CreateMovie(Guid.NewGuid());
                 movie.Genres = [$"Genre {i}"];
+                movie.Tags = [$"Tag {i}"];
                 return movie;
             })
             .ToList();
@@ -133,6 +134,7 @@ public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
         using var ctx = CreateDbContext();
         Assert.Equal(Count, ctx.BaseItems.Count(e => e.Type == "MediaBrowser.Controller.Entities.Movies.Movie"));
         Assert.Equal(Count, ctx.ItemValuesMap.Count());
+        Assert.Equal(Count, ctx.BaseItemTags.Count());
     }
 
     [Fact]
