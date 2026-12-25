@@ -824,7 +824,21 @@ namespace Emby.Server.Implementations
             // Return the host in the HTTP request as the API URL if not configured otherwise
             if (ConfigurationManager.GetNetworkConfiguration().EnablePublishedServerUriByRequest)
             {
-                return GetLocalApiUrl(request.Host.Host, request.Scheme);
+                int requestPort = request.Host.Port ?? -1;
+                if ((requestPort == 80 && string.Equals(request.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                    || (requestPort == 443 && string.Equals(request.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+                {
+                    requestPort = -1;
+                }
+
+                // The client may have used a reverse proxy or a mapped port, so this address does not have to match a local binding.
+                return new UriBuilder
+                {
+                    Scheme = request.Scheme,
+                    Host = request.Host.Host,
+                    Port = requestPort,
+                    Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
+                }.ToString().TrimEnd('/');
             }
 
             return GetSmartApiUrl(request.HttpContext.Connection.RemoteIpAddress ?? IPAddress.Loopback);
