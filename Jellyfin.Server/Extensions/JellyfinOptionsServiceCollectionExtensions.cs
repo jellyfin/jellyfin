@@ -35,7 +35,8 @@ public static class JellyfinOptionsServiceCollectionExtensions
                 sp.GetRequiredService<IOptionsMonitor<TModel>>(),
                 (IConfigurationRoot)sp.GetRequiredService<IConfiguration>(),
                 sectionName,
-                filePath))
+                filePath,
+                sp.GetServices<IWritableOptionsValidator<TModel>>()))
             // The default IOptions<T> keeps the first value it reads, so saved changes would need a restart.
             .AddSingleton<IOptions<TModel>>(sp => sp.GetRequiredService<IWritableOptions<TModel>>());
     }
@@ -57,6 +58,7 @@ public static class JellyfinOptionsServiceCollectionExtensions
     {
         // Bind the four core config sections from the JSON files.
         return services
+            .AddSingleton<IWritableOptionsValidator<ServerConfiguration>, ServerPathsValidator>()
             .AddWritableConfigEntry<ServerConfiguration>(
                 configuration,
                 JellyfinConfigurationConstants.ServerConfigurationKey,

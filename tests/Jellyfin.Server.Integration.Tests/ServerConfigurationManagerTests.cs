@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -67,6 +68,42 @@ public sealed class ServerConfigurationManagerTests : IClassFixture<JellyfinAppl
         manager.SaveConfiguration();
 
         Assert.Equal("de", options.Value.PreferredMetadataLanguage);
+    }
+
+    [Fact]
+    public void ReplaceConfiguration_MissingMetadataPath_IsRejected()
+    {
+        var manager = _factory.Services.GetRequiredService<IServerConfigurationManager>();
+        var missingPath = Path.Combine(manager.ApplicationPaths.ProgramDataPath, "missing");
+
+        Assert.Throws<DirectoryNotFoundException>(() => manager.ReplaceConfiguration(new ServerConfiguration { MetadataPath = missingPath }));
+
+        Assert.NotEqual(missingPath, manager.Configuration.MetadataPath);
+    }
+
+    [Fact]
+    public void Reload_UnusablePathInFile_DoesNotThrow()
+    {
+        var paths = _factory.Services.GetRequiredService<IApplicationPaths>();
+        var configuration = (IConfigurationRoot)_factory.Services.GetRequiredService<IConfiguration>();
+        var settingsFile = Path.Combine(paths.ConfigurationDirectoryPath, "system.json");
+        _factory.Services.GetRequiredService<IWritableOptions<ServerConfiguration>>().Update(_ => { });
+        var original = File.ReadAllText(settingsFile);
+
+        try
+        {
+            // A folder can't be created below a file.
+            var settings = JsonNode.Parse(original)!;
+            settings[nameof(ServerConfiguration)]![nameof(ServerConfiguration.MetadataPath)] = Path.Combine(settingsFile, "metadata");
+            File.WriteAllText(settingsFile, settings.ToJsonString());
+
+            Assert.Null(Record.Exception(configuration.Reload));
+        }
+        finally
+        {
+            File.WriteAllText(settingsFile, original);
+            configuration.Reload();
+        }
     }
 
     private JsonNode ReadSettings(string fileName, string sectionKey)

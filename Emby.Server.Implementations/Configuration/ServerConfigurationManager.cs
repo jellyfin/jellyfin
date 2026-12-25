@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -115,7 +114,7 @@ namespace Emby.Server.Implementations.Configuration
         public void ReplaceConfiguration(BaseApplicationConfiguration newConfiguration)
         {
             ArgumentNullException.ThrowIfNull(newConfiguration);
-            ValidateCachePath(newConfiguration);
+            new ServerPathsValidator().Validate(Configuration, (ServerConfiguration)newConfiguration);
             _commonConfiguration = newConfiguration;
             SaveConfiguration();
         }
@@ -220,8 +219,8 @@ namespace Emby.Server.Implementations.Configuration
         {
             _configuration = configuration;
             _configurationRoot = configuration as IConfigurationRoot;
-            ChangeToken.OnChange(configuration.GetReloadToken, ClearLoadedConfigurations);
-            ClearLoadedConfigurations();
+            ChangeToken.OnChange(configuration.GetReloadToken, OnConfigurationReloaded);
+            OnConfigurationReloaded();
         }
 
         /// <summary>
@@ -242,6 +241,29 @@ namespace Emby.Server.Implementations.Configuration
                     ConfigurationType = pair.Value.Type
                 })
                 .ToArray();
+        }
+
+        private void OnConfigurationReloaded()
+        {
+            ClearLoadedConfigurations();
+
+            try
+            {
+                // Every saved setting reloads the configuration, so only a changed cache path is set again.
+                var cachePath = CommonConfiguration.CachePath;
+                if (!string.IsNullOrWhiteSpace(cachePath)
+                    && !string.Equals(cachePath, _applicationPaths.CachePath, StringComparison.Ordinal))
+                {
+                    UpdateCachePath();
+                }
+
+                UpdateMetadataPath();
+            }
+            catch (Exception ex)
+            {
+                // A file edited by hand is reloaded on the thread of the file watcher, where an exception would end the server.
+                _logger.LogError(ex, "Error applying the configured cache and metadata paths");
+            }
         }
 
         private void ClearLoadedConfigurations()
@@ -375,33 +397,7 @@ namespace Emby.Server.Implementations.Configuration
             _logger.LogInformation("Setting cache path: {Path}", cachePath);
             ((BaseApplicationPaths)_applicationPaths).CachePath = cachePath;
             _applicationPaths.CreateAndCheckMarker(((BaseApplicationPaths)_applicationPaths).CachePath, "cache");
-        }
-
-        private void ValidateCachePath(BaseApplicationConfiguration newConfiguration)
-        {
-            var newPath = newConfiguration.CachePath;
-
-            if (!string.IsNullOrWhiteSpace(newPath)
-                && !string.Equals(CommonConfiguration.CachePath ?? string.Empty, newPath, StringComparison.Ordinal))
-            {
-                if (!Directory.Exists(newPath))
-                {
-                    throw new DirectoryNotFoundException(
-                        string.Format(
-                            CultureInfo.InvariantCulture,
-                            "{0} does not exist.",
-                            newPath));
-                }
-
-                EnsureWriteAccess(newPath);
-            }
-        }
-
-        private static void EnsureWriteAccess(string path)
-        {
-            var file = Path.Combine(path, Guid.NewGuid().ToString());
-            File.WriteAllText(file, string.Empty);
-            File.Delete(file);
+            BaseApplicationPaths.CreateCacheDirTag(cachePath);
         }
 
         /// <summary>

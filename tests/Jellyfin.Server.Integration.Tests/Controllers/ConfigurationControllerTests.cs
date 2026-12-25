@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Mime;
@@ -13,6 +14,7 @@ using Jellyfin.Extensions.Json;
 using Jellyfin.Server.Extensions;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Net;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.LiveTv;
@@ -92,10 +94,49 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(nameof(ServerConfiguration.CachePath))]
+    [InlineData(nameof(ServerConfiguration.MetadataPath))]
+    public async Task UpdateConfiguration_NewPath_IsUsedImmediately(string property)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var newPath = Directory.CreateDirectory(Path.Combine(paths.ProgramDataPath, "new-" + property)).FullName;
+
+        var configuration = await GetServerConfiguration(client);
+        configuration[property] = newPath;
+        await PostConfiguration(client, string.Empty, configuration.ToJsonString());
+
+        Assert.Equal(newPath, property == nameof(ServerConfiguration.CachePath) ? paths.CachePath : paths.InternalMetadataPath);
+    }
+
+    [Theory]
+    [InlineData(nameof(ServerConfiguration.CachePath))]
+    [InlineData(nameof(ServerConfiguration.MetadataPath))]
+    public async Task UpdateConfiguration_MissingPath_IsRejected(string property)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var missingPath = Path.Combine(paths.ProgramDataPath, "missing-" + property);
+
+        var configuration = await GetServerConfiguration(client);
+        configuration[property] = missingPath;
+        using var content = new StringContent(configuration.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json);
+        using var response = await client.PostAsync(GetUrl(string.Empty), content, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.NotEqual(missingPath, (string?)(await GetServerConfiguration(client))[property]);
+    }
+
     private static string GetUrl(string key)
     {
         return string.IsNullOrEmpty(key) ? "/System/Configuration" : "/System/Configuration/" + key;
     }
+
+    private static async Task<JsonNode> GetServerConfiguration(HttpClient client)
+        => JsonNode.Parse(await client.GetStringAsync(GetUrl(string.Empty), TestContext.Current.CancellationToken))!;
 
     private async Task PostConfiguration(HttpClient client, string key, string json)
     {
