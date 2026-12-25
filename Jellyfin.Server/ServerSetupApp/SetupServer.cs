@@ -93,7 +93,7 @@ public sealed class SetupServer : IDisposable
 
         ThrowIfDisposed();
         var retryAfterValue = TimeSpan.FromSeconds(5);
-        var config = _startupConfiguration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>();
+        var config = LoadNetworkConfiguration();
         _startupServer?.Dispose();
         _startupServer = Host.CreateDefaultBuilder(["hostBuilder:reloadConfigOnChange=false"])
             .UseConsoleLifetime()
@@ -268,6 +268,41 @@ public sealed class SetupServer : IDisposable
     internal void SoftStop()
     {
         _isUnhealthy = true;
+    }
+
+    /// <summary>
+    /// Loads the network settings the setup server listens with.
+    /// </summary>
+    /// <returns>The network settings.</returns>
+    internal NetworkConfiguration LoadNetworkConfiguration()
+    {
+        var config = ReadUnmigratedNetworkConfiguration() ?? new NetworkConfiguration();
+        _startupConfiguration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).BindOptions(config);
+        return config;
+    }
+
+    /// <summary>
+    /// The setup server starts before the migration that replaces network.xml, so on the first start after an upgrade
+    /// the settings only exist there. Without them it would listen on the default port of all interfaces.
+    /// </summary>
+    private NetworkConfiguration? ReadUnmigratedNetworkConfiguration()
+    {
+        var xmlPath = Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "network.xml");
+        var jsonPath = Path.Combine(_applicationPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.NetworkJsonFile);
+        if (File.Exists(jsonPath) || !File.Exists(xmlPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return (NetworkConfiguration?)new MyXmlSerializer().DeserializeFromFile(typeof(NetworkConfiguration), xmlPath);
+        }
+        catch (Exception ex)
+        {
+            _loggerFactory.CreateLogger<SetupServer>().LogWarning(ex, "Failed to read {Path}; using the default network settings", xmlPath);
+            return null;
+        }
     }
 
     private class SetupHealthcheck : IHealthCheck

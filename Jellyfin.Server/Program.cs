@@ -344,6 +344,10 @@ namespace Jellyfin.Server
             var jellyfinMigrationService = ActivatorUtilities.CreateInstance<JellyfinMigrationService>(startupService);
             await jellyfinMigrationService.CheckFirstTimeRunOrMigration(appPaths, startupOptions).ConfigureAwait(false);
             _optimizeDatabaseAfterMigration |= await jellyfinMigrationService.MigrateStepAsync(Migrations.Stages.JellyfinMigrationStageTypes.PreInitialisation, startupService).ConfigureAwait(false);
+
+            // The migrations can write settings files. The file watcher only picks them up after a delay,
+            // but the server reads its ports and certificate from this configuration right away.
+            ((IConfigurationRoot)startupConfig).Reload();
         }
 
         /// <summary>

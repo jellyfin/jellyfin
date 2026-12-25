@@ -4,15 +4,18 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Emby.Server.Implementations;
+using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.DbConfiguration;
 using Jellyfin.Server.Configuration;
+using Jellyfin.Server.Helpers;
 using Jellyfin.Server.Implementations.Extensions;
 using Jellyfin.Server.Migrations;
 using Jellyfin.Server.Migrations.PreStartupRoutines;
 using Jellyfin.Server.ServerSetupApp;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Model.Configuration;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -151,6 +154,36 @@ public sealed class JellyfinMigrationServiceTests : IDisposable
         WriteServerConfiguration(wizardCompleted: true);
 
         await CreateService().CheckFirstTimeRunOrMigration(_paths, new StartupOptions { RestoreArchive = Path.Combine(_root, "backup.zip") });
+    }
+
+    [Fact]
+    public async Task ApplyStartupMigration_SettingsMigratedFromXml_AreInStartupConfiguration()
+    {
+        const int Port = 18097;
+
+        // A server that has been set up before, but still has its settings in XML files.
+        WriteServerConfiguration(wizardCompleted: false);
+        await CreateService().CheckFirstTimeRunOrMigration(_paths, new StartupOptions());
+        await using (var context = await CreateDbContextAsync())
+        {
+            var removed = await context.Database.ExecuteSqlRawAsync(
+                "DELETE FROM __EFMigrationsHistory WHERE MigrationId LIKE '%MigrateSettingsXmlToJson'",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(1, removed);
+        }
+
+        WriteServerConfiguration(wizardCompleted: true);
+        new MyXmlSerializer().SerializeToFile(new NetworkConfiguration { InternalHttpPort = Port }, Path.Combine(_paths.ConfigurationDirectoryPath, "network.xml"));
+        await StartupHelpers.InitLoggingConfigFile(_paths);
+        var startupConfig = Program.CreateAppConfiguration(new StartupOptions(), _paths);
+        using var disposable = startupConfig as IDisposable;
+
+        await Program.ApplyStartupMigrationAsync(_paths, startupConfig, new StartupOptions());
+
+        // The server takes its ports and certificate from this configuration right after the migration.
+        Assert.True(File.Exists(Path.Combine(_paths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.NetworkJsonFile)));
+        var network = startupConfig.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).GetOptions<NetworkConfiguration>();
+        Assert.Equal(Port, network.InternalHttpPort);
     }
 
     public void Dispose()
