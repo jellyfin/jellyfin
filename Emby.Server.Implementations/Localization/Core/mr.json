@@ -106,20 +106,5 @@
     "TaskExtractMediaSegmentsDescription": "सक्रिय असलेल्या प्लगिनमधून मीडिया विभाग प्राप्त करते.",
     "TaskMoveTrickplayImagesDescription": "लायब्ररीच्या सेटिंग्जप्रमाणे आधीपासून अस्तित्वात असलेल्या ट्रिकप्ले फाइल्सचे स्थान बदलते.",
     "CleanupUserDataTask": "वापरकर्ता डेटाची स्वच्छता प्रक्रिया",
-    "CleanupUserDataTaskDescription": "९० दिवसांहून अधिक काळ अनुपस्थित असलेल्या माध्यमांवरील सर्व वापरकर्ता माहिती (जसे पाहण्याची स्थिती, आवडी इ.) हटवते.",
-    "LyricDownloadFailureFromForItem": "",
-    "NameExtraBehindTheScenes": "",
-    "NameExtraClip": "",
-    "NameExtraDeletedScene": "",
-    "NameExtraFeaturette": "",
-    "NameExtraInterview": "",
-    "NameExtraNumbered": "",
-    "NameExtraSample": "",
-    "NameExtraScene": "",
-    "NameExtraShort": "",
-    "NameExtraThemeSong": "",
-    "NameExtraThemeVideo": "",
-    "NameExtraTrailer": "",
-    "NameExtraUnknown": "",
-    "Original": ""
+    "CleanupUserDataTaskDescription": "९० दिवसांहून अधिक काळ अनुपस्थित असलेल्या माध्यमांवरील सर्व वापरकर्ता माहिती (जसे पाहण्याची स्थिती, आवडी इ.) हटवते."
 }

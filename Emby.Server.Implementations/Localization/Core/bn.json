@@ -106,20 +106,5 @@
     "CleanupUserDataTaskDescription": "৯০ দিন বা তার বেশি সময় ধরে অনুপস্থিত মিডিয়া থেকে সকল ব্যবহারকারীর ডেটা (ওয়াচ স্টেট, ফেভারিট স্ট্যাটাস ইত্যাদি) মুছে ফেলবে।",
     "TaskMoveTrickplayImages": "ট্রিকপ্লে ইমেজের অবস্থান পরিবর্তন",
     "TaskAudioNormalization": "অডিও নর্মলাইজেশন",
-    "CleanupUserDataTask": "ইউজার ডেটা ক্লিনআপ কাজ",
-    "LyricDownloadFailureFromForItem": "",
-    "NameExtraBehindTheScenes": "",
-    "NameExtraClip": "",
-    "NameExtraDeletedScene": "",
-    "NameExtraFeaturette": "",
-    "NameExtraInterview": "",
-    "NameExtraNumbered": "",
-    "NameExtraSample": "",
-    "NameExtraScene": "",
-    "NameExtraShort": "",
-    "NameExtraThemeSong": "",
-    "NameExtraThemeVideo": "",
-    "NameExtraTrailer": "",
-    "NameExtraUnknown": "",
-    "Original": ""
+    "CleanupUserDataTask": "ইউজার ডেটা ক্লিনআপ কাজ"
 }

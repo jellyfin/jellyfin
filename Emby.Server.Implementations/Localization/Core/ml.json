@@ -117,9 +117,5 @@
     "NameExtraTrailer": "ട്രെയ്‌ലർ",
     "CleanupUserDataTask": "ഉപയോക്തൃ ഡാറ്റ ശുദ്ധീകരണ ദൗത്യം",
     "CleanupUserDataTaskDescription": "കുറഞ്ഞത് 90 ദിവസമായി ലഭ്യമല്ലാത്ത മീഡിയയിൽ നിന്നുള്ള എല്ലാ ഉപയോക്തൃ ഡാറ്റയും (കാണൽ നില, പ്രിയപ്പെട്ടവയായി അടയാളപ്പെടുത്തിയത് തുടങ്ങിയവ) നീക്കം ചെയ്യുന്നു.",
-    "NameExtraUnknown": "എക്സ്ട്ര",
-    "NameExtraShort": "",
-    "NameExtraThemeVideo": "",
-    "TaskMoveTrickplayImages": "",
-    "TaskMoveTrickplayImagesDescription": ""
+    "NameExtraUnknown": "എക്സ്ട്ര"
 }

@@ -106,20 +106,5 @@
     "TaskRefreshChapterImagesDescription": "Бүлгүүдтэй видеонуудын хуудсан зураг үүсгэнэ.",
     "TaskRefreshLibrary": "Медиа санг шалгах",
     "CleanupUserDataTask": "Хэрэглэгчийн өгөгдлийн цэвэрлэгээний үүрэг",
-    "CleanupUserDataTaskDescription": "Хугацаа нь 90 хоногоос дээш хугацаанд байхгүй болсон медианаас бүх хэрэглэгчийн өгөгдлийг (үзсэн төлөв, дуртай жагсаалт гэх мэт) цэвэрлэнэ.",
-    "LyricDownloadFailureFromForItem": "",
-    "NameExtraBehindTheScenes": "",
-    "NameExtraClip": "",
-    "NameExtraDeletedScene": "",
-    "NameExtraFeaturette": "",
-    "NameExtraInterview": "",
-    "NameExtraNumbered": "",
-    "NameExtraSample": "",
-    "NameExtraScene": "",
-    "NameExtraShort": "",
-    "NameExtraThemeSong": "",
-    "NameExtraThemeVideo": "",
-    "NameExtraTrailer": "",
-    "NameExtraUnknown": "",
-    "Original": ""
+    "CleanupUserDataTaskDescription": "Хугацаа нь 90 хоногоос дээш хугацаанд байхгүй болсон медианаас бүх хэрэглэгчийн өгөгдлийг (үзсэн төлөв, дуртай жагсаалт гэх мэт) цэвэрлэнэ."
 }

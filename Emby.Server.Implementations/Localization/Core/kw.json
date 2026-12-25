@@ -104,22 +104,5 @@
     "TaskExtractMediaSegments": "Arhwilas Rann Media",
     "TaskExtractMediaSegmentsDescription": "Kavos rannow media a-dhyworth ystynansow gallosegys MediaSegment.",
     "TaskMoveTrickplayImages": "Divroa Tyller Imach TrickPlay",
-    "TaskMoveTrickplayImagesDescription": "Y hwra movya restrennow a-lemmyn trickplay herwydh settyansow lyverva.",
-    "LyricDownloadFailureFromForItem": "",
-    "NameExtraBehindTheScenes": "",
-    "NameExtraClip": "",
-    "NameExtraDeletedScene": "",
-    "NameExtraFeaturette": "",
-    "NameExtraInterview": "",
-    "NameExtraNumbered": "",
-    "NameExtraSample": "",
-    "NameExtraScene": "",
-    "NameExtraShort": "",
-    "NameExtraThemeSong": "",
-    "NameExtraThemeVideo": "",
-    "NameExtraTrailer": "",
-    "NameExtraUnknown": "",
-    "Original": "",
-    "CleanupUserDataTask": "",
-    "CleanupUserDataTaskDescription": ""
+    "TaskMoveTrickplayImagesDescription": "Y hwra movya restrennow a-lemmyn trickplay herwydh settyansow lyverva."
 }

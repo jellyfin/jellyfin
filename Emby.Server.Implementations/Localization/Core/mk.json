@@ -107,19 +107,5 @@
     "CleanupUserDataTask": "Задача за чистење на кориснички податоци",
     "CleanupUserDataTaskDescription": "Ги чисти сите кориснички податоци (состојба на гледање, статус на омилени итн.) од медиуми што повеќе не се присутни најмалку 90 дена.",
     "NameExtraShort": "Кратко",
-    "NameExtraUnknown": "Дополнително",
-    "LyricDownloadFailureFromForItem": "",
-    "NameExtraBehindTheScenes": "",
-    "NameExtraClip": "",
-    "NameExtraDeletedScene": "",
-    "NameExtraFeaturette": "",
-    "NameExtraInterview": "",
-    "NameExtraNumbered": "",
-    "NameExtraSample": "",
-    "NameExtraScene": "",
-    "NameExtraThemeSong": "",
-    "NameExtraThemeVideo": "",
-    "NameExtraTrailer": "",
-    "Original": "",
-    "TaskExtractMediaSegmentsDescription": ""
+    "NameExtraUnknown": "Дополнително"
 }
