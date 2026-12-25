@@ -65,9 +65,13 @@ namespace Emby.Server.Implementations.Library
                 // If the audio language is one of the user's preferred subtitle languages behave like OnlyForced.
                 if (!preferredLanguages.Contains(audioTrackLanguage, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Prefer full subtitles: a forced track only covers foreign-language parts, even when it carries the default flag.
-                    stream = sortedStreams.FirstOrDefault(x => !x.IsForced && MatchesPreferredLanguage(x.Language, preferredLanguages)) ??
-                        sortedStreams.FirstOrDefault(x => MatchesPreferredLanguage(x.Language, preferredLanguages));
+                    // Only override the track order when we know the audio is in a different language.
+                    if (preferredLanguages.Count > 0 && !IsLanguageUndefined(audioTrackLanguage))
+                    {
+                        stream = sortedStreams.FirstOrDefault(x => !x.IsForced && MatchesPreferredLanguage(x.Language, preferredLanguages));
+                    }
+
+                    stream ??= sortedStreams.FirstOrDefault(x => MatchesPreferredLanguage(x.Language, preferredLanguages));
                 }
                 else
                 {
