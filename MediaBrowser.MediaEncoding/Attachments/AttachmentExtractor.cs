@@ -30,6 +30,11 @@ namespace MediaBrowser.MediaEncoding.Attachments
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly IPathManager _pathManager;
 
+        // Image attachments surface as attached_pic video streams, which carry no
+        // extradata for ffmpeg to dump, so -dump_attachment writes nothing for them.
+        // They are extracted as embedded images instead, never as attachments.
+        private static readonly string[] _embeddedImageCodecs = ["bmp", "gif", "mjpeg", "png", "webp"];
+
         private readonly AsyncKeyedLocker<string> _semaphoreLocks = new(o =>
         {
             o.PoolSize = 20;
@@ -83,7 +88,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
                 throw new ResourceNotFoundException($"MediaSource {mediaSourceId} has no attachment with stream index {attachmentStreamIndex}");
             }
 
-            if (string.Equals(mediaAttachment.Codec, "mjpeg", StringComparison.OrdinalIgnoreCase))
+            if (IsEmbeddedImageAttachment(mediaAttachment))
             {
                 throw new ResourceNotFoundException($"Attachment with stream index {attachmentStreamIndex} can't be extracted for MediaSource {mediaSourceId}");
             }
@@ -130,7 +135,7 @@ namespace MediaBrowser.MediaEncoding.Attachments
                 var missingPaths = new List<string>();
                 foreach (var attachment in mediaSource.MediaAttachments)
                 {
-                    if (string.Equals(attachment.Codec, "mjpeg", StringComparison.OrdinalIgnoreCase))
+                    if (IsEmbeddedImageAttachment(attachment))
                     {
                         continue;
                     }
@@ -373,6 +378,12 @@ namespace MediaBrowser.MediaEncoding.Attachments
             }
 
             _logger.LogInformation("ffmpeg attachment extraction completed for {InputPath} to {OutputPath}", inputPath, outputPath);
+        }
+
+        private static bool IsEmbeddedImageAttachment(MediaAttachment attachment)
+        {
+            return attachment.Codec is not null
+                && _embeddedImageCodecs.Contains(attachment.Codec, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <inheritdoc />
