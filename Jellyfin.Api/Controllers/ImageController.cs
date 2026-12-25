@@ -50,6 +50,7 @@ public class ImageController : BaseJellyfinApiController
     private readonly ILogger<ImageController> _logger;
     private readonly IServerConfigurationManager _serverConfigurationManager;
     private readonly IApplicationPaths _appPaths;
+    private readonly UploadHelper _uploadHelper;
     private readonly ISchedulesDirectService _schedulesDirectService;
 
     /// <summary>
@@ -63,6 +64,7 @@ public class ImageController : BaseJellyfinApiController
     /// <param name="logger">Instance of the <see cref="ILogger{ImageController}"/> interface.</param>
     /// <param name="serverConfigurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
     /// <param name="appPaths">Instance of the <see cref="IApplicationPaths"/> interface.</param>
+    /// <param name="uploadHelper">The <see cref="UploadHelper"/> instance.</param>
     /// <param name="schedulesDirectService">Instance of the <see cref="ISchedulesDirectService"/> interface.</param>
     public ImageController(
         IUserManager userManager,
@@ -73,6 +75,7 @@ public class ImageController : BaseJellyfinApiController
         ILogger<ImageController> logger,
         IServerConfigurationManager serverConfigurationManager,
         IApplicationPaths appPaths,
+        UploadHelper uploadHelper,
         ISchedulesDirectService schedulesDirectService)
     {
         _userManager = userManager;
@@ -83,6 +86,7 @@ public class ImageController : BaseJellyfinApiController
         _logger = logger;
         _serverConfigurationManager = serverConfigurationManager;
         _appPaths = appPaths;
+        _uploadHelper = uploadHelper;
         _schedulesDirectService = schedulesDirectService;
     }
 
@@ -1582,26 +1586,32 @@ public class ImageController : BaseJellyfinApiController
     [AcceptsImageFile]
     public async Task<ActionResult> UploadCustomSplashscreen()
     {
-        if (!TryGetImageExtensionFromContentType(Request.ContentType, out var extension))
+        // The decoded body can only be read once and only asynchronously, but it is needed twice:
+        // to detect its format and to store it.
+        var imageStream = new MemoryStream();
+        await using (imageStream.ConfigureAwait(false))
         {
-            return BadRequest("Incorrect ContentType.");
-        }
-
-        var stream = GetFromBase64Stream(Request.Body);
-        await using (stream.ConfigureAwait(false))
-        {
-            var filePath = Path.Combine(_appPaths.DataPath, "splashscreen-upload" + extension);
-            var brandingOptions = _serverConfigurationManager.GetConfiguration<BrandingOptions>("branding");
-            brandingOptions.SplashscreenLocation = filePath;
-            _serverConfigurationManager.SaveConfiguration("branding", brandingOptions);
-
-            var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, IODefaults.FileStreamBufferSize, FileOptions.Asynchronous);
-            await using (fs.ConfigureAwait(false))
+            var stream = GetFromBase64Stream(Request.Body);
+            await using (stream.ConfigureAwait(false))
             {
-                await stream.CopyToAsync(fs, CancellationToken.None).ConfigureAwait(false);
+                await stream.CopyToAsync(imageStream, CancellationToken.None).ConfigureAwait(false);
             }
 
-            return NoContent();
+            imageStream.Position = 0;
+            var mimeInfo = _uploadHelper.GetMimeInfo(imageStream, Request.ContentType);
+            if (mimeInfo is not null)
+            {
+                var filePathWithExtension = Path.Combine(_appPaths.DataPath, "splashscreen-upload." + mimeInfo.Definition.File.Extensions.First().ToLowerInvariant());
+                imageStream.Position = 0;
+                await UploadHelper.WriteStreamToFileAsync(imageStream, filePathWithExtension, CancellationToken.None).ConfigureAwait(false);
+                var brandingOptions = _serverConfigurationManager.GetConfiguration<BrandingOptions>("branding");
+                brandingOptions.SplashscreenLocation = filePathWithExtension;
+                _serverConfigurationManager.SaveConfiguration("branding", brandingOptions);
+
+                return NoContent();
+            }
+
+            return BadRequest("Incorrect ContentType.");
         }
     }
 
