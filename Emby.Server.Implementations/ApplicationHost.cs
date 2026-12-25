@@ -99,7 +99,6 @@ using MediaBrowser.Providers.Plugins.Tmdb.Movies;
 using MediaBrowser.Providers.Plugins.Tmdb.TV;
 using MediaBrowser.Providers.Subtitles;
 using MediaBrowser.XbmcMetadata.Providers;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -124,7 +123,6 @@ namespace Emby.Server.Implementations
         private readonly DeviceId _deviceId;
 
         private readonly IConfiguration _startupConfig;
-        private readonly IServerAddressesFeature _serverAddressesFeature;
         private readonly IXmlSerializer _xmlSerializer;
         private readonly IStartupOptions _startupOptions;
         private readonly PluginManager _pluginManager;
@@ -146,19 +144,17 @@ namespace Emby.Server.Implementations
         /// <param name="loggerFactory">Instance of the <see cref="ILoggerFactory"/> interface.</param>
         /// <param name="options">Instance of the <see cref="IStartupOptions"/> interface.</param>
         /// <param name="startupConfig">The <see cref="IConfiguration" /> interface.</param>
-        /// <param name="serverAddressesFeature">The <see cref="IServerAddressesFeature"/> interface.</param>
         protected ApplicationHost(
             IServerApplicationPaths applicationPaths,
             ILoggerFactory loggerFactory,
             IStartupOptions options,
-            IConfiguration startupConfig,
-            IServerAddressesFeature serverAddressesFeature)
+            IConfiguration startupConfig)
         {
             ApplicationPaths = applicationPaths;
             LoggerFactory = loggerFactory;
             _startupOptions = options;
             _startupConfig = startupConfig;
-            _serverAddressesFeature = serverAddressesFeature;
+
             Logger = LoggerFactory.CreateLogger<ApplicationHost>();
             _deviceId = new DeviceId(ApplicationPaths, LoggerFactory.CreateLogger<DeviceId>());
 
@@ -436,8 +432,6 @@ namespace Emby.Server.Implementations
             {
                 _disposableParts.Add(DotNetRuntimeStatsBuilder.Default().StartCollecting());
             }
-
-            serviceCollection.AddSingleton<IServerAddressesFeature, ServerAddressesFeature>();
 
             var networkConfiguration = ConfigurationManager.GetNetworkConfiguration();
             HttpPort = networkConfiguration.InternalHttpPort;
@@ -876,20 +870,13 @@ namespace Emby.Server.Implementations
                 return hostname.TrimEnd('/');
             }
 
-            var bindingAddress = _serverAddressesFeature.Addresses.Select(e => new Uri(e)).FirstOrDefault(e => e.Scheme == scheme && e.Host == hostname);
-
-            if (bindingAddress is null)
+            // NOTE: If no BaseUrl is set then UriBuilder appends a trailing slash, but if there is no BaseUrl it does
+            // not. For consistency, always trim the trailing slash.
+            return new UriBuilder
             {
-                return new UriBuilder()
-                {
-                    Host = hostname,
-                    Port = HttpPort,
-                    Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
-                }.ToString().TrimEnd('/');
-            }
-
-            return new UriBuilder(bindingAddress)
-            {
+                Scheme = Uri.UriSchemeHttp,
+                Host = hostname,
+                Port = HttpPort,
                 Path = ConfigurationManager.GetNetworkConfiguration().BaseUrl
             }.ToString().TrimEnd('/');
         }

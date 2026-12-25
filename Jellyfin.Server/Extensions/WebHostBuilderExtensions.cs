@@ -7,7 +7,6 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Model.Net;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,15 +27,13 @@ public static class WebHostBuilderExtensions
     /// <param name="startupConfig">The application configuration.</param>
     /// <param name="appPaths">The application paths.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="serverAddressesFeature">The server addresses feature shared with the app host.</param>
     /// <returns>The configured web host builder.</returns>
     public static IWebHostBuilder ConfigureWebHostBuilder(
         this IWebHostBuilder builder,
         CoreAppHost appHost,
         IConfiguration startupConfig,
         IApplicationPaths appPaths,
-        ILogger logger,
-        IServerAddressesFeature serverAddressesFeature)
+        ILogger logger)
     {
         return builder
             .UseKestrel(options =>
@@ -50,23 +47,9 @@ public static class WebHostBuilderExtensions
                     logger,
                     options);
 
-                serverAddressesFeature.Addresses.Clear();
                 if (addressess.Count == 0)
                 {
                     logger.LogWarning("No network interfaces found to bind to. Kestrel will be configured to listen on localhost only. Please check your network configuration.");
-                    serverAddressesFeature.Addresses.Add($"http://localhost:{appHost.HttpPort}");
-                    return;
-                }
-
-                foreach (var address in addressess)
-                {
-                    var uriBuilder = new UriBuilder
-                    {
-                        Scheme = "http",
-                        Host = (address.Address.Equals(IPAddress.IPv6Any) || address.Address.Equals(IPAddress.Any)) ? "localhost" : address.Address.ToString(),
-                        Port = appHost.HttpPort
-                    };
-                    serverAddressesFeature.Addresses.Add(uriBuilder.ToString());
                 }
             })
             .UseStartup(context => new Startup(appHost, context.Configuration));

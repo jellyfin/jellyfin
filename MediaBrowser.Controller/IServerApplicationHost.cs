@@ -4,7 +4,6 @@
 
 using System.Net;
 using MediaBrowser.Common;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 
 namespace MediaBrowser.Controller
