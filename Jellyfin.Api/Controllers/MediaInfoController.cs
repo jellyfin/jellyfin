@@ -111,9 +111,11 @@ public class MediaInfoController : BaseJellyfinApiController
     /// <param name="playbackInfoDto">The playback info.</param>
     /// <response code="200">Playback info returned.</response>
     /// <response code="404">Item not found.</response>
+    /// <response code="409">All eligible live TV tuner slots are in use (TunerCapacityReached).</response>
     /// <returns>A <see cref="Task"/> containing a <see cref="PlaybackInfoResponse"/> with the playback info.</returns>
     [HttpPost("Items/{itemId}/PlaybackInfo")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<PlaybackInfoResponse>> GetPostedPlaybackInfo(
         [FromRoute, Required] Guid itemId,
@@ -265,9 +267,11 @@ public class MediaInfoController : BaseJellyfinApiController
     /// <param name="enableDirectStream">Whether to enable direct stream. Default: true.</param>
     /// <param name="alwaysBurnInSubtitleWhenTranscoding">Always burn-in subtitle when transcoding.</param>
     /// <response code="200">Media source opened.</response>
+    /// <response code="409">All eligible live TV tuner slots are in use (TunerCapacityReached).</response>
     /// <returns>A <see cref="Task"/> containing a <see cref="LiveStreamResponse"/>.</returns>
     [HttpPost("LiveStreams/Open")]
     [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict, "application/problem+json")]
     public async Task<ActionResult<LiveStreamResponse>> OpenLiveStream(
         [FromQuery] string? openToken,
         [FromQuery] Guid? userId,
