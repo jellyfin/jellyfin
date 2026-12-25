@@ -758,17 +758,18 @@ namespace Emby.Server.Implementations.Plugins
 
             // No metafile, so lets see if the folder is versioned.
             // TODO: Phase this support out in future versions.
-            metafile = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)[^1];
-            int versionIndex = dir.LastIndexOf('_', StringComparison.Ordinal);
+            var folderName = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)[^1];
+            int versionIndex = folderName.LastIndexOf('_', StringComparison.Ordinal);
             if (versionIndex != -1)
             {
                 // Get the version number from the filename if possible.
-                metafile = Path.GetFileName(dir[..versionIndex]);
-                version = Version.TryParse(dir.AsSpan()[(versionIndex + 1)..], out Version? parsedVersion) ? parsedVersion : _appVersion;
+                metafile = folderName[..versionIndex];
+                version = Version.TryParse(folderName.AsSpan()[(versionIndex + 1)..], out Version? parsedVersion) ? parsedVersion : _appVersion;
             }
             else
             {
                 // Un-versioned folder - Add it under the path name and version it suitable for this instance.
+                metafile = folderName;
                 version = _appVersion;
             }
 
