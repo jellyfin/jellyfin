@@ -60,7 +60,12 @@ namespace Emby.Server.Implementations.Library.Resolvers.Movies
         /// <value>The priority.</value>
         public override ResolverPriority Priority => ResolverPriority.Fourth;
 
-        [GeneratedRegex(@"\bsample\b", RegexOptions.IgnoreCase)]
+        // Only ignore files that are actually named like a sample extra (mirroring the
+        // ExtraType.Sample rules in NamingOptions): "sample", "sample1", or a
+        // "-sample"/".sample"/"_sample"/"- sample" suffix. A title that merely
+        // contains the word, e.g. "S01E05 - Product Review with Sample Clips.mkv"
+        // or "The DNA Sample.mkv", is a regular video and must not be dropped.
+        [GeneratedRegex(@"(?:^|[-._]|-\s)sample\d*(?:\.[^.]+)?$", RegexOptions.IgnoreCase)]
         private static partial Regex IsIgnoredRegex();
 
         /// <inheritdoc />
