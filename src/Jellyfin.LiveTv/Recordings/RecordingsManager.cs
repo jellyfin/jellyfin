@@ -781,7 +781,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
         {
             name += " - " + index.ToString(CultureInfo.InvariantCulture);
 
-            path = Path.ChangeExtension(Path.Combine(parent, name), extension);
+            path = Path.Combine(parent, name + extension);
             index++;
         }
 
