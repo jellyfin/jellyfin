@@ -516,6 +516,9 @@ public class ItemCountService : IItemCountService
             .Select(g => new { SeasonId = g.Key, Count = g.Count() })
             .ToDictionary(x => x.SeasonId, x => x.Count);
 
+        var seasonTypeName = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Season];
+        var seasonIds = GetSeasonIds(dbContext, seasonTypeName, parentIdsArray);
+
         // A linked child counts only when the item it points at is one the user may open.
         var linkedCounts = dbContext.LinkedChildren
             .WhereOneOrMany(parentIdsArray, lc => lc.ParentId)
@@ -524,7 +527,7 @@ public class ItemCountService : IItemCountService
             .Select(g => new { ParentId = g.Key, Count = g.Count() })
             .ToDictionary(x => x.ParentId, x => x.Count);
 
-        var mergedChildCounts = GetMergedChildCounts(dbContext, accessibleItems, parentIdsArray, includeVirtual);
+        var mergedChildCounts = GetMergedChildCounts(dbContext, accessibleItems, parentIdsArray, includeVirtual, seasonTypeName);
 
         var result = new Dictionary<Guid, int>();
         foreach (var parentId in parentIds)
@@ -535,11 +538,15 @@ public class ItemCountService : IItemCountService
                 continue;
             }
 
-            var hierarchicalCount = hierarchicalCounts.GetValueOrDefault(parentId, 0)
-                + seasonCounts.GetValueOrDefault(parentId, 0);
+            // A season's children are its episodes. An episode kept in a folder of its own leaves that
+            // folder as a direct child of the season, so counting ParentId children would add it on top.
+            var hierarchicalCount = seasonIds.Contains(parentId)
+                ? 0
+                : hierarchicalCounts.GetValueOrDefault(parentId, 0);
+            var seasonCount = seasonCounts.GetValueOrDefault(parentId, 0);
             var linkedCount = linkedCounts.GetValueOrDefault(parentId, 0);
 
-            result[parentId] = linkedCount > 0 ? linkedCount : hierarchicalCount;
+            result[parentId] = linkedCount > 0 ? linkedCount : hierarchicalCount + seasonCount;
         }
 
         return result;
@@ -549,7 +556,8 @@ public class ItemCountService : IItemCountService
         JellyfinDbContext dbContext,
         IQueryable<BaseItemEntity> accessibleItems,
         IReadOnlyList<Guid> parentIds,
-        bool includeVirtual)
+        bool includeVirtual,
+        string seasonTypeName)
     {
         var mergedGroups = GetPresentationKeyGroups(dbContext, parentIds)
             .Where(group => group.Value.Count > 1)
@@ -562,9 +570,14 @@ public class ItemCountService : IItemCountService
 
         // Only merged folders.
         var memberIds = mergedGroups.SelectMany(group => group.Value).Distinct().ToArray();
+
+        var nonSeasonMemberIds = memberIds
+            .Except(GetSeasonIds(dbContext, seasonTypeName, memberIds))
+            .ToArray();
+
         var children = accessibleItems
             .Where(b => b.ParentId.HasValue && !b.SeasonId.HasValue && (includeVirtual || !b.IsVirtualItem))
-            .WhereOneOrMany(memberIds, b => b.ParentId!.Value)
+            .WhereOneOrMany(nonSeasonMemberIds, b => b.ParentId!.Value)
             .Select(b => new { ParentId = b.ParentId!.Value, b.Id, b.PresentationUniqueKey })
             .ToArray()
             .Concat(accessibleItems
@@ -692,6 +705,16 @@ public class ItemCountService : IItemCountService
         }
 
         return results;
+    }
+
+    private static HashSet<Guid> GetSeasonIds(JellyfinDbContext dbContext, string seasonTypeName, IReadOnlyList<Guid> itemIds)
+    {
+        return dbContext.BaseItems
+            .AsNoTracking()
+            .WhereOneOrMany(itemIds, b => b.Id)
+            .Where(b => b.Type == seasonTypeName)
+            .Select(b => b.Id)
+            .ToHashSet();
     }
 
     private static Dictionary<Guid, List<Guid>> GetPresentationKeyGroups(JellyfinDbContext dbContext, IReadOnlyList<Guid> folderIds)
