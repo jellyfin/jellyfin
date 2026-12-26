@@ -15,7 +15,7 @@ namespace Jellyfin.Server.Implementations.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.11");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
 
             modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.AccessSchedule", b =>
                 {
@@ -104,7 +104,7 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasKey("ItemId", "ParentItemId");
 
-                    b.HasIndex("ParentItemId");
+                    b.HasIndex("ParentItemId", "ItemId");
 
                     b.ToTable("AncestorIds");
 
@@ -861,6 +861,8 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ItemId", "Type");
+
                     b.ToTable("MediaSegments");
 
                     b.HasAnnotation("Sqlite:UseSqlReturningClause", false);
@@ -1423,7 +1425,13 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<DateTime?>("LastPlayedDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LastSkippedDate")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool?>("Likes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PartiallyPlayed")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("PlayCount")
@@ -1440,6 +1448,9 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.Property<DateTime?>("RetentionDate")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("SkipCount")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("SubtitleStreamIndex")
                         .HasColumnType("INTEGER");

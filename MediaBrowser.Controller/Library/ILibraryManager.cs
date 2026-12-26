@@ -649,8 +649,6 @@ namespace MediaBrowser.Controller.Library
         /// <returns>QueryResult&lt;BaseItem&gt;.</returns>
         QueryResult<BaseItem> QueryItems(InternalItemsQuery query);
 
-        string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem = null);
-
         /// <summary>
         /// Converts the image to local.
         /// </summary>
@@ -851,6 +849,20 @@ namespace MediaBrowser.Controller.Library
         QueryFiltersLegacy GetQueryFiltersLegacy(InternalItemsQuery query);
 
         /// <summary>
+        /// Gets the distinct, sorted production years of the matching items.
+        /// </summary>
+        /// <param name="query">The query filter.</param>
+        /// <returns>The production years.</returns>
+        IReadOnlyList<int> GetYears(InternalItemsQuery query);
+
+        /// <summary>
+        /// Gets the distinct, sorted official ratings of the matching items.
+        /// </summary>
+        /// <param name="query">The query filter.</param>
+        /// <returns>The official ratings.</returns>
+        IReadOnlyList<string> GetOfficialRatings(InternalItemsQuery query);
+
+        /// <summary>
         /// Gets a list of all distinct tags of the matching items.
         /// </summary>
         /// <param name="query">The query filter.</param>
@@ -865,7 +877,7 @@ namespace MediaBrowser.Controller.Library
         IReadOnlyList<string> GetMediaStreamLanguages(MediaStreamType mediaStreamType);
 
         /// <summary>
-        /// Gets a list of all language codes for the matching items and the the provided stream type.
+        /// Gets a list of all language codes for the matching items and the provided stream type.
         /// </summary>
         /// <param name="mediaStreamType">The stream type.</param>
         /// <param name="query">The query filter.</param>

@@ -6,13 +6,10 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
 using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.Movies;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Persistence;
@@ -562,7 +559,8 @@ namespace MediaBrowser.Providers.MediaInfo
             {
                 var downloadedLanguages = await new SubtitleDownloader(
                     _logger,
-                    _subtitleManager).DownloadSubtitles(
+                    _subtitleManager,
+                    _localization).DownloadSubtitles(
                         video,
                         currentStreams.Concat(externalSubtitleStreams).ToList(),
                         libraryOptions.SkipSubtitlesIfEmbeddedSubtitlesPresent,

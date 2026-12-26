@@ -2,7 +2,6 @@ using System;
 using AutoFixture;
 using AutoFixture.AutoMoq;
 using Emby.Server.Implementations.Data;
-using Emby.Server.Implementations.Library;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
@@ -18,25 +17,12 @@ namespace Emby.Server.Implementations.Fuzz
         {
             switch (args[0])
             {
-                case "PathExtensions.TryReplaceSubPath": Run(PathExtensions_TryReplaceSubPath); return;
                 case "SqliteItemRepository.ItemImageInfoFromValueString": Run(SqliteItemRepository_ItemImageInfoFromValueString); return;
                 default: throw new ArgumentException($"Unknown fuzzing function: {args[0]}");
             }
         }
 
         private static void Run(Action<string> action) => Fuzzer.OutOfProcess.Run(action);
-
-        private static void PathExtensions_TryReplaceSubPath(string data)
-        {
-            // Stupid, but it worked
-            var parts = data.Split(':');
-            if (parts.Length != 3)
-            {
-                return;
-            }
-
-            _ = PathExtensions.TryReplaceSubPath(parts[0], parts[1], parts[2], out _);
-        }
 
         private static void SqliteItemRepository_ItemImageInfoFromValueString(string data)
         {

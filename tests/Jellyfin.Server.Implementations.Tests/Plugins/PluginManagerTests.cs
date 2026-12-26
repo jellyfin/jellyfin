@@ -239,6 +239,28 @@ namespace Jellyfin.Server.Implementations.Tests.Plugins
             Assert.Equivalent(expectedManifest, result);
         }
 
+        [Theory]
+        [InlineData(PluginStatus.Active)]
+        [InlineData(PluginStatus.Disabled)]
+        [InlineData(PluginStatus.Superseded)]
+        public async Task PopulateManifest_CatalogRefresh_PreservesPersistedStatus(PluginStatus status)
+        {
+            var packageInfo = GenerateTestPackage();
+            var pluginManager = new PluginManager(new NullLogger<PluginManager>(), null!, null!, null!, new Version(1, 0));
+            var manifest = new PluginManifest
+            {
+                Id = packageInfo.Id,
+                Name = packageInfo.Name,
+                Version = packageInfo.Versions[0].Version,
+                Status = status
+            };
+
+            Assert.True(pluginManager.SaveManifest(manifest, _pluginPath));
+            Assert.True(await pluginManager.PopulateManifest(packageInfo, new Version(1, 0), _pluginPath, status));
+
+            Assert.Equal(status, pluginManager.LoadManifest(_pluginPath).Manifest.Status);
+        }
+
         [Fact]
         public async Task PopulateManifest_ExistingImage_IsNotDownloaded()
         {
@@ -369,6 +391,37 @@ namespace Jellyfin.Server.Implementations.Tests.Plugins
             // as a stand-in for the version the user disabled.
             Assert.Equal(PluginStatus.Superseded, pluginManager.LoadManifest(oldDir).Manifest.Status);
             Assert.Equal(PluginStatus.Disabled, pluginManager.LoadManifest(newDir).Manifest.Status);
+        }
+
+        [Theory]
+        [InlineData("configurations", "configurations", "1.0")]
+        [InlineData("Some Plugin_2.1.0.0", "Some Plugin", "2.1.0.0")]
+        public void LoadManifest_NoMetafileWithUnderscoreInParentPath_UsesFolderName(string folderName, string expectedName, string expectedVersion)
+        {
+            var dir = Path.Combine(_tempPath, "jellyfin_data", "plugins", folderName);
+            Directory.CreateDirectory(dir);
+
+            var pluginManager = new PluginManager(new NullLogger<PluginManager>(), null!, null!, null!, new Version(1, 0));
+            var manifest = pluginManager.LoadManifest(dir).Manifest;
+
+            Assert.Equal(expectedName, manifest.Name);
+            Assert.Equal(expectedVersion, manifest.Version);
+        }
+
+        [Fact]
+        public void Constructor_UnderscoreInParentPath_DoesNotDeleteUnversionedFolders()
+        {
+            var pluginRoot = Path.Combine(_tempPath, "jellyfin_data", "plugins");
+            var configurationsDir = Path.Combine(pluginRoot, "configurations");
+            var pluginDataDir = Path.Combine(pluginRoot, "Jellyfin.Plugin.Test");
+            Directory.CreateDirectory(configurationsDir);
+            Directory.CreateDirectory(pluginDataDir);
+            FileHelper.CreateEmpty(Path.Combine(configurationsDir, "Jellyfin.Plugin.Test.xml"));
+
+            _ = new PluginManager(new NullLogger<PluginManager>(), null!, null!, pluginRoot, new Version(1, 0));
+
+            Assert.True(Directory.Exists(configurationsDir));
+            Assert.True(Directory.Exists(pluginDataDir));
         }
 
         private string CreateTestPlugin(string root, string folderName, PluginStatus status, Version? version = null, Guid? id = null, string? name = null)
