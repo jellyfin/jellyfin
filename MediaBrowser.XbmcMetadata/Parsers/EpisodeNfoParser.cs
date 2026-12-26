@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Xml;
 using MediaBrowser.Common.Configuration;
@@ -92,29 +91,11 @@ namespace MediaBrowser.XbmcMetadata.Parsers
                 // Extract the details of the lowest numbered episode into the item that is returned to the caller
                 ReadEpisodeDetailsFromXml(item, episodes[0].Xml, settings, cancellationToken);
 
-                // Concatenate the name, originalTitle and overview tags of the remaining episodes with the first one
+                // Merge the name, originalTitle and overview tags across all episodes without duplicating existing parts
                 // and take the highest episode number as the last episode of the file
-                var name = new StringBuilder(item.Item.Name);
-                var originalTitle = new StringBuilder(item.Item.OriginalTitle);
-                var overview = new StringBuilder(item.Item.Overview);
                 for (var i = 1; i < episodes.Count; i++)
                 {
                     var additionalEpisode = episodes[i].Result;
-
-                    if (!string.IsNullOrEmpty(additionalEpisode.Item.Name))
-                    {
-                        name.Append(" / ").Append(additionalEpisode.Item.Name);
-                    }
-
-                    if (!string.IsNullOrEmpty(additionalEpisode.Item.Overview))
-                    {
-                        overview.Append(" / ").Append(additionalEpisode.Item.Overview);
-                    }
-
-                    if (!string.IsNullOrEmpty(additionalEpisode.Item.OriginalTitle))
-                    {
-                        originalTitle.Append(" / ").Append(additionalEpisode.Item.OriginalTitle);
-                    }
 
                     if (additionalEpisode.Item.IndexNumber is not null)
                     {
@@ -122,9 +103,9 @@ namespace MediaBrowser.XbmcMetadata.Parsers
                     }
                 }
 
-                item.Item.Name = name.ToString();
-                item.Item.OriginalTitle = originalTitle.ToString();
-                item.Item.Overview = overview.ToString();
+                item.Item.Name = EpisodeMetadataHelper.MergeValues(episodes.Select(e => e.Result.Item.Name));
+                item.Item.OriginalTitle = EpisodeMetadataHelper.MergeValues(episodes.Select(e => e.Result.Item.OriginalTitle));
+                item.Item.Overview = EpisodeMetadataHelper.MergeValues(episodes.Select(e => e.Result.Item.Overview));
             }
             catch (XmlException)
             {
