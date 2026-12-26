@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Jellyfin.Api.Controllers;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Controller.Scanning.Model;
@@ -25,7 +26,7 @@ public class ScannerControllerTests
             new VirtualFolderInfo { Name = "New", Locations = [] }
         ]);
 
-        var result = new ScannerController(libraryManager.Object, [new GlobalRule(), new LibraryRule()]).GetScanExclusions().Value;
+        var result = new ScannerController(libraryManager.Object, [new GlobalRule(), new LibraryRule()], Mock.Of<IServerConfigurationManager>()).GetScanExclusions().Value;
 
         Assert.NotNull(result);
         Assert.Equal(["Global", "Library"], result.Rules.Select(r => r.Name));
@@ -35,6 +36,7 @@ public class ScannerControllerTests
         Assert.Equal(["Movies", "New"], result.Libraries.Select(l => l.LibraryName));
         Assert.Equal(libraryId, result.Libraries[0].LibraryId);
         Assert.Equal(["/media/movies/.ignore", "/media/more/.ignore"], result.Libraries[0].Exclusions.Select(e => e.SourcePath));
+        Assert.All(result.Libraries[0].Exclusions, e => Assert.Equal(("*.iso", true), (Assert.Single(e.Patterns), e.ExcludesEverything)));
         Assert.Empty(result.Libraries[1].Exclusions);
     }
 
@@ -54,6 +56,6 @@ public class ScannerControllerTests
         public bool ShouldIgnore(FileSystemMetadata fileInfo, ScanContext context) => false;
 
         public IReadOnlyList<LibraryScanExclusion> GetLibraryExclusions(LibraryScanRoot root)
-            => [new LibraryScanExclusion { SourcePath = root.Path + "/.ignore", ExcludesEverything = true }];
+            => [new LibraryScanExclusion { SourcePath = root.Path + "/.ignore", Patterns = ["*.iso"], ExcludesEverything = true }];
     }
 }

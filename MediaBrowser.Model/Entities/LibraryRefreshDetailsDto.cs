@@ -6,7 +6,7 @@ namespace MediaBrowser.Model.Entities;
 /// What the scan that refreshes a library has done so far. The numbers are those of the whole scan, which can include other
 /// libraries.
 /// </summary>
-public class LibraryRefreshDetails
+public class LibraryRefreshDetailsDto
 {
     /// <summary>
     /// Gets or sets the ID of the scan.
@@ -14,9 +14,9 @@ public class LibraryRefreshDetails
     public Guid ScanId { get; set; }
 
     /// <summary>
-    /// Gets or sets the furthest stage that has started: FileScan, Identification, Aggregation, Enrichment or Persistence.
+    /// Gets or sets the furthest stage that has started.
     /// </summary>
-    public string Stage { get; set; } = string.Empty;
+    public LibraryRefreshStage Stage { get; set; }
 
     /// <summary>
     /// Gets or sets the number of files found.

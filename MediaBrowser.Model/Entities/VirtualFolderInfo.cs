@@ -58,6 +58,7 @@ namespace MediaBrowser.Model.Entities
         /// <summary>
         /// Gets or sets what the scan that refreshes the library has done so far, or <c>null</c> if there is none.
         /// </summary>
-        public LibraryRefreshDetails RefreshDetails { get; set; }
+        // VirtualFolderInfo is an internal model that the API returns directly instead of a DTO, so changing it changes the API.
+        public LibraryRefreshDetailsDto RefreshDetails { get; set; }
     }
 }

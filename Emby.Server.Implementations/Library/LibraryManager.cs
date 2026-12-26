@@ -1136,21 +1136,39 @@ namespace Emby.Server.Implementations.Library
 
                     if (libraryFolder is CollectionFolder library && scans.GetProgress(library) is { } progress)
                     {
-                        info.RefreshDetails = new LibraryRefreshDetails
-                        {
-                            ScanId = progress.CorrelationId,
-                            Stage = progress.Stage.ToString(),
-                            FilesFound = progress.FilesFound,
-                            Identified = progress.Identified,
-                            Enriched = progress.Enriched,
-                            Persisted = progress.Persisted,
-                            QueuedForPostProcessing = progress.QueuedForPostProcessing
-                        };
+                        info.RefreshDetails = MapToDto(progress);
                     }
                 }
             }
 
             return info;
+        }
+
+        private static LibraryRefreshDetailsDto MapToDto(ScanProgress progress)
+        {
+            return new LibraryRefreshDetailsDto
+            {
+                ScanId = progress.CorrelationId,
+                Stage = MapToDto(progress.Stage),
+                FilesFound = progress.FilesFound,
+                Identified = progress.Identified,
+                Enriched = progress.Enriched,
+                Persisted = progress.Persisted,
+                QueuedForPostProcessing = progress.QueuedForPostProcessing
+            };
+        }
+
+        private static LibraryRefreshStage MapToDto(ScanStage stage)
+        {
+            return stage switch
+            {
+                ScanStage.FileScan => LibraryRefreshStage.FileScan,
+                ScanStage.Identification => LibraryRefreshStage.Identification,
+                ScanStage.Aggregation => LibraryRefreshStage.Aggregation,
+                ScanStage.Enrichment => LibraryRefreshStage.Enrichment,
+                ScanStage.Persistence => LibraryRefreshStage.Persistence,
+                _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Not a stage of a scan.")
+            };
         }
 
         private IEnumerable<string> GetVirtualFolderLocations(string dir)

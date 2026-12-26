@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Api.Models.ScannerDtos;
 
@@ -23,5 +22,5 @@ public class LibraryScanExclusionsDto
     /// Gets or sets the exclusions that apply to the folders of the library. <c>.ignore</c> files further down in
     /// a library are not listed.
     /// </summary>
-    public required IReadOnlyList<LibraryScanExclusion> Exclusions { get; set; }
+    public required IReadOnlyList<LibraryScanExclusionDto> Exclusions { get; set; }
 }

@@ -1,4 +1,6 @@
+using Jellyfin.Api.Models.ScannerDtos;
 using MediaBrowser.Common.Net;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.LiveTv;
 
@@ -431,6 +433,21 @@ public static class ConfigurationMapper
             PostProcessingMaxDegreeOfParallelism = dto.PostProcessingMaxDegreeOfParallelism,
             PostProcessingJobLimits = dto.PostProcessingJobLimits,
             KeepLibraryMonitorRunning = dto.KeepLibraryMonitorRunning,
+        };
+    }
+
+    /// <summary>
+    /// Maps a <see cref="LibraryScanExclusion"/> to a <see cref="LibraryScanExclusionDto"/>.
+    /// </summary>
+    /// <param name="exclusion">The <see cref="LibraryScanExclusion"/>.</param>
+    /// <returns>The <see cref="LibraryScanExclusionDto"/>.</returns>
+    public static LibraryScanExclusionDto MapToDto(LibraryScanExclusion exclusion)
+    {
+        return new LibraryScanExclusionDto
+        {
+            SourcePath = exclusion.SourcePath,
+            Patterns = exclusion.Patterns,
+            ExcludesEverything = exclusion.ExcludesEverything
         };
     }
 

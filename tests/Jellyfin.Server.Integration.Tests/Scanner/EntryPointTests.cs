@@ -213,8 +213,9 @@ public sealed class EntryPointTests : IClassFixture<ScannedServer>
 
             var folders = await _server.GetAsync<VirtualFolderInfo[]>("Library/VirtualFolders");
             var movies = folders.Single(f => f.Name == "Movies");
-            Assert.Equal(("Active", Assert.Single(Scanner.GetScans()).Request.CorrelationId), (movies.RefreshStatus, movies.RefreshDetails.ScanId));
-            Assert.False(string.IsNullOrEmpty(movies.RefreshDetails.Stage));
+            var scan = Assert.Single(Scanner.GetScans());
+            Assert.Equal(("Active", scan.Request.CorrelationId), (movies.RefreshStatus, movies.RefreshDetails.ScanId));
+            Assert.Equal(scan.Progress?.Stage.ToString(), movies.RefreshDetails.Stage.ToString());
             Assert.All(folders.Where(f => f != movies), f => Assert.Equal(("Idle", null), (f.RefreshStatus, f.RefreshDetails)));
         }
         finally

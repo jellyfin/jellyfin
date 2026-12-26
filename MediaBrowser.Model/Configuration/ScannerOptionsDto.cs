@@ -26,6 +26,7 @@ public class ScannerOptionsDto
     /// Gets or sets limits for single metadata and image providers, for example because a website only allows so many requests.
     /// A provider that is not listed is only limited by <see cref="EnrichmentMaxDegreeOfParallelism"/>.
     /// </summary>
+    // MetadataProviderLimit is an internal model that is used directly instead of a DTO, so changing it changes the API.
     public MetadataProviderLimit[] MetadataProviderLimits { get; set; } = null!;
 
     /// <summary>
@@ -42,6 +43,7 @@ public class ScannerOptionsDto
     /// Gets or sets how many jobs of single types run at once. A type that is not listed runs one at a time.
     /// <see cref="PostProcessingMaxDegreeOfParallelism"/> limits all of them together, so it has to be raised as well.
     /// </summary>
+    // PostProcessingJobLimit is an internal model that is used directly instead of a DTO, so changing it changes the API.
     public PostProcessingJobLimit[] PostProcessingJobLimits { get; set; } = null!;
 
     /// <summary>

@@ -159,7 +159,7 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
 
         if (details is not null)
         {
-            // Named as in LibraryRefreshDetails.
+            // Named as in LibraryRefreshDetailsDto.
             message["ScanId"] = details.CorrelationId.ToString("N", CultureInfo.InvariantCulture);
             message["Stage"] = details.Stage.ToString();
             message["FilesFound"] = details.FilesFound.ToString(CultureInfo.InvariantCulture);

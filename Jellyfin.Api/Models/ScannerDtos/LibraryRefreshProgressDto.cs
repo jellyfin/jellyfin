@@ -21,5 +21,6 @@ public class LibraryRefreshProgressDto
     /// <summary>
     /// Gets or sets the progress of post-processing, which goes on after the scans.
     /// </summary>
+    // PostProcessingProgress is an internal model that is returned directly instead of a DTO, so changing it changes the API.
     public required PostProcessingProgress PostProcessing { get; set; }
 }
