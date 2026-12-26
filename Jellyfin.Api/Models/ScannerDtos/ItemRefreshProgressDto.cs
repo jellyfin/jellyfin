@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 
 namespace Jellyfin.Api.Models.ScannerDtos;
 
@@ -16,6 +17,7 @@ public class ItemRefreshProgressDto
     /// <summary>
     /// Gets or sets whether the item is being refreshed or waits for it.
     /// </summary>
+    [DefaultValue(ScanState.Unknown)]
     public required ScanState State { get; set; }
 
     /// <summary>

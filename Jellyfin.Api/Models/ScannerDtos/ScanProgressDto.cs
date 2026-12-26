@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Api.Models.ScannerDtos;
@@ -17,11 +18,13 @@ public class ScanProgressDto
     /// <summary>
     /// Gets or sets whether the scan is waiting, running or stopping.
     /// </summary>
+    [DefaultValue(ScanState.Unknown)]
     public required ScanState State { get; set; }
 
     /// <summary>
     /// Gets or sets what kind of scan it is.
     /// </summary>
+    [DefaultValue(ScanMode.Unknown)]
     public required ScanMode Mode { get; set; }
 
     /// <summary>

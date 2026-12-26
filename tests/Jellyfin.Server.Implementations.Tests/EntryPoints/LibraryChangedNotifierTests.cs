@@ -127,7 +127,7 @@ public class LibraryChangedNotifierTests
         Assert.Equal(2, messages.Count);
         Assert.All(messages, m => Assert.Equal(
             (progress.CorrelationId.ToString("N"), "FileScan", "12", "3", "0", "0", "0"),
-            (m["ScanId"], m["Stage"], m["FilesFound"], m["Identified"], m["Enriched"], m["Persisted"], m["QueuedForPostProcessing"])));
+            (m["ScanId"], m["Stage"], m["DetectedCount"], m["IdentifiedCount"], m["EnrichedCount"], m["PersistedCount"], m["DispatchedCount"])));
     }
 
     private LibraryChangedNotifier CreateNotifier()

@@ -9,22 +9,27 @@ namespace Jellyfin.Api.Models.ScannerDtos;
 public enum ScanState
 {
     /// <summary>
+    /// An unknown state.
+    /// </summary>
+    Unknown = 0,
+
+    /// <summary>
     /// Nothing is running or waiting.
     /// </summary>
-    Idle = 0,
+    Idle = 1,
 
     /// <summary>
     /// Waiting for other scans.
     /// </summary>
-    Waiting = 1,
+    Waiting = 2,
 
     /// <summary>
     /// Still running, but requested to stop.
     /// </summary>
-    Stopping = 2,
+    Stopping = 3,
 
     /// <summary>
     /// Running.
     /// </summary>
-    Running = 3
+    Running = 4
 }

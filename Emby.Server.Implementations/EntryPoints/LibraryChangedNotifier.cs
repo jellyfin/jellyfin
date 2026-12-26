@@ -162,11 +162,11 @@ public sealed class LibraryChangedNotifier : IHostedService, IDisposable
             // Named as in LibraryRefreshDetailsDto.
             message["ScanId"] = details.CorrelationId.ToString("N", CultureInfo.InvariantCulture);
             message["Stage"] = details.Stage.ToString();
-            message["FilesFound"] = details.FilesFound.ToString(CultureInfo.InvariantCulture);
-            message["Identified"] = details.Identified.ToString(CultureInfo.InvariantCulture);
-            message["Enriched"] = details.Enriched.ToString(CultureInfo.InvariantCulture);
-            message["Persisted"] = details.Persisted.ToString(CultureInfo.InvariantCulture);
-            message["QueuedForPostProcessing"] = details.QueuedForPostProcessing.ToString(CultureInfo.InvariantCulture);
+            message["DetectedCount"] = details.FilesFound.ToString(CultureInfo.InvariantCulture);
+            message["IdentifiedCount"] = details.Identified.ToString(CultureInfo.InvariantCulture);
+            message["EnrichedCount"] = details.Enriched.ToString(CultureInfo.InvariantCulture);
+            message["PersistedCount"] = details.Persisted.ToString(CultureInfo.InvariantCulture);
+            message["DispatchedCount"] = details.QueuedForPostProcessing.ToString(CultureInfo.InvariantCulture);
         }
 
         try

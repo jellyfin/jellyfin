@@ -6,27 +6,32 @@ namespace MediaBrowser.Model.Entities;
 public enum LibraryRefreshStage
 {
     /// <summary>
+    /// An unknown stage.
+    /// </summary>
+    Unknown = 0,
+
+    /// <summary>
     /// Looking for files.
     /// </summary>
-    FileScan = 0,
+    FileScan = 1,
 
     /// <summary>
     /// Finding out what the files are.
     /// </summary>
-    Identification = 1,
+    Identification = 2,
 
     /// <summary>
     /// Putting the items into containers, such as seasons and albums.
     /// </summary>
-    Aggregation = 2,
+    Aggregation = 3,
 
     /// <summary>
     /// Getting the metadata of the items.
     /// </summary>
-    Enrichment = 3,
+    Enrichment = 4,
 
     /// <summary>
     /// Storing the items.
     /// </summary>
-    Persistence = 4
+    Persistence = 5
 }

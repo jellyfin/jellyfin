@@ -1150,11 +1150,11 @@ namespace Emby.Server.Implementations.Library
             {
                 ScanId = progress.CorrelationId,
                 Stage = MapToDto(progress.Stage),
-                FilesFound = progress.FilesFound,
-                Identified = progress.Identified,
-                Enriched = progress.Enriched,
-                Persisted = progress.Persisted,
-                QueuedForPostProcessing = progress.QueuedForPostProcessing
+                DetectedCount = progress.FilesFound,
+                IdentifiedCount = progress.Identified,
+                EnrichedCount = progress.Enriched,
+                PersistedCount = progress.Persisted,
+                DispatchedCount = progress.QueuedForPostProcessing
             };
         }
 
@@ -1167,7 +1167,7 @@ namespace Emby.Server.Implementations.Library
                 ScanStage.Aggregation => LibraryRefreshStage.Aggregation,
                 ScanStage.Enrichment => LibraryRefreshStage.Enrichment,
                 ScanStage.Persistence => LibraryRefreshStage.Persistence,
-                _ => throw new ArgumentOutOfRangeException(nameof(stage), stage, "Not a stage of a scan.")
+                _ => LibraryRefreshStage.Unknown
             };
         }
 

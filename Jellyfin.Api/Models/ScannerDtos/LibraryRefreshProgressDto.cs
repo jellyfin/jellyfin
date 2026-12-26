@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using MediaBrowser.Controller.Scanning.Model;
 
 namespace Jellyfin.Api.Models.ScannerDtos;
@@ -11,6 +12,7 @@ public class LibraryRefreshProgressDto
     /// <summary>
     /// Gets or sets whether a scan is running or waiting.
     /// </summary>
+    [DefaultValue(ScanState.Unknown)]
     public required ScanState State { get; set; }
 
     /// <summary>
