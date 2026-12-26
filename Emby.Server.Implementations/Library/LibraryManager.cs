@@ -2630,6 +2630,12 @@ namespace Emby.Server.Implementations.Library
                         _logger.LogWarning(ex, "Cannot fetch image from {ImagePath}. Http status code: {HttpStatus}", img.Path, ex.StatusCode);
                         continue;
                     }
+                    catch (OperationCanceledException ex)
+                    {
+                        // The download can't be cancelled by the caller, so this is the HttpClient timeout.
+                        _logger.LogWarning(ex, "Timed out fetching image from {ImagePath}", img.Path);
+                        continue;
+                    }
                 }
 
                 if (string.IsNullOrEmpty(image.Path) || !File.Exists(image.Path))
