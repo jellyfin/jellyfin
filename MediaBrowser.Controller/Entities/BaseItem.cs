@@ -1724,6 +1724,15 @@ namespace MediaBrowser.Controller.Entities
 
             if (!extrasChanged && renamedExtraIds.Count == 0 && !options.ReplaceAllMetadata && options.MetadataRefreshMode != MetadataRefreshMode.FullRefresh)
             {
+                // Extras are not part of the owner's folder tree, so a scan never visits them. An
+                // existing extra can still have changed on disk (an external subtitle added beside
+                // it, a local metadata file edited, the video itself replaced), which its own change
+                // monitors know about and the extra list above cannot see. Ask them before skipping.
+                extrasChanged = currentExtras.Any(e => HasChangedOnDisk(e, options));
+            }
+
+            if (!extrasChanged && renamedExtraIds.Count == 0 && !options.ReplaceAllMetadata && options.MetadataRefreshMode != MetadataRefreshMode.FullRefresh)
+            {
                 // The owner's dates may only have become known after its extras were created, so keep
                 // them in sync even when there is nothing to refresh.
                 foreach (var extra in currentExtras)
@@ -1776,6 +1785,28 @@ namespace MediaBrowser.Controller.Entities
             await Task.WhenAll(tasks).ConfigureAwait(false);
 
             return true;
+        }
+
+        /// <summary>
+        /// Determines whether an existing extra has changed on disk according to its change monitors.
+        /// </summary>
+        /// <param name="extra">The extra to check.</param>
+        /// <param name="options">The metadata refresh options.</param>
+        /// <returns><c>true</c> if a change monitor reports a change, else <c>false</c>.</returns>
+        private bool HasChangedOnDisk(BaseItem extra, MetadataRefreshOptions options)
+        {
+            var libraryOptions = LibraryManager.GetLibraryOptions(extra);
+
+            return extra switch
+            {
+                Video video => ProviderManager.GetMetadataProviders<Video>(video, libraryOptions)
+                    .OfType<IHasItemChangeMonitor>()
+                    .Any(i => i.HasChanged(video, options.DirectoryService)),
+                MediaBrowser.Controller.Entities.Audio.Audio audio => ProviderManager.GetMetadataProviders<MediaBrowser.Controller.Entities.Audio.Audio>(audio, libraryOptions)
+                    .OfType<IHasItemChangeMonitor>()
+                    .Any(i => i.HasChanged(audio, options.DirectoryService)),
+                _ => false
+            };
         }
 
         public string GetPresentationUniqueKey()
