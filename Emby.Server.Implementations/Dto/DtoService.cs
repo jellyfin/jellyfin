@@ -766,8 +766,10 @@ namespace Emby.Server.Implementations.Dto
 
             // Only a view that stands for a library proxies it. The sub-views a movie or show view
             // is built from hang off the same library but hold a query, not the library's children.
+            // The playlists view stands for the playlists library the same way the boxsets view
+            // stands for the collections library, so it proxies it too.
             if (!UserView.EnableOriginalFolder(view.ViewType)
-                && view.ViewType is not (CollectionType.movies or CollectionType.tvshows))
+                && view.ViewType is not (CollectionType.movies or CollectionType.tvshows or CollectionType.playlists))
             {
                 return [];
             }

@@ -193,6 +193,39 @@ public class DtoServiceTests
     }
 
     [Fact]
+    public void GetBaseItemDtos_PlaylistsView_CountsThePlaylistsLibrary()
+    {
+        // Regression test for https://github.com/jellyfin/jellyfin/issues/19016
+        // The playlists view was not proxied to its library, so its child count fell back to
+        // enumerating every playlist (and their linked children) on each /Users/{userId}/Views
+        // request. It must use the batch count over the library's physical folders instead, like
+        // the boxsets view does.
+        var user = new User("user", "auth-provider", "reset-provider");
+        var library = BuildLibrary(CollectionType.playlists);
+        _libraryManagerMock.Setup(x => x.GetItemById(library.Id)).Returns(library);
+
+        IReadOnlyList<Guid>? counted = null;
+        _libraryManagerMock
+            .Setup(x => x.GetChildCountBatch(It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<User?>()))
+            .Callback<IReadOnlyList<Guid>, User?>((ids, _) => counted = ids)
+            .Returns<IReadOnlyList<Guid>, User?>((ids, _) => ids.ToDictionary(id => id, _ => 4));
+
+        var view = new UserView
+        {
+            Id = Guid.NewGuid(),
+            Name = "Playlists",
+            ViewType = CollectionType.playlists,
+            DisplayParentId = library.Id
+        };
+        var options = new DtoOptions(false) { EnableImages = false, Fields = [ItemFields.ChildCount] };
+
+        var dto = _dtoService.GetBaseItemDtos([view], options, user, skipVisibilityCheck: true)[0];
+
+        Assert.Equal(library.PhysicalFolderIds, counted);
+        Assert.Equal(8, dto.ChildCount);
+    }
+
+    [Fact]
     public void GetBaseItemDtos_SubViewOfALibrary_DoesNotCountTheLibrary()
     {
         // A sub-view hangs off the library the view was built over, but it holds a query over it,
