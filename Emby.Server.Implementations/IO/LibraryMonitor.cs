@@ -10,6 +10,7 @@ using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -21,10 +22,9 @@ namespace Emby.Server.Implementations.IO
     {
         private readonly ILogger<LibraryMonitor> _logger;
         private readonly ILibraryManager _libraryManager;
-        private readonly IServerConfigurationManager _configurationManager;
         private readonly IFileSystem _fileSystem;
         private readonly IDirectoryService _directoryService;
-        private readonly DotIgnoreIgnoreRule _dotIgnoreIgnoreRule;
+        private readonly IFileChangeQueue _fileChangeQueue;
 
         /// <summary>
         /// The file system watchers.
@@ -32,18 +32,13 @@ namespace Emby.Server.Implementations.IO
         private readonly ConcurrentDictionary<string, FileSystemWatcher> _fileSystemWatchers = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// The affected paths.
-        /// </summary>
-        private readonly List<FileRefresher> _activeRefreshers = [];
-
-        /// <summary>
         /// A dynamic list of paths that should be ignored.  Added to during our own file system modifications.
         /// </summary>
         private readonly ConcurrentDictionary<string, string> _tempIgnoredPaths = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Incremented by every <see cref="Stop"/> so watchers still being created on a background
-        /// task can tell that the sweep they should have been caught by has already run.
+        /// Incremented by every <see cref="Stop"/> and every change of library options, so watchers still being
+        /// created on a background task can tell that the sweep they should have been caught by has already run.
         /// </summary>
         private int _watcherGeneration;
 
@@ -54,26 +49,23 @@ namespace Emby.Server.Implementations.IO
         /// </summary>
         /// <param name="logger">The logger.</param>
         /// <param name="libraryManager">The library manager.</param>
-        /// <param name="configurationManager">The configuration manager.</param>
         /// <param name="fileSystem">The filesystem.</param>
         /// <param name="directoryService">The directory service.</param>
         /// <param name="appLifetime">The <see cref="IHostApplicationLifetime"/>.</param>
-        /// <param name="dotIgnoreIgnoreRule">The .ignore rule handler.</param>
+        /// <param name="fileChangeQueue">The queue that passes changes to the scanner.</param>
         public LibraryMonitor(
             ILogger<LibraryMonitor> logger,
             ILibraryManager libraryManager,
-            IServerConfigurationManager configurationManager,
             IFileSystem fileSystem,
             IDirectoryService directoryService,
             IHostApplicationLifetime appLifetime,
-            DotIgnoreIgnoreRule dotIgnoreIgnoreRule)
+            IFileChangeQueue fileChangeQueue)
         {
             _libraryManager = libraryManager;
             _logger = logger;
-            _configurationManager = configurationManager;
             _fileSystem = fileSystem;
             _directoryService = directoryService;
-            _dotIgnoreIgnoreRule = dotIgnoreIgnoreRule;
+            _fileChangeQueue = fileChangeQueue;
 
             appLifetime.ApplicationStarted.Register(Start);
             appLifetime.ApplicationStopping.Register(Dispose);
@@ -132,9 +124,25 @@ namespace Emby.Server.Implementations.IO
                 return;
             }
 
+            // It can be running already.
+            _libraryManager.ItemAdded -= OnLibraryManagerItemAdded;
+            _libraryManager.ItemRemoved -= OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated -= OnLibraryOptionsUpdated;
             _libraryManager.ItemAdded += OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved += OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated += OnLibraryOptionsUpdated;
 
+            foreach (var path in GetPathsToWatch())
+            {
+                StartWatchingPath(path);
+            }
+        }
+
+        /// <summary>
+        /// Gets the folders of all libraries with realtime monitoring on, without those inside another of them.
+        /// </summary>
+        private List<string> GetPathsToWatch()
+        {
             var pathsToWatch = new List<string>();
 
             var paths = _libraryManager
@@ -154,9 +162,42 @@ namespace Emby.Server.Implementations.IO
                 }
             }
 
-            foreach (var path in pathsToWatch)
+            return pathsToWatch;
+        }
+
+        /// <summary>
+        /// Applies a change of realtime monitoring while the server runs: options are only read when watching starts.
+        /// </summary>
+        /// <param name="sender">The source of the event.</param>
+        /// <param name="e">The library whose options were saved.</param>
+        private void OnLibraryOptionsUpdated(object? sender, LibraryOptionsUpdatedEventArgs e)
+        {
+            if (_disposed)
             {
-                StartWatchingPath(path);
+                return;
+            }
+
+            try
+            {
+                // A watcher still being created could be for a library that is no longer monitored. Those are dropped,
+                // and the ones that are still wanted are created again below.
+                Interlocked.Increment(ref _watcherGeneration);
+
+                var pathsToWatch = GetPathsToWatch();
+                foreach (var path in _fileSystemWatchers.Keys.Except(pathsToWatch, StringComparer.OrdinalIgnoreCase).ToList())
+                {
+                    StopWatchingPath(path);
+                }
+
+                foreach (var path in pathsToWatch)
+                {
+                    StartWatchingPath(path);
+                }
+            }
+            catch (Exception ex)
+            {
+                // The options are saved already: the request that saved them must not fail.
+                _logger.LogError(ex, "Error applying the realtime monitor option of {Path}", e.LibraryPath);
             }
         }
 
@@ -363,6 +404,11 @@ namespace Emby.Server.Implementations.IO
             try
             {
                 ReportFileSystemChanged(e.FullPath);
+
+                if (e is RenamedEventArgs renamed)
+                {
+                    ReportFileSystemChanged(renamed.OldFullPath);
+                }
             }
             catch (Exception ex)
             {
@@ -376,17 +422,6 @@ namespace Emby.Server.Implementations.IO
             ArgumentException.ThrowIfNullOrEmpty(path);
 
             if (_disposed)
-            {
-                return;
-            }
-
-            if (IgnorePatterns.ShouldIgnore(path))
-            {
-                return;
-            }
-
-            var fileInfo = _fileSystem.GetFileSystemInfo(path);
-            if (_dotIgnoreIgnoreRule.ShouldIgnore(fileInfo, null))
             {
                 return;
             }
@@ -412,62 +447,7 @@ namespace Emby.Server.Implementations.IO
                 }
             }
 
-            CreateRefresher(path);
-        }
-
-        private void CreateRefresher(string path)
-        {
-            var parentPath = Path.GetDirectoryName(path);
-
-            lock (_activeRefreshers)
-            {
-                foreach (var refresher in _activeRefreshers)
-                {
-                    // Path is already being refreshed
-                    if (_fileSystem.AreEqual(path, refresher.Path))
-                    {
-                        refresher.RestartTimer();
-                        return;
-                    }
-
-                    // Parent folder is already being refreshed
-                    if (_fileSystem.ContainsSubPath(refresher.Path, path))
-                    {
-                        refresher.AddPath(path);
-                        return;
-                    }
-
-                    // New path is a parent
-                    if (_fileSystem.ContainsSubPath(path, refresher.Path))
-                    {
-                        refresher.ResetPath(path, null);
-                        return;
-                    }
-
-                    // They are siblings. Rebase the refresher to the parent folder.
-                    if (parentPath is not null
-                        && Path.GetDirectoryName(refresher.Path.AsSpan()).Equals(parentPath, StringComparison.Ordinal))
-                    {
-                        refresher.ResetPath(parentPath, path);
-                        return;
-                    }
-                }
-
-                var newRefresher = new FileRefresher(path, _configurationManager, _libraryManager, _logger);
-                newRefresher.Completed += OnNewRefresherCompleted;
-                _activeRefreshers.Add(newRefresher);
-            }
-        }
-
-        private void OnNewRefresherCompleted(object? sender, EventArgs e)
-        {
-            if (sender is null)
-            {
-                return;
-            }
-
-            var refresher = (FileRefresher)sender;
-            DisposeRefresher(refresher);
+            _fileChangeQueue.Add(path);
         }
 
         /// <summary>
@@ -479,6 +459,7 @@ namespace Emby.Server.Implementations.IO
 
             _libraryManager.ItemAdded -= OnLibraryManagerItemAdded;
             _libraryManager.ItemRemoved -= OnLibraryManagerItemRemoved;
+            CollectionFolder.LibraryOptionsUpdated -= OnLibraryOptionsUpdated;
 
             foreach (var watcher in _fileSystemWatchers.Values.ToList())
             {
@@ -486,31 +467,6 @@ namespace Emby.Server.Implementations.IO
             }
 
             _fileSystemWatchers.Clear();
-            DisposeRefreshers();
-        }
-
-        private void DisposeRefresher(FileRefresher refresher)
-        {
-            lock (_activeRefreshers)
-            {
-                refresher.Completed -= OnNewRefresherCompleted;
-                refresher.Dispose();
-                _activeRefreshers.Remove(refresher);
-            }
-        }
-
-        private void DisposeRefreshers()
-        {
-            lock (_activeRefreshers)
-            {
-                foreach (var refresher in _activeRefreshers)
-                {
-                    refresher.Completed -= OnNewRefresherCompleted;
-                    refresher.Dispose();
-                }
-
-                _activeRefreshers.Clear();
-            }
         }
 
         /// <inheritdoc />

@@ -7,14 +7,13 @@ using System.Threading.Tasks;
 using ATL;
 using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
@@ -38,8 +37,6 @@ namespace MediaBrowser.Providers.MediaInfo
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly LyricResolver _lyricResolver;
         private readonly ILyricManager _lyricManager;
-        private readonly IMediaStreamRepository _mediaStreamRepository;
-        private readonly IChapterManager _chapterManager;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="AudioFileProber"/> class.
@@ -50,17 +47,13 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
         /// <param name="lyricResolver">Instance of the <see cref="LyricResolver"/> interface.</param>
         /// <param name="lyricManager">Instance of the <see cref="ILyricManager"/> interface.</param>
-        /// <param name="mediaStreamRepository">Instance of the <see cref="IMediaStreamRepository"/>.</param>
-        /// <param name="chapterManager">Instance of the <see cref="IChapterManager"/> interface.</param>
         public AudioFileProber(
             ILogger<AudioFileProber> logger,
             IMediaSourceManager mediaSourceManager,
             IMediaEncoder mediaEncoder,
             ILibraryManager libraryManager,
             LyricResolver lyricResolver,
-            ILyricManager lyricManager,
-            IMediaStreamRepository mediaStreamRepository,
-            IChapterManager chapterManager)
+            ILyricManager lyricManager)
         {
             _mediaEncoder = mediaEncoder;
             _libraryManager = libraryManager;
@@ -68,8 +61,6 @@ namespace MediaBrowser.Providers.MediaInfo
             _mediaSourceManager = mediaSourceManager;
             _lyricResolver = lyricResolver;
             _lyricManager = lyricManager;
-            _mediaStreamRepository = mediaStreamRepository;
-            _chapterManager = chapterManager;
             ATL.Settings.DisplayValueSeparator = InternalValueSeparator;
             ATL.Settings.UseFileNameWhenNoTitle = false;
             ATL.Settings.ID3v2_separatev2v3Values = false;
@@ -80,12 +71,14 @@ namespace MediaBrowser.Providers.MediaInfo
         /// </summary>
         /// <param name="item">The item to probe.</param>
         /// <param name="options">The <see cref="MetadataRefreshOptions"/>.</param>
+        /// <param name="sink">Receives everything that is not part of the item.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
         /// <typeparam name="T">The type of item to resolve.</typeparam>
         /// <returns>A <see cref="Task"/> probing the item for metadata.</returns>
         public async Task<ItemUpdateType> Probe<T>(
             T item,
             MetadataRefreshOptions options,
+            IProbeResultSink sink,
             CancellationToken cancellationToken)
             where T : Audio
         {
@@ -115,7 +108,7 @@ namespace MediaBrowser.Providers.MediaInfo
 
                 cancellationToken.ThrowIfCancellationRequested();
 
-                await FetchAsync(item, result, options, cancellationToken).ConfigureAwait(false);
+                await FetchAsync(item, result, options, sink, cancellationToken).ConfigureAwait(false);
             }
 
             return ItemUpdateType.MetadataImport;
@@ -127,12 +120,14 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <param name="audio">The <see cref="Audio"/>.</param>
         /// <param name="mediaInfo">The <see cref="Model.MediaInfo.MediaInfo"/>.</param>
         /// <param name="options">The <see cref="MetadataRefreshOptions"/>.</param>
+        /// <param name="sink">Receives everything that is not part of the item.</param>
         /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
         /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
         private async Task FetchAsync(
             Audio audio,
             Model.MediaInfo.MediaInfo mediaInfo,
             MetadataRefreshOptions options,
+            IProbeResultSink sink,
             CancellationToken cancellationToken)
         {
             audio.Container = mediaInfo.Container;
@@ -147,7 +142,7 @@ namespace MediaBrowser.Providers.MediaInfo
 
             if (!audio.IsLocked)
             {
-                await FetchDataFromTags(audio, mediaInfo, options, tryExtractEmbeddedLyrics).ConfigureAwait(false);
+                await FetchDataFromTags(audio, mediaInfo, options, sink, tryExtractEmbeddedLyrics).ConfigureAwait(false);
                 if (tryExtractEmbeddedLyrics)
                 {
                     AddExternalLyrics(audio, mediaStreams, options);
@@ -156,11 +151,11 @@ namespace MediaBrowser.Providers.MediaInfo
 
             audio.HasLyrics = mediaStreams.Any(s => s.Type == MediaStreamType.Lyric);
 
-            _mediaStreamRepository.SaveMediaStreams(audio.Id, mediaStreams, cancellationToken);
+            sink.SetMediaStreams(audio, mediaStreams);
 
             if (audio is AudioBook && mediaInfo.Chapters is { Length: > 0 })
             {
-                _chapterManager.SaveChapters(audio, mediaInfo.Chapters);
+                sink.SetChapters(audio, mediaInfo.Chapters);
             }
         }
 
@@ -170,21 +165,21 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <param name="audio">The <see cref="Audio"/>.</param>
         /// <param name="mediaInfo">The <see cref="Model.MediaInfo.MediaInfo"/>.</param>
         /// <param name="options">The <see cref="MetadataRefreshOptions"/>.</param>
+        /// <param name="sink">Receives everything that is not part of the item.</param>
         /// <param name="tryExtractEmbeddedLyrics">Whether to extract embedded lyrics to lrc file. </param>
-        private async Task FetchDataFromTags(Audio audio, Model.MediaInfo.MediaInfo mediaInfo, MetadataRefreshOptions options, bool tryExtractEmbeddedLyrics)
+        private async Task FetchDataFromTags(Audio audio, Model.MediaInfo.MediaInfo mediaInfo, MetadataRefreshOptions options, IProbeResultSink sink, bool tryExtractEmbeddedLyrics)
         {
             var libraryOptions = _libraryManager.GetLibraryOptions(audio);
-            Track track = new Track(audio.Path);
 
-            if (track.MetadataFormats
-                .All(mf => string.Equals(mf.ShortName, "ID3v1", StringComparison.OrdinalIgnoreCase)))
+            // During a scan, Stage 2 has already read them.
+            FileScanScope.CheckContentOfCurrent(audio.Path, audio.DateModified);
+            var track = FileScanScope.TakeContentFromCurrent<AudioTags>(audio.Path) ?? AudioTags.Read(audio.Path);
+
+            if (track.HasOnlyId3v1)
             {
                 _logger.LogWarning("File {File} only has ID3v1 tags, some fields may be truncated", audio.Path);
             }
 
-            // We should never use the property setter of the ATL.Track class.
-            // That setter is meant for its own tag parser and external editor usage and will have unwanted side effects
-            // For example, setting the Year property will also set the Date property, which is not what we want here.
             // To properly handle fallback values, we make a clone of those fields when valid.
             var trackTitle = (string.IsNullOrEmpty(track.Title) ? mediaInfo.Name : track.Title)?.Trim();
             var trackAlbum = (string.IsNullOrEmpty(track.Album) ? mediaInfo.Album : track.Album)?.Trim();
@@ -338,7 +333,7 @@ namespace MediaBrowser.Providers.MediaInfo
                     }
                 }
 
-                _libraryManager.UpdatePeople(audio, people);
+                sink.SetPeople(audio, people);
 
                 if (options.ReplaceAllMetadata && performers.Length != 0)
                 {
@@ -643,14 +638,14 @@ namespace MediaBrowser.Providers.MediaInfo
             return result;
         }
 
-        private bool TryGetSanitizedAdditionalFields(Track track, string field, out string? value)
+        private bool TryGetSanitizedAdditionalFields(AudioTags track, string field, out string? value)
         {
             var hasField = TryGetAdditionalFieldWithFallback(track, field, out value);
             value = GetSanitizedStringTag(value, track.Path);
             return hasField;
         }
 
-        private bool TryGetSanitizedUFIDFields(Track track, out string? owner, out string? identifier)
+        private bool TryGetSanitizedUFIDFields(AudioTags track, out string? owner, out string? identifier)
         {
             var hasField = TryGetAdditionalFieldWithFallback(track, "UFID", out string? value);
             if (hasField && !string.IsNullOrEmpty(value))
@@ -682,7 +677,7 @@ namespace MediaBrowser.Providers.MediaInfo
         }
 
         // First try the normal key exactly; if missing, try the mka-style fallback key.
-        private bool TryGetAdditionalFieldWithFallback(Track track, string key, out string? value)
+        private bool TryGetAdditionalFieldWithFallback(AudioTags track, string key, out string? value)
         {
             // Prefer the normal key (as-is, case-sensitive)
             if (track.AdditionalFields.TryGetValue(key, out value))

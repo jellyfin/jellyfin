@@ -47,9 +47,6 @@ namespace MediaBrowser.Controller.Entities.TV
         public int? IndexNumberEnd { get; set; }
 
         [JsonIgnore]
-        protected override bool SupportsOwnedItems => IsStacked || LocalAlternateVersions.Length > 0 || MediaSourceCount > 1;
-
-        [JsonIgnore]
         public override bool SupportsInheritedParentImages => true;
 
         [JsonIgnore]

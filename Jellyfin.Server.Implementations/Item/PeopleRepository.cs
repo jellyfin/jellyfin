@@ -111,167 +111,22 @@ public class PeopleRepository(IDbContextFactory<JellyfinDbContext> dbProvider, I
     /// <inheritdoc />
     public void UpdatePeople(Guid itemId, IReadOnlyList<PersonInfo> people)
     {
-        foreach (var person in people)
-        {
-            person.Name = person.Name.Trim();
-            person.Role = person.Role?.Trim() ?? string.Empty;
-        }
-
-        // Project the values every comparison below needs once, so neither the case folding nor the
-        // enum formatting is repeated per candidate.
-        var credits = people.Select(e => (Person: e, LoweredName: e.Name.ToLowerInvariant(), PersonType: e.Type.ToString(), LoweredRole: e.Role.ToLowerInvariant()));
-
-        // multiple metadata providers can provide the _same_ credit; dedupe case-insensitively.
-        // The role is part of the key because one person can hold several credits of the same type
-        // on an item, e.g. a Writer credited for both the Novel and the Screenplay.
-        var distinctCredits = credits.DistinctBy(e => (e.LoweredName, e.PersonType, e.LoweredRole)).ToArray();
-
-        var distinctPersons = distinctCredits.DistinctBy(e => (e.LoweredName, e.PersonType)).ToArray();
-
+        var peopleByItem = new Dictionary<Guid, IReadOnlyList<PersonInfo>> { [itemId] = people };
         using var context = _dbProvider.CreateDbContext();
-        var existingMaps = context.PeopleBaseItemMap
-            .AsNoTracking()
-            .Include(e => e.People)
-            .Where(e => e.ItemId == itemId)
-            .ToList();
 
         // Most library scans refresh unchanged local metadata. Avoid opening a write
         // transaction when the item's people mappings, order and roles are unchanged.
-        var incomingCredits = distinctCredits
-            .Select((credit, index) => new
-            {
-                Key = (credit.LoweredName, credit.PersonType, credit.LoweredRole),
-                Role = credit.Person.Role,
-                ListOrder = index,
-                SortOrder = credit.Person.SortOrder
-            })
-            .ToDictionary(e => e.Key);
-        var mappingsAreUnchanged = existingMaps.Count == incomingCredits.Count
-            && existingMaps.All(map =>
-                incomingCredits.TryGetValue(
-                    (map.People.Name.ToLowerInvariant(), map.People.PersonType ?? string.Empty, map.Role?.ToLowerInvariant() ?? string.Empty),
-                    out var incoming)
-                && map.ListOrder == incoming.ListOrder
-                && map.SortOrder == incoming.SortOrder
-                && string.Equals(map.Role ?? string.Empty, incoming.Role, StringComparison.OrdinalIgnoreCase));
-
-        if (mappingsAreUnchanged)
+        if (PeopleWriter.GetChanges(context, peopleByItem).Count == 0)
         {
             return;
         }
 
         using var transaction = context.Database.BeginTransaction();
-        // The fast-path snapshot was read before acquiring the write transaction. Reload
-        // tracked mappings inside it so a concurrent refresh cannot leave stale credits.
-        existingMaps = context.PeopleBaseItemMap
-            .Include(e => e.People)
-            .Where(e => e.ItemId == itemId)
-            .ToList();
 
-        // Query each person type separately so SQLite can use IX_Peoples_NameLower.
-        // Combining the two fields into `lower(Name) || '-' || PersonType` forces a full
-        // scan of Peoples for every media item, which is prohibitive during a large import.
-        var existingPersons = new List<People>();
-        foreach (var personTypeGroup in distinctPersons.GroupBy(e => e.PersonType, StringComparer.Ordinal))
-        {
-            var names = personTypeGroup
-                .Select(e => e.LoweredName)
-                .ToArray();
-
-            existingPersons.AddRange(context.Peoples
-                .Where(e => e.PersonType == personTypeGroup.Key && names.Contains(e.Name.ToLower()))
-                .ToArray());
-        }
-
-        var existingPersonKeys = existingPersons.Select(e => (e.Name.ToLowerInvariant(), e.PersonType ?? string.Empty)).ToHashSet();
-
-        var toAdd = distinctPersons
-            .Where(e => !existingPersonKeys.Contains((e.LoweredName, e.PersonType)))
-            .Select(e => Map(e.Person))
-            .ToArray();
-        context.Peoples.AddRange(toAdd);
-        context.SaveChanges();
-
-        // The Peoples table can hold case-only duplicates, so keep the first match per key just as
-        // the previous First() lookup did.
-        var personsEntities = new Dictionary<(string LoweredName, string PersonType), People>();
-        foreach (var entity in toAdd.Concat(existingPersons))
-        {
-            personsEntities.TryAdd((entity.Name.ToLowerInvariant(), entity.PersonType ?? string.Empty), entity);
-        }
-
-        var existingMapsByCredit = new Dictionary<(string LoweredName, string PersonType, string LoweredRole), PeopleBaseItemMap>();
-        foreach (var map in existingMaps)
-        {
-            existingMapsByCredit.TryAdd((map.People.Name.ToLowerInvariant(), map.People.PersonType ?? string.Empty, map.Role?.ToLowerInvariant() ?? string.Empty), map);
-        }
-
-        var listOrder = 0;
-
-        foreach (var credit in distinctCredits)
-        {
-            var entityPerson = personsEntities[(credit.LoweredName, credit.PersonType)];
-            if (existingMapsByCredit.TryGetValue((credit.LoweredName, credit.PersonType, credit.LoweredRole), out var existingMap))
-            {
-                // Update the order for existing mappings
-                existingMap.ListOrder = listOrder;
-                existingMap.SortOrder = credit.Person.SortOrder;
-                // person mapping already exists so remove from list
-                existingMaps.Remove(existingMap);
-            }
-            else
-            {
-                context.PeopleBaseItemMap.Add(new PeopleBaseItemMap()
-                {
-                    Item = null!,
-                    ItemId = itemId,
-                    People = null!,
-                    PeopleId = entityPerson.Id,
-                    ListOrder = listOrder,
-                    SortOrder = credit.Person.SortOrder,
-                    Role = credit.Person.Role
-                });
-            }
-
-            listOrder++;
-        }
-
-        var droppedCredits = existingMaps.Select(e => e.PeopleId).Distinct().ToArray();
-        context.PeopleBaseItemMap.RemoveRange(existingMaps);
-
-        context.SaveChanges();
-
-        // Nothing else ever deletes a credit row, so one left without a single mapping outlives the
-        // credit it stood for: it keeps a person of that name off the dead-person sweep, which only
-        // sees items no credit names, and keeps the name in every by-name list. That is how a credit
-        // a provider dropped, or one a broken provider result invented, becomes impossible to clean up.
-        DeleteCreditsWithoutMapping(context, droppedCredits);
-
-        context.SaveChanges();
+        // The check above was made before acquiring the write transaction. The mappings are
+        // read again inside it so a concurrent refresh cannot leave stale credits.
+        PeopleWriter.Save(context, peopleByItem);
         transaction.Commit();
-    }
-
-    /// <inheritdoc/>
-    public int DeleteOrphanedCredits()
-    {
-        using var context = _dbProvider.CreateDbContext();
-
-        return DeleteCreditsWithoutMapping(context, null);
-    }
-
-    // A null candidate list sweeps every credit, anything else only the ones just unmapped.
-    private int DeleteCreditsWithoutMapping(JellyfinDbContext context, IReadOnlyList<Guid>? candidates)
-    {
-        if (candidates is not null && candidates.Count == 0)
-        {
-            return 0;
-        }
-
-        var credits = candidates is null
-            ? context.Peoples.AsQueryable()
-            : context.Peoples.WhereOneOrMany(candidates, e => e.Id);
-
-        return credits.Where(e => !context.PeopleBaseItemMap.Any(f => f.PeopleId == e.Id)).ExecuteDelete();
     }
 
     /// <inheritdoc/>
@@ -381,18 +236,6 @@ public class PeopleRepository(IDbContextFactory<JellyfinDbContext> dbProvider, I
         {
             personInfo.Type = kind;
         }
-
-        return personInfo;
-    }
-
-    private People Map(PersonInfo people)
-    {
-        var personInfo = new People()
-        {
-            Name = people.Name,
-            PersonType = people.Type.ToString(),
-            Id = people.Id,
-        };
 
         return personInfo;
     }

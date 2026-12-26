@@ -93,7 +93,14 @@ public class ChapterRepository : IChapterRepository
         }
     }
 
-    private Chapter Map(ChapterInfo chapterInfo, int index, Guid itemId)
+    /// <summary>
+    /// Maps a chapter to its database entity.
+    /// </summary>
+    /// <param name="chapterInfo">The chapter.</param>
+    /// <param name="index">The position among the chapters of the item.</param>
+    /// <param name="itemId">The ID of the item.</param>
+    /// <returns>The entity.</returns>
+    internal static Chapter Map(ChapterInfo chapterInfo, int index, Guid itemId)
     {
         return new Chapter()
         {

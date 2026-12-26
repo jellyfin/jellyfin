@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Xml;
 using Jellyfin.Data.Enums;
@@ -16,6 +15,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Extensions;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.XbmcMetadata.Configuration;
 using MediaBrowser.XbmcMetadata.Savers;
@@ -124,9 +124,8 @@ namespace MediaBrowser.XbmcMetadata.Parsers
         {
             if (!SupportsUrlAfterClosingXmlTag)
             {
-                using (var fileStream = File.OpenRead(metadataFile))
-                using (var streamReader = new StreamReader(fileStream, Encoding.UTF8))
-                using (var reader = XmlReader.Create(streamReader, settings))
+                using (var stringReader = new StringReader(ReadFile(metadataFile)))
+                using (var reader = XmlReader.Create(stringReader, settings))
                 {
                     item.ResetPeople();
 
@@ -157,7 +156,7 @@ namespace MediaBrowser.XbmcMetadata.Parsers
             // Need to handle a url after the xml data
             // http://kodi.wiki/view/NFO_files/movies
 
-            var xml = File.ReadAllText(metadataFile);
+            var xml = ReadFile(metadataFile);
 
             // Find last closing Tag
             // Need to do this in two steps to account for random > characters after the closing xml
@@ -220,6 +219,13 @@ namespace MediaBrowser.XbmcMetadata.Parsers
             {
             }
         }
+
+        /// <summary>
+        /// Gets the text of a metadata file. During a scan, Stage 2 has already read most of them.
+        /// </summary>
+        /// <param name="path">The path of the file.</param>
+        /// <returns>The text.</returns>
+        protected static string ReadFile(string path) => FileScanScope.TakeContentFromCurrent<string>(path) ?? File.ReadAllText(path);
 
         /// <summary>
         /// Parses a XML tag to a provider id.

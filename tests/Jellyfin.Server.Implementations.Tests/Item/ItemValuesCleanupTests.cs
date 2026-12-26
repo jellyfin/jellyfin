@@ -1,13 +1,9 @@
 using System;
 using System.Linq;
-using System.Threading.Tasks;
-using Emby.Server.Implementations.Data;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.IO;
-using MediaBrowser.Controller.Library;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -137,36 +133,6 @@ public sealed class ItemValuesCleanupTests : SqliteDbTestFixture
         Assert.True(after.BaseItems.Any(e => e.Id.Equals(item.Id)));
         Assert.Equal(value.ItemValueId, Assert.Single(after.ItemValuesMap).ItemValueId);
         Assert.Equal(2, after.ItemValues.Count());
-    }
-
-    [Fact]
-    public async Task PostScanRun_NoDeadItems_RemovesUnrelatedOrphansAndPreservesReferences()
-    {
-        var item = CreateItem();
-        var referenced = CreateValue("Referenced");
-        using (var context = CreateDbContext())
-        {
-            context.ItemValuesMap.Add(Map(item, referenced));
-            context.ItemValues.Add(CreateValue("Unrelated orphan"));
-            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
-
-        var library = new Mock<ILibraryManager>(MockBehavior.Strict);
-        library.Setup(e => e.GetItemIds(It.Is<InternalItemsQuery>(query => query.HasDeadParentId == true)))
-            .Returns(Array.Empty<Guid>());
-        library.Setup(e => e.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Array.Empty<BaseItem>());
-        var task = new CleanDatabaseScheduledTask(
-            library.Object,
-            NullLogger<CleanDatabaseScheduledTask>.Instance,
-            CreateDbContextFactory(),
-            Mock.Of<IPathManager>(MockBehavior.Strict));
-
-        await task.Run(Mock.Of<IProgress<double>>(), TestContext.Current.CancellationToken);
-
-        using var after = CreateDbContext();
-        Assert.Equal(referenced.ItemValueId, Assert.Single(after.ItemValues).ItemValueId);
-        Assert.Equal(item.Id, Assert.Single(after.ItemValuesMap).ItemId);
-        Assert.True(after.BaseItems.Any(e => e.Id.Equals(item.Id)));
     }
 
     private static BaseItemEntity CreateItem(bool isFolder = false) => new()

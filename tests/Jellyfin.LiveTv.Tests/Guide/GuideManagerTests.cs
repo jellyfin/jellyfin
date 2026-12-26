@@ -8,6 +8,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -91,5 +92,6 @@ public sealed class GuideManagerTests : IDisposable
             Mock.Of<ITunerHostManager>(),
             Mock.Of<IRecordingsManager>(),
             _schedulesDirect.Object,
-            null!);
+            null!,
+            Mock.Of<IProviderManager>());
 }

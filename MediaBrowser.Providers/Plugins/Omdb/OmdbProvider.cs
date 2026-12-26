@@ -244,7 +244,7 @@ namespace MediaBrowser.Providers.Plugins.Omdb
         internal async Task<RootObject> GetRootObject(string imdbId, CancellationToken cancellationToken)
         {
             var path = await EnsureItemInfo(imdbId, cancellationToken).ConfigureAwait(false);
-            var stream = AsyncFile.OpenRead(path);
+            var stream = ResponseFiles.OpenRead(_fileSystem, path);
             await using (stream.ConfigureAwait(false))
             {
                 return await JsonSerializer.DeserializeAsync<RootObject>(stream, _jsonOptions, cancellationToken).ConfigureAwait(false);
@@ -254,7 +254,7 @@ namespace MediaBrowser.Providers.Plugins.Omdb
         internal async Task<SeasonRootObject> GetSeasonRootObject(string imdbId, int seasonId, CancellationToken cancellationToken)
         {
             var path = await EnsureSeasonInfo(imdbId, seasonId, cancellationToken).ConfigureAwait(false);
-            var stream = AsyncFile.OpenRead(path);
+            var stream = ResponseFiles.OpenRead(_fileSystem, path);
             await using (stream.ConfigureAwait(false))
             {
                 return await JsonSerializer.DeserializeAsync<SeasonRootObject>(stream, _jsonOptions, cancellationToken).ConfigureAwait(false);
@@ -321,10 +321,6 @@ namespace MediaBrowser.Providers.Plugins.Omdb
                     return path;
                 }
             }
-            else
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-            }
 
             var url = GetOmdbUrl(
                 string.Format(
@@ -333,7 +329,7 @@ namespace MediaBrowser.Providers.Plugins.Omdb
                     imdbParam));
 
             var rootObject = await _httpClientFactory.CreateClient(NamedClient.Default).GetFromJsonAsync<RootObject>(url, _jsonOptions, cancellationToken).ConfigureAwait(false);
-            FileStream jsonFileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, IODefaults.FileStreamBufferSize, FileOptions.Asynchronous);
+            var jsonFileStream = ResponseFiles.Create(_fileSystem, path);
             await using (jsonFileStream.ConfigureAwait(false))
             {
                 await JsonSerializer.SerializeAsync(jsonFileStream, rootObject, _jsonOptions, cancellationToken).ConfigureAwait(false);
@@ -363,10 +359,6 @@ namespace MediaBrowser.Providers.Plugins.Omdb
                     return path;
                 }
             }
-            else
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-            }
 
             var url = GetOmdbUrl(
                 string.Format(
@@ -376,7 +368,7 @@ namespace MediaBrowser.Providers.Plugins.Omdb
                     seasonId));
 
             var rootObject = await _httpClientFactory.CreateClient(NamedClient.Default).GetFromJsonAsync<SeasonRootObject>(url, _jsonOptions, cancellationToken).ConfigureAwait(false);
-            FileStream jsonFileStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, IODefaults.FileStreamBufferSize, FileOptions.Asynchronous);
+            var jsonFileStream = ResponseFiles.Create(_fileSystem, path);
             await using (jsonFileStream.ConfigureAwait(false))
             {
                 await JsonSerializer.SerializeAsync(jsonFileStream, rootObject, _jsonOptions, cancellationToken).ConfigureAwait(false);

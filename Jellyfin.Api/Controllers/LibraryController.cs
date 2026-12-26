@@ -11,6 +11,7 @@ using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Api.Models.LibraryDtos;
+using Jellyfin.Api.Models.ScannerDtos;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
@@ -26,6 +27,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.Activity;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
@@ -57,6 +59,8 @@ public class LibraryController : BaseJellyfinApiController
     private readonly ILibraryMonitor _libraryMonitor;
     private readonly ILogger<LibraryController> _logger;
     private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly ILibraryScanner _libraryScanner;
+    private readonly IPostProcessingQueue _postProcessingQueue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryController"/> class.
@@ -72,6 +76,8 @@ public class LibraryController : BaseJellyfinApiController
     /// <param name="libraryMonitor">Instance of the <see cref="ILibraryMonitor"/> interface.</param>
     /// <param name="logger">Instance of the <see cref="ILogger{LibraryController}"/> interface.</param>
     /// <param name="serverConfigurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="libraryScanner">Instance of the <see cref="ILibraryScanner"/> interface.</param>
+    /// <param name="postProcessingQueue">Instance of the <see cref="IPostProcessingQueue"/> interface.</param>
     public LibraryController(
         IProviderManager providerManager,
         ISimilarItemsManager similarItemsManager,
@@ -83,7 +89,9 @@ public class LibraryController : BaseJellyfinApiController
         ILocalizationManager localization,
         ILibraryMonitor libraryMonitor,
         ILogger<LibraryController> logger,
-        IServerConfigurationManager serverConfigurationManager)
+        IServerConfigurationManager serverConfigurationManager,
+        ILibraryScanner libraryScanner,
+        IPostProcessingQueue postProcessingQueue)
     {
         _providerManager = providerManager;
         _similarItemsManager = similarItemsManager;
@@ -96,6 +104,8 @@ public class LibraryController : BaseJellyfinApiController
         _libraryMonitor = libraryMonitor;
         _logger = logger;
         _serverConfigurationManager = serverConfigurationManager;
+        _libraryScanner = libraryScanner;
+        _postProcessingQueue = postProcessingQueue;
     }
 
     /// <summary>
@@ -325,6 +335,25 @@ public class LibraryController : BaseJellyfinApiController
             ThemeSongsResult = themeSongs.Value,
             ThemeVideosResult = themeVideos.Value,
             SoundtrackSongsResult = new ThemeMediaResult()
+        };
+    }
+
+    /// <summary>
+    /// Gets the progress of all library scans and refreshes.
+    /// </summary>
+    /// <response code="200">Progress retrieved.</response>
+    /// <returns>The scans that are running or queued, and the progress of post-processing.</returns>
+    [HttpGet("Library/Refresh")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<LibraryRefreshProgressDto> GetLibraryRefreshProgress()
+    {
+        var scans = ScanProgressHelper.Describe(_libraryScanner.GetScans());
+        return new LibraryRefreshProgressDto
+        {
+            State = ScanProgressHelper.GetState(scans),
+            Scans = scans,
+            PostProcessing = _postProcessingQueue.Progress
         };
     }
 

@@ -1,5 +1,6 @@
+using System.IO;
 using Emby.Naming.Common;
-using MediaBrowser.Controller.Chapters;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -8,9 +9,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
@@ -23,6 +22,7 @@ namespace Jellyfin.Providers.Tests.MediaInfo;
 
 public class ProbeProviderTests
 {
+    private readonly Mock<IFileSystem> _fileSystem = new();
     private readonly ProbeProvider _probeProvider;
 
     public ProbeProviderTests()
@@ -40,16 +40,12 @@ public class ProbeProviderTests
             Mock.Of<IMediaEncoder>(),
             Mock.Of<IBlurayExaminer>(),
             Mock.Of<ILocalizationManager>(),
-            Mock.Of<IChapterManager>(),
             Mock.Of<IServerConfigurationManager>(),
-            Mock.Of<ISubtitleManager>(),
             Mock.Of<ILibraryManager>(),
-            Mock.Of<IFileSystem>(),
+            _fileSystem.Object,
             NullLoggerFactory.Instance,
             new NamingOptions(),
-            Mock.Of<ILyricManager>(),
-            Mock.Of<IMediaAttachmentRepository>(),
-            Mock.Of<IMediaStreamRepository>());
+            Mock.Of<ILyricManager>());
     }
 
     [Fact]
@@ -100,6 +96,24 @@ public class ProbeProviderTests
         var item = new Episode { Path = "/media/show/S01E01.disc", IsPlaceHolder = true };
 
         Assert.False(_probeProvider.HasChanged(item, Mock.Of<IDirectoryService>()));
+    }
+
+    // Only what the probe would record as a track can be missing. It skips a .strm, ffprobe cannot read a .cue and takes a .pls
+    // for lyrics.
+    [Theory]
+    [InlineData("S01E01.es.mka", true)]
+    [InlineData("S01E01.en.strm", false)]
+    [InlineData("S01E01.cue", false)]
+    [InlineData("S01E01.pls", false)]
+    public void HasChanged_AudioFileNextToVideo_DependsOnWhetherItIsATrack(string file, bool expected)
+    {
+        BaseItem.ConfigurationManager = Mock.Of<IServerConfigurationManager>(c => c.ApplicationPaths == Mock.Of<IServerApplicationPaths>());
+        var item = new Episode { Path = "/media/show/S01E01.mkv", RunTimeTicks = 12345 };
+        var folder = item.ContainingFolderPath;
+        _fileSystem.Setup(f => f.DirectoryExists(folder)).Returns(true);
+        var directoryService = Mock.Of<IDirectoryService>(d => d.GetFilePaths(folder, It.IsAny<bool>()) == new[] { item.Path, Path.Join(folder, file) });
+
+        Assert.Equal(expected, _probeProvider.HasChanged(item, directoryService));
     }
 
     [Fact]
