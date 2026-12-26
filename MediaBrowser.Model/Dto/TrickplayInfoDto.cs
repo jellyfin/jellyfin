@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 using Jellyfin.Database.Implementations.Entities;
 
 namespace MediaBrowser.Model.Dto;
@@ -8,6 +9,14 @@ namespace MediaBrowser.Model.Dto;
 /// </summary>
 public record TrickplayInfoDto
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
+    /// </summary>
+    [JsonConstructor]
+    public TrickplayInfoDto()
+    {
+    }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
     /// </summary>
