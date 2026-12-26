@@ -587,10 +587,10 @@ public class BackupService : IBackupService
                     return null;
                 }
 
-                var manifestStream = await manifestEntry.OpenAsync().ConfigureAwait(false);
+                var manifestStream = await manifestEntry.OpenAsync(_hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
                 await using (manifestStream.ConfigureAwait(false))
                 {
-                    return await JsonSerializer.DeserializeAsync<BackupManifest>(manifestStream, _serializerSettings).ConfigureAwait(false);
+                    return await JsonSerializer.DeserializeAsync<BackupManifest>(manifestStream, _serializerSettings, _hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
                 }
             }
         }
