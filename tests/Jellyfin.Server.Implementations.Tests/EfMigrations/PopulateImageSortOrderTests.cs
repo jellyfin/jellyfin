@@ -97,6 +97,47 @@ public sealed class PopulateImageSortOrderTests : IDisposable
         Assert.Equal(99, primary.SortOrder);
     }
 
+    [Fact]
+    public async Task PerformAsync_MoreItemsThanOnePartition_UpdatesAllItems()
+    {
+        const int ItemCount = 5001;
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using (var context = CreateDbContext())
+        {
+            for (var i = 0; i < ItemCount; i++)
+            {
+                var item = new BaseItemEntity
+                {
+                    Id = Guid.NewGuid(),
+                    Type = "MediaBrowser.Controller.Entities.Movies.Movie",
+                    Path = "/media/Movie/Movie.mkv"
+                };
+                context.BaseItems.Add(item);
+                context.BaseItemImageInfos.AddRange(
+                    CreateImage(item, "/media/Movie/extrafanart/fanart1.jpg", ImageInfoImageType.Backdrop, 0),
+                    CreateImage(item, "/media/Movie/fanart.jpg", ImageInfoImageType.Backdrop, 1));
+            }
+
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        var migration = new PopulateImageSortOrder(
+            new StartupLogger<PopulateImageSortOrder>(NullLogger<PopulateImageSortOrder>.Instance),
+            CreateDbContextFactory());
+
+        await migration.PerformAsync(cancellationToken);
+
+        await using var assertContext = CreateDbContext();
+        var firstPaths = await assertContext.BaseItemImageInfos
+            .Where(i => i.SortOrder == 0)
+            .Select(i => i.Path)
+            .ToArrayAsync(cancellationToken);
+
+        Assert.Equal(ItemCount, firstPaths.Length);
+        Assert.All(firstPaths, path => Assert.Equal("/media/Movie/fanart.jpg", path));
+    }
+
     private static BaseItemImageInfo CreateImage(BaseItemEntity item, string path, ImageInfoImageType imageType, int sortOrder)
     {
         return new BaseItemImageInfo

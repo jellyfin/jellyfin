@@ -11,7 +11,7 @@ public static class ImageOrderingUtilities
     /// <summary>
     /// Priority value assigned to images that don't match any known naming pattern.
     /// </summary>
-    public const int UnknownImagePriority = 999;
+    public const int UnknownImagePriority = 10000;
 
     private static readonly Regex _trailingDigits = new(
         @"\d+$",
@@ -43,7 +43,7 @@ public static class ImageOrderingUtilities
 
     /// <summary>
     /// Determines the ordering priority for an image based on its filename and media context.
-    /// Lower values indicate higher priority.
+    /// Lower values indicate higher priority. Values are spaced by 100 so new patterns can be added in between.
     /// </summary>
     /// <param name="path">The full path to the image file.</param>
     /// <param name="mediaFileName">The media filename prefix (without extension) for media-specific matching.</param>
@@ -66,37 +66,37 @@ public static class ImageOrderingUtilities
         if (fileName.Equals("fanart", StringComparison.OrdinalIgnoreCase) &&
             !normalizedPath.Contains("/extrafanart/", StringComparison.OrdinalIgnoreCase))
         {
-            return 1;
+            return 100;
         }
 
         if (fileName.StartsWith("fanart-", StringComparison.OrdinalIgnoreCase) &&
             !normalizedPath.Contains("/extrafanart/", StringComparison.OrdinalIgnoreCase))
         {
-            return 2;
+            return 200;
         }
 
         if (fileName.Equals("background", StringComparison.OrdinalIgnoreCase) ||
             fileName.StartsWith("background-", StringComparison.OrdinalIgnoreCase))
         {
-            return 3;
+            return 300;
         }
 
         if (fileName.Equals("art", StringComparison.OrdinalIgnoreCase) ||
             fileName.StartsWith("art-", StringComparison.OrdinalIgnoreCase))
         {
-            return 4;
+            return 400;
         }
 
         if (normalizedPath.Contains("/extrafanart/", StringComparison.OrdinalIgnoreCase) ||
             normalizedPath.StartsWith("extrafanart/", StringComparison.OrdinalIgnoreCase))
         {
-            return 5;
+            return 500;
         }
 
         if (fileName.Equals("backdrop", StringComparison.OrdinalIgnoreCase) ||
             fileName.StartsWith("backdrop", StringComparison.OrdinalIgnoreCase))
         {
-            return 6;
+            return 600;
         }
 
         return UnknownImagePriority;

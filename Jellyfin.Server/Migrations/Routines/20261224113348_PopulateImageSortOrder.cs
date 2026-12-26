@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -44,93 +45,69 @@ public class PopulateImageSortOrder : IAsyncMigrationRoutine
         var context = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (context.ConfigureAwait(false))
         {
-            var itemIds = await context.BaseItemImageInfos
-                .Where(i => i.ImageType == ImageInfoImageType.Backdrop)
-                .Select(i => i.ItemId)
-                .Distinct()
-                .OrderBy(id => id)
-                .ToListAsync(cancellationToken)
-                .ConfigureAwait(false);
+            var itemsWithBackdrops = context.BaseItems
+                .Where(b => b.Images!.Any(i => i.ImageType == ImageInfoImageType.Backdrop));
 
-            if (itemIds.Count == 0)
-            {
-                _logger.LogInformation("No backdrop images found. Skipping SortOrder population.");
-                return;
-            }
+            var records = await itemsWithBackdrops.CountAsync(cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Populating SortOrder for backdrops of {Count} items", records);
 
-            _logger.LogInformation("Populating SortOrder for backdrops of {Count} items", itemIds.Count);
-
+            var sw = Stopwatch.StartNew();
             int totalUpdated = 0;
+            int processedInPartition = 0;
 
-            for (int batch = 0; batch < itemIds.Count; batch += PageSize)
+            await foreach (var item in itemsWithBackdrops
+                .Select(b => new
+                {
+                    b.Id,
+                    b.Path,
+                    Backdrops = b.Images!.Where(i => i.ImageType == ImageInfoImageType.Backdrop).ToList()
+                })
+                .OrderBy(b => b.Id)
+                .WithPartitionProgress((partition) => _logger.LogInformation("Processed: {Offset}/{Total} - Updated: {UpdatedCount} - Time: {Elapsed}", partition * PageSize, records, totalUpdated, sw.Elapsed))
+                .PartitionEagerAsync(PageSize, cancellationToken)
+                .WithCancellation(cancellationToken)
+                .ConfigureAwait(false))
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                totalUpdated += AssignSortOrder(item.Backdrops, item.Path);
+                processedInPartition++;
 
-                var batchIds = itemIds.Skip(batch).Take(PageSize).ToHashSet();
-
-                var itemPaths = await context.BaseItems
-                    .Where(b => batchIds.Contains(b.Id))
-                    .Select(b => new { b.Id, b.Path })
-                    .ToDictionaryAsync(b => b.Id, b => b.Path, cancellationToken)
-                    .ConfigureAwait(false);
-
-                var images = await context.BaseItemImageInfos
-                    .Where(i => i.ImageType == ImageInfoImageType.Backdrop && batchIds.Contains(i.ItemId))
-                    .ToListAsync(cancellationToken)
-                    .ConfigureAwait(false);
-
-                int updated = AssignSortOrder(images, itemPaths);
-
-                if (updated > 0)
+                if (processedInPartition >= PageSize)
                 {
                     await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    // Clear tracked entities to avoid memory growth across partitions
+                    context.ChangeTracker.Clear();
+                    processedInPartition = 0;
                 }
-
-                context.ChangeTracker.Clear();
-                totalUpdated += updated;
-
-                _logger.LogInformation(
-                    "Populated SortOrder for items {Start}-{End} of {Total} ({Updated} images updated)",
-                    batch + 1,
-                    Math.Min(batch + PageSize, itemIds.Count),
-                    itemIds.Count,
-                    updated);
             }
 
+            // Partitioning stops silently on cancellation, don't let the migration be recorded as completed.
+            cancellationToken.ThrowIfCancellationRequested();
+            await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
             _logger.LogInformation(
-                "Finished populating SortOrder. {TotalUpdated} backdrop records updated across {TotalItems} items.",
+                "Populated SortOrder for {UpdatedCount} backdrops across {TotalCount} items in {Time}",
                 totalUpdated,
-                itemIds.Count);
+                records,
+                sw.Elapsed);
         }
     }
 
-    private static int AssignSortOrder(
-        List<BaseItemImageInfo> images,
-        IReadOnlyDictionary<Guid, string?> itemPaths)
+    private static int AssignSortOrder(List<BaseItemImageInfo> backdrops, string? itemPath)
     {
+        var mediaFileName = Path.GetFileNameWithoutExtension(itemPath);
+        var sorted = backdrops
+            .OrderBy(i => ImageOrderingUtilities.GetImageOrderPriority(i.Path, mediaFileName))
+            .ThenBy(i => ImageOrderingUtilities.GetNumericImageIndex(i.Path))
+            .ThenBy(i => i.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         int updated = 0;
-        foreach (var group in images.GroupBy(i => i.ItemId))
+        for (int i = 0; i < sorted.Count; i++)
         {
-            string? mediaFileName = null;
-            if (itemPaths.TryGetValue(group.Key, out var p) && !string.IsNullOrEmpty(p))
+            if (sorted[i].SortOrder != i)
             {
-                mediaFileName = Path.GetFileNameWithoutExtension(p);
-            }
-
-            var sorted = group
-                .Select(img => new { Image = img, Priority = ImageOrderingUtilities.GetImageOrderPriority(img.Path, mediaFileName) })
-                .OrderBy(x => x.Priority)
-                .ThenBy(x => ImageOrderingUtilities.GetNumericImageIndex(x.Image.Path))
-                .ThenBy(x => x.Image.Path, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            for (int i = 0; i < sorted.Count; i++)
-            {
-                if (sorted[i].Image.SortOrder != i)
-                {
-                    sorted[i].Image.SortOrder = i;
-                    updated++;
-                }
+                sorted[i].SortOrder = i;
+                updated++;
             }
         }
 

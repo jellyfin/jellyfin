@@ -23,13 +23,13 @@ public class ImageOrderingUtilitiesTests
 
     [Theory]
     [InlineData("/media/Movie/Movie-fanart.jpg", "Movie", 0)]
-    [InlineData("/media/Movie/fanart.jpg", "Movie", 1)]
-    [InlineData("/media/Movie/fanart-1.jpg", "Movie", 2)]
-    [InlineData("/media/Movie/background-1.jpg", "Movie", 3)]
-    [InlineData("/media/Movie/art-1.jpg", "Movie", 4)]
-    [InlineData("/media/Movie/extrafanart/fanart.jpg", "Movie", 5)]
-    [InlineData(@"C:\Media\Movie\extrafanart\fanart1.jpg", "Movie", 5)]
-    [InlineData("/media/Movie/backdrop1.jpg", "Movie", 6)]
+    [InlineData("/media/Movie/fanart.jpg", "Movie", 100)]
+    [InlineData("/media/Movie/fanart-1.jpg", "Movie", 200)]
+    [InlineData("/media/Movie/background-1.jpg", "Movie", 300)]
+    [InlineData("/media/Movie/art-1.jpg", "Movie", 400)]
+    [InlineData("/media/Movie/extrafanart/fanart.jpg", "Movie", 500)]
+    [InlineData(@"C:\Media\Movie\extrafanart\fanart1.jpg", "Movie", 500)]
+    [InlineData("/media/Movie/backdrop1.jpg", "Movie", 600)]
     [InlineData("/media/Movie/unknown.jpg", "Movie", ImageOrderingUtilities.UnknownImagePriority)]
     public void GetImageOrderPriority_ReturnsExpectedPriority(string path, string mediaFileName, int expected)
     {
