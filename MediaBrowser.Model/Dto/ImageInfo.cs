@@ -54,5 +54,10 @@ namespace MediaBrowser.Model.Dto
         /// </summary>
         /// <value>The size.</value>
         public long Size { get; set; }
+
+        /// <summary>
+        /// Gets or sets the zero-based sort order of the image within its item and image type.
+        /// </summary>
+        public int SortOrder { get; set; }
     }
 }
