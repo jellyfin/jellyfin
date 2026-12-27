@@ -74,6 +74,79 @@ namespace Jellyfin.Providers.Tests.Manager
         }
 
         [Fact]
+        public async Task RefreshWithProviders_ReplaceAllMetadata_KeepsIndexNumberWhenNoProviderReturnsIt()
+        {
+            var item = new Movie
+            {
+                Name = "Breaking Bad",
+                ParentIndexNumber = 4,
+                IndexNumber = 99
+            };
+
+            // Providers that find nothing still count as a successful answer with no metadata, so the
+            // replace-all merge runs. The number parsed from the filename has nothing to be replaced by.
+            var remote = new Mock<IRemoteMetadataProvider<Movie, MovieInfo>>(MockBehavior.Loose);
+            remote.Setup(p => p.Name).Returns("Tmdb");
+            remote.Setup(p => p.GetMetadata(It.IsAny<MovieInfo>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new MetadataResult<Movie> { HasMetadata = false });
+
+            var service = new TestMetadataService();
+            await service.RefreshWithProvidersInternal(
+                new MetadataResult<Movie> { Item = item },
+                new MovieInfo { Name = item.Name },
+                new MetadataRefreshOptions(Mock.Of<IDirectoryService>())
+                {
+                    MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
+                    ReplaceAllMetadata = true,
+                    RemoveOldMetadata = true
+                },
+                [remote.Object]).ConfigureAwait(true);
+
+            Assert.Equal(4, item.ParentIndexNumber);
+            Assert.Equal(99, item.IndexNumber);
+        }
+
+        [Fact]
+        public async Task RefreshWithProviders_ReplaceAllMetadata_ProviderIndexNumberReplacesExisting()
+        {
+            var item = new Movie
+            {
+                Name = "Breaking Bad",
+                ParentIndexNumber = 4,
+                IndexNumber = 99
+            };
+
+            var remote = new Mock<IRemoteMetadataProvider<Movie, MovieInfo>>(MockBehavior.Loose);
+            remote.Setup(p => p.Name).Returns("Tmdb");
+            remote.Setup(p => p.GetMetadata(It.IsAny<MovieInfo>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new MetadataResult<Movie>
+                {
+                    HasMetadata = true,
+                    Item = new Movie
+                    {
+                        Name = "Breaking Bad",
+                        ParentIndexNumber = 4,
+                        IndexNumber = 1
+                    }
+                });
+
+            var service = new TestMetadataService();
+            await service.RefreshWithProvidersInternal(
+                new MetadataResult<Movie> { Item = item },
+                new MovieInfo { Name = item.Name },
+                new MetadataRefreshOptions(Mock.Of<IDirectoryService>())
+                {
+                    MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
+                    ReplaceAllMetadata = true,
+                    RemoveOldMetadata = true
+                },
+                [remote.Object]).ConfigureAwait(true);
+
+            Assert.Equal(4, item.ParentIndexNumber);
+            Assert.Equal(1, item.IndexNumber);
+        }
+
+        [Fact]
         public async Task RefreshWithProviders_ReplaceAllMetadata_KeepsExistingDataWhenEveryRemoteProviderFails()
         {
             var item = new Movie

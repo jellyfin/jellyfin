@@ -40,6 +40,19 @@ public class EpisodeMetadataService : MetadataService<Episode, EpisodeInfo>
     }
 
     /// <inheritdoc />
+    protected override void PreservePathIdentity(Episode source, Episode target)
+    {
+        base.PreservePathIdentity(source, target);
+
+        // A double-episode filename carries an end number. Drop it when the episode number
+        // itself was replaced, and keep it only when no provider supplied one.
+        if (!target.IndexNumberEnd.HasValue && target.IndexNumber == source.IndexNumber)
+        {
+            target.IndexNumberEnd = source.IndexNumberEnd;
+        }
+    }
+
+    /// <inheritdoc />
     protected override ItemUpdateType BeforeSaveInternal(Episode item, bool isFullRefresh, ItemUpdateType updateType)
     {
         var updatedType = base.BeforeSaveInternal(item, isFullRefresh, updateType);
