@@ -356,7 +356,7 @@ public class NetworkManager : INetworkManager, IDisposable
     {
         lock (_initLock)
         {
-            _interfaces = FilterBindSettings(config, _interfaces, IsIPv4Enabled, IsIPv6Enabled).ToList();
+            _interfaces = FilterBindSettings(config, _interfaces, IsIPv4Enabled, IsIPv6Enabled, _logger).ToList();
         }
     }
 
@@ -367,8 +367,9 @@ public class NetworkManager : INetworkManager, IDisposable
     /// <param name="interfaces">A list of possible interfaces to be filtered.</param>
     /// <param name="isIPv4Enabled">If true evaluates IPV4 type ip addresses.</param>
     /// <param name="isIPv6Enabled">If true evaluates IPV6 type ip addresses.</param>
+    /// <param name="logger">Logger used to diagnose bind addresses that match no interface.</param>
     /// <returns>A list of all locally known up addresses and submasks that are to be considered usable.</returns>
-    public static IReadOnlyList<IPData> FilterBindSettings(NetworkConfiguration config, IList<IPData> interfaces, bool isIPv4Enabled, bool isIPv6Enabled)
+    public static IReadOnlyList<IPData> FilterBindSettings(NetworkConfiguration config, IList<IPData> interfaces, bool isIPv4Enabled, bool isIPv6Enabled, ILogger? logger = null)
     {
         // Respect explicit bind addresses
         var localNetworkAddresses = config.LocalNetworkAddresses;
@@ -381,16 +382,37 @@ public class NetworkManager : INetworkManager, IDisposable
                         .FirstOrDefault() ?? IPAddress.None))
                 .Where(x => x != IPAddress.None)
                 .ToHashSet();
-            interfaces = interfaces.Where(x => bindAddresses.Contains(x.Address)).ToList();
 
-            if (bindAddresses.Contains(IPAddress.Loopback) && !interfaces.Any(i => i.Address.Equals(IPAddress.Loopback)))
+            // The wildcard addresses mean "all interfaces", the same as an empty list.
+            if (!bindAddresses.Contains(IPAddress.Any) && !bindAddresses.Contains(IPAddress.IPv6Any))
             {
-                interfaces.Add(new IPData(IPAddress.Loopback, NetworkConstants.IPv4RFC5735Loopback, "lo"));
-            }
+                var filteredInterfaces = interfaces.Where(x => bindAddresses.Contains(x.Address)).ToList();
 
-            if (bindAddresses.Contains(IPAddress.IPv6Loopback) && !interfaces.Any(i => i.Address.Equals(IPAddress.IPv6Loopback)))
-            {
-                interfaces.Add(new IPData(IPAddress.IPv6Loopback, NetworkConstants.IPv6RFC4291Loopback, "lo"));
+                if (bindAddresses.Contains(IPAddress.Loopback) && !filteredInterfaces.Any(i => i.Address.Equals(IPAddress.Loopback)))
+                {
+                    filteredInterfaces.Add(new IPData(IPAddress.Loopback, NetworkConstants.IPv4RFC5735Loopback, "lo"));
+                }
+
+                if (bindAddresses.Contains(IPAddress.IPv6Loopback) && !filteredInterfaces.Any(i => i.Address.Equals(IPAddress.IPv6Loopback)))
+                {
+                    filteredInterfaces.Add(new IPData(IPAddress.IPv6Loopback, NetworkConstants.IPv6RFC4291Loopback, "lo"));
+                }
+
+                if (filteredInterfaces.Count == 0 && interfaces.Count > 0)
+                {
+                    // None of the configured bind addresses exists on this machine (for
+                    // example a stale DHCP address). Keeping an empty interface list
+                    // would leave the server bound to all interfaces anyway (see
+                    // GetAllBindInterfaces) while every smart API URL resolved to
+                    // loopback, so fall back to all available interfaces and say so once.
+                    logger?.LogWarning(
+                        "None of the configured bind addresses ({BindAddresses}) matches a local interface. Falling back to all available interfaces.",
+                        string.Join(", ", localNetworkAddresses));
+                }
+                else
+                {
+                    interfaces = filteredInterfaces;
+                }
             }
         }
 
@@ -936,7 +958,7 @@ public class NetworkManager : INetworkManager, IDisposable
                 result = IsIPv4Enabled ? "127.0.0.1" : "::1";
             }
 
-            _logger.LogWarning("{Source}: Only loopback {Result} returned, using that as bind address.", source, result);
+            _logger.LogDebug("{Source}: Only loopback {Result} returned, using that as bind address.", source, result);
             return result;
         }
 

@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System.Net;
 using Jellyfin.Networking.Manager;
 using MediaBrowser.Common.Net;
+using MediaBrowser.Model.Net;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -63,6 +65,73 @@ namespace Jellyfin.Networking.Tests
             using var networkManager = new NetworkManager(NetworkParseTests.GetMockConfig(conf), startupConf.Object, new NullLogger<NetworkManager>());
 
             Assert.False(networkManager.IsInLocalNetwork(ip));
+        }
+
+        private static List<IPData> GetTestInterfaces()
+        {
+            return new List<IPData>
+            {
+                new IPData(IPAddress.Parse("192.168.1.10"), null, "eth0"),
+                new IPData(IPAddress.Parse("10.0.0.5"), null, "eth1"),
+                new IPData(IPAddress.Parse("fd00::10"), null, "eth0")
+            };
+        }
+
+        [Theory]
+        [InlineData("0.0.0.0")]
+        [InlineData("::")]
+        public void FilterBindSettings_WildcardBindAddress_KeepsAllInterfaces(string bindAddress)
+        {
+            var conf = new NetworkConfiguration
+            {
+                LocalNetworkAddresses = new[] { bindAddress }
+            };
+
+            var result = NetworkManager.FilterBindSettings(conf, GetTestInterfaces(), true, true);
+
+            Assert.Equal(3, result.Count);
+        }
+
+        [Fact]
+        public void FilterBindSettings_UnmatchedBindAddress_FallsBackToAllInterfaces()
+        {
+            var conf = new NetworkConfiguration
+            {
+                // Stale address that no longer exists on any interface.
+                LocalNetworkAddresses = new[] { "192.168.99.99" }
+            };
+
+            var result = NetworkManager.FilterBindSettings(conf, GetTestInterfaces(), true, true);
+
+            Assert.Equal(3, result.Count);
+        }
+
+        [Fact]
+        public void FilterBindSettings_MatchedBindAddress_KeepsOnlyThatInterface()
+        {
+            var conf = new NetworkConfiguration
+            {
+                LocalNetworkAddresses = new[] { "192.168.1.10" }
+            };
+
+            var result = NetworkManager.FilterBindSettings(conf, GetTestInterfaces(), true, true);
+
+            var iface = Assert.Single(result);
+            Assert.Equal(IPAddress.Parse("192.168.1.10"), iface.Address);
+        }
+
+        [Fact]
+        public void FilterBindSettings_LoopbackBindAddress_KeepsOnlyLoopback()
+        {
+            var conf = new NetworkConfiguration
+            {
+                LocalNetworkAddresses = new[] { "127.0.0.1" }
+            };
+
+            var result = NetworkManager.FilterBindSettings(conf, GetTestInterfaces(), true, true);
+
+            var iface = Assert.Single(result);
+            Assert.Equal(IPAddress.Loopback, iface.Address);
         }
     }
 }
