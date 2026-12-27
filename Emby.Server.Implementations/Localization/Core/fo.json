@@ -87,7 +87,7 @@
     "TaskRefreshPeople": "Dagfør persónsupplýsingar",
     "TaskRefreshPeopleDescription": "Dagførur metadátur um leikarar og leikstjórar í tínum margmiðlasavni.",
     "TaskRefreshChannelsDescription": "Dagførur upplýsingar um alnetsrásir.",
-    "TaskDownloadMissingSubtitlesDescription": "Leitar á alnótini eftir vantandi undirtekstum grundað á metadátauppsetan.",
+    "TaskDownloadMissingSubtitlesDescription": "Leitar á alnótini eftir vantandi undirtekstum grundað á metadátauppseting.",
     "NotificationOptionTaskFailed": "Brek undir fyriskipaðari koyrslu",
     "TaskRefreshLibraryDescription": "Skannar títt miðlasavn fyri nýggjum fílum og dagførur metadátur.",
     "TaskKeyframeExtractor": "Lyklamyndaúttøka",

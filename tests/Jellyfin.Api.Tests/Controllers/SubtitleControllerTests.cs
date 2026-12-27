@@ -117,7 +117,7 @@ public class SubtitleControllerTests
         libraryManager.Setup(l => l.GetItemById<BaseItem>(_itemId)).Returns(item);
 
         var mediaSourceManager = new Mock<IMediaSourceManager>();
-        mediaSourceManager.Setup(m => m.GetStaticMediaSources(item, false, null)).Returns([mediaSource]);
+        mediaSourceManager.Setup(m => m.GetStaticMediaSources(item, null)).Returns([mediaSource]);
 
         subtitleEncoder.Setup(e => e.GetSubtitleFilePath(subtitleStream, mediaSource, It.IsAny<CancellationToken>()))
             .ReturnsAsync(subtitlePath);

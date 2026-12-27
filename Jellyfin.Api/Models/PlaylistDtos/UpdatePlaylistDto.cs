@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Jellyfin.Extensions.Json.Converters;
 using MediaBrowser.Model.Entities;
@@ -14,6 +15,8 @@ public class UpdatePlaylistDto
     /// <summary>
     /// Gets or sets the name of the new playlist.
     /// </summary>
+    [MinLength(1)]
+    [MaxLength(255)]
     public string? Name { get; set; }
 
     /// <summary>

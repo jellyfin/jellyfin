@@ -468,8 +468,7 @@ namespace Emby.Server.Implementations.Library
                     .Concat(GetLinkedAlternateVersions(video).Select(v => v.Id))
                     .Distinct()
                     .Select(id => GetItemById(id))
-                    .OfType<Video>()
-                    .ToList();
+                    .OfType<Video>();
 
                 // Partition alternates by whether their files still exist on disk
                 var alternateVersions = new List<Video>();
@@ -739,7 +738,7 @@ namespace Emby.Server.Implementations.Library
                 list.Add(_pathManager.GetChapterImageFolderPath(video));
 
                 // Subtitles and attachments
-                foreach (var mediaSource in item.GetMediaSources(false))
+                foreach (var mediaSource in item.GetMediaSources())
                 {
                     var subtitleFolder = _pathManager.GetSubtitleFolderPath(mediaSource.Id);
                     if (subtitleFolder is not null)
@@ -1516,10 +1515,10 @@ namespace Emby.Server.Implementations.Library
         /// <returns>Task.</returns>
         private async Task RunPostScanTasks(IProgress<double> progress, CancellationToken cancellationToken)
         {
-            var tasks = PostScanTasks.ToList();
+            var tasks = PostScanTasks;
 
             var numComplete = 0;
-            var numTasks = tasks.Count;
+            var numTasks = tasks.Length;
 
             _logger.LogInformation("Running {TaskCount} post-scan task(s)", numTasks);
 
@@ -1686,8 +1685,7 @@ namespace Emby.Server.Implementations.Library
             }
 
             return _fileSystem.GetDirectoryPaths(userViewsPath)
-                .SelectMany(GetVirtualFolderLocations)
-                .ToList();
+                .SelectMany(GetVirtualFolderLocations);
         }
 
         private CollectionTypeOptions? GetCollectionType(string path)
@@ -2576,6 +2574,22 @@ namespace Emby.Server.Implementations.Library
         {
             ArgumentNullException.ThrowIfNull(item);
 
+            if (await RefreshImagesAsync(item, forceUpdate).ConfigureAwait(false))
+            {
+                await _persistenceService.SaveImagesAsync(item).ConfigureAwait(false);
+            }
+
+            RegisterItem(item);
+        }
+
+        /// <summary>
+        /// Refreshes the dimensions, blurhash and modification date of the item's images, without saving them.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="forceUpdate">Whether to refresh every image instead of only the outdated ones.</param>
+        /// <returns><c>true</c> if any image was refreshed.</returns>
+        private async Task<bool> RefreshImagesAsync(BaseItem item, bool forceUpdate)
+        {
             var outdated = forceUpdate
                 ? item.ImageInfos.Where(i => i.Path is not null).ToArray()
                 : item.ImageInfos.Where(ImageNeedsRefresh).ToArray();
@@ -2588,8 +2602,7 @@ namespace Emby.Server.Implementations.Library
             // Skip image processing if current or live tv show
             if (outdated.Length == 0 || isLiveTvShow)
             {
-                RegisterItem(item);
-                return;
+                return false;
             }
 
             foreach (var img in outdated)
@@ -2670,9 +2683,7 @@ namespace Emby.Server.Implementations.Library
 
             item.ValidateImages();
 
-            await _persistenceService.SaveImagesAsync(item).ConfigureAwait(false);
-
-            RegisterItem(item);
+            return true;
         }
 
         /// <inheritdoc />
@@ -2684,7 +2695,16 @@ namespace Emby.Server.Implementations.Library
                 item.OnMetadataChanged();
 
                 item.DateLastSaved = DateTime.UtcNow;
-                await RunMetadataSavers(item, updateReason).ConfigureAwait(false);
+                if (item.IsFileProtocol)
+                {
+                    await ProviderManager.SaveMetadataAsync(item, updateReason).ConfigureAwait(false);
+                }
+
+                // SaveItems stores the images with the item, so they are only refreshed here. Saving them
+                // on their own first fails for an item that has no row yet, such as a cached extra whose
+                // owner was deleted and replaced.
+                await RefreshImagesAsync(item, updateReason >= ItemUpdateType.ImageUpdate).ConfigureAwait(false);
+                RegisterItem(item);
 
                 // Modify again, so saved value is after write time of externally saved metadata
                 item.DateLastSaved = DateTime.UtcNow;
@@ -2915,8 +2935,8 @@ namespace Emby.Server.Implementations.Library
             // List.Find is more performant than FirstOrDefault due to enumerator allocation
             return GetCollectionFolders(item)
                 .Find(folder => folder is CollectionFolder) is CollectionFolder collectionFolder2
-                ? collectionFolder2.GetLibraryOptions()
-                : new LibraryOptions();
+                    ? collectionFolder2.GetLibraryOptions()
+                    : new LibraryOptions();
         }
 
         public CollectionType? GetContentType(BaseItem item)
@@ -3461,7 +3481,7 @@ namespace Emby.Server.Implementations.Library
         public IEnumerable<BaseItem> FindExtras(BaseItem owner, IReadOnlyList<FileSystemMetadata> fileSystemChildren, IDirectoryService directoryService)
         {
             // Apply .ignore rules
-            var filtered = fileSystemChildren.Where(c => !_dotIgnoreIgnoreRule.ShouldIgnore(c, owner)).ToList();
+            var filtered = fileSystemChildren.Where(c => !_dotIgnoreIgnoreRule.ShouldIgnore(c, owner));
             var isFolder = owner.IsFolder || (owner is Video video && (video.VideoType == VideoType.BluRay || video.VideoType == VideoType.Dvd));
             var ownerVideoInfo = VideoResolver.Resolve(owner.Path, isFolder, _namingOptions, libraryRoot: owner.ContainingFolderPath);
             if (ownerVideoInfo is null)
@@ -3471,10 +3491,8 @@ namespace Emby.Server.Implementations.Library
 
             var candidates = new List<ExtraCandidate>();
 
-            var count = filtered.Count;
-            for (var i = 0; i < count; i++)
+            foreach (var current in filtered)
             {
-                var current = filtered[i];
                 if (current.IsDirectory && _namingOptions.AllExtrasTypesFolderNames.ContainsKey(current.Name))
                 {
                     var filesInSubFolder = _fileSystem.GetFiles(current.FullName, null, false, false);
@@ -3652,19 +3670,6 @@ namespace Emby.Server.Implementations.Library
             ExtraType.Short => "NameExtraShort",
             _ => "NameExtraUnknown"
         };
-
-        public string GetPathAfterNetworkSubstitution(string path, BaseItem? ownerItem)
-        {
-            foreach (var map in _configurationManager.Configuration.PathSubstitutions)
-            {
-                if (path.TryReplaceSubPath(map.From, map.To, out var newPath))
-                {
-                    return newPath;
-                }
-            }
-
-            return path;
-        }
 
         public IReadOnlyList<PersonInfo> GetPeople(InternalPeopleQuery query)
         {

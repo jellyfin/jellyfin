@@ -1,10 +1,9 @@
 using System;
-using System.Text.Json.Serialization;
 
 namespace Jellyfin.Database.Implementations.Entities;
 
 /// <summary>
-/// An entity representing the metadata for a group of trickplay tiles.
+/// An entity representing the metadata for a group of trick play tiles.
 /// </summary>
 public class TrickplayInfo
 {
@@ -57,7 +56,7 @@ public class TrickplayInfo
     public int ThumbnailCount { get; set; }
 
     /// <summary>
-    /// Gets or sets interval in milliseconds between each trickplay thumbnail.
+    /// Gets or sets interval in milliseconds between each trick play thumbnail.
     /// </summary>
     /// <remarks>
     /// Required.

@@ -782,7 +782,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
             if (options.SaveImagePathsInNfo)
             {
-                AddImages(item, writer, libraryManager);
+                AddImages(item, writer);
             }
 
             AddUserData(item, writer, userManager, userDataRepo, options);
@@ -839,7 +839,7 @@ namespace MediaBrowser.XbmcMetadata.Savers
             return url.Replace(YouTubeWatchUrl, "plugin://plugin.video.youtube/play/?video_id=", StringComparison.OrdinalIgnoreCase);
         }
 
-        private void AddImages(BaseItem item, XmlWriter writer, ILibraryManager libraryManager)
+        private void AddImages(BaseItem item, XmlWriter writer)
         {
             writer.WriteStartElement("art");
 
@@ -847,12 +847,12 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
             if (image is not null)
             {
-                writer.WriteElementString("poster", GetImagePathToSave(image, libraryManager));
+                writer.WriteElementString("poster", image.Path);
             }
 
             foreach (var backdrop in item.GetImages(ImageType.Backdrop).OrderBy(b => b.Path?.Trim()))
             {
-                writer.WriteElementString("fanart", GetImagePathToSave(backdrop, libraryManager));
+                writer.WriteElementString("fanart", backdrop.Path);
             }
 
             writer.WriteEndElement();
@@ -967,24 +967,12 @@ namespace MediaBrowser.XbmcMetadata.Savers
 
                     if (image is not null)
                     {
-                        writer.WriteElementString(
-                            "thumb",
-                            GetImagePathToSave(image, libraryManager));
+                        writer.WriteElementString("thumb", image.Path);
                     }
                 }
 
                 writer.WriteEndElement();
             }
-        }
-
-        private string GetImagePathToSave(ItemImageInfo image, ILibraryManager libraryManager)
-        {
-            if (!image.IsLocalFile)
-            {
-                return image.Path;
-            }
-
-            return libraryManager.GetPathAfterNetworkSubstitution(image.Path);
         }
 
         private void AddCustomTags(string path, IReadOnlyCollection<string> xmlTagsUsed, XmlWriter writer, ILogger<BaseNfoSaver> logger)
