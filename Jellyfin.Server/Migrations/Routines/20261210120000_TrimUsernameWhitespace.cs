@@ -66,79 +66,12 @@ public partial class TrimUsernameWhitespace : IAsyncMigrationRoutine
                 return;
             }
 
-            // Users that are already fine are never renamed, so every name they hold is unavailable.
-            var taken = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var user in users.Except(dirty))
-            {
-                taken.Add(user.NormalizedUsername);
-                taken.Add(user.Username.ToUpperInvariant());
-            }
-
-            // A dirty user can still carry a stale, whitespace-free normalized name. Keep it reserved, so no
-            // other rename can take it and trip the unique index while the updates are applied.
-            foreach (var user in dirty)
-            {
-                if (string.Equals(user.NormalizedUsername, user.NormalizedUsername.Trim(), StringComparison.Ordinal))
-                {
-                    taken.Add(user.NormalizedUsername);
-                }
-            }
-
+            var taken = BuildTakenSet(users, dirty);
             var newNames = new Dictionary<Guid, string>();
-            var losers = new List<UserRow>();
 
-            // Phase A: hand out the trimmed name itself, to the admin first, then the oldest account.
-            var groups = dirty
-                .Select(u => (User: u, Trimmed: u.Username.Trim()))
-                .Where(e => e.Trimmed.Length > 0)
-                .GroupBy(e => e.Trimmed.ToUpperInvariant(), StringComparer.Ordinal)
-                .OrderBy(g => g.Key, StringComparer.Ordinal);
-            foreach (var group in groups)
-            {
-                var ordered = group.OrderBy(e => e.User, UserOrder.Instance).ToList();
-                var start = 0;
-                if (!taken.Contains(group.Key))
-                {
-                    newNames[ordered[0].User.Id] = ordered[0].Trimmed;
-                    taken.Add(group.Key);
-                    start = 1;
-                }
-
-                for (var i = start; i < ordered.Count; i++)
-                {
-                    losers.Add(ordered[i].User);
-                }
-            }
-
-            // Phase B: everyone who lost their name gets a numeric suffix, starting at 2.
-            foreach (var user in losers.OrderBy(u => u, UserOrder.Instance))
-            {
-                var trimmed = user.Username.Trim();
-                for (var n = 2; ; n++)
-                {
-                    var suffix = n.ToString(CultureInfo.InvariantCulture);
-                    var candidate = Truncate(trimmed, MaxUsernameLength - suffix.Length) + suffix;
-                    if (taken.Add(candidate.ToUpperInvariant()))
-                    {
-                        newNames[user.Id] = candidate;
-                        break;
-                    }
-                }
-            }
-
-            // Phase C: whitespace-only names are replaced with User<n>.
-            foreach (var user in dirty.Where(u => u.Username.Trim().Length == 0).OrderBy(u => u, UserOrder.Instance))
-            {
-                for (var n = 1; ; n++)
-                {
-                    var candidate = "User" + n.ToString(CultureInfo.InvariantCulture);
-                    if (taken.Add(candidate.ToUpperInvariant()))
-                    {
-                        newNames[user.Id] = candidate;
-                        break;
-                    }
-                }
-            }
+            var losers = AssignTrimmedNames(dirty, taken, newNames);
+            AssignSuffixedNames(losers, taken, newNames);
+            AssignPlaceholderNames(dirty, taken, newNames);
 
             var oldNames = dirty.ToDictionary(u => u.Id, u => u.Username);
             var ids = newNames.Keys.ToList();
@@ -147,43 +80,155 @@ public partial class TrimUsernameWhitespace : IAsyncMigrationRoutine
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            var renames = new List<(Guid Id, string OldName, string NewName)>();
-            foreach (var user in tracked)
-            {
-                var oldName = oldNames[user.Id];
-                var newName = newNames[user.Id];
-
-                user.Username = newName;
-                user.NormalizedUsername = newName.ToUpperInvariant();
-
-                renames.Add((user.Id, oldName, newName));
-
-                var activityName = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "User '{0}' was renamed to '{1}' because usernames can no longer start or end with whitespace",
-                    oldName,
-                    newName);
-                context.ActivityLogs.Add(new ActivityLog(Truncate(activityName, MaxActivityNameLength), "UserRenamed", user.Id)
-                {
-                    LogSeverity = LogLevel.Warning
-                });
-            }
+            var renames = ApplyRenames(context, tracked, oldNames, newNames);
 
             await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-            foreach (var (id, oldName, newName) in renames)
-            {
-                _logger.LogWarning("Renamed user {UserId} from {OldName} to {NewName}", id, oldName, newName);
-                if (!IsValidUsername(newName))
-                {
-                    _logger.LogWarning(
-                        "The new username {NewName} of user {UserId} still contains characters that are not allowed, an administrator should rename this user.",
-                        newName,
-                        id);
-                }
-            }
+            LogRenames(renames);
 
             _logger.LogInformation("Renamed {Count} users with leading or trailing whitespace in their username.", tracked.Count);
+        }
+    }
+
+    private static HashSet<string> BuildTakenSet(List<UserRow> users, List<UserRow> dirty)
+    {
+        // Users that are already fine are never renamed, so every name they hold is unavailable.
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var user in users.Except(dirty))
+        {
+            taken.Add(user.NormalizedUsername);
+            taken.Add(user.Username.ToUpperInvariant());
+        }
+
+        // A dirty user can still carry a stale, whitespace-free normalized name. Keep it reserved, so no
+        // other rename can take it and trip the unique index while the updates are applied.
+        foreach (var user in dirty)
+        {
+            if (string.Equals(user.NormalizedUsername, user.NormalizedUsername.Trim(), StringComparison.Ordinal))
+            {
+                taken.Add(user.NormalizedUsername);
+            }
+        }
+
+        return taken;
+    }
+
+    // Phase A: hand out the trimmed name itself, to the admin first, then the oldest account.
+    // Returns the users that lost their name.
+    private static List<UserRow> AssignTrimmedNames(List<UserRow> dirty, HashSet<string> taken, Dictionary<Guid, string> newNames)
+    {
+        var losers = new List<UserRow>();
+        var groups = dirty
+            .Select(u => (User: u, Trimmed: u.Username.Trim()))
+            .Where(e => e.Trimmed.Length > 0)
+            .GroupBy(e => e.Trimmed.ToUpperInvariant(), StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal);
+        foreach (var group in groups)
+        {
+            var ordered = group.OrderBy(e => e.User, UserOrder.Instance).ToList();
+            var start = 0;
+            if (!taken.Contains(group.Key))
+            {
+                newNames[ordered[0].User.Id] = ordered[0].Trimmed;
+                taken.Add(group.Key);
+                start = 1;
+            }
+
+            for (var i = start; i < ordered.Count; i++)
+            {
+                losers.Add(ordered[i].User);
+            }
+        }
+
+        return losers;
+    }
+
+    // Phase B: everyone who lost their name gets a numeric suffix, starting at 2.
+    private static void AssignSuffixedNames(List<UserRow> losers, HashSet<string> taken, Dictionary<Guid, string> newNames)
+    {
+        foreach (var user in losers.OrderBy(u => u, UserOrder.Instance))
+        {
+            var trimmed = user.Username.Trim();
+            newNames[user.Id] = ReserveFirstFree(
+                taken,
+                2,
+                n =>
+                {
+                    var suffix = n.ToString(CultureInfo.InvariantCulture);
+                    return Truncate(trimmed, MaxUsernameLength - suffix.Length) + suffix;
+                });
+        }
+    }
+
+    // Phase C: whitespace-only names are replaced with User<n>.
+    private static void AssignPlaceholderNames(List<UserRow> dirty, HashSet<string> taken, Dictionary<Guid, string> newNames)
+    {
+        foreach (var user in dirty.Where(u => u.Username.Trim().Length == 0).OrderBy(u => u, UserOrder.Instance))
+        {
+            newNames[user.Id] = ReserveFirstFree(
+                taken,
+                1,
+                n => "User" + n.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    // Reserves (in upper-case form) and returns the first candidate, counting up from start, that is not taken yet.
+    private static string ReserveFirstFree(HashSet<string> taken, int start, Func<int, string> makeCandidate)
+    {
+        var n = start;
+        var candidate = makeCandidate(n);
+        while (!taken.Add(candidate.ToUpperInvariant()))
+        {
+            n++;
+            candidate = makeCandidate(n);
+        }
+
+        return candidate;
+    }
+
+    private static List<(Guid Id, string OldName, string NewName)> ApplyRenames(
+        JellyfinDbContext context,
+        List<User> tracked,
+        Dictionary<Guid, string> oldNames,
+        Dictionary<Guid, string> newNames)
+    {
+        var renames = new List<(Guid Id, string OldName, string NewName)>();
+        foreach (var user in tracked)
+        {
+            var oldName = oldNames[user.Id];
+            var newName = newNames[user.Id];
+
+            user.Username = newName;
+            user.NormalizedUsername = newName.ToUpperInvariant();
+
+            renames.Add((user.Id, oldName, newName));
+
+            var activityName = string.Format(
+                CultureInfo.InvariantCulture,
+                "User '{0}' was renamed to '{1}' because usernames can no longer start or end with whitespace",
+                oldName,
+                newName);
+            context.ActivityLogs.Add(new ActivityLog(Truncate(activityName, MaxActivityNameLength), "UserRenamed", user.Id)
+            {
+                LogSeverity = LogLevel.Warning
+            });
+        }
+
+        return renames;
+    }
+
+    private void LogRenames(List<(Guid Id, string OldName, string NewName)> renames)
+    {
+        foreach (var (id, oldName, newName) in renames)
+        {
+            _logger.LogWarning("Renamed user {UserId} from {OldName} to {NewName}", id, oldName, newName);
+            if (!IsValidUsername(newName))
+            {
+                _logger.LogWarning(
+                    "The new username {NewName} of user {UserId} still contains characters that are not allowed, an administrator should rename this user.",
+                    newName,
+                    id);
+            }
         }
     }
 
