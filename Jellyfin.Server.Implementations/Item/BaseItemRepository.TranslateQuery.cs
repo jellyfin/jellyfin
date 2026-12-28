@@ -74,6 +74,21 @@ public sealed partial class BaseItemRepository
     private IReadOnlyList<string> GetStreamLanguageCodes(string language)
         => _localizationManager.GetMediaStreamLanguageCodes(NormalizeLanguage(language));
 
+    // Files tag the same language with different codes ("en" and "eng"), so match every code in use for it.
+    private string[] GetEquivalentLanguages(JellyfinDbContext context, MediaStreamTypeEntity streamType, IReadOnlyList<string> languages)
+    {
+        var names = languages.Select(l => _localizationManager.FindLanguageInfo(l)?.DisplayName).ToHashSet();
+
+        return context.MediaStreamInfos
+            .Where(s => s.StreamType == streamType && !string.IsNullOrEmpty(s.Language))
+            .Select(s => s.Language!)
+            .Distinct()
+            .AsEnumerable()
+            .Where(l => _localizationManager.FindLanguageInfo(l) is { } culture && names.Contains(culture.DisplayName))
+            .Union(languages)
+            .ToArray();
+    }
+
     // The primary versions whose alternate version satisfies a dimension bound. Anchored on
     // PrimaryVersionId so the filtered index carries it rather than a scan of every item.
     private static IQueryable<Guid> VersionsMatchingDimension(JellyfinDbContext context, Expression<Func<BaseItemEntity, bool>> bound)
@@ -902,26 +917,28 @@ public sealed partial class BaseItemRepository
 
         if (filter.SubtitleLanguages.Count > 0)
         {
-            var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Subtitle, filter.SubtitleLanguages);
+            var languages = GetEquivalentLanguages(context, MediaStreamTypeEntity.Subtitle, filter.SubtitleLanguages);
+            var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Subtitle, languages);
             var versionsWithSubtitles = DescendantQueryHelper.GetPrimaryVersionIdsMatching(context, criteria);
             var foldersWithSubtitles = DescendantQueryHelper.GetFolderIdsMatching(context, criteria);
             baseQuery = baseQuery
                 .Where(e =>
                     (!e.IsFolder && (e.MediaStreams!.Any(f => f.StreamType == MediaStreamTypeEntity.Subtitle
-                        && (filter.SubtitleLanguages.Contains(f.Language) || (filter.SubtitleLanguages.Contains("und") && string.IsNullOrEmpty(f.Language))))
+                        && (languages.Contains(f.Language) || (languages.Contains("und") && string.IsNullOrEmpty(f.Language))))
                         || versionsWithSubtitles.Contains(e.Id)))
                     || (e.IsFolder && foldersWithSubtitles.Contains(e.Id)));
         }
 
         if (filter.AudioLanguages.Count > 0)
         {
-            var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Audio, filter.AudioLanguages);
+            var languages = GetEquivalentLanguages(context, MediaStreamTypeEntity.Audio, filter.AudioLanguages);
+            var criteria = new HasMediaStreamType(MediaStreamTypeEntity.Audio, languages);
             var versionsWithAudio = DescendantQueryHelper.GetPrimaryVersionIdsMatching(context, criteria);
             var foldersWithAudio = DescendantQueryHelper.GetFolderIdsMatching(context, criteria);
             baseQuery = baseQuery
                 .Where(e =>
                     (!e.IsFolder && (e.MediaStreams!.Any(f => f.StreamType == MediaStreamTypeEntity.Audio
-                        && (filter.AudioLanguages.Contains(f.Language) || (filter.AudioLanguages.Contains("und") && string.IsNullOrEmpty(f.Language))))
+                        && (languages.Contains(f.Language) || (languages.Contains("und") && string.IsNullOrEmpty(f.Language))))
                         || versionsWithAudio.Contains(e.Id)))
                     || (e.IsFolder && foldersWithAudio.Contains(e.Id)));
         }
