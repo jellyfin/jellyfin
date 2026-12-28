@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Constants;
 using Jellyfin.Api.Helpers;
+using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
@@ -27,11 +28,20 @@ namespace Jellyfin.Api.Tests.Helpers;
 
 public class StreamingHelpersTests
 {
-    [Fact]
-    public async Task GetStreamingState_AlwaysBurnInSubtitleWhenTranscoding_UsesUserDefaultSubtitle()
+    [Theory]
+    [InlineData(null, 8_000_000, 8, "h264")]
+    [InlineData(-1, 8_000_000, null, "h264")]
+    [InlineData(7, 8_000_000, 7, "h264")]
+    [InlineData(8, 30_000_000, 8, "copy")]
+    public async Task GetStreamingState_AlwaysBurnInSubtitleWhenTranscoding_RespectsSubtitleSelectionAndVideoBitrate(
+        int? subtitleIndex,
+        int videoBitrate,
+        int? expectedSubtitleIndex,
+        string expectedVideoCodec)
     {
         var item = new Video { Id = Guid.NewGuid() };
         var user = new User("test", "auth", "password");
+        user.AddDefaultPermissions();
         var subtitle = new MediaStream
         {
             Index = 8,
@@ -134,7 +144,8 @@ public class StreamingHelpersTests
             AudioCodec = "aac",
             VideoCodec = "h264",
             AudioStreamIndex = 1,
-            VideoBitRate = 8_000_000,
+            VideoBitRate = videoBitrate,
+            SubtitleStreamIndex = subtitleIndex,
             AlwaysBurnInSubtitleWhenTranscoding = true,
             SubtitleMethod = SubtitleDeliveryMethod.External
         };
@@ -152,7 +163,7 @@ public class StreamingHelpersTests
             TranscodingJobType.Hls,
             CancellationToken.None);
 
-        Assert.Equal(subtitle.Index, request.SubtitleStreamIndex);
-        Assert.Same(subtitle, state.SubtitleStream);
+        Assert.Equal(expectedSubtitleIndex, state.SubtitleStream?.Index);
+        Assert.Equal(expectedVideoCodec, state.OutputVideoCodec);
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Model.Dlna;
 using Xunit;
 
@@ -201,6 +202,30 @@ public class StreamInfoTests
                 continue;
             }
         }
+    }
+
+    [Theory]
+    [InlineData(true, -1, "-1")]
+    [InlineData(true, null, null)]
+    [InlineData(true, 8, "8")]
+    [InlineData(false, -1, null)]
+    [InlineData(false, 8, null)]
+    public void ToUrl_ExternalSubtitles_PreservesSelectionForConditionalBurnIn(bool alwaysBurnIn, int? index, string? expected)
+    {
+        var streamInfo = new StreamInfo
+        {
+            DeviceProfile = new DeviceProfile(),
+            MediaType = DlnaProfileType.Video,
+            SubProtocol = MediaStreamProtocol.hls,
+            SubtitleDeliveryMethod = SubtitleDeliveryMethod.External,
+            SubtitleStreamIndex = index,
+            AlwaysBurnInSubtitleWhenTranscoding = alwaysBurnIn
+        };
+
+        var url = streamInfo.ToUrl(BaseUrl, null, null);
+        var query = System.Web.HttpUtility.ParseQueryString(url.Split('?', 2)[1]);
+
+        Assert.Equal(expected, query["SubtitleStreamIndex"]);
     }
 
     [InlineData(DlnaProfileType.Audio)]

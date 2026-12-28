@@ -163,17 +163,21 @@ public class EncodingHelperTests
         Assert.Contains("-map 1:1", args, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void CanStreamCopyVideo_AlwaysBurnSubtitleWhenEncodingVideo_ReturnsFalse()
+    [Theory]
+    [InlineData(SubtitleDeliveryMethod.External, true)]
+    [InlineData(SubtitleDeliveryMethod.Encode, false)]
+    public void CanStreamCopyVideo_AlwaysBurnWhenTranscoding_OnlyExplicitBurnInPreventsCopy(
+        SubtitleDeliveryMethod deliveryMethod,
+        bool expected)
     {
         var sub = new MediaStream { Index = 2, Type = MediaStreamType.Subtitle, Codec = "srt" };
-        var state = BuildState(sub, SubtitleDeliveryMethod.External);
+        var state = BuildState(sub, deliveryMethod);
         state.BaseRequest.SubtitleStreamIndex = sub.Index;
         state.BaseRequest.AlwaysBurnInSubtitleWhenTranscoding = true;
         state.OutputVideoCodec = "h264";
         state.SupportedVideoCodecs = ["h264"];
 
-        Assert.False(CreateHelper().CanStreamCopyVideo(state, state.VideoStream));
+        Assert.Equal(expected, CreateHelper().CanStreamCopyVideo(state, state.VideoStream));
     }
 
     [Theory]
