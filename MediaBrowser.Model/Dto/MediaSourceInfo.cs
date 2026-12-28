@@ -1,6 +1,7 @@
 #nullable disable
 #pragma warning disable CS1591
 
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text.Json.Serialization;
@@ -30,6 +31,15 @@ namespace MediaBrowser.Model.Dto
         public MediaProtocol Protocol { get; set; }
 
         public string Id { get; set; }
+
+        /// <summary>
+        /// Gets the source identifier as a GUID, or <c>null</c> when <see cref="Id"/> is not a GUID.
+        /// </summary>
+        /// <remarks>
+        /// This will eventually replace <see cref="Id"/> everywhere so the identifier is formatted as a proper GUID in the OpenAPI specification.
+        /// It will be moved back to Id in a new DTO at PlaybackInfoResponse.Sources.Id since we can't use Id here.
+        /// </remarks>
+        public Guid? SourceId => Guid.TryParse(Id, out var sourceId) ? sourceId : null;
 
         public string Path { get; set; }
 

@@ -12,6 +12,8 @@ using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Streaming;
+using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -32,6 +34,7 @@ public class MediaInfoController : BaseJellyfinApiController
     private readonly IDeviceManager _deviceManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<MediaInfoController> _logger;
+    private readonly IStreamCacheManager _streamCacheManager;
     private readonly MediaInfoHelper _mediaInfoHelper;
     private readonly IUserManager _userManager;
 
@@ -42,13 +45,15 @@ public class MediaInfoController : BaseJellyfinApiController
     /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="logger">Instance of the <see cref="ILogger{MediaInfoController}"/> interface.</param>
+    /// <param name="streamCacheManager">Instance of the <see cref="IStreamCacheManager"/> interface.</param>
     /// <param name="mediaInfoHelper">Instance of the <see cref="MediaInfoHelper"/>.</param>
-    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface..</param>
+    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface.</param>
     public MediaInfoController(
         IMediaSourceManager mediaSourceManager,
         IDeviceManager deviceManager,
         ILibraryManager libraryManager,
         ILogger<MediaInfoController> logger,
+        IStreamCacheManager streamCacheManager,
         MediaInfoHelper mediaInfoHelper,
         IUserManager userManager)
     {
@@ -56,6 +61,7 @@ public class MediaInfoController : BaseJellyfinApiController
         _deviceManager = deviceManager;
         _libraryManager = libraryManager;
         _logger = logger;
+        _streamCacheManager = streamCacheManager;
         _mediaInfoHelper = mediaInfoHelper;
         _userManager = userManager;
     }
@@ -243,6 +249,11 @@ public class MediaInfoController : BaseJellyfinApiController
 
                 info.MediaSources = new[] { openStreamResult.MediaSource };
             }
+        }
+
+        if (info.Id is { } streamId && profile is not null)
+        {
+            _streamCacheManager.Set(streamId, userId ?? Guid.Empty, info, profile);
         }
 
         return info;

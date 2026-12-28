@@ -19,6 +19,15 @@ namespace MediaBrowser.Model.MediaInfo
         }
 
         /// <summary>
+        /// Gets the stream identifier. This is <see cref="PlaySessionId"/> as a GUID, or <c>null</c> when it is not a GUID.
+        /// </summary>
+        /// <value>The stream identifier.</value>
+        /// <remarks>
+        /// This will eventually replace <see cref="PlaySessionId"/> everywhere so the identifier is formatted as a proper GUID in the OpenAPI specification.
+        /// </remarks>
+        public Guid? Id => Guid.TryParse(PlaySessionId, out var id) ? id : null;
+
+        /// <summary>
         /// Gets or sets the media sources.
         /// </summary>
         /// <value>The media sources.</value>
