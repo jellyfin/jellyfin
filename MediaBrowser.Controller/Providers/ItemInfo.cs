@@ -12,6 +12,7 @@ namespace MediaBrowser.Controller.Providers
         {
             Path = item.Path;
             ParentId = item.ParentId;
+            OwnerId = item.OwnerId;
             IndexNumber = item.IndexNumber;
             ContainingFolderPath = item.ContainingFolderPath;
             IsInMixedFolder = item.IsInMixedFolder;
@@ -30,6 +31,8 @@ namespace MediaBrowser.Controller.Providers
         public string Path { get; set; }
 
         public Guid ParentId { get; set; }
+
+        public Guid OwnerId { get; set; }
 
         public int? IndexNumber { get; set; }
 
