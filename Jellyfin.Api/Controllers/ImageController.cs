@@ -1439,37 +1439,46 @@ public class ImageController : BaseJellyfinApiController
             DateModified = user.ProfileImage.LastModified
         };
 
-        if (width.HasValue)
-        {
-            info.Width = width.Value;
-        }
-
-        if (height.HasValue)
-        {
-            info.Height = height.Value;
-        }
+        var originalSize = _imageProcessor.GetImageDimensions(info.Path);
+        var clampedMaxWidth = GetClampedPublicUserImageMaxDimension(maxWidth, originalSize.Width);
+        var clampedMaxHeight = GetClampedPublicUserImageMaxDimension(maxHeight, originalSize.Height);
 
         return await GetImageInternal(
                 user.Id,
                 ImageType.Profile,
-                imageIndex,
+                null,
                 tag,
                 format,
-                maxWidth,
-                maxHeight,
-                percentPlayed,
-                unplayedCount,
-                width,
-                height,
-                quality,
-                fillWidth,
-                fillHeight,
-                blur,
-                backgroundColor,
-                foregroundLayer,
+                clampedMaxWidth,
+                clampedMaxHeight,
+                null,
+                null,
+                null,
+                null,
+                90,
+                null,
+                null,
+                null,
+                null,
+                null,
                 null,
                 info)
             .ConfigureAwait(false);
+    }
+
+    private static int? GetClampedPublicUserImageMaxDimension(int? requested, int sourceDimension)
+    {
+        if (!requested.HasValue || requested.Value <= 0)
+        {
+            return null;
+        }
+
+        if (sourceDimension > 0)
+        {
+            return Math.Min(requested.Value, sourceDimension);
+        }
+
+        return requested.Value;
     }
 
     /// <summary>

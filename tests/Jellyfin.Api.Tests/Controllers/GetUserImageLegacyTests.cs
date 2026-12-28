@@ -26,7 +26,122 @@ namespace Jellyfin.Api.Tests.Controllers;
 public class GetUserImageLegacyTests
 {
     [Fact]
-    public async Task GetUserImageLegacy_ForwardsImageSizingParametersToImageProcessor()
+    public async Task GetUserImageLegacy_ForwardsClampedMaxWidthAndMaxHeightToImageProcessor()
+    {
+        await RunLegacyEndpointAsync(
+            originalWidth: 800,
+            originalHeight: 700,
+            async (controller, userId, capture) =>
+            {
+                await controller.GetUserImageLegacy(
+                    userId,
+                    ImageType.Primary,
+                    tag: "abc",
+                    format: ImageFormat.Png,
+                    maxWidth: 600,
+                    maxHeight: 500,
+                    percentPlayed: null,
+                    unplayedCount: null,
+                    width: null,
+                    height: null,
+                    quality: null,
+                    fillWidth: null,
+                    fillHeight: null,
+                    blur: null,
+                    backgroundColor: null,
+                    foregroundLayer: null,
+                    imageIndex: 0);
+
+                var capturedOptions = capture.Options;
+                Assert.NotNull(capturedOptions);
+                Assert.Equal(600, capturedOptions.MaxWidth);
+                Assert.Equal(500, capturedOptions.MaxHeight);
+            });
+    }
+
+    [Fact]
+    public async Task GetUserImageLegacy_ClampMaxDimensionsToOriginalImageSize()
+    {
+        await RunLegacyEndpointAsync(
+            originalWidth: 400,
+            originalHeight: 300,
+            async (controller, userId, capture) =>
+            {
+                await controller.GetUserImageLegacy(
+                    userId,
+                    ImageType.Primary,
+                    tag: "abc",
+                    format: ImageFormat.Png,
+                    maxWidth: 10_000,
+                    maxHeight: 9_000,
+                    percentPlayed: null,
+                    unplayedCount: null,
+                    width: null,
+                    height: null,
+                    quality: null,
+                    fillWidth: null,
+                    fillHeight: null,
+                    blur: null,
+                    backgroundColor: null,
+                    foregroundLayer: null,
+                    imageIndex: 0);
+
+                var capturedOptions = capture.Options;
+                Assert.NotNull(capturedOptions);
+                Assert.Equal(400, capturedOptions.MaxWidth);
+                Assert.Equal(300, capturedOptions.MaxHeight);
+            });
+    }
+
+    [Fact]
+    public async Task GetUserImageLegacy_IgnoresOtherProcessingParameters()
+    {
+        await RunLegacyEndpointAsync(
+            originalWidth: 800,
+            originalHeight: 700,
+            async (controller, userId, capture) =>
+            {
+                await controller.GetUserImageLegacy(
+                    userId,
+                    ImageType.Primary,
+                    tag: "abc",
+                    format: ImageFormat.Png,
+                    maxWidth: 200,
+                    maxHeight: 180,
+                    percentPlayed: 50,
+                    unplayedCount: 3,
+                    width: 600,
+                    height: 500,
+                    quality: 50,
+                    fillWidth: 400,
+                    fillHeight: 300,
+                    blur: 2,
+                    backgroundColor: "#000000",
+                    foregroundLayer: "layer",
+                    imageIndex: 1);
+
+                var capturedOptions = capture.Options;
+                Assert.NotNull(capturedOptions);
+                Assert.Equal(200, capturedOptions.MaxWidth);
+                Assert.Equal(180, capturedOptions.MaxHeight);
+                Assert.Null(capturedOptions.Width);
+                Assert.Null(capturedOptions.Height);
+                Assert.Null(capturedOptions.FillWidth);
+                Assert.Null(capturedOptions.FillHeight);
+                Assert.Null(capturedOptions.Blur);
+                Assert.Null(capturedOptions.UnplayedCount);
+                Assert.Equal(0, capturedOptions.PercentPlayed);
+                Assert.Null(capturedOptions.BackgroundColor);
+                Assert.Null(capturedOptions.ForegroundLayer);
+                Assert.Equal(90, capturedOptions.Quality);
+                Assert.Equal(0, capturedOptions.ImageIndex);
+            });
+    }
+
+    private static async Task RunLegacyEndpointAsync(
+        int originalWidth,
+        int originalHeight,
+        Func<ImageController, Guid, OptionsCapture, Task> test)
     {
         var userId = Guid.NewGuid();
         var imagePath = Path.GetTempFileName();
@@ -46,11 +161,14 @@ public class GetUserImageLegacyTests
             var mockUserManager = new Mock<IUserManager>();
             mockUserManager.Setup(m => m.GetUserById(userId)).Returns(user);
 
-            ImageProcessingOptions? capturedOptions = null;
+            var capture = new OptionsCapture();
             var mockImageProcessor = new Mock<IImageProcessor>();
             mockImageProcessor
+                .Setup(p => p.GetImageDimensions(It.Is<string>(path => path == imagePath)))
+                .Returns(new ImageDimensions(originalWidth, originalHeight));
+            mockImageProcessor
                 .Setup(p => p.ProcessImage(It.IsAny<ImageProcessingOptions>()))
-                .Callback<ImageProcessingOptions>(options => capturedOptions = options)
+                .Callback<ImageProcessingOptions>(options => capture.Options = options)
                 .ReturnsAsync((imagePath, "image/png", DateTime.UtcNow));
 
             var controller = new ImageController(
@@ -70,39 +188,16 @@ public class GetUserImageLegacyTests
                 }
             };
 
-            await controller.GetUserImageLegacy(
-                userId,
-                ImageType.Primary,
-                tag: "abc",
-                format: ImageFormat.Png,
-                maxWidth: 800,
-                maxHeight: 700,
-                percentPlayed: null,
-                unplayedCount: null,
-                width: 600,
-                height: 500,
-                quality: 85,
-                fillWidth: 400,
-                fillHeight: 300,
-                blur: 2,
-                backgroundColor: "#000000",
-                foregroundLayer: null,
-                imageIndex: 0);
-
-            Assert.NotNull(capturedOptions);
-            Assert.Equal(600, capturedOptions.Width);
-            Assert.Equal(500, capturedOptions.Height);
-            Assert.Equal(800, capturedOptions.MaxWidth);
-            Assert.Equal(700, capturedOptions.MaxHeight);
-            Assert.Equal(85, capturedOptions.Quality);
-            Assert.Equal(400, capturedOptions.FillWidth);
-            Assert.Equal(300, capturedOptions.FillHeight);
-            Assert.Equal(2, capturedOptions.Blur);
-            Assert.Equal("#000000", capturedOptions.BackgroundColor);
+            await test(controller, userId, capture);
         }
         finally
         {
             File.Delete(imagePath);
         }
+    }
+
+    private sealed class OptionsCapture
+    {
+        public ImageProcessingOptions? Options { get; set; }
     }
 }
