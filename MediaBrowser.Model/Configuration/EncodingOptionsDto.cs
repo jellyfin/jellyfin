@@ -241,6 +241,12 @@ public class EncodingOptionsDto
     public int SubtitleExtractionTimeoutMinutes { get; set; }
 
     /// <summary>
+    /// Gets or sets the maximum input read rate multiplier for embedded subtitle extraction,
+    /// passed to FFmpeg as <c>-readrate</c>. Zero or less disables the limit.
+    /// </summary>
+    public int SubtitleExtractionReadRate { get; set; }
+
+    /// <summary>
     /// Gets or sets the codecs hardware encoding is used for.
     /// </summary>
     public string[] HardwareDecodingCodecs { get; set; }

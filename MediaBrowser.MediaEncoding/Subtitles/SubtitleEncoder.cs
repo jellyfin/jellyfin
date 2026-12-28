@@ -46,6 +46,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         private readonly IPathManager _pathManager;
         private readonly IServerConfigurationManager _serverConfigurationManager;
 
+        private static readonly Version _minFFmpegReadrateOption = new Version(5, 0);
+
         /// <summary>
         /// The _semaphoreLocks.
         /// </summary>
@@ -605,7 +607,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 var outputStreams = new Dictionary<string, MediaStream>();
                 var args = string.Format(
                     CultureInfo.InvariantCulture,
-                    "-y -i {0}",
+                    "-y{0} -i {1}",
+                    GetSubtitleExtractionReadRateArgument(),
                     inputPath);
 
                 foreach (var subtitleStream in subtitleStreams)
@@ -662,7 +665,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             var outputStreams = new Dictionary<string, MediaStream>();
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-y -i {0}",
+                "-y{0} -i {1}",
+                GetSubtitleExtractionReadRateArgument(),
                 inputPath);
 
             foreach (var subtitleStream in subtitleStreams)
@@ -791,6 +795,28 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             }
         }
 
+        private string GetSubtitleExtractionReadRateArgument()
+        {
+            var encodingOptions = _serverConfigurationManager.GetEncodingOptions();
+            return GetSubtitleExtractionReadRateArgument(encodingOptions.SubtitleExtractionReadRate, _mediaEncoder.EncoderVersion);
+        }
+
+        /// <summary>
+        /// Gets the optional FFmpeg input option used to cap the subtitle extraction read rate.
+        /// </summary>
+        /// <param name="readRate">The configured read rate multiplier. Zero or less disables the limit.</param>
+        /// <param name="encoderVersion">The FFmpeg version reported by the media encoder.</param>
+        /// <returns>A leading-space-prefixed <c>-readrate</c> argument, or an empty string when unlimited or unsupported.</returns>
+        internal static string GetSubtitleExtractionReadRateArgument(int readRate, Version encoderVersion)
+        {
+            if (readRate <= 0 || encoderVersion < _minFFmpegReadrateOption)
+            {
+                return string.Empty;
+            }
+
+            return string.Create(CultureInfo.InvariantCulture, $" -readrate {readRate}");
+        }
+
         /// <summary>
         /// Extracts the text subtitle.
         /// </summary>
@@ -847,7 +873,8 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath) ?? throw new ArgumentException($"Provided path ({outputPath}) is not valid.", nameof(outputPath)));
             var processArgs = string.Format(
                 CultureInfo.InvariantCulture,
-                "-y -i {0} -copyts -map 0:{1} -an -vn -c:s {2} \"{3}\"",
+                "-y{0} -i {1} -copyts -map 0:{2} -an -vn -c:s {3} \"{4}\"",
+                GetSubtitleExtractionReadRateArgument(),
                 inputPath,
                 subtitleStreamIndex,
                 outputCodec,
