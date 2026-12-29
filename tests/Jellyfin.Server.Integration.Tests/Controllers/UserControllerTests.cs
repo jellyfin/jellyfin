@@ -188,7 +188,8 @@ namespace Jellyfin.Server.Integration.Tests.Controllers
             client.DefaultRequestHeaders.AddAuthHeader(await AuthHelper.AuthenticateAsync(client, Username, Password));
             var request = new UpdateUserPassword { CurrentPw = Password, NewPw = "newPa$$word" };
 
-            using var adminResponse = await UpdateUserPassword(client, admin.Id, request);
+            // ResetPassword skips the check of the current password, so only the permission check can return 403
+            using var adminResponse = await UpdateUserPassword(client, admin.Id, new UpdateUserPassword { ResetPassword = true });
             Assert.Equal(HttpStatusCode.Forbidden, adminResponse.StatusCode);
 
             using var ownResponse = await UpdateUserPassword(client, user!.Id, request);

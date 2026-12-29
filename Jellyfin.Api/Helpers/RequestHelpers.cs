@@ -96,12 +96,7 @@ public static class RequestHelpers
         var isAdministrator = claimsPrincipal.IsInRole(UserRoles.Administrator);
 
         // If they're going to update the record of another user, they must be an administrator
-        if (!user.Id.Equals(authenticatedUserId) && !isAdministrator)
-        {
-            return false;
-        }
-
-        return true;
+        return user.Id.Equals(authenticatedUserId) || isAdministrator;
     }
 
     /// <summary>
