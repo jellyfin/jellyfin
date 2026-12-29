@@ -19,6 +19,7 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
 using Moq;
@@ -756,6 +757,194 @@ public class BaseItemTests
         var ids = (Guid[])method!.Invoke(primary, null)!;
 
         Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
+    }
+
+    [Theory]
+    [InlineData(new[] { "TV-Y7", "PG-13", "R" }, "R")]
+    [InlineData(new[] { "R", "PG-13", "TV-Y7" }, "R")]
+    [InlineData(new[] { "PG", "PG-13", "TV-Y7" }, "PG-13")]
+    [InlineData(new[] { "G", "TV-Y7" }, "TV-Y7")]
+    public void UpdateRatingToItems_DifferentRatings_UsesHighestScore(string[] childRatings, string expectedRating)
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { PreferredMetadataCountryCode = "US" };
+            var children = childRatings.Select(r => new Movie { OfficialRating = r }).ToArray();
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.True(changed);
+            Assert.Equal(expectedRating, collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Theory]
+    [InlineData(new[] { "SUB-NONE", "SUB-1", "SUB-2" }, "SUB-2")]
+    [InlineData(new[] { "SUB-2", "SUB-1", "SUB-NONE" }, "SUB-2")]
+    [InlineData(new[] { "SUB-NONE", "SUB-0" }, "SUB-NONE")]
+    public void UpdateRatingToItems_EqualScore_UsesHighestSubScore(string[] childRatings, string expectedRating)
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { PreferredMetadataCountryCode = "US" };
+            var children = childRatings.Select(r => new Movie { OfficialRating = r }).ToArray();
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.True(changed);
+            Assert.Equal(expectedRating, collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Theory]
+    [InlineData(new[] { "CUSTOM-UNKNOWN", "TV-Y7", "PG-13" }, "PG-13")]
+    [InlineData(new[] { "CUSTOM-UNKNOWN", "G" }, "G")]
+    public void UpdateRatingToItems_UnknownAndKnownRatings_PrefersHighestKnownRating(string[] childRatings, string expectedRating)
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { PreferredMetadataCountryCode = "US" };
+            var children = childRatings.Select(r => new Movie { OfficialRating = r }).ToArray();
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.True(changed);
+            Assert.Equal(expectedRating, collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Fact]
+    public void UpdateRatingToItems_OnlyUnknownRatings_KeepsFirstUnknownRating()
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { PreferredMetadataCountryCode = "US" };
+            var children = new BaseItem[]
+            {
+                new Movie { OfficialRating = "CUSTOM-A" },
+                new Movie { OfficialRating = "CUSTOM-B" }
+            };
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.True(changed);
+            Assert.Equal("CUSTOM-A", collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Theory]
+    [InlineData(new string[0], "PG-13")]
+    [InlineData(new[] { "", null! }, "PG-13")]
+    [InlineData(new[] { "pg-13", "PG-13" }, "PG-13")]
+    public void UpdateRatingToItems_EmptyUnratedOrUnchanged_KeepsCurrentAndReturnsFalse(string[] childRatings, string initialRating)
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { OfficialRating = initialRating, PreferredMetadataCountryCode = "US" };
+            var children = childRatings.Select(r => new Movie { OfficialRating = r }).ToArray();
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.False(changed);
+            Assert.Equal(initialRating, collection.OfficialRating, StringComparer.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Fact]
+    public void UpdateRatingToItems_EmptyCollectionWithNullRating_StaysNullAndReturnsFalse()
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { PreferredMetadataCountryCode = "US" };
+
+            var changed = collection.UpdateRatingToItems([]);
+
+            Assert.False(changed);
+            Assert.Null(collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    [Fact]
+    public void UpdateRatingToItems_HigherRatingAdded_UpdatesAndReturnsTrue()
+    {
+        var previousLocalization = BaseItem.LocalizationManager;
+        BaseItem.LocalizationManager = CreateParentalRatingLocalizationMock();
+        try
+        {
+            var collection = new BoxSet { OfficialRating = "TV-Y7", PreferredMetadataCountryCode = "US" };
+            var children = new BaseItem[]
+            {
+                new Movie { OfficialRating = "TV-Y7" },
+                new Movie { OfficialRating = null },
+                new Movie { OfficialRating = "R" }
+            };
+
+            var changed = collection.UpdateRatingToItems(children);
+
+            Assert.True(changed);
+            Assert.Equal("R", collection.OfficialRating);
+        }
+        finally
+        {
+            BaseItem.LocalizationManager = previousLocalization;
+        }
+    }
+
+    private static ILocalizationManager CreateParentalRatingLocalizationMock()
+    {
+        var scores = new Dictionary<string, ParentalRatingScore>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["G"] = new(0, null),
+            ["PG"] = new(6, null),
+            ["TV-Y7"] = new(7, null),
+            ["PG-13"] = new(13, null),
+            ["R"] = new(17, null),
+            ["SUB-NONE"] = new(13, null),
+            ["SUB-0"] = new(13, 0),
+            ["SUB-1"] = new(13, 1),
+            ["SUB-2"] = new(13, 2)
+        };
+
+        var mock = new Mock<ILocalizationManager>();
+        mock.Setup(l => l.GetRatingScore(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns((string rating, string _) => scores.GetValueOrDefault(rating));
+        return mock.Object;
     }
 
     private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
