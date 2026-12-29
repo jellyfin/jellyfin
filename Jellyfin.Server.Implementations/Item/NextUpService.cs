@@ -217,15 +217,14 @@ public class NextUpService : INextUpService
                 e.ParentIndexNumber,
                 EpisodeNumber = e.IndexNumber
             })
-            .ToList();
+            .ToLookup(e => e.SeriesPresentationUniqueKey!);
 
         var nextEpisodeIds = new HashSet<Guid>();
         var seriesNextIdMap = new Dictionary<string, Guid>();
 
         foreach (var seriesKey in seriesKeys)
         {
-            var candidates = allUnplayedCandidates
-                .Where(c => c.SeriesPresentationUniqueKey == seriesKey);
+            var candidates = allUnplayedCandidates[seriesKey];
 
             if (positionLookup.TryGetValue(seriesKey, out var pos))
             {
@@ -265,7 +264,7 @@ public class NextUpService : INextUpService
                     e.ParentIndexNumber,
                     EpisodeNumber = e.IndexNumber
                 })
-                .ToList();
+                .ToLookup(e => e.SeriesPresentationUniqueKey!);
 
             foreach (var seriesKey in seriesKeys)
             {
@@ -280,8 +279,7 @@ public class NextUpService : INextUpService
                     continue;
                 }
 
-                var playedCandidates = allPlayedCandidates
-                    .Where(c => c.SeriesPresentationUniqueKey == seriesKey);
+                var playedCandidates = allPlayedCandidates[seriesKey];
 
                 if (lastByDateEntity.ParentIndexNumber.HasValue && lastByDateEntity.IndexNumber.HasValue)
                 {
