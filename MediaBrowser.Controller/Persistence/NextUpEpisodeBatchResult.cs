@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using MediaBrowser.Controller.Entities;
 
@@ -12,6 +13,11 @@ public sealed class NextUpEpisodeBatchResult
     /// Gets or sets the last watched episode (highest season/episode that is played).
     /// </summary>
     public BaseItem? LastWatched { get; set; }
+
+    /// <summary>
+    /// Gets or sets the last played position when the episode is no longer in the library.
+    /// </summary>
+    public (int Season, int Episode, DateTime Date)? DetachedPosition { get; set; }
 
     /// <summary>
     /// Gets or sets the next unwatched episode after the last watched position.

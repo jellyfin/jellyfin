@@ -142,7 +142,7 @@ namespace Emby.Server.Implementations.TV
                     var (playedVersion, lastPlayedDate) = GetMostRecentlyPlayedVersion(result.LastWatched, user);
                     nextEpisode = GetPreferredVersion(nextEpisode, result.LastWatched, playedVersion);
 
-                    DateTime lastWatchedDate = DateTime.MinValue;
+                    var lastWatchedDate = result.DetachedPosition?.Date ?? DateTime.MinValue;
                     if (result.LastWatched is not null)
                     {
                         lastWatchedDate = lastPlayedDate ?? DateTime.MinValue.AddDays(1);
@@ -190,6 +190,12 @@ namespace Emby.Server.Implementations.TV
 
             if (includeSpecials && result.Specials?.Count > 0)
             {
+                if (!includePlayed && result.DetachedPosition is { } position)
+                {
+                    // Only the position is needed to compare specials in aired order.
+                    lastWatchedEpisode = new Episode { ParentIndexNumber = position.Season, IndexNumber = position.Episode };
+                }
+
                 var consideredEpisodes = result.Specials
                     .Cast<Episode>()
                     .Where(episode => episode.AirsBeforeSeasonNumber is not null || episode.AirsAfterSeasonNumber is not null)
