@@ -143,7 +143,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
     private void PingTimer(TranscodingJob job, bool isProgressCheckIn)
     {
-        if (job.HasExited)
+        if (job.HasExited && job.Type == TranscodingJobType.Progressive)
         {
             job.StopKillTimer();
             return;
@@ -173,7 +173,17 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     private async void OnTranscodeKillTimerStopped(object? state)
     {
         var job = state as TranscodingJob ?? throw new ArgumentException($"{nameof(state)} is not of type {nameof(TranscodingJob)}", nameof(state));
-        if (!job.HasExited && job.Type != TranscodingJobType.Progressive)
+        lock (_activeTranscodingJobs)
+        {
+            // The job was already killed and a newer one may be using the same path.
+            if (!_activeTranscodingJobs.Contains(job))
+            {
+                job.DisposeKillTimer();
+                return;
+            }
+        }
+
+        if (job.Type != TranscodingJobType.Progressive)
         {
             var timeSinceLastPing = (DateTime.UtcNow - job.LastPingDate).TotalMilliseconds;
 
@@ -186,7 +196,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
         _logger.LogInformation("Transcoding kill timer stopped for JobId {0} PlaySessionId {1}. Killing transcoding", job.Id, job.PlaySessionId);
 
-        await KillTranscodingJob(job, true, path => true).ConfigureAwait(false);
+        // A finished job no longer uses its live stream, which may have been opened again by another client.
+        await KillTranscodingJob(job, !job.HasExited, path => true).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -637,7 +648,7 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         }
     }
 
-    private void OnFfMpegProcessExited(Process process, TranscodingJob job, StreamState state)
+    internal void OnFfMpegProcessExited(Process process, TranscodingJob job, StreamState state)
     {
         job.HasExited = true;
         job.ExitCode = process.ExitCode;
@@ -657,6 +668,12 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
         }
 
         job.Dispose();
+
+        // Disposing the job also disposes its kill timer, but the files still have to be deleted if the client disappears.
+        if (job.Type != TranscodingJobType.Progressive)
+        {
+            PingTimer(job, false);
+        }
     }
 
     private async Task AcquireResources(StreamState state, CancellationTokenSource cancellationTokenSource)
