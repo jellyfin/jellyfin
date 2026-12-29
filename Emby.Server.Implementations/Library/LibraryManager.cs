@@ -366,6 +366,11 @@ namespace Emby.Server.Implementations.Library
                 return;
             }
 
+            var deletingIds = items.Select(e => e.Id).ToHashSet();
+            var sharedItemByNamePaths = deleteSourceFiles && items.Any(e => e is IItemByName)
+                ? GetLiveItemByNamePaths(items, deletingIds)
+                : null;
+
             var pathMaps = items.Select(e =>
                 (Item: e,
                 InternalPath: GetInternalMetadataPaths(e),
@@ -377,6 +382,21 @@ namespace Emby.Server.Implementations.Library
                 {
                     if (!Directory.Exists(metadataPath))
                     {
+                        continue;
+                    }
+
+                    var normalizedMetadataPath = NormalizePathForComparison(metadataPath);
+                    if (ContainsUnexpandedVirtualPath(metadataPath)
+                        || normalizedMetadataPath is null
+                        || IsProtectedMetadataRoot(normalizedMetadataPath)
+                        || IsOrHasReparsePoint(normalizedMetadataPath))
+                    {
+                        _logger.LogWarning(
+                            "Skipping recursive delete of unsafe or reparse point metadata path, Type: {Type}, Name: {Name}, Path: {Path}, Id: {Id}",
+                            item.GetType().Name,
+                            item.Name ?? "Unknown name",
+                            metadataPath,
+                            item.Id);
                         continue;
                     }
 
@@ -399,6 +419,11 @@ namespace Emby.Server.Implementations.Library
 
                 foreach (var fileSystemInfo in pathsToDelete)
                 {
+                    if (ShouldSkipDeletePath(item, fileSystemInfo, sharedItemByNamePaths))
+                    {
+                        continue;
+                    }
+
                     DeleteItemPath(item, false, fileSystemInfo);
                 }
             }
@@ -622,6 +647,250 @@ namespace Emby.Server.Implementations.Library
             }
 
             ReportItemRemoved(item, parent);
+        }
+
+        private string[] GetLiveItemByNamePaths(IReadOnlyCollection<BaseItem> deletingItems, HashSet<Guid> deletingIds)
+        {
+            var itemTypes = deletingItems
+                .OfType<IItemByName>()
+                .Select(e => ((BaseItem)e).GetBaseItemKind())
+                .Distinct()
+                .ToArray();
+
+            var livePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (itemTypes.Length == 0)
+            {
+                return [];
+            }
+
+            var existingItems = _itemRepository.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = itemTypes,
+                SkipDeserialization = true,
+                DtoOptions = new DtoOptions(true)
+            });
+
+            foreach (var existing in existingItems)
+            {
+                if (deletingIds.Contains(existing.Id))
+                {
+                    continue;
+                }
+
+                var normalized = NormalizePathForComparison(_appHost.ExpandVirtualPath(existing.Path));
+                if (normalized is not null)
+                {
+                    livePaths.Add(normalized);
+                }
+            }
+
+            var sortedLivePaths = livePaths.ToArray();
+            Array.Sort(sortedLivePaths, StringComparer.OrdinalIgnoreCase);
+            return sortedLivePaths;
+        }
+
+        private bool ShouldSkipDeletePath(
+            BaseItem item,
+            FileSystemMetadata fileSystemInfo,
+            string[]? liveItemByNamePaths)
+        {
+            var path = fileSystemInfo.FullName;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return true;
+            }
+
+            if (ContainsUnexpandedVirtualPath(path))
+            {
+                _logger.LogWarning(
+                    "Skipping delete of unexpanded virtual path, Type: {Type}, Name: {Name}, Path: {Path}, Id: {Id}",
+                    item.GetType().Name,
+                    item.Name ?? "Unknown name",
+                    path,
+                    item.Id);
+                return true;
+            }
+
+            var normalizedPath = NormalizePathForComparison(path);
+            if (normalizedPath is null)
+            {
+                return true;
+            }
+
+            if (IsProtectedMetadataRoot(normalizedPath))
+            {
+                _logger.LogWarning(
+                    "Skipping delete of protected metadata root path, Type: {Type}, Name: {Name}, Path: {Path}, Id: {Id}",
+                    item.GetType().Name,
+                    item.Name ?? "Unknown name",
+                    path,
+                    item.Id);
+                return true;
+            }
+
+            if (fileSystemInfo.IsDirectory && IsOrHasReparsePoint(normalizedPath))
+            {
+                _logger.LogWarning(
+                    "Skipping recursive delete of reparse point path (or parent), Type: {Type}, Name: {Name}, Path: {Path}, Id: {Id}",
+                    item.GetType().Name,
+                    item.Name ?? "Unknown name",
+                    path,
+                    item.Id);
+                return true;
+            }
+
+            if (liveItemByNamePaths is not null && IsSharedOrOverlappingPath(normalizedPath, liveItemByNamePaths))
+            {
+                _logger.LogInformation(
+                    "Skipping delete of shared item path still referenced by another item, Type: {Type}, Name: {Name}, Path: {Path}, Id: {Id}",
+                    item.GetType().Name,
+                    item.Name ?? "Unknown name",
+                    path,
+                    item.Id);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool IsSharedOrOverlappingPath(string normalizedPath, string[] sortedLivePaths)
+        {
+            // Equal to, or nested inside, a live item folder.
+            var current = normalizedPath;
+            while (!string.IsNullOrEmpty(current))
+            {
+                if (Array.BinarySearch(sortedLivePaths, current, StringComparer.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+
+                var parent = Path.GetDirectoryName(current);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                current = parent;
+            }
+
+            // Ancestor of a live item folder: recursive delete would remove it too.
+            var prefix = normalizedPath + Path.DirectorySeparatorChar;
+            var low = 0;
+            var high = sortedLivePaths.Length;
+            while (low < high)
+            {
+                var mid = low + ((high - low) / 2);
+                if (StringComparer.OrdinalIgnoreCase.Compare(sortedLivePaths[mid], prefix) < 0)
+                {
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid;
+                }
+            }
+
+            return low < sortedLivePaths.Length
+                && sortedLivePaths[low].StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool ContainsUnexpandedVirtualPath(string path)
+        {
+            var virtualMetadataPath = _configurationManager.ApplicationPaths.VirtualInternalMetadataPath;
+            var virtualDataPath = _configurationManager.ApplicationPaths.VirtualDataPath;
+
+            return (!string.IsNullOrEmpty(virtualMetadataPath) && path.Contains(virtualMetadataPath, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(virtualDataPath) && path.Contains(virtualDataPath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private bool IsProtectedMetadataRoot(string normalizedPath)
+        {
+            var appPaths = _configurationManager.ApplicationPaths;
+            ReadOnlySpan<string?> roots =
+            [
+                appPaths.InternalMetadataPath,
+                appPaths.PeoplePath,
+                appPaths.ArtistsPath,
+                appPaths.GenrePath,
+                appPaths.MusicGenrePath,
+                appPaths.StudioPath,
+                appPaths.YearPath
+            ];
+
+            foreach (var root in roots)
+            {
+                var normalizedRoot = NormalizePathForComparison(root);
+                if (normalizedRoot is not null && string.Equals(normalizedPath, normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string? NormalizePathForComparison(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return null;
+            }
+        }
+
+        private bool IsOrHasReparsePoint(string normalizedPath)
+        {
+            var metadataRoot = NormalizePathForComparison(_configurationManager.ApplicationPaths.InternalMetadataPath);
+            var current = normalizedPath;
+
+            while (!string.IsNullOrEmpty(current))
+            {
+                try
+                {
+                    if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Path does not exist; nothing to traverse further.
+                    return false;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+                {
+                    // Fail closed on inspection errors so we never recursively delete blindly.
+                    return true;
+                }
+
+                if (metadataRoot is not null && string.Equals(current, metadataRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
+                var parent = Path.GetDirectoryName(current);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                if (metadataRoot is null)
+                {
+                    break;
+                }
+
+                current = parent;
+            }
+
+            return false;
         }
 
         private void DeleteItemPath(BaseItem item, bool isRequiredForDelete, FileSystemMetadata fileSystemInfo)
