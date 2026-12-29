@@ -1,7 +1,5 @@
 using System;
 using MediaBrowser.Controller.Streaming;
-using MediaBrowser.Model.Dlna;
-using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Emby.Server.Implementations.Streaming;
@@ -25,12 +23,12 @@ public class StreamCacheManager : IStreamCacheManager
     }
 
     /// <inheritdoc />
-    public void Set(Guid streamId, Guid userId, PlaybackInfoResponse playbackInfo, DeviceProfile deviceProfile)
-        => _memoryCache.Set(new CacheKey(streamId), (userId, playbackInfo, deviceProfile), _expiration);
+    public void Set(Guid streamId, StreamCacheData data)
+        => _memoryCache.Set(new CacheKey(streamId), data, _expiration);
 
     /// <inheritdoc />
-    public (Guid UserId, PlaybackInfoResponse PlaybackInfo, DeviceProfile DeviceProfile)? Get(Guid streamId)
-        => _memoryCache.Get<(Guid, PlaybackInfoResponse, DeviceProfile)?>(new CacheKey(streamId));
+    public StreamCacheData? Get(Guid streamId)
+        => _memoryCache.Get<StreamCacheData>(new CacheKey(streamId));
 
     /// <inheritdoc />
     public void Remove(Guid streamId)

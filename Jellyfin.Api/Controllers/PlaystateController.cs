@@ -259,7 +259,7 @@ public class PlaystateController : BaseJellyfinApiController
             await _transcodeManager.KillTranscodingJobs(User.GetDeviceId()!, playbackStopInfo.PlaySessionId, s => true).ConfigureAwait(false);
 
             // only the user who requested the stream can end it
-            if (Guid.TryParse(playbackStopInfo.PlaySessionId, out var streamId) && _streamCacheManager.Get(streamId) is var (ownerId, _, _) && ownerId.Equals(User.GetUserId()))
+            if (Guid.TryParse(playbackStopInfo.PlaySessionId, out var streamId) && _streamCacheManager.Get(streamId) is { } cached && cached.UserId.Equals(User.GetUserId()))
             {
                 _streamCacheManager.Remove(streamId);
             }

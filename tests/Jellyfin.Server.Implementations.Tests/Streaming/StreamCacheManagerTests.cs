@@ -1,5 +1,6 @@
 using System;
 using Emby.Server.Implementations.Streaming;
+using MediaBrowser.Controller.Streaming;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Caching.Memory;
@@ -20,14 +21,14 @@ public class StreamCacheManagerTests
         var playback = new PlaybackInfoResponse();
         var profile = new DeviceProfile();
 
-        _manager.Set(streamId, userId, playback, profile);
+        _manager.Set(streamId, new StreamCacheData(userId, playback, profile));
 
-        var cached = _manager.Get(streamId);
+        var data = _manager.Get(streamId);
 
-        Assert.NotNull(cached);
-        Assert.Equal(userId, cached.Value.UserId);
-        Assert.Same(playback, cached.Value.PlaybackInfo);
-        Assert.Same(profile, cached.Value.DeviceProfile);
+        Assert.NotNull(data);
+        Assert.Equal(userId, data.UserId);
+        Assert.Same(playback, data.PlaybackInfo);
+        Assert.Same(profile, data.DeviceProfile);
     }
 
     [Fact]
@@ -39,7 +40,7 @@ public class StreamCacheManagerTests
     {
         var streamId = Guid.NewGuid();
 
-        _manager.Set(streamId, Guid.NewGuid(), new PlaybackInfoResponse(), new DeviceProfile());
+        _manager.Set(streamId, new StreamCacheData(Guid.NewGuid(), new PlaybackInfoResponse(), new DeviceProfile()));
         _manager.Remove(streamId);
 
         Assert.Null(_manager.Get(streamId));

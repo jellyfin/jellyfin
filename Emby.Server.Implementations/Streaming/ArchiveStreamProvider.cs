@@ -50,7 +50,7 @@ public class ArchiveStreamProvider : IStreamProvider
             && MimeTypes.GetMimeType(item.Path) == MediaTypeNames.Application.Pdf;
 
     /// <inheritdoc />
-    public Task<Stream> Stream(MediaSourceInfo mediaSource, Guid streamId, CancellationToken cancellationToken)
+    public ValueTask<Stream> OpenStreamAsync(MediaSourceInfo mediaSource, Guid streamId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(mediaSource.Path))
         {
@@ -76,7 +76,7 @@ public class ArchiveStreamProvider : IStreamProvider
             TaskContinuationOptions.NotOnRanToCompletion,
             TaskScheduler.Default);
 
-        return Task.FromResult(pipe.Reader.AsStream());
+        return ValueTask.FromResult(pipe.Reader.AsStream());
     }
 
     private async Task WriteArchiveAsync(string path, PipeWriter writer, bool tar, Guid streamId, CancellationToken cancellationToken)

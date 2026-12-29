@@ -253,7 +253,7 @@ public class MediaInfoController : BaseJellyfinApiController
 
         if (info.Id is { } streamId && profile is not null)
         {
-            _streamCacheManager.Set(streamId, userId ?? Guid.Empty, info, profile);
+            _streamCacheManager.Set(streamId, new StreamCacheData(userId ?? Guid.Empty, info, profile));
         }
 
         return info;

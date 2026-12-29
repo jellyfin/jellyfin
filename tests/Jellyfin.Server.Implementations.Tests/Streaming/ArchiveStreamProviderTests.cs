@@ -45,7 +45,7 @@ public sealed class ArchiveStreamProviderTests : IDisposable
     [Fact]
     public async Task Stream_EmptyPath_ThrowsFileNotFound()
     {
-        await Assert.ThrowsAsync<FileNotFoundException>(() => _provider.Stream(new MediaSourceInfo(), Guid.NewGuid(), CancellationToken.None));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => _provider.OpenStreamAsync(new MediaSourceInfo(), Guid.NewGuid(), CancellationToken.None).AsTask());
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class ArchiveStreamProviderTests : IDisposable
         var path = Path.Combine(_directory, "corrupt.pdf");
         File.WriteAllBytes(path, [.. Encoding.ASCII.GetBytes("%PDF-1.4\n"), .. RandomNumberGenerator.GetBytes(4096)]);
 
-        await using var stream = await _provider.Stream(new MediaSourceInfo { Path = path }, Guid.NewGuid(), TestContext.Current.CancellationToken);
+        await using var stream = await _provider.OpenStreamAsync(new MediaSourceInfo { Path = path }, Guid.NewGuid(), TestContext.Current.CancellationToken);
         await Assert.ThrowsAnyAsync<Exception>(() => stream.CopyToAsync(Stream.Null, TestContext.Current.CancellationToken));
     }
 
@@ -63,7 +63,7 @@ public sealed class ArchiveStreamProviderTests : IDisposable
     {
         var path = Path.Combine(_directory, "missing.pdf");
 
-        await using var stream = await _provider.Stream(new MediaSourceInfo { Path = path }, Guid.NewGuid(), TestContext.Current.CancellationToken);
+        await using var stream = await _provider.OpenStreamAsync(new MediaSourceInfo { Path = path }, Guid.NewGuid(), TestContext.Current.CancellationToken);
         await Assert.ThrowsAnyAsync<Exception>(() => stream.CopyToAsync(Stream.Null, TestContext.Current.CancellationToken));
     }
 }

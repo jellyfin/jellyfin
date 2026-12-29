@@ -65,7 +65,7 @@ public class StreamController : BaseJellyfinApiController
     [ProducesMediaFile]
     public async Task<ActionResult> GetProgressiveStream([FromQuery, Required] Guid streamId, [FromQuery, Required] Guid sourceId)
     {
-        if (_streamCacheManager.Get(streamId) is not var (userId, playbackInfo, deviceProfile))
+        if (_streamCacheManager.Get(streamId) is not (var userId, var playbackInfo, var deviceProfile))
         {
             return NotFound();
         }
@@ -121,7 +121,7 @@ public class StreamController : BaseJellyfinApiController
 
         // name the download after the output container instead of the source file path
         var filename = item.Name + "." + mediaSource.TranscodingContainer;
-        var stream = await provider.Stream(mediaSource, streamId, HttpContext.RequestAborted).ConfigureAwait(false);
+        var stream = await provider.OpenStreamAsync(mediaSource, streamId, HttpContext.RequestAborted).ConfigureAwait(false);
 
         return File(stream, MimeTypes.GetMimeType(filename), filename);
     }

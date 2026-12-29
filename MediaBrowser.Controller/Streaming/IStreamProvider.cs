@@ -30,5 +30,5 @@ public interface IStreamProvider
     /// <param name="streamId">The stream ID.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Returns an open stream.</returns>
-    Task<Stream> Stream(MediaSourceInfo mediaSource, Guid streamId, CancellationToken cancellationToken);
+    ValueTask<Stream> OpenStreamAsync(MediaSourceInfo mediaSource, Guid streamId, CancellationToken cancellationToken);
 }
