@@ -163,10 +163,10 @@ public sealed partial class BaseItemRepository
 
         var collapsibleChildIds = categorized.Where(c => c.IsCollapsible).Select(c => c.Id);
 
-        // Single JOIN: manual links to BoxSet parents, restricted to currentIds children.
+        // Single JOIN: manual links to BoxSet parents. Not restricted to currentIds here, as each use of
+        // currentIds runs the whole item query again.
         var manualBoxSetLinks = context.LinkedChildren
-            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual
-                && currentIds.Contains(lc.ChildId))
+            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual)
             .Join(
                 context.BaseItems.Where(bs => bs.Type == boxSetTypeName),
                 lc => lc.ParentId,
@@ -175,14 +175,11 @@ public sealed partial class BaseItemRepository
 
         var childrenInBoxSet = manualBoxSetLinks.Select(x => x.ChildId).Distinct();
 
-        // Items whose type is NOT collapsible (always kept in results)
-        var nonCollapsibleIds = categorized.Where(c => !c.IsCollapsible).Select(c => c.Id);
-
-        // Collapsible items that are not a BoxSet themselves and not a manual child of any BoxSet
-        var collapsibleNotInBoxSet = categorized
-            .Where(c => c.IsCollapsible && !c.IsBoxSet)
-            .Select(c => c.Id)
-            .Where(id => !childrenInBoxSet.Contains(id));
+        // Items whose type is NOT collapsible (always kept in results), and collapsible items that are
+        // not a BoxSet themselves and not a manual child of any BoxSet
+        var keptIds = categorized
+            .Where(c => !c.IsCollapsible || (!c.IsBoxSet && !childrenInBoxSet.Contains(c.Id)))
+            .Select(c => c.Id);
 
         // BoxSet IDs containing at least one collapsible child item from currentIds
         var boxSetIds = manualBoxSetLinks
@@ -190,7 +187,7 @@ public sealed partial class BaseItemRepository
             .Select(x => x.ParentId)
             .Distinct();
 
-        var collapsedIds = nonCollapsibleIds.Union(collapsibleNotInBoxSet).Union(boxSetIds);
+        var collapsedIds = keptIds.Union(boxSetIds);
         return context.BaseItems.AsNoTracking().Where(e => collapsedIds.Contains(e.Id));
     }
 
@@ -199,10 +196,10 @@ public sealed partial class BaseItemRepository
         IQueryable<Guid> currentIds,
         string boxSetTypeName)
     {
-        // Single JOIN: manual links to BoxSet parents, restricted to currentIds children.
+        // Single JOIN: manual links to BoxSet parents. Not restricted to currentIds here, as each use of
+        // currentIds runs the whole item query again.
         var manualBoxSetLinks = context.LinkedChildren
-            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual
-                && currentIds.Contains(lc.ChildId))
+            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual)
             .Join(
                 context.BaseItems.Where(bs => bs.Type == boxSetTypeName),
                 lc => lc.ParentId,
@@ -210,7 +207,10 @@ public sealed partial class BaseItemRepository
                 (lc, bs) => new { lc.ChildId, lc.ParentId });
 
         var childrenInBoxSet = manualBoxSetLinks.Select(x => x.ChildId).Distinct();
-        var boxSetIds = manualBoxSetLinks.Select(x => x.ParentId).Distinct();
+        var boxSetIds = manualBoxSetLinks
+            .Where(x => currentIds.Contains(x.ChildId))
+            .Select(x => x.ParentId)
+            .Distinct();
 
         // Items in currentIds that are not BoxSets themselves and not a manual child of any BoxSet
         var notInBoxSet = context.BaseItems
