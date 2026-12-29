@@ -131,6 +131,7 @@ public class NextUpService : INextUpService
             .ToArray();
         var series = context.BaseItems.AsNoTracking()
             .Where(s => s.Type == _itemTypeLookup.BaseItemKindNames[BaseItemKind.Series] && s.PresentationUniqueKey != null);
+#pragma warning disable CA1304, CA1311 // EF translates parameterless ToLower to SQL LOWER.
         var local = series
             .Where(s => EF.Parameter(ids).Contains(s.Id))
             .Select(s => new { Identity = s.Id.ToString().ToLower(), s.TopParentId, s.PresentationUniqueKey });
@@ -139,6 +140,7 @@ public class NextUpService : INextUpService
             .Where(x => EF.Parameter(identities).Contains(x.Provider.ProviderValue))
             .Where(x => SeriesProviders.Contains(x.Provider.ProviderId.ToLower()))
             .Select(x => new { Identity = x.Provider.ProviderValue, x.Series.TopParentId, x.Series.PresentationUniqueKey });
+#pragma warning restore CA1304, CA1311
 
         // Detached provider keys carry no library ID. Never guess between distinct presentations.
         foreach (var group in local.Concat(providers).AsEnumerable().GroupBy(x => x.Identity))
