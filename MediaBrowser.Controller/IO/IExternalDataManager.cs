@@ -18,7 +18,7 @@ public interface IExternalDataManager
     Task DeleteExternalItemDataAsync(BaseItem item, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Deletes only the filesystem-side external item data (attachments, subtitles, trickplay, chapter images).
+    /// Deletes only the filesystem-side external item data (attachments, subtitles, trick play, chapter images).
     /// Use this when DB-side cleanup is already handled by another code path (e.g. <c>IItemPersistenceService.DeleteItem</c>).
     /// </summary>
     /// <param name="item">The item.</param>

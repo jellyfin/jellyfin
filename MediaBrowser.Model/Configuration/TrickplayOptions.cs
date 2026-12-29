@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace MediaBrowser.Model.Configuration;
@@ -25,7 +24,7 @@ public class TrickplayOptions
     public bool EnableKeyFrameOnlyExtraction { get; set; } = false;
 
     /// <summary>
-    /// Gets or sets the behavior used by trickplay provider on library scan/update.
+    /// Gets or sets the behavior used by trick play provider on library scan/update.
     /// </summary>
     public TrickplayScanBehavior ScanBehavior { get; set; } = TrickplayScanBehavior.NonBlocking;
 
@@ -35,7 +34,7 @@ public class TrickplayOptions
     public ProcessPriorityClass ProcessPriority { get; set; } = ProcessPriorityClass.BelowNormal;
 
     /// <summary>
-    /// Gets or sets the interval, in ms, between each new trickplay image.
+    /// Gets or sets the interval, in ms, between each new trick play image.
     /// </summary>
     public int Interval { get; set; } = 10000;
 

@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Extensions;
 using MetaBrainz.Common;
 using MetaBrainz.MusicBrainz;
 using MetaBrainz.MusicBrainz.Interfaces.Entities;
@@ -113,6 +116,25 @@ internal static class MusicBrainzQueryExtensions
             "artist search",
             logger,
             cancellationToken);
+
+    /// <summary>
+    /// Chooses the artist whose name or alias matches the searched name, falling back to the top search result.
+    /// </summary>
+    /// <param name="results">The search results, in the order MusicBrainz ranked them.</param>
+    /// <param name="name">The name that was searched for.</param>
+    /// <returns>The chosen artist, or <see langword="null"/> if there are no results.</returns>
+    public static IArtist? SelectArtistByName(IEnumerable<ISearchResult<IArtist>> results, string name)
+    {
+        var artists = results.Select(result => result.Item).ToList();
+
+        return artists.FirstOrDefault(artist => NameMatches(artist.Name, name))
+            ?? artists.FirstOrDefault(artist => artist.Aliases?.Any(alias => NameMatches(alias.Name, name)) ?? false)
+            ?? artists.FirstOrDefault();
+    }
+
+    private static bool NameMatches(string? candidate, string name)
+        => !string.IsNullOrEmpty(candidate)
+            && string.Equals(candidate.RemoveDiacritics(), name.RemoveDiacritics(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Searches for releases, retrying when the MusicBrainz server is too busy to answer.
