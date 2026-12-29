@@ -74,6 +74,32 @@ public sealed class DetachedNextUpTests : SqliteDbTestFixture
     }
 
     [Fact]
+    public void SeriesReset_OnlyIgnoresEarlierHistoryForThisUserAndSeries()
+    {
+        using var context = CreateDbContext();
+        var other = new User("other", "auth", "reset");
+        context.Users.Add(other);
+        var series = AddSeries(context, "show", "Tvdb", "123456");
+        AddSeries(context, "second", "Tvdb", "789012");
+        AddHistory(context, "123456002001", days: -1);
+        AddHistory(context, "123456002001", days: -1, user: other);
+        AddHistory(context, "789012001001", days: -1);
+        context.CustomItemDisplayPreferences.Add(new CustomItemDisplayPreferences(_user.Id, series, "Jellyfin.NextUp", "ResetAt", PlayedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
+        context.SaveChanges();
+
+        var query = new InternalItemsQuery(_user) { TopParentIds = [_library] };
+        Assert.Equal(["second"], _service.GetNextUpSeriesKeys(query, DateTime.MinValue));
+        Assert.Equal(["show"], _service.GetNextUpSeriesKeys(new InternalItemsQuery(other) { TopParentIds = [_library] }, DateTime.MinValue));
+
+        AddHistory(context, "123456001001", days: 1);
+        var next = AddEpisode(context, "show", 2);
+        context.SaveChanges();
+        var keys = _service.GetNextUpSeriesKeys(query, DateTime.MinValue);
+        Assert.Equal(["show", "second"], keys);
+        Assert.Equal(next, _service.GetNextUpEpisodesBatch(query, keys, false, false)["show"].NextUp?.Id);
+    }
+
+    [Fact]
     public void SharedProviderId_DoesNotChooseBetweenLibraries()
     {
         using var context = CreateDbContext();

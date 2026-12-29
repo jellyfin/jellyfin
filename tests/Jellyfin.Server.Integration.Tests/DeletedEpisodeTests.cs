@@ -62,5 +62,10 @@ public sealed class DeletedEpisodeTests
 
         Assert.False(await context.BaseItems.AnyAsync(i => i.Id.Equals(previous.Id), ct));
         Assert.Equal(next.Id, await NextUpAsync());
+
+        using var reset = await client.DeleteAsync($"/UserPlayedItems/{previous.SeriesId}", ct);
+        reset.EnsureSuccessStatusCode();
+        var afterReset = await client.GetFromJsonAsync<QueryResult<BaseItemDto>>("/Shows/NextUp", JsonDefaults.Options, ct);
+        Assert.Empty(afterReset!.Items);
     }
 }

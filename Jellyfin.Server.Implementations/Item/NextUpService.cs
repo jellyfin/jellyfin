@@ -99,7 +99,7 @@ public class NextUpService : INextUpService
 
         // Episode.GetUserDataKeys appends the season and episode as two three-digit numbers.
         // The remaining prefix identifies a series, not necessarily its presentation key.
-        var byIdentity = new Dictionary<string, (int Season, int Episode, DateTime Date)>();
+        var byIdentity = new Dictionary<string, List<(int Season, int Episode, DateTime Date)>>();
         foreach (var row in history)
         {
             var key = row.CustomDataKey;
@@ -112,11 +112,13 @@ public class NextUpService : INextUpService
             }
 
             var identity = key[..^6];
-            var position = (season, episode, row.LastPlayedDate!.Value);
-            if (position.CompareTo(byIdentity.GetValueOrDefault(identity)) > 0)
+            if (!byIdentity.TryGetValue(identity, out var positions))
             {
-                byIdentity[identity] = position;
+                positions = [];
+                byIdentity[identity] = positions;
             }
+
+            positions.Add((season, episode, row.LastPlayedDate!.Value));
         }
 
         var result = new Dictionary<string, (int Season, int Episode, DateTime Date)>();
@@ -142,18 +144,31 @@ public class NextUpService : INextUpService
             .Select(x => new { Identity = x.Provider.ProviderValue, x.Series.TopParentId, x.Series.PresentationUniqueKey });
 #pragma warning restore CA1304, CA1311
 
+        var resets = context.CustomItemDisplayPreferences.AsNoTracking()
+            .Where(p => p.UserId == filter.User!.Id && p.Client == "Jellyfin.NextUp" && p.Key == "ResetAt")
+            .Join(series, p => p.ItemId, s => s.Id, (p, s) => new { s.PresentationUniqueKey, p.Value })
+            .AsEnumerable()
+            .GroupBy(p => p.PresentationUniqueKey!)
+            .ToDictionary(g => g.Key, g => g.Max(p =>
+                DateTime.TryParseExact(p.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var reset) ? reset : DateTime.MinValue));
+
         // Detached provider keys carry no library ID. Never guess between distinct presentations.
         foreach (var group in local.Concat(providers).AsEnumerable().GroupBy(x => x.Identity))
         {
             var key = group.First().PresentationUniqueKey!;
-            if (group.Any(x => x.PresentationUniqueKey != key || !x.TopParentId.HasValue || !filter.TopParentIds.Contains(x.TopParentId.Value)))
+            if (!byIdentity.TryGetValue(group.Key, out var positions)
+                || group.Any(x => x.PresentationUniqueKey != key || !x.TopParentId.HasValue || !filter.TopParentIds.Contains(x.TopParentId.Value)))
             {
                 continue;
             }
 
-            if (byIdentity.TryGetValue(group.Key, out var position) && position.CompareTo(result.GetValueOrDefault(key)) > 0)
+            var reset = resets.GetValueOrDefault(key);
+            foreach (var position in positions)
             {
-                result[key] = position;
+                if (position.Date > reset && position.CompareTo(result.GetValueOrDefault(key)) > 0)
+                {
+                    result[key] = position;
+                }
             }
         }
 

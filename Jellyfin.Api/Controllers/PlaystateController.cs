@@ -1,12 +1,15 @@
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Session;
@@ -27,6 +30,7 @@ namespace Jellyfin.Api.Controllers;
 [Tags("Session")]
 public class PlaystateController : BaseJellyfinApiController
 {
+    private readonly IDisplayPreferencesManager _displayPreferences;
     private readonly IUserManager _userManager;
     private readonly IUserDataManager _userDataRepository;
     private readonly ILibraryManager _libraryManager;
@@ -43,13 +47,15 @@ public class PlaystateController : BaseJellyfinApiController
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     /// <param name="loggerFactory">Instance of the <see cref="ILoggerFactory"/> interface.</param>
     /// <param name="transcodeManager">Instance of the <see cref="ITranscodeManager"/> interface.</param>
+    /// <param name="displayPreferences">The display preferences manager.</param>
     public PlaystateController(
         IUserManager userManager,
         IUserDataManager userDataRepository,
         ILibraryManager libraryManager,
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
-        ITranscodeManager transcodeManager)
+        ITranscodeManager transcodeManager,
+        IDisplayPreferencesManager displayPreferences)
     {
         _userManager = userManager;
         _userDataRepository = userDataRepository;
@@ -58,6 +64,7 @@ public class PlaystateController : BaseJellyfinApiController
         _logger = loggerFactory.CreateLogger<PlaystateController>();
 
         _transcodeManager = transcodeManager;
+        _displayPreferences = displayPreferences;
     }
 
     /// <summary>
@@ -276,6 +283,15 @@ public class PlaystateController : BaseJellyfinApiController
         else
         {
             item.MarkUnplayed(user);
+            if (item is Series)
+            {
+                // Missing episodes cannot be reset by Folder.MarkUnplayed. Keep their history for reattachment.
+                _displayPreferences.SetCustomItemDisplayPreferences(
+                    user.Id,
+                    item.Id,
+                    "Jellyfin.NextUp",
+                    new() { ["ResetAt"] = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture) });
+            }
         }
 
         return _userDataRepository.GetUserDataDto(item, user);
