@@ -247,7 +247,7 @@ public class UserController : BaseJellyfinApiController
             return Forbid();
         }
 
-        if (!_config.Configuration.IsStartupWizardCompleted && createUserDto.Policy?.IsAdministrator != true && _userManager.GetUsers().ToList().Count == 0)
+        if (!_config.Configuration.IsStartupWizardCompleted && createUserDto.Policy?.IsAdministrator != true && !_userManager.GetUsers().Any())
         {
             return BadRequest("initial user account must be registered as an administrator");
         }
