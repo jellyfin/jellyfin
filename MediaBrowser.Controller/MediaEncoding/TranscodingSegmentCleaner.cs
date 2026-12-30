@@ -22,6 +22,7 @@ public class TranscodingSegmentCleaner : IDisposable
     private readonly IFileSystem _fileSystem;
     private readonly IMediaEncoder _mediaEncoder;
     private Timer? _timer;
+    private long _highestDeletedSegmentIndex = -1;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TranscodingSegmentCleaner"/> class.
@@ -85,7 +86,12 @@ public class TranscodingSegmentCleaner : IDisposable
 
     private async void TimerCallback(object? state)
     {
-        if (_job.HasExited)
+        // Do not stop when FFmpeg exits: it usually finishes well before
+        // the client does, and watched segments should keep being deleted
+        // for as long as the client is playing. The cleaner is stopped by
+        // TranscodingJob.Stop() when the job is killed.
+        var directory = _job.Path is null ? null : Path.GetDirectoryName(_job.Path);
+        if (directory is null || !Directory.Exists(directory))
         {
             DisposeTimer();
             return;
@@ -104,9 +110,11 @@ public class TranscodingSegmentCleaner : IDisposable
             {
                 var idxMaxToDelete = _job.GetHighestServedSegmentIndexEndingAtOrBefore(downloadPositionTicks - TimeSpan.FromSeconds(segmentKeepSeconds).Ticks);
 
-                if (idxMaxToDelete > 0)
+                if (idxMaxToDelete > 0 && idxMaxToDelete > _highestDeletedSegmentIndex)
                 {
-                    await DeleteSegmentFiles(_job, 0, idxMaxToDelete.Value, 1500).ConfigureAwait(false);
+                    var idxMinToDelete = _highestDeletedSegmentIndex + 1;
+                    _highestDeletedSegmentIndex = idxMaxToDelete.Value;
+                    await DeleteSegmentFiles(_job, idxMinToDelete, idxMaxToDelete.Value, 1500).ConfigureAwait(false);
                 }
             }
         }
