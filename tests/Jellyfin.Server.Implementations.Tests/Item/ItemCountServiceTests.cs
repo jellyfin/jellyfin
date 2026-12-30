@@ -7,6 +7,7 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
+using Jellyfin.Extensions;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -347,6 +348,32 @@ public sealed class ItemCountServiceTests : IDisposable
         // The ancestor-based paths answer the same for the library the primaries sit in.
         Assert.Equal(1, _service.GetPlayedCount(filter, libraryId));
         Assert.Equal((1, 2), _service.GetPlayedAndTotalCount(filter, libraryId));
+    }
+
+    [Fact]
+    public void GetItemCountsForNameItem_AfterThePersonWasRenamed_StillCounts()
+    {
+        var personId = Guid.NewGuid();
+        var namesakeId = Guid.NewGuid();
+
+        using (var context = CreateDbContext())
+        {
+            // The person was renamed after the first movie credited it; the second credits the new name.
+            context.BaseItems.AddRange(CreatePerson(personId, "New Name"), CreatePerson(namesakeId, "Old Name"));
+            AddMovieCredits(context, personId, "Old Name", "Hero", "Villain");
+            AddMovieCredits(context, personId, "New Name", "Hero");
+            context.SaveChanges();
+        }
+
+        var counts = _service.GetItemCountsForNameItems(
+            BaseItemKind.Person,
+            [personId, namesakeId],
+            [BaseItemKind.Movie],
+            new InternalItemsQuery());
+
+        // Two roles in one movie count that movie once, and a name alone earns no credit.
+        Assert.Equal(2, counts[personId].MovieCount);
+        Assert.Equal(0, counts[namesakeId].MovieCount);
     }
 
     [Fact]
@@ -866,7 +893,7 @@ public sealed class ItemCountServiceTests : IDisposable
             person.CleanName = personName;
             context.BaseItems.Add(person);
 
-            var people = new People { Id = Guid.NewGuid(), Name = personName };
+            var people = new People { Id = Guid.NewGuid(), Name = personName, CleanName = personName, ItemId = personId };
             context.Peoples.Add(people);
 
             var year = 2000 + i;
@@ -1250,6 +1277,45 @@ public sealed class ItemCountServiceTests : IDisposable
         }
 
         return genreIds;
+    }
+
+    private static BaseItemEntity CreatePerson(Guid id, string name)
+    {
+        var person = CreateItem(id);
+        person.Type = "Person";
+        person.Name = name;
+        person.CleanName = name.GetCleanValue();
+        return person;
+    }
+
+    private static void AddMovieCredits(JellyfinDbContext context, Guid personId, string creditedName, params string[] roles)
+    {
+        var movie = CreateItem(Guid.NewGuid());
+        movie.Type = "Movie";
+        context.BaseItems.Add(movie);
+
+        var credit = new People
+        {
+            Id = Guid.NewGuid(),
+            Name = creditedName,
+            CleanName = creditedName.GetCleanValue(),
+            ItemId = personId,
+            PersonType = nameof(PersonKind.Actor)
+        };
+        context.Peoples.Add(credit);
+
+        for (var i = 0; i < roles.Length; i++)
+        {
+            context.PeopleBaseItemMap.Add(new PeopleBaseItemMap
+            {
+                Item = null!,
+                ItemId = movie.Id,
+                People = null!,
+                PeopleId = credit.Id,
+                ListOrder = i,
+                Role = roles[i]
+            });
+        }
     }
 
     private static BaseItemEntity CreateItem(Guid id, Guid? parentId = null)
