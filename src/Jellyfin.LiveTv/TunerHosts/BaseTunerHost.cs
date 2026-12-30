@@ -199,6 +199,7 @@ namespace Jellyfin.LiveTv.TunerHosts
                 }
             }
 
+            var busyHostCount = 0;
             foreach (var hostTuple in hostsWithChannel)
             {
                 var host = hostTuple.Item1;
@@ -213,10 +214,19 @@ namespace Jellyfin.LiveTv.TunerHosts
                     Logger.LogInformation("Live stream opened after {0}ms", (endTime - startTime).TotalMilliseconds);
                     return liveStream;
                 }
+                catch (TunerCapacityReachedException)
+                {
+                    busyHostCount++;
+                }
                 catch (Exception ex)
                 {
                     Logger.LogError(ex, "Error opening tuner");
                 }
+            }
+
+            if (busyHostCount > 0 && busyHostCount == hostsWithChannel.Count)
+            {
+                throw new TunerCapacityReachedException();
             }
 
             throw new LiveTvConflictException("Unable to find host to play channel");
