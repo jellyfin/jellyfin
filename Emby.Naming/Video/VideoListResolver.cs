@@ -217,7 +217,7 @@ namespace Emby.Naming.Video
             for (var i = 0; i < videos.Count; i++)
             {
                 var video = videos[i];
-                var key = GetEpisodeVersionKey(video.Files[0].Path);
+                var key = GetEpisodeVersionKey(video);
 
                 if (key is null)
                 {
@@ -248,11 +248,11 @@ namespace Emby.Naming.Video
             return result;
         }
 
-        private string? GetEpisodeVersionKey(string path)
+        private string? GetEpisodeVersionKey(VideoInfo video)
         {
             // Optimistic expressions are guesses, so they are not consulted here: merging is destructive,
             // a file collapsed into the alternate versions of another one is no longer an episode of its own.
-            var episodeResult = _episodePathParser.Parse(path, false, isOptimistic: false, fillExtendedInfo: false);
+            var episodeResult = _episodePathParser.Parse(video.Files[0].Path, false, isOptimistic: false, fillExtendedInfo: false);
             if (!episodeResult.Success)
             {
                 return null;
@@ -260,15 +260,25 @@ namespace Emby.Naming.Video
 
             if (episodeResult.IsByDate)
             {
+                // Different episodes can air on the same date.
                 return episodeResult.Year.HasValue && episodeResult.Month.HasValue && episodeResult.Day.HasValue
                     ? FormattableString.Invariant(
-                        $"D{episodeResult.Year.Value}{episodeResult.Month.Value:D2}{episodeResult.Day.Value:D2}")
+                        $"D{episodeResult.Year.Value}{episodeResult.Month.Value:D2}{episodeResult.Day.Value:D2} {GetNameWithoutResolution(video)}")
                     : null;
             }
 
             return episodeResult.SeasonNumber.HasValue && episodeResult.EpisodeNumber.HasValue
                 ? FormattableString.Invariant($"S{episodeResult.SeasonNumber.Value}E{episodeResult.EpisodeNumber.Value}")
                 : null;
+        }
+
+        private static string GetNameWithoutResolution(VideoInfo video)
+        {
+            // Stack names omit the part number.
+            var name = video.Files.Count > 1 ? (video.Name ?? string.Empty) : video.Files[0].FileNameWithoutExtension.ToString();
+            var resolution = ResolutionRegex().Match(name);
+
+            return (resolution.Success ? name[..resolution.Index] : name).TrimEnd(' ', '-', '_', '.', '(', '[');
         }
 
         private static VideoInfo OrganizeAlternateVersions(
