@@ -9,7 +9,6 @@ namespace MediaBrowser.Model.Configuration
             ReleaseDateFormat = "yyyy-MM-dd";
 
             SaveImagePathsInNfo = true;
-            EnablePathSubstitution = true;
         }
 
         public string? UserId { get; set; }
@@ -17,8 +16,6 @@ namespace MediaBrowser.Model.Configuration
         public string ReleaseDateFormat { get; set; }
 
         public bool SaveImagePathsInNfo { get; set; }
-
-        public bool EnablePathSubstitution { get; set; }
 
         public bool EnableExtraThumbsDuplication { get; set; }
     }

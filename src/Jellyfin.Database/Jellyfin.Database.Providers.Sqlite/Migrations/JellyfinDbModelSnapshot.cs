@@ -395,6 +395,8 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasIndex("Type", "TopParentId", "Id");
 
+                    b.HasIndex("Type", "TopParentId", "PresentationUniqueKey");
+
                     b.HasIndex("Type", "TopParentId", "SortName");
 
                     b.HasIndex("Type", "TopParentId", "StartDate");
@@ -416,8 +418,6 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.HasIndex("IsFolder", "TopParentId", "IsVirtualItem", "PresentationUniqueKey", "DateCreated");
 
                     b.HasIndex("Type", "TopParentId", "IsVirtualItem", "PresentationUniqueKey", "DateCreated");
-
-                    b.HasIndex("Type", "TopParentId", "PresentationUniqueKey", "OwnerId", "ExtraType", "PrimaryVersionId", "Id");
 
                     b.ToTable("BaseItems");
 
@@ -1425,7 +1425,13 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<DateTime?>("LastPlayedDate")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("LastSkippedDate")
+                        .HasColumnType("TEXT");
+
                     b.Property<bool?>("Likes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("PartiallyPlayed")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("PlayCount")
@@ -1442,6 +1448,9 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.Property<DateTime?>("RetentionDate")
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("SkipCount")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("SubtitleStreamIndex")
                         .HasColumnType("INTEGER");
