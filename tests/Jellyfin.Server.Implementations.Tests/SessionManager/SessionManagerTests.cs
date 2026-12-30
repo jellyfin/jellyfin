@@ -1,8 +1,10 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Entities.Security;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
@@ -10,9 +12,11 @@ using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Events;
+using MediaBrowser.Controller.Events.Authentication;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Querying;
 using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -112,6 +116,86 @@ public class SessionManagerTests
         };
 
         return data;
+    }
+
+    [Fact]
+    public async Task AuthenticateNewSessionInternal_Should_AllowSameDeviceReauthenticationAtSessionLimit()
+    {
+        var user = new User("test", "default", "default") { MaxActiveSessions = 1 };
+        var device = new Device(user.Id, "Jellyfin Web", "1.0.0", "device_name", "device-1");
+        await using var sessionManager = CreateSessionManagerForDeviceLimit(user, device);
+
+        await sessionManager.LogSessionActivity("Jellyfin Web", "1.0.0", "device-1", "device_name", "127.0.0.1", user);
+
+        var result = await sessionManager.AuthenticateNewSessionInternal(
+            new AuthenticationRequest
+            {
+                UserId = user.Id,
+                App = "Jellyfin Web",
+                AppVersion = "1.0.0",
+                DeviceId = "DEVICE-1",
+                DeviceName = "device_name",
+                RemoteEndPoint = "127.0.0.1"
+            },
+            false);
+
+        Assert.NotNull(result.AccessToken);
+        Assert.Single(sessionManager.Sessions);
+        Assert.Equal(user.Id, sessionManager.Sessions.Single().UserId);
+    }
+
+    [Fact]
+    public async Task AuthenticateNewSessionInternal_Should_RejectDifferentDeviceAtSessionLimit()
+    {
+        var user = new User("test", "default", "default") { MaxActiveSessions = 1 };
+        var device = new Device(user.Id, "Jellyfin Web", "1.0.0", "device_name", "device-1");
+        await using var sessionManager = CreateSessionManagerForDeviceLimit(user, device);
+
+        await sessionManager.LogSessionActivity("Jellyfin Web", "1.0.0", "device-1", "device_name", "127.0.0.1", user);
+
+        await Assert.ThrowsAsync<SecurityException>(() => sessionManager.AuthenticateNewSessionInternal(
+            new AuthenticationRequest
+            {
+                UserId = user.Id,
+                App = "Jellyfin Web",
+                AppVersion = "1.0.0",
+                DeviceId = "device-2",
+                DeviceName = "device_name",
+                RemoteEndPoint = "127.0.0.1"
+            },
+            false));
+    }
+
+    private static Emby.Server.Implementations.Session.SessionManager CreateSessionManagerForDeviceLimit(User user, Device device)
+    {
+        var userManager = new Mock<IUserManager>();
+        userManager.Setup(i => i.GetUserById(user.Id)).Returns(user);
+        userManager.Setup(i => i.UpdateUserAsync(It.IsAny<User>())).Returns(Task.CompletedTask);
+
+        var eventManager = new Mock<IEventManager>();
+        eventManager.Setup(i => i.PublishAsync(It.IsAny<AuthenticationResultEventArgs>())).Returns(Task.CompletedTask);
+        eventManager.Setup(i => i.PublishAsync(It.IsAny<AuthenticationRequestEventArgs>())).Returns(Task.CompletedTask);
+
+        var deviceManager = new Mock<IDeviceManager>();
+        deviceManager.Setup(i => i.CanAccessDevice(user, It.IsAny<string>())).Returns(true);
+        deviceManager.Setup(i => i.GetDevices(It.IsAny<DeviceQuery>())).Returns(new QueryResult<Device>(new[] { device }));
+        deviceManager.Setup(i => i.CreateDevice(It.IsAny<Device>())).Returns((Device d) => Task.FromResult(d));
+        deviceManager.Setup(i => i.DeleteDevice(It.IsAny<Device>())).Returns(Task.CompletedTask);
+
+        return new Emby.Server.Implementations.Session.SessionManager(
+            NullLogger<Emby.Server.Implementations.Session.SessionManager>.Instance,
+            eventManager.Object,
+            Mock.Of<IUserDataManager>(),
+            Mock.Of<IServerConfigurationManager>(),
+            Mock.Of<ILibraryManager>(),
+            userManager.Object,
+            Mock.Of<IMusicManager>(),
+            Mock.Of<IDtoService>(),
+            Mock.Of<IImageProcessor>(),
+            Mock.Of<IServerApplicationHost>(),
+            deviceManager.Object,
+            Mock.Of<IMediaSourceManager>(),
+            Mock.Of<IHostApplicationLifetime>());
     }
 
     [Fact]
