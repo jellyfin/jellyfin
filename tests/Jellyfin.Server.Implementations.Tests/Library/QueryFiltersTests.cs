@@ -264,9 +264,9 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
     {
         _user.SetPreference(PreferenceKind.AllowedTags, ["allowed"]);
         var allowedId = AddItem(itemType, _firstLibraryId, _folder.Id, 2017, "Allowed");
-        AddItemValue(allowedId, ItemValueType.Tags, "allowed");
+        AddTag(allowedId, "allowed");
         var blockedId = AddItem(itemType, _firstLibraryId, _folder.Id, 2018, "Blocked", blockedTag: true);
-        AddItemValue(blockedId, ItemValueType.Tags, "allowed");
+        AddTag(blockedId, "allowed");
 
         var filters = GetFilters(itemType, withParent ? _collection.Id : null);
 
@@ -325,10 +325,10 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
     {
         var isMovie = itemType == BaseItemKind.Movie;
         var visibleId = AddItem(itemType, _firstLibraryId, _folder.Id, isMovie ? 2001 : 2002, isMovie ? "PG" : "TV-PG");
-        AddItemValue(visibleId, ItemValueType.Tags, "visible");
+        AddTag(visibleId, "visible");
         AddItemValue(visibleId, ItemValueType.Genre, "Drama");
         var hiddenId = AddItem(itemType, _inaccessibleLibraryId, _inaccessibleLibraryId, 2099, "Hidden");
-        AddItemValue(hiddenId, ItemValueType.Tags, "hidden");
+        AddTag(hiddenId, "hidden");
         AddItemValue(hiddenId, ItemValueType.Genre, "Horror");
 
         // Languages come from episodes; years and ratings come from the series.
@@ -476,10 +476,23 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
         context.SaveChanges();
         if (blockedTag)
         {
-            AddItemValue(item.Id, ItemValueType.Tags, "blocked");
+            AddTag(item.Id, "blocked");
         }
 
         return item.Id;
+    }
+
+    private void AddTag(Guid itemId, string value)
+    {
+        using var context = CreateDbContext();
+        context.BaseItemTags.Add(new BaseItemTag
+        {
+            ItemId = itemId,
+            Item = null!,
+            Value = value,
+            CleanValue = value.ToLowerInvariant()
+        });
+        context.SaveChanges();
     }
 
     private void AddItemValue(Guid itemId, ItemValueType type, string value)
