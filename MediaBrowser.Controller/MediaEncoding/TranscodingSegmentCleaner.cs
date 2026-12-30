@@ -85,12 +85,6 @@ public class TranscodingSegmentCleaner : IDisposable
 
     private async void TimerCallback(object? state)
     {
-        if (_job.HasExited)
-        {
-            DisposeTimer();
-            return;
-        }
-
         var options = GetOptions();
         var enableSegmentDeletion = options.EnableSegmentDeletion;
         var segmentKeepSeconds = Math.Max(options.SegmentKeepSeconds, 20);
