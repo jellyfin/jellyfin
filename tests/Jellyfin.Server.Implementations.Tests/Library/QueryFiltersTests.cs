@@ -264,9 +264,9 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
     {
         _user.SetPreference(PreferenceKind.AllowedTags, ["allowed"]);
         var allowedId = AddItem(itemType, _firstLibraryId, _folder.Id, 2017, "Allowed");
-        AddItemValue(allowedId, ItemValueType.Tags, "allowed");
+        AddTag(allowedId, "allowed");
         var blockedId = AddItem(itemType, _firstLibraryId, _folder.Id, 2018, "Blocked", blockedTag: true);
-        AddItemValue(blockedId, ItemValueType.Tags, "allowed");
+        AddTag(blockedId, "allowed");
 
         var filters = GetFilters(itemType, withParent ? _collection.Id : null);
 
@@ -325,11 +325,11 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
     {
         var isMovie = itemType == BaseItemKind.Movie;
         var visibleId = AddItem(itemType, _firstLibraryId, _folder.Id, isMovie ? 2001 : 2002, isMovie ? "PG" : "TV-PG");
-        AddItemValue(visibleId, ItemValueType.Tags, "visible");
-        AddItemValue(visibleId, ItemValueType.Genre, "Drama");
+        AddTag(visibleId, "visible");
+        AddGenre(visibleId, "Drama");
         var hiddenId = AddItem(itemType, _inaccessibleLibraryId, _inaccessibleLibraryId, 2099, "Hidden");
-        AddItemValue(hiddenId, ItemValueType.Tags, "hidden");
-        AddItemValue(hiddenId, ItemValueType.Genre, "Horror");
+        AddTag(hiddenId, "hidden");
+        AddGenre(hiddenId, "Horror");
 
         // Languages come from episodes; years and ratings come from the series.
         if (!isMovie)
@@ -340,23 +340,6 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
 
         AddLanguages(visibleId, "eng", "spa");
         AddLanguages(hiddenId, "ger", "fre");
-        using (var context = CreateDbContext())
-        {
-            foreach (var name in new[] { "Drama", "Horror" })
-            {
-                var id = Guid.NewGuid();
-                context.BaseItems.Add(new BaseItemEntity
-                {
-                    Id = id,
-                    Type = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Genre],
-                    Name = name,
-                    CleanName = name.ToLowerInvariant(),
-                    PresentationUniqueKey = id.ToString("N")
-                });
-            }
-
-            context.SaveChanges();
-        }
 
         var filters = GetFilters(itemType, withParent ? _collection.Id : null);
 
@@ -476,34 +459,42 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
         context.SaveChanges();
         if (blockedTag)
         {
-            AddItemValue(item.Id, ItemValueType.Tags, "blocked");
+            AddTag(item.Id, "blocked");
         }
 
         return item.Id;
     }
 
-    private void AddItemValue(Guid itemId, ItemValueType type, string value)
+    private void AddTag(Guid itemId, string value)
     {
         using var context = CreateDbContext();
-        var itemValue = context.ItemValues.SingleOrDefault(t => t.Type == type && t.Value == value);
-        if (itemValue is null)
-        {
-            itemValue = new ItemValue
-            {
-                ItemValueId = Guid.NewGuid(),
-                Type = type,
-                Value = value,
-                CleanValue = value.ToLowerInvariant()
-            };
-            context.ItemValues.Add(itemValue);
-        }
-
-        context.ItemValuesMap.Add(new ItemValueMap
+        context.BaseItemTags.Add(new BaseItemTag
         {
             ItemId = itemId,
-            ItemValueId = itemValue.ItemValueId,
-            Item = context.BaseItems.Find(itemId)!,
-            ItemValue = itemValue
+            Item = null!,
+            Value = value,
+            CleanValue = value.ToLowerInvariant()
+        });
+        context.SaveChanges();
+    }
+
+    private void AddGenre(Guid itemId, string name)
+    {
+        using var context = CreateDbContext();
+        var genreId = Guid.NewGuid();
+        context.BaseItems.Add(new BaseItemEntity
+        {
+            Id = genreId,
+            Type = _itemTypeLookup.BaseItemKindNames[BaseItemKind.Genre],
+            Name = name,
+            CleanName = name.ToLowerInvariant(),
+            PresentationUniqueKey = genreId.ToString("N")
+        });
+        context.BaseItemGenres.Add(new BaseItemGenre
+        {
+            ItemId = itemId,
+            Item = null!,
+            GenreItemId = genreId
         });
         context.SaveChanges();
     }
