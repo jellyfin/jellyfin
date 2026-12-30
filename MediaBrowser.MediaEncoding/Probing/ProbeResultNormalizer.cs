@@ -973,8 +973,9 @@ namespace MediaBrowser.MediaEncoding.Probing
                     stream.Hdr10PlusPresentFlag = true;
                 }
             }
-            else if (streamInfo.CodecType == CodecType.Data)
+            else if (streamInfo.CodecType is null or CodecType.Data)
             {
+                // ffprobe omits codec_type for streams it cannot classify (e.g. private PIDs in MPEG-TS).
                 stream.Type = MediaStreamType.Data;
             }
             else
