@@ -337,7 +337,9 @@ public sealed class TranscodingJob : IDisposable
         CancellationTokenSource = null;
         TranscodingThrottler?.Dispose();
         TranscodingThrottler = null;
-        TranscodingSegmentCleaner?.Dispose();
-        TranscodingSegmentCleaner = null;
+        // The segment cleaner is intentionally not disposed here: Dispose
+        // is called when the FFmpeg process exits, but the client is
+        // usually still playing and watched segments should keep being
+        // deleted. It is stopped in Stop() when the job is killed.
     }
 }
