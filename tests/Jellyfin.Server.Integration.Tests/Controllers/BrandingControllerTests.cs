@@ -8,7 +8,8 @@ using Xunit;
 
 namespace Jellyfin.Server.Integration.Tests
 {
-    public sealed class BrandingControllerTests : IClassFixture<JellyfinApplicationFactory>
+    [Collection("Controller collection")]
+    public sealed class BrandingControllerTests
     {
         private readonly JellyfinApplicationFactory _factory;
 
