@@ -468,6 +468,77 @@ namespace Jellyfin.Server.Implementations.Tests.Plugins
             Assert.True(Directory.Exists(pluginDataDir));
         }
 
+        [Fact]
+        public void UpdateManifestFromInstance_MatchingId_KeepsPackagedManifest()
+        {
+            var id = Guid.NewGuid();
+            var manifest = new PluginManifest
+            {
+                Id = id,
+                Name = "LDAP Authentication",
+                Description = "Catalog description",
+                Version = "24.0.0.0"
+            };
+            var instance = new TestPluginInstance(id, "LDAP-Auth", "Assembly description", new Version(24, 0, 0, 0));
+
+            Assert.False(PluginManager.UpdateManifestFromInstance(manifest, instance));
+            Assert.Equal("LDAP Authentication", manifest.Name);
+            Assert.Equal("Catalog description", manifest.Description);
+            Assert.Equal("24.0.0.0", manifest.Version);
+            Assert.Equal(id, manifest.Id);
+        }
+
+        [Fact]
+        public void UpdateManifestFromInstance_MismatchedId_UpdatesManifestFromInstance()
+        {
+            var instanceId = Guid.NewGuid();
+            var manifest = new PluginManifest
+            {
+                Id = Guid.NewGuid(),
+                Name = "ldapauth",
+                Description = string.Empty,
+                Version = "1.0"
+            };
+            var instance = new TestPluginInstance(instanceId, "LDAP-Auth", "Assembly description", new Version(24, 0, 0, 0));
+
+            Assert.True(PluginManager.UpdateManifestFromInstance(manifest, instance));
+            Assert.Equal("LDAP-Auth", manifest.Name);
+            Assert.Equal("Assembly description", manifest.Description);
+            Assert.Equal("24.0.0.0", manifest.Version);
+            Assert.Equal(instanceId, manifest.Id);
+        }
+
+        private sealed class TestPluginInstance : IPlugin
+        {
+            public TestPluginInstance(Guid id, string name, string description, Version version)
+            {
+                Id = id;
+                Name = name;
+                Description = description;
+                Version = version;
+            }
+
+            public string Name { get; }
+
+            public string Description { get; }
+
+            public Guid Id { get; }
+
+            public Version Version { get; }
+
+            public string AssemblyFilePath => string.Empty;
+
+            public bool CanUninstall => true;
+
+            public string DataFolderPath => string.Empty;
+
+            public PluginInfo GetPluginInfo() => throw new NotImplementedException();
+
+            public void OnUninstalling()
+            {
+            }
+        }
+
         private string CreateTestPlugin(string root, string folderName, PluginStatus status, Version? version = null, Guid? id = null, string? name = null)
         {
             var dir = Path.Combine(root, folderName);
