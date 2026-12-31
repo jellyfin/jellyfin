@@ -430,43 +430,24 @@ public sealed class ImageProcessor : IImageProcessor, IDisposable
     }
 
     /// <inheritdoc />
-    public string GetImageCacheTag(string baseItemPath, DateTime imageDateModified)
-        => (baseItemPath + imageDateModified.Ticks).GetMD5().ToString("N", CultureInfo.InvariantCulture);
+    public string GetImageCacheTag(string path, DateTime imageDateModified)
+        => (path + imageDateModified.Ticks).GetMD5().ToString("N", CultureInfo.InvariantCulture);
 
     /// <inheritdoc />
     public string GetImageCacheTag(BaseItem item, ItemImageInfo image)
-        => GetImageCacheTag(item.Path, image.DateModified);
+        => GetImageCacheTag(image.Type == ImageType.Chapter ? image.Path : item.Path, image.DateModified);
 
     /// <inheritdoc />
     public string GetImageCacheTag(BaseItemDto item, ItemImageInfo image)
-        => GetImageCacheTag(item.Path, image.DateModified);
+        => GetImageCacheTag(image.Type == ImageType.Chapter ? image.Path : item.Path, image.DateModified);
 
     /// <inheritdoc />
     public string? GetImageCacheTag(BaseItemDto item, ChapterInfo chapter)
-    {
-        if (chapter.ImagePath is null)
-        {
-            return null;
-        }
-
-        return GetImageCacheTag(item.Path, chapter.ImageDateModified);
-    }
+        => chapter.ImagePath is null ? null : GetImageCacheTag(chapter.ImagePath, chapter.ImageDateModified);
 
     /// <inheritdoc />
     public string? GetImageCacheTag(BaseItem item, ChapterInfo chapter)
-    {
-        if (chapter.ImagePath is null)
-        {
-            return null;
-        }
-
-        return GetImageCacheTag(item, new ItemImageInfo
-        {
-            Path = chapter.ImagePath,
-            Type = ImageType.Chapter,
-            DateModified = chapter.ImageDateModified
-        });
-    }
+        => chapter.ImagePath is null ? null : GetImageCacheTag(chapter.ImagePath, chapter.ImageDateModified);
 
     /// <inheritdoc />
     public string? GetImageCacheTag(User user)

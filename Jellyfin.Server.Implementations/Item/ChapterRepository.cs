@@ -36,18 +36,8 @@ public class ChapterRepository : IChapterRepository
     {
         using var context = _dbProvider.CreateDbContext();
         var chapter = context.Chapters.AsNoTracking()
-            .Select(e => new
-            {
-                chapter = e,
-                baseItemPath = e.Item.Path
-            })
-            .FirstOrDefault(e => e.chapter.ItemId.Equals(baseItemId) && e.chapter.ChapterIndex == index);
-        if (chapter is not null)
-        {
-            return Map(chapter.chapter, chapter.baseItemPath!);
-        }
-
-        return null;
+            .FirstOrDefault(e => e.ItemId.Equals(baseItemId) && e.ChapterIndex == index);
+        return chapter is null ? null : Map(chapter);
     }
 
     /// <inheritdoc />
@@ -56,13 +46,9 @@ public class ChapterRepository : IChapterRepository
         using var context = _dbProvider.CreateDbContext();
         return context.Chapters.AsNoTracking().Where(e => e.ItemId.Equals(baseItemId))
             .OrderBy(e => e.StartPositionTicks)
-            .Select(e => new
-            {
-                chapter = e,
-                baseItemPath = e.Item.Path
-            })
+            .ThenBy(e => e.ChapterIndex)
             .AsEnumerable()
-            .Select(e => Map(e.chapter, e.baseItemPath!))
+            .Select(Map)
             .ToArray();
     }
 
@@ -107,7 +93,7 @@ public class ChapterRepository : IChapterRepository
         };
     }
 
-    private ChapterInfo Map(Chapter chapterInfo, string baseItemPath)
+    private ChapterInfo Map(Chapter chapterInfo)
     {
         var chapterEntity = new ChapterInfo()
         {
@@ -119,7 +105,7 @@ public class ChapterRepository : IChapterRepository
 
         if (!string.IsNullOrEmpty(chapterInfo.ImagePath))
         {
-            chapterEntity.ImageTag = _imageProcessor.GetImageCacheTag(baseItemPath, chapterEntity.ImageDateModified);
+            chapterEntity.ImageTag = _imageProcessor.GetImageCacheTag(chapterInfo.ImagePath, chapterEntity.ImageDateModified);
         }
 
         return chapterEntity;

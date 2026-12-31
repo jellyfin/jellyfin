@@ -5,8 +5,12 @@ using Jellyfin.Drawing;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Drawing;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -38,6 +42,23 @@ public sealed class ImageProcessorTests : IDisposable
             Mock.Of<IFileSystem>(),
             Mock.Of<IImageEncoder>(),
             configurationManager.Object);
+    }
+
+    [Fact]
+    public void GetImageCacheTag_ChaptersWithTheSameImageDate_DistinguishesImagePaths()
+    {
+        var book = new AudioBook { Path = "/books/book.m4b" };
+        var dto = new BaseItemDto { Path = book.Path };
+        var chapter = new ChapterInfo { ImagePath = "/chapters/a.jpg", ImageDateModified = _dateModified };
+        var first = _imageProcessor.GetImageCacheTag(book, chapter);
+        chapter.ImagePath = "/chapters/b.jpg";
+        var second = _imageProcessor.GetImageCacheTag(book, chapter);
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(second, _imageProcessor.GetImageCacheTag(dto, chapter));
+        var image = new ItemImageInfo { Type = ImageType.Chapter, Path = chapter.ImagePath, DateModified = _dateModified };
+        Assert.Equal(second, _imageProcessor.GetImageCacheTag(book, image));
+        Assert.Equal(second, _imageProcessor.GetImageCacheTag(dto, image));
     }
 
     [Fact]
