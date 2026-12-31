@@ -395,8 +395,6 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasIndex("Type", "TopParentId", "Id");
 
-                    b.HasIndex("Type", "TopParentId", "PresentationUniqueKey");
-
                     b.HasIndex("Type", "TopParentId", "SortName");
 
                     b.HasIndex("Type", "TopParentId", "StartDate");
@@ -418,6 +416,8 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.HasIndex("IsFolder", "TopParentId", "IsVirtualItem", "PresentationUniqueKey", "DateCreated");
 
                     b.HasIndex("Type", "TopParentId", "IsVirtualItem", "PresentationUniqueKey", "DateCreated");
+
+                    b.HasIndex("Type", "TopParentId", "PresentationUniqueKey", "OwnerId", "ExtraType", "PrimaryVersionId", "Id");
 
                     b.ToTable("BaseItems");
 
