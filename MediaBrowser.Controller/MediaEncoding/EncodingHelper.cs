@@ -2446,7 +2446,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                 }
             }
 
-            // Can't stream copy if we're burning in subtitles
+            // Conditional burn-in only applies after we know the video needs transcoding.
             if (request.SubtitleStreamIndex.HasValue
                 && request.SubtitleStreamIndex.Value >= 0
                 && state.SubtitleDeliveryMethod == SubtitleDeliveryMethod.Encode)
