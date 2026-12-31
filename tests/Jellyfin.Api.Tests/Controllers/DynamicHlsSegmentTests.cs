@@ -41,6 +41,7 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
     private readonly Audio _item = new() { Id = Guid.NewGuid() };
     private readonly TranscodeManager _manager;
     private readonly TranscodingJob _job;
+    private TranscodingJob? _spawnedJob;
     private string _prefix = string.Empty;
 
     public DynamicHlsSegmentTests()
@@ -68,6 +69,8 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
                     }));
         fileSystem.Setup(x => x.GetLastWriteTimeUtc(It.IsAny<FileSystemMetadata>()))
             .Returns((FileSystemMetadata file) => file.LastWriteTimeUtc);
+        fileSystem.Setup(x => x.DeleteFile(It.IsAny<string>()))
+            .Callback((string path) => File.Delete(path));
         _fixture.Inject(fileSystem.Object);
 
         var source = new MediaSourceInfo
@@ -263,16 +266,114 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         Assert.Equal(0, _job.ActiveRequestCount);
     }
 
+    [Fact]
+    public async Task BackwardSeekRespawn_DeletesStaleFutureSegmentsAndWaitsForNewNextSegment()
+    {
+        var now = DateTime.UtcNow;
+        await WriteSegment(-1);
+        await WriteSegment(6);
+        await WriteSegment(8);
+        File.SetLastWriteTimeUtc(SegmentPath(-1), now.AddSeconds(-10));
+        File.SetLastWriteTimeUtc(SegmentPath(6), now.AddSeconds(-7));
+        File.SetLastWriteTimeUtc(SegmentPath(8), now.AddSeconds(-4));
+        File.SetLastWriteTimeUtc(SegmentPath(9), now.AddSeconds(-3));
+        File.SetLastWriteTimeUtc(SegmentPath(10), now.AddSeconds(-1));
+
+        var playlistFile = _prefix + ".m3u8";
+        var unrelatedFile = Path.Combine(_directory.FullName, "other10.mp4");
+        await File.WriteAllTextAsync(playlistFile, "#EXTM3U", TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(unrelatedFile, "other", TestContext.Current.CancellationToken);
+
+        string? capturedArgs = null;
+        HashSet<string>? filesBeforeStart = null;
+        var (transcodeManager, spawnedJob) = CreateRespawnTranscodeManager(args =>
+        {
+            capturedArgs = args;
+            filesBeforeStart = _directory.GetFiles().Select(f => f.FullName).ToHashSet(StringComparer.Ordinal);
+        });
+
+        var request = Request(7, TestContext.Current.CancellationToken, transcodeManager: transcodeManager.Object);
+
+        transcodeManager.Verify(x => x.KillTranscodingJobs("device", "session", It.IsAny<Func<string, bool>>()), Times.Once);
+        Assert.Contains("-start_number 7", capturedArgs, StringComparison.Ordinal);
+        Assert.NotNull(filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(8), filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(9), filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(10), filesBeforeStart);
+        Assert.Contains(SegmentPath(-1), filesBeforeStart);
+        Assert.Contains(SegmentPath(6), filesBeforeStart);
+        Assert.Contains(playlistFile, filesBeforeStart);
+        Assert.Contains(unrelatedFile, filesBeforeStart);
+        Assert.False(request.Result.IsCompleted);
+
+        await WriteSegment(8);
+        AssertSegment(7, await AwaitResult(request.Result));
+        await request.Complete();
+        Assert.Equal(0, spawnedJob.ActiveRequestCount);
+    }
+
+    [Fact]
+    public async Task ForwardSeekRespawn_DeletesPartialTailAndStaleTargetSegmentsWhilePreservingEarlierSegments()
+    {
+        File.Delete(SegmentPath(9));
+        File.Delete(SegmentPath(10));
+
+        var now = DateTime.UtcNow;
+        await WriteSegment(-1);
+        await WriteSegment(1);
+        await WriteSegment(2);
+        await WriteSegment(11);
+        await WriteSegment(12);
+        File.SetLastWriteTimeUtc(SegmentPath(-1), now.AddSeconds(-20));
+        File.SetLastWriteTimeUtc(SegmentPath(1), now.AddSeconds(-16));
+        File.SetLastWriteTimeUtc(SegmentPath(11), now.AddSeconds(-11));
+        File.SetLastWriteTimeUtc(SegmentPath(12), now.AddSeconds(-10));
+        // Segment 2 is the newest partial file currently being written by the active FFmpeg job.
+        File.SetLastWriteTimeUtc(SegmentPath(2), now.AddSeconds(-1));
+
+        string? capturedArgs = null;
+        HashSet<string>? filesBeforeStart = null;
+        var (transcodeManager, spawnedJob) = CreateRespawnTranscodeManager(args =>
+        {
+            capturedArgs = args;
+            filesBeforeStart = _directory.GetFiles().Select(f => f.FullName).ToHashSet(StringComparer.Ordinal);
+        });
+
+        var request = Request(10, TestContext.Current.CancellationToken, transcodeManager: transcodeManager.Object);
+
+        transcodeManager.Verify(x => x.KillTranscodingJobs("device", "session", It.IsAny<Func<string, bool>>()), Times.Once);
+        Assert.Contains("-start_number 10", capturedArgs, StringComparison.Ordinal);
+        Assert.NotNull(filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(2), filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(11), filesBeforeStart);
+        Assert.DoesNotContain(SegmentPath(12), filesBeforeStart);
+        Assert.Contains(SegmentPath(-1), filesBeforeStart);
+        Assert.Contains(SegmentPath(1), filesBeforeStart);
+        Assert.False(request.Result.IsCompleted);
+
+        await WriteSegment(11);
+        AssertSegment(10, await AwaitResult(request.Result));
+        await request.Complete();
+        Assert.Equal(0, spawnedJob.ActiveRequestCount);
+    }
+
     public async ValueTask DisposeAsync()
     {
         _job.HasExited = true;
         _job.ActiveRequestCount = 0;
+        if (_spawnedJob is not null)
+        {
+            _spawnedJob.HasExited = true;
+            _spawnedJob.ActiveRequestCount = 0;
+        }
+
         try
         {
             await Task.WhenAll(_requests.Where(task => !task.IsCompleted)).WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
         }
         finally
         {
+            _spawnedJob?.Dispose();
             _job.Dispose();
             _manager.Dispose();
             _directory.Delete(true);
@@ -291,6 +392,51 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         }
     }
 
+    private (Mock<ITranscodeManager> TranscodeManager, TranscodingJob SpawnedJob) CreateRespawnTranscodeManager(Action<string> onStartFfMpeg)
+    {
+        TranscodingJob? activeJob = _job;
+        _spawnedJob = new TranscodingJob(NullLogger<TranscodingJob>.Instance)
+        {
+            Type = TranscodingJobType.Hls,
+            Path = _job.Path,
+            PlaySessionId = _job.PlaySessionId,
+            MediaSource = _job.MediaSource,
+            ActiveRequestCount = 1
+        };
+
+        var mock = new Mock<ITranscodeManager>();
+        mock.Setup(x => x.LockAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() => ValueTask.FromResult(Mock.Of<IDisposable>()));
+        mock.Setup(x => x.GetTranscodingJob(It.IsAny<string>()))
+            .Returns(() => activeJob);
+        mock.Setup(x => x.GetTranscodingJob(It.IsAny<string>(), TranscodingJobType.Hls))
+            .Returns(() => activeJob);
+        mock.Setup(x => x.KillTranscodingJobs(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<Func<string, bool>>()))
+            .Callback(() => activeJob = null)
+            .Returns(Task.CompletedTask);
+        mock.Setup(x => x.StartFfMpeg(
+                It.IsAny<StreamState>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<Guid>(),
+                TranscodingJobType.Hls,
+                It.IsAny<CancellationTokenSource>(),
+                It.IsAny<string?>()))
+            .Returns((StreamState state, string _, string args, Guid _, TranscodingJobType _, CancellationTokenSource cts, string? _) =>
+            {
+                onStartFfMpeg(args);
+                File.OpenHandle(state.WaitForPath!, FileMode.Create, FileAccess.Write).Dispose();
+                _spawnedJob.CancellationTokenSource = cts;
+                state.TranscodingJob = _spawnedJob;
+                activeJob = _spawnedJob;
+                return Task.FromResult(_spawnedJob);
+            });
+        mock.Setup(x => x.OnTranscodeEndRequest(It.IsAny<TranscodingJob>()))
+            .Callback((TranscodingJob job) => job.DecrementActiveRequestCount());
+
+        return (mock, _spawnedJob);
+    }
+
     private string SegmentPath(int segment) => _prefix + segment.ToString(CultureInfo.InvariantCulture) + ".mp4";
 
     private Task WriteSegment(int segment)
@@ -307,7 +453,11 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         return context;
     }
 
-    private (Task<ActionResult> Result, Func<Task> Complete) Request(int segment, CancellationToken token, bool failResponseRegistration = false)
+    private (Task<ActionResult> Result, Func<Task> Complete) Request(
+        int segment,
+        CancellationToken token,
+        bool failResponseRegistration = false,
+        ITranscodeManager? transcodeManager = null)
     {
         var completions = new List<Func<Task>>();
         var response = new Mock<IHttpResponseFeature>();
@@ -323,6 +473,11 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
             });
         var context = Context(segment, token);
         context.Features.Set(response.Object);
+        if (transcodeManager is not null)
+        {
+            _fixture.Inject(transcodeManager);
+        }
+
         var controller = _fixture.Build<DynamicHlsController>().OmitAutoProperties().Create();
         controller.ControllerContext = new ControllerContext { HttpContext = context };
         var task = controller.GetHlsAudioSegment(
