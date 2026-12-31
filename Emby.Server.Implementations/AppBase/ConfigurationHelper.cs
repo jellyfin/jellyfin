@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Emby.Server.Implementations.IO;
 using MediaBrowser.Model.Serialization;
 
 namespace Emby.Server.Implementations.AppBase
@@ -49,11 +50,9 @@ namespace Emby.Server.Implementations.AppBase
 
                 Directory.CreateDirectory(directory);
 
-                // Save it after load in case we got new items
-                using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    fs.Write(newBytes);
-                }
+                // The Linux EBUSY fallback is non-atomic and may leave a partial file.
+                var bytesToWrite = newBytes.ToArray();
+                AtomicFileWriter.Write(path, stream => stream.Write(bytesToWrite));
             }
 
             return configuration;
