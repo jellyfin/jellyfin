@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net.Http;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -122,33 +121,7 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
 
                 if (result is not null)
                 {
-                    // Forces a deep copy of the first TvEpisode, so we don't modify the original because it's cached
-                    episodeResult = new TvEpisode()
-                    {
-                        Id = result[0].Id,
-                        Name = result[0].Name,
-                        Overview = result[0].Overview,
-                        AirDate = result[0].AirDate,
-                        VoteAverage = result[0].VoteAverage,
-                        ExternalIds = result[0].ExternalIds,
-                        Videos = result[0].Videos,
-                        Credits = result[0].Credits
-                    };
-
-                    if (result.Count > 1)
-                    {
-                        var name = new StringBuilder(episodeResult.Name);
-                        var overview = new StringBuilder(episodeResult.Overview);
-
-                        for (int i = 1; i < result.Count; i++)
-                        {
-                            name.Append(" / ").Append(result[i].Name);
-                            overview.Append(" / ").Append(result[i].Overview);
-                        }
-
-                        episodeResult.Name = name.ToString();
-                        episodeResult.Overview = overview.ToString();
-                    }
+                    episodeResult = MergeEpisodes(result);
                 }
                 else
                 {
@@ -325,6 +298,30 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
         public Task<HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken)
         {
             return _httpClientFactory.CreateClient(NamedClient.Default).GetAsync(url, cancellationToken);
+        }
+
+        internal static TvEpisode MergeEpisodes(IReadOnlyList<TvEpisode> episodes)
+        {
+            // Forces a deep copy of the first TvEpisode, so we don't modify the original because it's cached
+            var episodeResult = new TvEpisode
+            {
+                Id = episodes[0].Id,
+                Name = episodes[0].Name,
+                Overview = episodes[0].Overview,
+                AirDate = episodes[0].AirDate,
+                VoteAverage = episodes[0].VoteAverage,
+                ExternalIds = episodes[0].ExternalIds,
+                Videos = episodes[0].Videos,
+                Credits = episodes[0].Credits
+            };
+
+            if (episodes.Count > 1)
+            {
+                episodeResult.Name = EpisodeMetadataHelper.MergeValues(episodes.Select(e => e.Name));
+                episodeResult.Overview = EpisodeMetadataHelper.MergeValues(episodes.Select(e => e.Overview));
+            }
+
+            return episodeResult;
         }
     }
 }
