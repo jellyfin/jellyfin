@@ -1418,7 +1418,7 @@ namespace Emby.Server.Implementations.Library
         {
             IsScanRunning = true;
             ClearIgnoreRuleCache();
-            LibraryMonitor.Stop();
+            LibraryMonitor.BeginLibraryScan();
 
             try
             {
@@ -1427,7 +1427,7 @@ namespace Emby.Server.Implementations.Library
             finally
             {
                 ClearIgnoreRuleCache();
-                LibraryMonitor.Start();
+                LibraryMonitor.EndLibraryScan();
                 IsScanRunning = false;
             }
         }
