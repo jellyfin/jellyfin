@@ -402,6 +402,51 @@ namespace Jellyfin.Providers.Tests.Manager
             Assert.Equal(stampBefore, item.DateLastRefreshed);
         }
 
+        [Fact]
+        public async Task RefreshMetadata_FullRefreshWithoutChildChanges_KeepsExistingMetadata()
+        {
+            var item = NewStampedTestItem();
+            item.Name = "Existing name";
+            item.Tagline = "Existing tagline";
+            item.Genres = ["Existing genre"];
+            item.ProductionYear = 2000;
+
+            var local = new Mock<ILocalMetadataProvider<TestItem>>();
+            local.Setup(p => p.Name).Returns("Local");
+            local.Setup(p => p.GetMetadata(It.IsAny<ItemInfo>(), It.IsAny<IDirectoryService>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new MetadataResult<TestItem>
+                {
+                    HasMetadata = true,
+                    Item = new TestItem { Name = "Local name", Genres = ["Local genre"], ProductionYear = 2010 }
+                });
+
+            var remote = new Mock<IRemoteMetadataProvider<TestItem, ItemLookupInfo>>();
+            remote.Setup(p => p.Name).Returns("Remote");
+            remote.Setup(p => p.GetMetadata(It.IsAny<ItemLookupInfo>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new MetadataResult<TestItem>
+                {
+                    HasMetadata = true,
+                    Item = new TestItem { Name = "Remote name", Tagline = "Remote tagline", Overview = "Remote overview" }
+                });
+
+            var service = NewService(NewProviderManager([local.Object, remote.Object]));
+            await service.RefreshMetadata(
+                item,
+                new MetadataRefreshOptions(Mock.Of<IDirectoryService>())
+                {
+                    MetadataRefreshMode = MetadataRefreshMode.FullRefresh,
+                    ReplaceAllMetadata = false
+                },
+                CancellationToken.None).ConfigureAwait(true);
+
+            Assert.True(item.Saved);
+            Assert.Equal("Existing name", item.Name);
+            Assert.Equal("Existing tagline", item.Tagline);
+            Assert.Equal(["Existing genre"], item.Genres);
+            Assert.Equal(2000, item.ProductionYear);
+            Assert.Equal("Remote overview", item.Overview);
+        }
+
         private static TestItem NewStampedTestItem()
         {
             var item = new TestItem

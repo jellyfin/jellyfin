@@ -798,6 +798,7 @@ namespace MediaBrowser.Providers.Manager
             temp.Item.PreferredMetadataLanguage = item.PreferredMetadataLanguage;
 
             var foundImageTypes = new List<ImageType>();
+            MetadataResult<TItemType> localMetadata = null;
 
             // Do not execute local providers if we are identifying or replacing with local metadata saving enabled
             if (options.SearchResult is null && !(isSavingMetadata && options.ReplaceAllMetadata))
@@ -848,6 +849,7 @@ namespace MediaBrowser.Providers.Manager
                             }
 
                             MergeData(localItem, temp, [], false, true);
+                            localMetadata = localItem;
                             refreshResult.UpdateType |= ItemUpdateType.MetadataImport;
 
                             break;
@@ -914,6 +916,16 @@ namespace MediaBrowser.Providers.Manager
                         var shouldReplace = (options.MetadataRefreshMode > MetadataRefreshMode.ValidationOnly && options.ReplaceAllMetadata)
                             // Case for Scan for new and updated files
                             || (options.MetadataRefreshMode == MetadataRefreshMode.Default && !options.ReplaceAllMetadata);
+
+                        if (!shouldReplace && localMetadata is not null && item.DateLastRefreshed == DateTime.MinValue)
+                        {
+                            // On first refresh (for example importing a MusicAlbum whose child track refresh
+                            // escalated MetadataRefreshMode to FullRefresh), apply local metadata over
+                            // initial resolver/child-derived defaults while keeping remote providers non-destructive.
+                            MergeData(metadata, localMetadata, [], false, false);
+                            MergeData(localMetadata, metadata, item.LockedFields, true, false);
+                        }
+
                         MergeData(temp, metadata, item.LockedFields, shouldReplace, true);
                     }
                 }
