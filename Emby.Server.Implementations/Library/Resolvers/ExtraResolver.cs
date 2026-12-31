@@ -54,7 +54,7 @@ namespace Emby.Server.Implementations.Library.Resolvers
             _ => _videoResolvers
         };
 
-        public bool TryGetExtraTypeForOwner(string path, VideoFileInfo ownerVideoFileInfo, [NotNullWhen(true)] out ExtraType? extraType, [NotNullWhen(true)] out ExtraRule? extraRule, string? libraryRoot = "")
+        public bool TryGetExtraTypeForOwner(string path, VideoFileInfo ownerVideoFileInfo, [NotNullWhen(true)] out ExtraType? extraType, [NotNullWhen(true)] out ExtraRule? extraRule, string? libraryRoot = "", bool requireNamedTrailer = false)
         {
             var extraResult = GetExtraInfo(path, _namingOptions, libraryRoot);
             if (extraResult.ExtraType is null || extraResult.Rule is null)
@@ -62,6 +62,20 @@ namespace Emby.Server.Implementations.Library.Resolvers
                 extraType = null;
                 extraRule = null;
                 return false;
+            }
+
+            if (requireNamedTrailer)
+            {
+                extraType = extraResult.ExtraType;
+                extraRule = extraResult.Rule;
+                if (extraType != ExtraType.Trailer || extraRule.RuleType != ExtraRuleType.Suffix)
+                {
+                    return false;
+                }
+
+                var fileName = Path.GetFileNameWithoutExtension(path.AsSpan()).TrimEnd("0123456789".AsSpan());
+                var trailerOwnerName = fileName[..^extraRule.Token.Length].TrimEnd();
+                return trailerOwnerName.Equals(ownerVideoFileInfo.FileNameWithoutExtension, StringComparison.OrdinalIgnoreCase);
             }
 
             var cleanDateTimeResult = CleanDateTimeParser.Clean(Path.GetFileNameWithoutExtension(path), _namingOptions.CleanDateTimeRegexes);
