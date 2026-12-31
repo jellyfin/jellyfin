@@ -206,7 +206,13 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 }
             }
 
-            return AsyncFile.OpenRead(fileInfo.Path);
+            var fileStream = AsyncFile.OpenRead(fileInfo.Path);
+            if (fileInfo.ExtractionTask is not null && !fileInfo.ExtractionTask.IsCompleted)
+            {
+                return new TailingFileStream(fileStream, fileInfo.ExtractionTask);
+            }
+
+            return fileStream;
         }
 
         internal async Task<SubtitleInfo> GetReadableFile(
@@ -216,26 +222,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         {
             if (!subtitleStream.IsExternal || subtitleStream.Path.EndsWith(".mks", StringComparison.OrdinalIgnoreCase))
             {
-                await ExtractAllExtractableSubtitles(mediaSource, cancellationToken).ConfigureAwait(false);
-
-                var outputFileExtension = GetExtractableSubtitleFileExtension(subtitleStream);
-                var outputFormat = GetExtractableSubtitleFormat(subtitleStream);
-                var outputPath = GetSubtitleCachePath(mediaSource, subtitleStream.Index, "." + outputFileExtension)
-                    ?? throw new ResourceNotFoundException($"MediaSource {mediaSource.Id} has no subtitle cache (non-GUID Id, e.g. Live TV stream).");
-
-                // Failed batch extraction can leave stale cache files behind.
-                if (!IsCachedSubtitleFresh(outputPath, mediaSource, subtitleStream))
-                {
-                    throw new ResourceNotFoundException($"Subtitle extraction did not produce a current cache for stream {subtitleStream.Index} of MediaSource {mediaSource.Id}.");
-                }
-
-                return new SubtitleInfo()
-                {
-                    Path = outputPath,
-                    Protocol = MediaProtocol.File,
-                    Format = outputFormat,
-                    IsExternal = MediaStream.IsVobSubFormat(outputFormat)
-                };
+                return await GetExtractedSubtitle(mediaSource, subtitleStream, cancellationToken).ConfigureAwait(false);
             }
 
             // Normalize ffmpeg codec names to the file extensions the parser is keyed on
@@ -976,6 +963,152 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             }
         }
 
+        private async Task<SubtitleInfo> GetExtractedSubtitle(
+            MediaSourceInfo mediaSource,
+            MediaStream subtitleStream,
+            CancellationToken cancellationToken)
+        {
+            var outputFileExtension = GetExtractableSubtitleFileExtension(subtitleStream);
+            var outputFormat = GetExtractableSubtitleFormat(subtitleStream);
+            var outputPath = GetSubtitleCachePath(mediaSource, subtitleStream.Index, "." + outputFileExtension)
+                ?? throw new ResourceNotFoundException($"MediaSource {mediaSource.Id} has no subtitle cache (non-GUID Id, e.g. Live TV stream).");
+
+            var info = new SubtitleInfo()
+            {
+                Path = outputPath,
+                Protocol = MediaProtocol.File,
+                Format = outputFormat,
+                IsExternal = MediaStream.IsVobSubFormat(outputFormat)
+            };
+
+            // Fast path: subtitle already extracted and cached
+            if (IsCachedSubtitleFresh(outputPath, mediaSource, subtitleStream))
+            {
+                return info;
+            }
+
+            // For text-based subtitles (SRT, SSA): return as soon as the output file has data on disk.
+            // With -flush_packets 1, ffmpeg writes data within ~1 second. The HTTP response is then
+            // wrapped in a TailingFileStream so it streams progressively as ffmpeg keeps writing,
+            // delivering the full file in a single connection without blocking on extraction.
+            // ASS is excluded because SetAssFont rewrites the file after extraction (race condition).
+            // PGS is excluded because it's a binary bitmap format that needs the complete file.
+            if (IsEarlyReturnSubtitleFormat(outputFormat))
+            {
+                var extractionTask = await TryReturnEarly(mediaSource, outputPath).ConfigureAwait(false);
+                if (extractionTask is not null)
+                {
+                    return info with { ExtractionTask = extractionTask };
+                }
+            }
+
+            // PGS (binary), ASS (needs SetAssFont post-processing), or early-return timed out:
+            // wait for full extraction to complete.
+            await ExtractAllExtractableSubtitles(mediaSource, cancellationToken).ConfigureAwait(false);
+
+            // Failed batch extraction can leave stale cache files behind.
+            if (!IsCachedSubtitleFresh(outputPath, mediaSource, subtitleStream))
+            {
+                throw new ResourceNotFoundException($"Subtitle extraction did not produce a current cache for stream {subtitleStream.Index} of MediaSource {mediaSource.Id}.");
+            }
+
+            return info;
+        }
+
+        /// <summary>
+        /// Starts background extraction and waits for the output file to have data.
+        /// Returns the still-running extraction task if the file is ready, or null if early return
+        /// was not possible (extraction finished synchronously, or file did not appear in time).
+        /// </summary>
+        private async Task<Task?> TryReturnEarly(MediaSourceInfo mediaSource, string outputPath)
+        {
+            var initialFileState = GetFileState(outputPath);
+
+            // Use CancellationToken.None so extraction continues even if this HTTP request completes
+            var extractionTask = ExtractAllExtractableSubtitles(mediaSource, CancellationToken.None);
+            var fileReadyTask = WaitForFileDataAsync(outputPath, initialFileState, TimeSpan.FromSeconds(30));
+
+            var completedTask = await Task.WhenAny(extractionTask, fileReadyTask).ConfigureAwait(false);
+
+            if (completedTask == fileReadyTask && await fileReadyTask.ConfigureAwait(false))
+            {
+                _logger.LogInformation(
+                    "Subtitle file has data, returning early while extraction continues in background: {Path}",
+                    outputPath);
+
+                // Let extraction finish in background (holds locks, cleans up, extracts remaining streams)
+                _ = extractionTask.ContinueWith(
+                    t =>
+                    {
+                        if (t.IsFaulted)
+                        {
+                            _logger.LogWarning(
+                                t.Exception,
+                                "Background subtitle extraction completed with errors: {Path}",
+                                outputPath);
+                        }
+                    },
+                    TaskScheduler.Default);
+
+                return extractionTask;
+            }
+
+            // Extraction finished first (fast storage) or file data timed out — await for error handling
+            await extractionTask.ConfigureAwait(false);
+            return null;
+        }
+
+        /// <summary>
+        /// Determines if the subtitle format supports early return (serving a partial file while extraction continues).
+        /// Only text-based formats without post-processing are eligible.
+        /// </summary>
+        private static bool IsEarlyReturnSubtitleFormat(string format)
+        {
+            // SRT: simple text format, self-contained entries, no post-processing needed
+            // SSA: text-based, no post-processing (unlike ASS which requires SetAssFont)
+            return string.Equals(format, "srt", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(format, "ssa", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Polls for a file to have newly written data. Returns true when data is available, false on timeout.
+        /// Used with -flush_packets 1 which causes ffmpeg to write subtitle data to disk within ~1 second.
+        /// </summary>
+        private static async Task<bool> WaitForFileDataAsync(
+            string path,
+            (long Length, DateTime LastWriteTimeUtc)? initialState,
+            TimeSpan timeout)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.Elapsed < timeout)
+            {
+                var currentState = GetFileState(path);
+                if (currentState is { Length: > 0 }
+                    && (initialState is null || currentState != initialState))
+                {
+                    return true;
+                }
+
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+
+            return false;
+        }
+
+        private static (long Length, DateTime LastWriteTimeUtc)? GetFileState(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
+            }
+            catch (IOException)
+            {
+                // File may be in the process of being replaced; retry while polling.
+                return null;
+            }
+        }
+
         private string? GetSubtitleCachePath(MediaSourceInfo mediaSource, int subtitleStreamIndex, string outputSubtitleExtension)
         {
             return _pathManager.GetSubtitlePath(mediaSource.Id, subtitleStreamIndex, outputSubtitleExtension);
@@ -1064,6 +1197,108 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             public string Format { get; init; }
 
             public bool IsExternal { get; init; }
+
+            /// <summary>
+            /// Gets the background extraction task when the file is being served while ffmpeg
+            /// is still writing it. When non-null, the file stream should be wrapped in a
+            /// <see cref="TailingFileStream"/> so the HTTP response keeps reading newly written
+            /// bytes until extraction completes, ensuring the client receives the full file
+            /// in a single connection.
+            /// </summary>
+            public Task? ExtractionTask { get; init; }
+        }
+
+        /// <summary>
+        /// A read-only stream that wraps a <see cref="FileStream"/> for a file currently being
+        /// written by ffmpeg. When the inner read returns 0 bytes (consumer caught up to writer),
+        /// it waits briefly and retries until the supplied extraction task has completed, then
+        /// drains any remaining bytes and returns real EOF.
+        /// </summary>
+        internal sealed class TailingFileStream : Stream
+        {
+            private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(50);
+            private readonly FileStream _inner;
+            private readonly Task _extractionTask;
+
+            public TailingFileStream(FileStream inner, Task extractionTask)
+            {
+                _inner = inner;
+                _extractionTask = extractionTask;
+            }
+
+            public override bool CanRead => true;
+
+            public override bool CanSeek => false;
+
+            public override bool CanWrite => false;
+
+            public override long Length => _inner.Length;
+
+            public override long Position
+            {
+                get => _inner.Position;
+                set => throw new NotSupportedException();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                while (true)
+                {
+                    var read = _inner.Read(buffer, offset, count);
+                    if (read > 0)
+                    {
+                        return read;
+                    }
+
+                    if (_extractionTask.IsCompleted)
+                    {
+                        // One last drain in case bytes were written between our read and IsCompleted check
+                        return _inner.Read(buffer, offset, count);
+                    }
+
+                    Thread.Sleep(PollInterval);
+                }
+            }
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                while (true)
+                {
+                    var read = await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    if (read > 0)
+                    {
+                        return read;
+                    }
+
+                    if (_extractionTask.IsCompleted)
+                    {
+                        return await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+                => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+            public override void Flush() => _inner.Flush();
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+            public override void SetLength(long value) => throw new NotSupportedException();
+
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    _inner.Dispose();
+                }
+
+                base.Dispose(disposing);
+            }
         }
     }
 }
