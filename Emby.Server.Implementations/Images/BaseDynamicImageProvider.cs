@@ -230,7 +230,6 @@ namespace Emby.Server.Implementations.Images
                 if (item is UserView
                     || item is Playlist
                     || item is MusicGenre
-                    || item is Genre
                     || item is PhotoAlbum
                     || item is MusicArtist)
                 {
