@@ -16,6 +16,16 @@ namespace MediaBrowser.Controller.Library
         void Stop();
 
         /// <summary>
+        /// Defers filesystem change processing until the library scan completes.
+        /// </summary>
+        void BeginLibraryScan();
+
+        /// <summary>
+        /// Processes filesystem changes deferred during a library scan.
+        /// </summary>
+        void EndLibraryScan();
+
+        /// <summary>
         /// Reports the file system change beginning.
         /// </summary>
         /// <param name="path">The path.</param>

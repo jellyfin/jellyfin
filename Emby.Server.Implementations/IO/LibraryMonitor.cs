@@ -47,6 +47,16 @@ namespace Emby.Server.Implementations.IO
         /// </summary>
         private int _watcherGeneration;
 
+        /// <summary>
+        /// Number of library scans currently deferring filesystem changes.
+        /// </summary>
+        private int _activeLibraryScans;
+
+        /// <summary>
+        /// Paths changed while a library scan was running, to process when it ends.
+        /// </summary>
+        private readonly ConcurrentQueue<string> _deferredChanges = new();
+
         private bool _disposed;
 
         /// <summary>
@@ -122,6 +132,33 @@ namespace Emby.Server.Implementations.IO
             var options = _libraryManager.GetLibraryOptions(item);
 
             return options is not null && options.EnableRealtimeMonitor;
+        }
+
+        /// <inheritdoc />
+        public void BeginLibraryScan()
+        {
+            Interlocked.Increment(ref _activeLibraryScans);
+        }
+
+        /// <inheritdoc />
+        public void EndLibraryScan()
+        {
+            if (Interlocked.Decrement(ref _activeLibraryScans) > 0)
+            {
+                return;
+            }
+
+            while (Volatile.Read(ref _activeLibraryScans) == 0 && _deferredChanges.TryDequeue(out var path))
+            {
+                try
+                {
+                    ReportFileSystemChanged(path);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Error processing deferred filesystem change for {Path}", path);
+                }
+            }
         }
 
         /// <inheritdoc />
@@ -410,6 +447,12 @@ namespace Emby.Server.Implementations.IO
                     _logger.LogDebug("Ignoring change to {Path}", path);
                     return;
                 }
+            }
+
+            if (Volatile.Read(ref _activeLibraryScans) > 0)
+            {
+                _deferredChanges.Enqueue(path);
+                return;
             }
 
             CreateRefresher(path);
