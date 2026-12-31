@@ -9,6 +9,11 @@ namespace Jellyfin.Api.Models.LibraryDtos;
 public class LibraryOptionsResultDto
 {
     /// <summary>
+    /// Gets a value indicating whether the server accepts the per-library chapter image hardware acceleration option.
+    /// </summary>
+    public bool SupportsChapterImageHardwareAcceleration { get; } = true;
+
+    /// <summary>
     /// Gets or sets the metadata savers.
     /// </summary>
     public IReadOnlyList<LibraryOptionInfoDto> MetadataSavers { get; set; } = Array.Empty<LibraryOptionInfoDto>();

@@ -49,6 +49,8 @@ namespace MediaBrowser.Model.Configuration
 
         public bool EnableChapterImageExtraction { get; set; }
 
+        public bool EnableChapterImageHardwareAcceleration { get; set; }
+
         public bool ExtractChapterImagesDuringLibraryScan { get; set; }
 
         public bool EnableTrickplayImageExtraction { get; set; }

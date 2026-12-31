@@ -515,6 +515,8 @@ namespace MediaBrowser.Controller.MediaEncoding
 
         public int HlsListSize => 0;
 
+        internal bool RequireSoftwareFrames { get; init; }
+
         /// <summary>
         /// Adds the specified reason(s) to <see cref="TranscodeReasons"/>.
         /// </summary>

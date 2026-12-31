@@ -610,6 +610,52 @@ namespace MediaBrowser.MediaEncoding.Encoder
         }
 
         /// <inheritdoc />
+        public async Task<string> ExtractVideoImage(
+            string inputFile,
+            string container,
+            MediaSourceInfo mediaSource,
+            MediaStream videoStream,
+            Video3DFormat? threedFormat,
+            TimeSpan? offset,
+            ChapterImageExtractionState extraction,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (extraction is not null
+                && mediaSource.VideoType == VideoType.VideoFile
+                && mediaSource.Protocol == MediaProtocol.File
+                && videoStream is not null
+                && !_config.GetFFmpegImgExtractPerfTradeoff()
+                && !string.Equals(container, "mpegts", StringComparison.OrdinalIgnoreCase))
+            {
+                var decoder = extraction.HardwareFailed
+                    ? string.Empty
+                    : extraction.EncodingHelper.GetImageDecoderArguments(mediaSource, videoStream, _configurationManager.GetEncodingOptions());
+                if (decoder.Length > 0)
+                {
+                    var input = GetInputPathArgument(inputFile, mediaSource);
+                    try
+                    {
+                        return await ExtractImageInternal(input, container, videoStream, videoStream.Index, threedFormat, offset, true, ImageFormat.Jpg, false, cancellationToken, decoder).ConfigureAwait(false);
+                    }
+                    catch (FfmpegException ex)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        extraction.HardwareFailed = true;
+                        _logger.LogWarning(ex, "Hardware chapter image decoding failed, using software for the rest of this video");
+                    }
+                }
+
+                if (extraction.HardwareFailed)
+                {
+                    return await ExtractImage(inputFile, container, videoStream, videoStream.Index, mediaSource, false, threedFormat, offset, ImageFormat.Jpg, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return await ExtractVideoImage(inputFile, container, mediaSource, videoStream, threedFormat, offset, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc />
         public Task<string> ExtractVideoImage(string inputFile, string container, MediaSourceInfo mediaSource, MediaStream imageStream, int? imageStreamIndex, ImageFormat? targetFormat, CancellationToken cancellationToken)
         {
             return ExtractImage(inputFile, container, imageStream, imageStreamIndex, mediaSource, false, null, null, targetFormat, cancellationToken);
@@ -641,6 +687,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
                 catch (Exception ex)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     _logger.LogWarning(ex, "I-frame image extraction failed, will attempt standard way. Input: {Arguments}", inputArgument);
                 }
             }
@@ -671,7 +718,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             return imageResolutionParameter;
         }
 
-        private async Task<string> ExtractImageInternal(
+        private Task<string> ExtractImageInternal(
             string inputPath,
             string container,
             MediaStream videoStream,
@@ -681,7 +728,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
             bool useIFrame,
             ImageFormat? targetFormat,
             bool isAudio,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string decoder = null)
         {
             ArgumentException.ThrowIfNullOrEmpty(inputPath);
 
@@ -780,6 +828,16 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 }
             }
 
+            if (!string.IsNullOrEmpty(decoder))
+            {
+                args = decoder + " " + args;
+            }
+
+            return RunImageExtraction(inputPath, tempExtractPath, args, enableHdrExtraction, cancellationToken);
+        }
+
+        internal virtual async Task<string> RunImageExtraction(string inputPath, string tempExtractPath, string args, bool enableHdrExtraction, CancellationToken cancellationToken)
+        {
             var process = new Process
             {
                 StartInfo = new ProcessStartInfo
