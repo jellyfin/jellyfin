@@ -20,6 +20,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Controller.Streaming;
+using MediaBrowser.Controller.Telemetry;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
@@ -232,6 +233,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             }
         }
 
+        PlaybackMetrics.OnTranscodeStopped(job.Id);
+
         job.Stop();
 
         if (delete(job.Path!))
@@ -338,6 +341,12 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             job.BytesTranscoded = bytesTranscoded;
             job.BitRate = bitRate;
         }
+
+        PlaybackMetrics.OnTranscodeProgress(
+            job?.Id,
+            framerate,
+            bitRate ?? state.TotalOutputBitrate,
+            state.TranscodingSpeed);
 
         var deviceId = state.Request.DeviceId;
 
@@ -602,6 +611,14 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
             _activeTranscodingJobs.Add(job);
 
+            PlaybackMetrics.OnTranscodeStarted(
+                job.Id,
+                type,
+                _serverConfigurationManager.GetEncodingOptions().HardwareAccelerationType,
+                state.ActualOutputVideoCodec,
+                state.ActualOutputAudioCodec,
+                state.TranscodeReasons);
+
             ReportTranscodingProgress(job, state, null, null, null, null, null);
 
             return job;
@@ -621,6 +638,8 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
 
     private void OnTranscodeFailedToStart(string path, TranscodingJobType type, StreamState state)
     {
+        string? removedJobId = null;
+
         lock (_activeTranscodingJobs)
         {
             var job = _activeTranscodingJobs.FirstOrDefault(j => j.Type == type && string.Equals(j.Path, path, StringComparison.OrdinalIgnoreCase));
@@ -628,8 +647,11 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
             if (job is not null)
             {
                 _activeTranscodingJobs.Remove(job);
+                removedJobId = job.Id;
             }
         }
+
+        PlaybackMetrics.OnTranscodeStopped(removedJobId);
 
         if (!string.IsNullOrWhiteSpace(state.Request.DeviceId))
         {
@@ -641,6 +663,9 @@ public sealed class TranscodeManager : ITranscodeManager, IDisposable
     {
         job.HasExited = true;
         job.ExitCode = process.ExitCode;
+
+        // A finished job stays in the list until the client reports a stop, which may never come.
+        PlaybackMetrics.OnTranscodeStopped(job.Id);
 
         ReportTranscodingProgress(job, state, null, null, null, null, null);
 
