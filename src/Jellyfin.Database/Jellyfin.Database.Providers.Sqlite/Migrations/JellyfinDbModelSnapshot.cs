@@ -1002,6 +1002,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<int?>("SampleRate")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("StereoMode")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("StreamType")
                         .HasColumnType("INTEGER");
 
