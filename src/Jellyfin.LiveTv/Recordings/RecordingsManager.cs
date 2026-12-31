@@ -346,11 +346,12 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
             _logger.LogInformation("Beginning recording. Will record for {Duration} minutes.", duration.TotalMinutes);
             _logger.LogInformation("Writing file to: {Path}", recordingPath);
 
+            // Registered before the recorder starts so it can be cancelled while it gets ready.
+            recordingInfo.Path = recordingPath;
+            _activeRecordings.TryAdd(timer.Id, recordingInfo);
+
             async void OnStarted()
             {
-                recordingInfo.Path = recordingPath;
-                _activeRecordings.TryAdd(timer.Id, recordingInfo);
-
                 timer.Status = RecordingStatus.InProgress;
                 _timerManager.AddOrUpdate(timer, false);
 
@@ -794,7 +795,7 @@ public sealed class RecordingsManager : IRecordingsManager, IDisposable
             || !(mediaSource.Container ?? string.Empty).EndsWith("ts", StringComparison.OrdinalIgnoreCase)
             || (mediaSource.Protocol != MediaProtocol.File && mediaSource.Protocol != MediaProtocol.Http))
         {
-            return new EncodedRecorder(_logger, _mediaEncoder, _config.ApplicationPaths, _config);
+            return new EncodedRecorder(_logger, _mediaEncoder, _config.ApplicationPaths, _config, _httpClientFactory);
         }
 
         return new DirectRecorder(_logger, _httpClientFactory, _streamHelper);
