@@ -60,7 +60,12 @@ namespace Emby.Server.Implementations.Library.Resolvers.Movies
         /// <value>The priority.</value>
         public override ResolverPriority Priority => ResolverPriority.Fourth;
 
-        [GeneratedRegex(@"\bsample\b", RegexOptions.IgnoreCase)]
+        // Only treat a file as a sample extra when it is actually named like one
+        // (exactly "sample", or ending in "-sample"/".sample"/" sample", optionally with digits).
+        // The separator may also be a space per jellyfin.org docs ("sample" = a space + the word "sample").
+        // A whole-word match such as \bsample\b wrongly drops legit videos whose title
+        // merely contains the word "sample" (e.g. "Product Review with Sample Clips.mp4").
+        [GeneratedRegex(@"^(sample[-.\d]*|.*[-._ ]sample[-.\d]*)(\.\w+)?$", RegexOptions.IgnoreCase)]
         private static partial Regex IsIgnoredRegex();
 
         /// <inheritdoc />

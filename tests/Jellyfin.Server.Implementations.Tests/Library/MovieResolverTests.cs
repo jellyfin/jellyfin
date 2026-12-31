@@ -113,6 +113,27 @@ public class MovieResolverTests
     }
 
     [Fact]
+    public void ResolveMultiple_GivenMovieTitleWithSampleWord_ResolvesToMovie()
+    {
+        // Regression test for https://github.com/jellyfin/jellyfin/issues/18926:
+        // a legit video whose title merely contains the word "sample" must not be
+        // silently dropped as a sample extra.
+        var movieResolver = new MovieResolver(Mock.Of<IImageProcessor>(), Mock.Of<ILogger<MovieResolver>>(), _namingOptions, Mock.Of<IDirectoryService>(), _videoListResolver);
+
+        var parent = new Folder { Path = "/TV/Show/Season 1" };
+        var files = new List<FileSystemMetadata>
+        {
+            new() { FullName = "/TV/Show/Season 1/Some Show - S01E05 - Product Review with Sample Clips.mp4", Name = "Some Show - S01E05 - Product Review with Sample Clips.mp4", IsDirectory = false }
+        };
+
+        var result = movieResolver.ResolveMultiple(parent, files, CollectionType.tvshows, Mock.Of<IDirectoryService>());
+
+        Assert.NotNull(result);
+        var item = Assert.Single(result.Items);
+        Assert.Equal(files[0].FullName, item.Path);
+    }
+
+    [Fact]
     public void AllExtrasTypesFolderNames_ContainsSampleSingularAndPlural()
     {
         Assert.True(_namingOptions.AllExtrasTypesFolderNames.ContainsKey("sample"));
