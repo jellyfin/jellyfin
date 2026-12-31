@@ -21,6 +21,8 @@ namespace MediaBrowser.Model.MediaInfo
 
         public Guid UserId { get; set; }
 
+        public string ClientSessionId { get; set; }
+
         public string PlaySessionId { get; set; }
 
         public int? MaxStreamingBitrate { get; set; }
