@@ -60,6 +60,7 @@ public class EncodingOptions
         AllowAv1Encoding = false;
         EnableSubtitleExtraction = true;
         SubtitleExtractionTimeoutMinutes = 30;
+        SubtitleExtractionReadRate = 0;
         AllowOnDemandMetadataBasedKeyframeExtractionForExtensions = ["mkv"];
         HardwareDecodingCodecs = ["h264", "vc1"];
         HlsAudioSeekStrategy = HlsAudioSeekStrategy.TrimCopiedAudio;
@@ -294,6 +295,12 @@ public class EncodingOptions
     /// Gets or sets the timeout for subtitle extraction in minutes.
     /// </summary>
     public int SubtitleExtractionTimeoutMinutes { get; set; }
+
+    /// <summary>
+    /// Gets or sets the maximum input read rate multiplier for embedded subtitle extraction,
+    /// passed to FFmpeg as <c>-readrate</c>. Zero or less disables the limit.
+    /// </summary>
+    public int SubtitleExtractionReadRate { get; set; }
 
     /// <summary>
     /// Gets or sets the codecs hardware encoding is used for.

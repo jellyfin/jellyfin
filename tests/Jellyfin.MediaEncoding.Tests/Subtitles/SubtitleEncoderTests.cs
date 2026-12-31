@@ -309,6 +309,30 @@ namespace Jellyfin.MediaEncoding.Subtitles.Tests
             }
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-5)]
+        public void GetSubtitleExtractionReadRateArgument_Unlimited_ReturnsEmpty(int readRate)
+        {
+            Assert.Equal(string.Empty, SubtitleEncoder.GetSubtitleExtractionReadRateArgument(readRate, new Version(8, 1, 3)));
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(10)]
+        public void GetSubtitleExtractionReadRateArgument_Configured_ReturnsReadrateOption(int readRate)
+        {
+            Assert.Equal($" -readrate {readRate}", SubtitleEncoder.GetSubtitleExtractionReadRateArgument(readRate, new Version(8, 1, 3)));
+        }
+
+        [Theory]
+        [InlineData("4.4.1", "")]
+        [InlineData("5.0.0", " -readrate 5")]
+        public void GetSubtitleExtractionReadRateArgument_RespectsMinimumFFmpegVersion(string version, string expected)
+        {
+            Assert.Equal(expected, SubtitleEncoder.GetSubtitleExtractionReadRateArgument(5, new Version(version)));
+        }
+
         private static SubtitleEncoder CreateEncoder()
         {
             var fixture = new Fixture().Customize(new AutoMoqCustomization { ConfigureMembers = true });
