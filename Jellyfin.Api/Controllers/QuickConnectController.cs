@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Jellyfin.Api.Helpers;
@@ -21,16 +22,22 @@ public class QuickConnectController : BaseJellyfinApiController
 {
     private readonly IQuickConnect _quickConnect;
     private readonly IAuthorizationContext _authContext;
+    private readonly QuickConnectWebhookNotifier _webhookNotifier;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="QuickConnectController"/> class.
     /// </summary>
     /// <param name="quickConnect">Instance of the <see cref="IQuickConnect"/> interface.</param>
     /// <param name="authContext">Instance of the <see cref="IAuthorizationContext"/> interface.</param>
-    public QuickConnectController(IQuickConnect quickConnect, IAuthorizationContext authContext)
+    /// <param name="webhookNotifier">Instance of the <see cref="QuickConnectWebhookNotifier"/> class.</param>
+    public QuickConnectController(
+        IQuickConnect quickConnect,
+        IAuthorizationContext authContext,
+        QuickConnectWebhookNotifier webhookNotifier)
     {
         _quickConnect = quickConnect;
         _authContext = authContext;
+        _webhookNotifier = webhookNotifier;
     }
 
     /// <summary>
@@ -59,7 +66,12 @@ public class QuickConnectController : BaseJellyfinApiController
         try
         {
             var auth = await _authContext.GetAuthorizationInfo(Request).ConfigureAwait(false);
-            return _quickConnect.TryConnect(auth);
+            var result = _quickConnect.TryConnect(auth);
+            var requestBaseUrl = Request.Host.HasValue
+                ? $"{Request.Scheme}://{Request.Host}{Request.PathBase}"
+                : null;
+            _webhookNotifier.NotifyInitiated(result, requestBaseUrl);
+            return result;
         }
         catch (AuthenticationException)
         {
@@ -86,6 +98,55 @@ public class QuickConnectController : BaseJellyfinApiController
         catch (ResourceNotFoundException)
         {
             return NotFound("Unknown secret");
+        }
+        catch (AuthenticationException)
+        {
+            return Unauthorized("Quick connect is disabled");
+        }
+    }
+
+    /// <summary>
+    /// Lists active, unauthenticated quick connect requests awaiting authorization.
+    /// </summary>
+    /// <response code="200">Pending quick connect requests returned.</response>
+    /// <response code="401">Quick connect is not active on this server.</response>
+    /// <returns>Pending requests ordered newest first.</returns>
+    [HttpGet("Pending")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<IReadOnlyList<QuickConnectPendingRequest>> GetPendingQuickConnectRequests()
+    {
+        try
+        {
+            return Ok(_quickConnect.GetPendingRequests());
+        }
+        catch (AuthenticationException)
+        {
+            return Unauthorized("Quick connect is disabled");
+        }
+    }
+
+    /// <summary>
+    /// Cancels a pending unauthenticated quick connect request.
+    /// </summary>
+    /// <param name="code">Quick connect code to cancel.</param>
+    /// <response code="204">Pending quick connect request cancelled.</response>
+    /// <response code="401">Quick connect is not active on this server.</response>
+    /// <response code="404">Unknown or already authorized quick connect code.</response>
+    /// <returns>No content on success.</returns>
+    [HttpDelete("Pending/{code}")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult CancelPendingQuickConnectRequest([FromRoute, Required] string code)
+    {
+        try
+        {
+            return _quickConnect.CancelRequest(code)
+                ? NoContent()
+                : NotFound("Unknown quick connect code");
         }
         catch (AuthenticationException)
         {
