@@ -7,6 +7,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.Tasks;
+using System.Xml;
+using System.Xml.Linq;
 using Emby.Server.Implementations;
 using Jellyfin.Server.ServerSetupApp;
 using MediaBrowser.Common.Configuration;
@@ -64,6 +66,54 @@ public static class StartupHelpers
         logger.LogInformation("Temp directory path: {TempDirPath}", appPaths.TempDirectory);
         logger.LogInformation("Web resources path: {WebPath}", appPaths.WebPath);
         logger.LogInformation("Application directory: {ApplicationPath}", appPaths.ProgramSystemPath);
+    }
+
+    /// <summary>
+    /// Warns when network.xml still enables HTTPS, because the server no longer uses those settings.
+    /// </summary>
+    /// <param name="logger">The logger to use.</param>
+    /// <param name="appPaths">The application paths to use.</param>
+    /// <param name="startupConfig">The startup configuration, which may already contain an HTTPS endpoint.</param>
+    public static void WarnAboutUnusedHttpsSettings(ILogger logger, IApplicationPaths appPaths, IConfiguration startupConfig)
+    {
+        var networkConfigPath = Path.Join(appPaths.ConfigurationDirectoryPath, "network.xml");
+        if (!File.Exists(networkConfigPath))
+        {
+            return;
+        }
+
+        string? certificatePath;
+        try
+        {
+            // NetworkConfiguration no longer has these settings, so they can only be read from the file itself.
+            var settings = XDocument.Load(networkConfigPath).Root;
+            certificatePath = (bool?)settings?.Element("EnableHttps") == true
+                ? (string?)settings.Element("CertificatePath")
+                : null;
+        }
+        catch (Exception ex) when (ex is XmlException or FormatException or IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Unable to check {NetworkConfigPath} for unused HTTPS settings", networkConfigPath);
+            return;
+        }
+
+        var hasHttpsEndpoint = startupConfig.GetSection("Kestrel:Endpoints")
+            .GetChildren()
+            .Any(endpoint => endpoint["Url"]?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true);
+
+        // Without a certificate the server never listened on HTTPS.
+        if (string.IsNullOrWhiteSpace(certificatePath) || hasHttpsEndpoint)
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "HTTPS is enabled in {NetworkConfigPath} with the certificate {CertificatePath}, but the server no longer uses these settings and only listens on HTTP. "
+            + "To keep using HTTPS, add a Kestrel endpoint with this certificate to {AppSettingsPath} or use a reverse proxy. "
+            + "See https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints#configure-https-in-appsettingsjson",
+            networkConfigPath,
+            certificatePath,
+            Path.Join(appPaths.ConfigurationDirectoryPath, Program.JellyfinConfigFileDefault));
     }
 
     /// <summary>

@@ -45,7 +45,6 @@ namespace Emby.Server.Implementations.Library
         private const char LiveStreamIdDelimiter = '_';
 
         private readonly IServerApplicationHost _appHost;
-        private readonly IItemRepository _itemRepo;
         private readonly IUserManager _userManager;
         private readonly ILibraryManager _libraryManager;
         private readonly IFileSystem _fileSystem;
@@ -65,7 +64,6 @@ namespace Emby.Server.Implementations.Library
 
         public MediaSourceManager(
             IServerApplicationHost appHost,
-            IItemRepository itemRepo,
             IApplicationPaths applicationPaths,
             ILocalizationManager localizationManager,
             IUserManager userManager,
@@ -79,7 +77,6 @@ namespace Emby.Server.Implementations.Library
             IMediaAttachmentRepository mediaAttachmentRepository)
         {
             _appHost = appHost;
-            _itemRepo = itemRepo;
             _userManager = userManager;
             _libraryManager = libraryManager;
             _logger = logger;

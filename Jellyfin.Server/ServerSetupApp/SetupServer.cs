@@ -114,7 +114,7 @@ public sealed class SetupServer : IDisposable
             .ConfigureWebHostDefaults(webHostBuilder =>
                     {
                         webHostBuilder
-                                .UseKestrel((builderContext, options) =>
+                                .UseKestrel(options =>
                                 {
                                     var knownBindInterfaces = NetworkManager.GetInterfacesCore(_loggerFactory.CreateLogger<SetupServer>(), config.EnableIPv4, config.EnableIPv6);
                                     knownBindInterfaces = NetworkManager.FilterBindSettings(config, knownBindInterfaces.ToList(), config.EnableIPv4, config.EnableIPv6);
@@ -122,12 +122,9 @@ public sealed class SetupServer : IDisposable
                                     Extensions.WebHostBuilderExtensions.SetupJellyfinWebServer(
                                         bindInterfaces,
                                         config.InternalHttpPort,
-                                        null,
-                                        null,
                                         _startupConfiguration,
                                         _applicationPaths,
                                         _loggerFactory.CreateLogger<SetupServer>(),
-                                        builderContext,
                                         options);
                                 })
                                 .Configure(app =>

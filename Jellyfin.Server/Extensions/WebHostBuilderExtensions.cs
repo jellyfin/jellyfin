@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
-using System.Security.Cryptography.X509Certificates;
 using Jellyfin.Server.Helpers;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Extensions;
@@ -10,7 +9,7 @@ using MediaBrowser.Model.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Server.Extensions;
@@ -37,18 +36,21 @@ public static class WebHostBuilderExtensions
         ILogger logger)
     {
         return builder
-            .UseKestrel((builderContext, options) =>
+            .UseKestrel(options =>
             {
+                var addressess = appHost.NetManager.GetAllBindInterfaces(false);
                 SetupJellyfinWebServer(
-                    appHost.NetManager.GetAllBindInterfaces(false),
+                    addressess,
                     appHost.HttpPort,
-                    appHost.ListenWithHttps ? appHost.HttpsPort : null,
-                    appHost.Certificate,
                     startupConfig,
                     appPaths,
                     logger,
-                    builderContext,
                     options);
+
+                if (addressess.Count == 0)
+                {
+                    logger.LogWarning("No network interfaces found to bind to. Kestrel will be configured to listen on localhost only. Please check your network configuration.");
+                }
             })
             .UseStartup(context => new Startup(appHost, context.Configuration));
     }
@@ -58,64 +60,23 @@ public static class WebHostBuilderExtensions
     /// </summary>
     /// <param name="addresses">The IP addresses that should be listend to.</param>
     /// <param name="httpPort">The http port.</param>
-    /// <param name="httpsPort">If set the https port. If set you must also set the certificate.</param>
-    /// <param name="certificate">The certificate used for https port.</param>
     /// <param name="startupConfig">The startup config.</param>
     /// <param name="appPaths">The app paths.</param>
     /// <param name="logger">A logger.</param>
-    /// <param name="builderContext">The kestrel build pipeline context.</param>
     /// <param name="options">The kestrel server options.</param>
-    /// <exception cref="InvalidOperationException">Will be thrown when a https port is set but no or an invalid certificate is provided.</exception>
     public static void SetupJellyfinWebServer(
         IReadOnlyList<IPData> addresses,
         int httpPort,
-        int? httpsPort,
-        X509Certificate2? certificate,
         IConfiguration startupConfig,
         IApplicationPaths appPaths,
         ILogger logger,
-        WebHostBuilderContext builderContext,
         KestrelServerOptions options)
     {
-        bool flagged = false;
         foreach (var netAdd in addresses)
         {
             var address = netAdd.Address;
             logger.LogInformation("Kestrel is listening on {Address}", address.Equals(IPAddress.IPv6Any) ? "all interfaces" : address);
             options.Listen(netAdd.Address, httpPort);
-            if (httpsPort.HasValue)
-            {
-                if (builderContext.HostingEnvironment.IsDevelopment())
-                {
-                    try
-                    {
-                        options.Listen(
-                            address,
-                            httpsPort.Value,
-                            listenOptions => listenOptions.UseHttps());
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        if (!flagged)
-                        {
-                            logger.LogWarning("Failed to listen to HTTPS using the ASP.NET Core HTTPS development certificate. Please ensure it has been installed and set as trusted");
-                            flagged = true;
-                        }
-                    }
-                }
-                else
-                {
-                    if (certificate is null)
-                    {
-                        throw new InvalidOperationException("Cannot run jellyfin with https without setting a valid certificate.");
-                    }
-
-                    options.Listen(
-                        address,
-                        httpsPort.Value,
-                        listenOptions => listenOptions.UseHttps(certificate));
-                }
-            }
         }
 
         // Bind to unix socket (only on unix systems)

@@ -64,6 +64,26 @@ public sealed class ConfigurationControllerTests : IClassFixture<JellyfinApplica
         Assert.Equal(18, body["h264Crf"]!.GetValue<int>());
     }
 
+    [Fact]
+    public async Task UpdateConfiguration_ObsoleteHttpsSettings_AreIgnored()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        // The web client still sends these settings, with null for blank certificate fields.
+        await PostConfiguration(
+            client,
+            "network",
+            """{"EnableHttps":true,"RequireHttps":true,"CertificatePath":"/certificate.pfx","CertificatePassword":null,"InternalHttpsPort":8920,"PublicHttpsPort":8920,"AutoDiscovery":false}""");
+
+        using var response = await client.GetAsync(GetUrl("network"), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.NotNull(body);
+        Assert.False(body["AutoDiscovery"]!.GetValue<bool>());
+        Assert.False(body["EnableHttps"]!.GetValue<bool>());
+    }
+
     [Theory]
     [InlineData("encoding", "null")]
     [InlineData("encoding", """{"H264Crf":null}""")]
