@@ -11,6 +11,7 @@ using Jellyfin.Api.ModelBinders;
 using Jellyfin.Api.Models.PlaylistDtos;
 using Jellyfin.Data.Enums;
 using Jellyfin.Extensions;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Playlists;
@@ -122,7 +123,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromRoute, Required] Guid playlistId,
         [FromBody, Required] UpdatePlaylistDto updatePlaylistRequest)
     {
-        var callingUserId = User.GetUserId();
+        var callingUserId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, callingUserId);
         if (playlist is null)
@@ -166,7 +167,7 @@ public class PlaylistsController : BaseJellyfinApiController
     public ActionResult<PlaylistDto> GetPlaylist(
         [FromRoute, Required] Guid playlistId)
     {
-        var userId = User.GetUserId();
+        var userId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, userId);
         if (playlist is null)
@@ -199,7 +200,7 @@ public class PlaylistsController : BaseJellyfinApiController
     public ActionResult<IReadOnlyList<PlaylistUserPermissions>> GetPlaylistUsers(
         [FromRoute, Required] Guid playlistId)
     {
-        var userId = User.GetUserId();
+        var userId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, userId);
         if (playlist is null)
@@ -231,7 +232,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromRoute, Required] Guid playlistId,
         [FromRoute, Required] Guid userId)
     {
-        var callingUserId = User.GetUserId();
+        var callingUserId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, callingUserId);
         if (playlist is null)
@@ -283,7 +284,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromRoute, Required] Guid userId,
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow), Required] UpdatePlaylistUserDto updatePlaylistUserRequest)
     {
-        var callingUserId = User.GetUserId();
+        var callingUserId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, callingUserId);
         if (playlist is null)
@@ -328,7 +329,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromRoute, Required] Guid playlistId,
         [FromRoute, Required] Guid userId)
     {
-        var callingUserId = User.GetUserId();
+        var callingUserId = GetCallingUserId(playlistId);
 
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, callingUserId);
         if (playlist is null)
@@ -377,6 +378,11 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromQuery] Guid? userId)
     {
         userId = RequestHelpers.GetUserId(User, userId);
+        if (userId.IsNullOrEmpty())
+        {
+            userId = GetCallingUserId(playlistId);
+        }
+
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, userId.Value);
         if (playlist is null)
         {
@@ -414,7 +420,7 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromRoute, Required] string itemId,
         [FromRoute, Required] int newIndex)
     {
-        var callingUserId = User.GetUserId();
+        var callingUserId = GetCallingUserId(Guid.Parse(playlistId));
 
         var playlist = _playlistManager.GetPlaylistForUser(Guid.Parse(playlistId), callingUserId);
         if (playlist is null)
@@ -522,6 +528,11 @@ public class PlaylistsController : BaseJellyfinApiController
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] ImageType[] enableImageTypes)
     {
         var callingUserId = RequestHelpers.GetUserId(User, userId);
+        if (callingUserId.IsEmpty())
+        {
+            callingUserId = GetCallingUserId(playlistId);
+        }
+
         var playlist = _playlistManager.GetPlaylistForUser(playlistId, callingUserId);
         if (playlist is null)
         {
@@ -565,5 +576,20 @@ public class PlaylistsController : BaseJellyfinApiController
             dtos);
 
         return result;
+    }
+
+    private Guid GetCallingUserId(Guid playlistId)
+    {
+        var userId = User.GetUserId();
+        if (!userId.IsEmpty() || !User.GetIsApiKey())
+        {
+            return userId;
+        }
+
+        // An API key has no user of its own and is unrestricted, so act as the playlist's owner.
+        var playlist = _libraryManager.GetItemById<Playlist>(playlistId)
+            ?? throw new ResourceNotFoundException("Playlist not found");
+
+        return playlist.OwnerUserId;
     }
 }
