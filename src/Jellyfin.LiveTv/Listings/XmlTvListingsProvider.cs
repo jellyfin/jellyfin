@@ -1,5 +1,3 @@
-#pragma warning disable CS1591
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -25,6 +23,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.LiveTv.Listings
 {
+    /// <summary>
+    /// Provides guide listings from a local or remote XMLTV file.
+    /// </summary>
     public class XmlTvListingsProvider : IListingsProvider
     {
         private static readonly TimeSpan _maxCacheAge = TimeSpan.FromHours(1);
@@ -36,6 +37,12 @@ namespace Jellyfin.LiveTv.Listings
 
         private readonly ConcurrentDictionary<string, DateTime> _lastDownloadFailures = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="XmlTvListingsProvider"/> class.
+        /// </summary>
+        /// <param name="config">The <see cref="IServerConfigurationManager"/>.</param>
+        /// <param name="httpClientFactory">The <see cref="IHttpClientFactory"/>.</param>
+        /// <param name="logger">The <see cref="ILogger{TCategoryName}"/>.</param>
         public XmlTvListingsProvider(
             IServerConfigurationManager config,
             IHttpClientFactory httpClientFactory,
@@ -46,8 +53,10 @@ namespace Jellyfin.LiveTv.Listings
             _logger = logger;
         }
 
+        /// <inheritdoc />
         public string Name => "XmlTV";
 
+        /// <inheritdoc />
         public string Type => "xmltv";
 
         private string GetLanguage(ListingsProviderInfo info)
@@ -210,6 +219,7 @@ namespace Jellyfin.LiveTv.Listings
             }
         }
 
+        /// <inheritdoc />
         public async Task<IEnumerable<ProgramInfo>> GetProgramsAsync(ListingsProviderInfo info, string channelId, DateTime startDateUtc, DateTime endDateUtc, CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(channelId))
@@ -231,7 +241,7 @@ namespace Jellyfin.LiveTv.Listings
         {
             var programInfo = GetProgramInfo(program, info);
 
-            if (XmlTvProgramEtag.TryCreate(programInfo, out var etag, out var reason))
+            if (ProgramEtag.TryCreate(programInfo, out var etag, out var reason))
             {
                 programInfo.Etag = etag;
             }
@@ -330,6 +340,7 @@ namespace Jellyfin.LiveTv.Listings
             return programInfo;
         }
 
+        /// <inheritdoc />
         public Task Validate(ListingsProviderInfo info, bool validateLogin, bool validateListings)
         {
             // Saving the provider is an explicit retry, so the download backoff has to be dropped
@@ -348,6 +359,7 @@ namespace Jellyfin.LiveTv.Listings
             return Task.CompletedTask;
         }
 
+        /// <inheritdoc />
         public async Task<List<NameIdPair>> GetLineups(ListingsProviderInfo info, string country, string location)
         {
             // In theory this should never be called because there is always only one lineup
@@ -360,6 +372,7 @@ namespace Jellyfin.LiveTv.Listings
             return results.Select(c => new NameIdPair() { Id = c.Id, Name = c.DisplayName }).ToList();
         }
 
+        /// <inheritdoc />
         public async Task<List<ChannelInfo>> GetChannels(ListingsProviderInfo info, CancellationToken cancellationToken)
         {
             // In theory this should never be called because there is always only one lineup
