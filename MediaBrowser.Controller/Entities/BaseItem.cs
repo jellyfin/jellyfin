@@ -58,7 +58,7 @@ namespace MediaBrowser.Controller.Entities
         public static readonly string[] SupportedImageExtensions
             = [".png", ".jpg", ".jpeg", ".webp", ".tbn", ".gif", ".svg"];
 
-        private static readonly List<string> _supportedExtensions = new List<string>(SupportedImageExtensions)
+        protected static readonly List<string> SupportedMetadataExtensions = new List<string>(SupportedImageExtensions)
         {
             ".nfo",
             ".xml",
@@ -2678,7 +2678,7 @@ namespace MediaBrowser.Controller.Entities
 
             var filename = System.IO.Path.GetFileNameWithoutExtension(Path);
 
-            return FileSystem.GetFiles(System.IO.Path.GetDirectoryName(Path), _supportedExtensions, false, false)
+            return FileSystem.GetFiles(System.IO.Path.GetDirectoryName(Path), SupportedMetadataExtensions, false, false)
                 .Where(i => System.IO.Path.GetFileNameWithoutExtension(i.FullName).StartsWith(filename, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
