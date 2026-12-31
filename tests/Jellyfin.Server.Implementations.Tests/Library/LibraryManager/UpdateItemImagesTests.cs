@@ -29,6 +29,7 @@ public sealed class UpdateItemImagesTests : IDisposable
 {
     private readonly Emby.Server.Implementations.Library.LibraryManager _libraryManager;
     private readonly Mock<IItemPersistenceService> _persistenceServiceMock;
+    private readonly Mock<IProviderManager> _providerManagerMock;
     private readonly string _imagePath = Path.GetTempFileName();
     private readonly ILibraryManager? _previousLibraryManager;
 
@@ -42,6 +43,7 @@ public sealed class UpdateItemImagesTests : IDisposable
             .Setup(p => p.GetImageDimensions(It.IsAny<BaseItem>(), It.IsAny<ItemImageInfo>()))
             .Returns(new ImageDimensions(1000, 1500));
         _persistenceServiceMock = fixture.Freeze<Mock<IItemPersistenceService>>();
+        _providerManagerMock = fixture.Freeze<Mock<IProviderManager>>();
 
         _libraryManager = fixture.Build<Emby.Server.Implementations.Library.LibraryManager>()
             .Do(s => s.AddParts(
@@ -92,5 +94,24 @@ public sealed class UpdateItemImagesTests : IDisposable
 
         Assert.Equal(1000, movie.GetImageInfo(ImageType.Primary, 0)!.Width);
         _persistenceServiceMock.Verify(p => p.SaveImagesAsync(movie, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateItemAsync_ImageDownloadTimesOut_SavesItemAndKeepsRemoteImage()
+    {
+        const string ImageUrl = "https://example.com/image.jpg";
+        var movie = new Movie { Id = Guid.NewGuid(), Name = "White Christmas" };
+        movie.SetImage(new ItemImageInfo { Path = ImageUrl, Type = ImageType.Primary }, 0);
+
+        // This is what HttpClient throws when its timeout elapses.
+        _providerManagerMock
+            .Setup(p => p.SaveImage(movie, ImageUrl, ImageType.Primary, It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("The request timed out.", new TimeoutException()));
+
+        await _libraryManager.UpdateItemAsync(movie, null!, ItemUpdateType.MetadataImport, CancellationToken.None);
+
+        Assert.Equal(ImageUrl, movie.GetImageInfo(ImageType.Primary, 0)!.Path);
+        _providerManagerMock.Verify(p => p.SaveImage(movie, ImageUrl, ImageType.Primary, It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _persistenceServiceMock.Verify(p => p.SaveItems(It.Is<IReadOnlyList<BaseItem>>(items => items.Contains(movie)), It.IsAny<CancellationToken>()), Times.Once);
     }
 }
