@@ -37,13 +37,20 @@ namespace Jellyfin.Server.Integration.Tests
             using var completeResponse = await client.PostAsJsonAsync("/Users/Create", user, jsonOptions, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NoContent, completeResponse.StatusCode);
 
+            return await AuthenticateAsync(client, user.Username, user.Password);
+        }
+
+        public static async Task<string> AuthenticateAsync(HttpClient client, string username, string password)
+        {
+            var jsonOptions = JsonDefaults.Options;
+
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/Users/AuthenticateByName");
             httpRequest.Headers.TryAddWithoutValidation(AuthHeaderName, DummyAuthHeader);
             httpRequest.Content = JsonContent.Create(
                 new AuthenticateUserByName()
                 {
-                    Username = user.Username,
-                    Pw = user.Password
+                    Username = username,
+                    Pw = password
                 },
                 options: jsonOptions);
 
