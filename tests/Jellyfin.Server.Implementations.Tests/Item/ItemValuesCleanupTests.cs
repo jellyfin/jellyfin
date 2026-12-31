@@ -159,7 +159,7 @@ public sealed class ItemValuesCleanupTests : SqliteDbTestFixture
             library.Object,
             NullLogger<CleanDatabaseScheduledTask>.Instance,
             CreateDbContextFactory(),
-            Mock.Of<IPathManager>(MockBehavior.Strict));
+            Mock.Of<IExternalDataManager>(MockBehavior.Strict));
 
         await task.Run(Mock.Of<IProgress<double>>(), TestContext.Current.CancellationToken);
 

@@ -21,18 +21,18 @@ public class CleanDatabaseScheduledTask : ILibraryPostScanTask
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<CleanDatabaseScheduledTask> _logger;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
-    private readonly IPathManager _pathManager;
+    private readonly IExternalDataManager _externalDataManager;
 
     public CleanDatabaseScheduledTask(
         ILibraryManager libraryManager,
         ILogger<CleanDatabaseScheduledTask> logger,
         IDbContextFactory<JellyfinDbContext> dbProvider,
-        IPathManager pathManager)
+        IExternalDataManager externalDataManager)
     {
         _libraryManager = libraryManager;
         _logger = logger;
         _dbProvider = dbProvider;
-        _pathManager = pathManager;
+        _externalDataManager = externalDataManager;
     }
 
     public async Task Run(IProgress<double> progress, CancellationToken cancellationToken)
@@ -76,21 +76,7 @@ public class CleanDatabaseScheduledTask : ILibraryPostScanTask
                         continue;
                     }
 
-                    var extractedDataFolders = _pathManager.GetExtractedDataPaths(mediaSourceItem);
-                    foreach (var folder in extractedDataFolders)
-                    {
-                        if (Directory.Exists(folder))
-                        {
-                            try
-                            {
-                                Directory.Delete(folder, true);
-                            }
-                            catch (Exception e)
-                            {
-                                _logger.LogWarning("Failed to remove {Folder}: {Exception}", folder, e.Message);
-                            }
-                        }
-                    }
+                    _externalDataManager.DeleteExternalItemFiles(mediaSourceItem);
                 }
 
                 // Delete item
