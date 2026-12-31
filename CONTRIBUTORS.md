@@ -260,6 +260,7 @@
  - [adarssh9](https://github.com/adarssh9)
  - [sfmeijer](https://github.com/sfmeijer)
  - [kris-anderson](https://github.com/kris-anderson)
+ - [Uri Shabi](https://github.com/urishab)
 
 # Emby Contributors
 
