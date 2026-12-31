@@ -402,6 +402,39 @@ namespace Jellyfin.Providers.Tests.Manager
             Assert.Equal(stampBefore, item.DateLastRefreshed);
         }
 
+        [Fact]
+        public async Task SaveItemAsync_AppliesPeopleBeforeSaving()
+        {
+            var item = new TestItem { Name = "Test Item" };
+            var people = new List<PersonInfo>
+            {
+                new PersonInfo { Name = "Some Actor", Type = PersonKind.Actor }
+            };
+
+            var savedWhenPeopleApplied = true;
+            var libraryManager = new Mock<ILibraryManager>(MockBehavior.Loose);
+            libraryManager
+                .Setup(l => l.UpdatePeopleAsync(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<PersonInfo>>(), It.IsAny<CancellationToken>()))
+                .Callback<BaseItem, IReadOnlyList<PersonInfo>, CancellationToken>((_, _, _) => savedWhenPeopleApplied = item.Saved)
+                .Returns(Task.CompletedTask);
+
+            var service = new TestItemMetadataService(
+                libraryManager.Object,
+                Mock.Of<IProviderManager>(),
+                Mock.Of<IItemRepository>());
+
+            await service.SaveItemAsyncInternal(
+                new MetadataResult<TestItem>
+                {
+                    Item = item,
+                    People = people
+                },
+                false).ConfigureAwait(true);
+
+            Assert.True(item.Saved);
+            Assert.False(savedWhenPeopleApplied);
+        }
+
         private static TestItem NewStampedTestItem()
         {
             var item = new TestItem
@@ -449,6 +482,8 @@ namespace Jellyfin.Providers.Tests.Manager
         internal sealed class TestItem : BaseItem
         {
             public bool Saved { get; private set; }
+
+            public override bool SupportsPeople => true;
 
             public override bool RequiresRefresh() => false;
 
@@ -502,6 +537,9 @@ namespace Jellyfin.Providers.Tests.Manager
                     itemRepository)
             {
             }
+
+            public Task SaveItemAsyncInternal(MetadataResult<TestItem> result, bool reattachUserData)
+                => SaveItemAsync(result, ItemUpdateType.None, reattachUserData, CancellationToken.None);
         }
     }
 }
