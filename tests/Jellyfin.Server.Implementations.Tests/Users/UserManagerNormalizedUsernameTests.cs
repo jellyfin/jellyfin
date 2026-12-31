@@ -10,13 +10,14 @@ using MediaBrowser.Common;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Authentication;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Events;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Cryptography;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -47,10 +48,8 @@ namespace Jellyfin.Server.Implementations.Tests.Users
                 .ReturnsAsync(CreateDbContext);
 
             var cryptoProvider = new Mock<ICryptoProvider>();
-            var configManager = new Mock<IServerConfigurationManager>();
             var appPaths = new Mock<IServerApplicationPaths>();
             appPaths.Setup(x => x.ProgramDataPath).Returns(Path.GetTempPath());
-            configManager.Setup(x => x.ApplicationPaths).Returns(appPaths.Object);
 
             var appHost = new Mock<IApplicationHost>();
 
@@ -59,7 +58,7 @@ namespace Jellyfin.Server.Implementations.Tests.Users
                 cryptoProvider.Object);
             var invalidAuthProvider = new InvalidAuthProvider();
             var defaultPasswordResetProvider = new DefaultPasswordResetProvider(
-                configManager.Object,
+                appPaths.Object,
                 appHost.Object);
 
             _userManager = new UserManager(
@@ -69,7 +68,7 @@ namespace Jellyfin.Server.Implementations.Tests.Users
                 appHost.Object,
                 new Mock<IImageProcessor>().Object,
                 NullLogger<UserManager>.Instance,
-                configManager.Object,
+                Mock.Of<IOptions<ServerConfiguration>>(),
                 new IPasswordResetProvider[] { defaultPasswordResetProvider },
                 new IAuthenticationProvider[] { defaultAuthProvider, invalidAuthProvider });
         }

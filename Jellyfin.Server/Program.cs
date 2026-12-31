@@ -11,18 +11,21 @@ using Emby.Server.Implementations;
 using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
 using Jellyfin.Database.Implementations;
+using Jellyfin.Database.Implementations.DbConfiguration;
+using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Extensions;
 using Jellyfin.Server.Helpers;
-using Jellyfin.Server.Implementations.DatabaseConfiguration;
 using Jellyfin.Server.Implementations.Extensions;
 using Jellyfin.Server.Implementations.StorageHelpers;
 using Jellyfin.Server.Implementations.SystemBackupService;
 using Jellyfin.Server.Migrations;
+using Jellyfin.Server.Migrations.PreStartupRoutines;
 using Jellyfin.Server.Migrations.Stages;
 using Jellyfin.Server.ServerSetupApp;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Model.Configuration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -30,6 +33,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Serilog;
 using Serilog.Extensions.Logging;
 using static MediaBrowser.Controller.Extensions.ConfigurationExtensions;
@@ -195,7 +199,9 @@ namespace Jellyfin.Server
                  * Initialize the transcode path marker so we avoid starting Jellyfin in a broken state.
                  * This should really be a part of IApplicationPaths but this path is configured differently.
                  */
-                _ = appHost.ConfigurationManager.GetTranscodePath();
+                EncodingConfigurationExtensions.GetTranscodePath(
+                    _jellyfinHost.Services.GetRequiredService<IOptions<EncodingOptions>>().Value,
+                    appPaths);
 
                 // Re-use the host service provider in the app host since ASP.NET doesn't allow a custom service collection.
                 appHost.ServiceProvider = _jellyfinHost.Services;
@@ -317,11 +323,29 @@ namespace Jellyfin.Server
         public static async Task ApplyStartupMigrationAsync(ServerApplicationPaths appPaths, IConfiguration startupConfig, StartupOptions startupOptions)
         {
             _migrationLogger = StartupLogger.Logger.BeginGroup<JellyfinMigrationService>($"Migration Service");
-            var startupConfigurationManager = new ServerConfigurationManager(appPaths, _loggerFactory, new MyXmlSerializer());
-            startupConfigurationManager.AddParts([new DatabaseConfigurationFactory()]);
+
+            // The migrations are tracked in the database, so its settings have to be migrated before any of them can run.
+            var databaseXmlPath = Path.Combine(appPaths.ConfigurationDirectoryPath, "database.xml");
+            if (File.Exists(databaseXmlPath))
+            {
+                MigrateSettingsXmlToJson.Migrate<DatabaseConfigurationOptions>(
+                    databaseXmlPath,
+                    Path.Combine(appPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.DatabaseJsonFile),
+                    JellyfinConfigurationConstants.DatabaseConfigurationKey,
+                    _logger);
+                ((IConfigurationRoot)startupConfig).Reload();
+            }
+
             var migrationStartupServiceProvider = new ServiceCollection()
                 .AddLogging(d => d.AddSerilog())
-                .AddJellyfinDbContext(startupConfigurationManager, startupConfig)
+                .Configure<DatabaseConfigurationOptions>(startupConfig.GetSection(JellyfinConfigurationConstants.DatabaseConfigurationKey))
+                .AddSingleton<IWritableOptions<DatabaseConfigurationOptions>>(sp =>
+                    new WritableOptions<DatabaseConfigurationOptions>(
+                        sp.GetRequiredService<IOptionsMonitor<DatabaseConfigurationOptions>>(),
+                        (IConfigurationRoot)startupConfig,
+                        JellyfinConfigurationConstants.DatabaseConfigurationKey,
+                        Path.Combine(appPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.DatabaseJsonFile)))
+                .AddJellyfinDbContext(startupConfig, appPaths)
                 .AddSingleton<IApplicationPaths>(appPaths)
                 .AddSingleton<ServerApplicationPaths>(appPaths)
                 .RegisterStartupLogger();
@@ -333,6 +357,10 @@ namespace Jellyfin.Server
             var jellyfinMigrationService = ActivatorUtilities.CreateInstance<JellyfinMigrationService>(startupService);
             await jellyfinMigrationService.CheckFirstTimeRunOrMigration(appPaths, startupOptions).ConfigureAwait(false);
             _optimizeDatabaseAfterMigration |= await jellyfinMigrationService.MigrateStepAsync(Migrations.Stages.JellyfinMigrationStageTypes.PreInitialisation, startupService).ConfigureAwait(false);
+
+            // The migrations can write settings files. The file watcher only picks them up after a delay,
+            // but the server reads its ports and certificate from this configuration right away.
+            ((IConfigurationRoot)startupConfig).Reload();
         }
 
         /// <summary>
@@ -406,6 +434,14 @@ namespace Jellyfin.Server
                 .AddInMemoryCollection(inMemoryDefaultConfig)
                 .AddJsonFile(LoggingConfigFileDefault, optional: false, reloadOnChange: true)
                 .AddJsonFile(LoggingConfigFileSystem, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.SystemJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.EncodingJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.NetworkJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.BrandingJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.DatabaseJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.LiveTvJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.XbmcMetadataJsonFile, optional: true, reloadOnChange: true)
+                .AddJsonFile(JellyfinConfigurationConstants.MetadataJsonFile, optional: true, reloadOnChange: true)
                 .AddEnvironmentVariables("JELLYFIN_")
                 .AddInMemoryCollection(commandLineOpts.ConvertToConfig());
         }

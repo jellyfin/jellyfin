@@ -3,12 +3,12 @@ using System.Globalization;
 using System.IO;
 using Jellyfin.Drawing;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -27,17 +27,12 @@ public sealed class ImageProcessorTests : IDisposable
         var applicationPaths = new Mock<IServerApplicationPaths>();
         applicationPaths.SetupGet(paths => paths.ImageCachePath).Returns(CacheRoot);
 
-        var configurationManager = new Mock<IServerConfigurationManager>();
-        configurationManager
-            .SetupGet(manager => manager.Configuration)
-            .Returns(new ServerConfiguration { ParallelImageEncodingLimit = 1 });
-
         _imageProcessor = new ImageProcessor(
             NullLogger<ImageProcessor>.Instance,
             applicationPaths.Object,
             Mock.Of<IFileSystem>(),
             Mock.Of<IImageEncoder>(),
-            configurationManager.Object);
+            Options.Create(new ServerConfiguration { ParallelImageEncodingLimit = 1 }));
     }
 
     [Fact]

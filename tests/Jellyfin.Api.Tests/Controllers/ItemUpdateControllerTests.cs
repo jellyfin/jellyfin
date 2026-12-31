@@ -1,12 +1,13 @@
 using System;
 using System.Threading.Tasks;
 using Jellyfin.Api.Controllers;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
@@ -36,7 +37,7 @@ public sealed class ItemUpdateControllerTests : IDisposable
             Mock.Of<ILibraryManager>(),
             Mock.Of<IProviderManager>(),
             Mock.Of<ILocalizationManager>(),
-            Mock.Of<IServerConfigurationManager>());
+            Mock.Of<IWritableOptions<ServerConfiguration>>());
     }
 
     [Fact]

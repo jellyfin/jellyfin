@@ -7,16 +7,17 @@ using Jellyfin.Api.Helpers;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -31,17 +32,15 @@ namespace Jellyfin.Api.Tests.Helpers
             IServerApplicationHost? appHost = null,
             string baseUrl = "")
         {
-            var serverConfigurationManager = new Mock<IServerConfigurationManager>();
-            serverConfigurationManager
-                .Setup(x => x.GetConfiguration(It.IsAny<string>()))
-                .Returns(new NetworkConfiguration { BaseUrl = baseUrl });
+            var networkConfig = new NetworkConfiguration { BaseUrl = baseUrl };
 
             return new MediaInfoHelper(
                 Mock.Of<IUserManager>(),
                 Mock.Of<ILibraryManager>(),
                 mediaSourceManager ?? Mock.Of<IMediaSourceManager>(),
                 Mock.Of<IMediaEncoder>(),
-                serverConfigurationManager.Object,
+                Options.Create(new ServerConfiguration()),
+                Mock.Of<IOptionsMonitor<NetworkConfiguration>>(m => m.CurrentValue == networkConfig),
                 Mock.Of<ILogger<MediaInfoHelper>>(),
                 Mock.Of<INetworkManager>(),
                 Mock.Of<IDeviceManager>(),

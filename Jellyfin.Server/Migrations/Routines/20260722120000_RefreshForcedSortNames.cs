@@ -6,10 +6,11 @@ using System.Threading.Tasks;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Extensions;
 using Jellyfin.Server.ServerSetupApp;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Model.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Jellyfin.Server.Migrations.Routines;
 
@@ -22,22 +23,22 @@ public class RefreshForcedSortNames : IAsyncMigrationRoutine
 {
     private readonly IStartupLogger<RefreshForcedSortNames> _logger;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
-    private readonly IServerConfigurationManager _configurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="RefreshForcedSortNames"/> class.
     /// </summary>
     /// <param name="logger">The logger.</param>
     /// <param name="dbProvider">Instance of the <see cref="IDbContextFactory{JellyfinDbContext}"/> interface.</param>
-    /// <param name="configurationManager">The server configuration manager providing the sort rules.</param>
+    /// <param name="serverConfig">The server configuration providing the sort rules.</param>
     public RefreshForcedSortNames(
         IStartupLogger<RefreshForcedSortNames> logger,
         IDbContextFactory<JellyfinDbContext> dbProvider,
-        IServerConfigurationManager configurationManager)
+        IOptionsMonitor<ServerConfiguration> serverConfig)
     {
         _logger = logger;
         _dbProvider = dbProvider;
-        _configurationManager = configurationManager;
+        _serverConfig = serverConfig;
     }
 
     /// <inheritdoc />
@@ -46,7 +47,7 @@ public class RefreshForcedSortNames : IAsyncMigrationRoutine
         const int Limit = 10000;
         int itemCount = 0;
 
-        var configuration = _configurationManager.Configuration;
+        var configuration = _serverConfig.CurrentValue;
         // Only the Person type disables alphanumeric sorting; everything else uses the cleaning rules.
         var personType = typeof(Person).ToString();
 

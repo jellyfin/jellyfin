@@ -11,10 +11,11 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Emby.Server.Implementations.Localization
 {
@@ -31,7 +32,7 @@ namespace Emby.Server.Implementations.Localization
         private static readonly Assembly _assembly = typeof(LocalizationManager).Assembly;
         private static readonly string[] _unratedValues = ["n/a", "unrated", "not rated", "nr"];
 
-        private readonly IServerConfigurationManager _configurationManager;
+        private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
         private readonly ILogger<LocalizationManager> _logger;
 
         private readonly Dictionary<string, Dictionary<string, ParentalRatingScore?>> _allParentalRatings = new(StringComparer.OrdinalIgnoreCase);
@@ -66,16 +67,16 @@ namespace Emby.Server.Implementations.Localization
         /// <summary>
         /// Initializes a new instance of the <see cref="LocalizationManager" /> class.
         /// </summary>
-        /// <param name="configurationManager">The configuration manager.</param>
+        /// <param name="serverConfig">The server configuration.</param>
         /// <param name="logger">The logger.</param>
         public LocalizationManager(
-            IServerConfigurationManager configurationManager,
+            IOptionsMonitor<ServerConfiguration> serverConfig,
             ILogger<LocalizationManager> logger)
         {
-            _configurationManager = configurationManager;
+            _serverConfig = serverConfig;
             _logger = logger;
 
-            _configurationManager.ConfigurationUpdated += OnConfigurationUpdated;
+            _serverConfig.OnChange(OnConfigurationUpdated);
         }
 
         /// <summary>
@@ -117,14 +118,19 @@ namespace Emby.Server.Implementations.Localization
             }
         }
 
-        private static void OnConfigurationUpdated(object? sender, EventArgs e)
+        private void OnConfigurationUpdated(ServerConfiguration configuration)
         {
-            if (sender is IServerConfigurationManager configManager)
+            var uiCulture = configuration.UICulture;
+            if (!string.IsNullOrEmpty(uiCulture))
             {
-                var uiCulture = configManager.Configuration.UICulture;
-                if (!string.IsNullOrEmpty(uiCulture))
+                try
                 {
                     CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo(uiCulture);
+                }
+                catch (CultureNotFoundException ex)
+                {
+                    // This runs while the settings are saved, so an exception would make the save fail.
+                    _logger.LogWarning(ex, "The configured language {UICulture} is unknown to this system", uiCulture);
                 }
             }
         }
@@ -385,7 +391,7 @@ namespace Emby.Server.Implementations.Localization
             // Fallback to server default if no country code is specified.
             if (string.IsNullOrEmpty(countryCode))
             {
-                countryCode = _configurationManager.Configuration.MetadataCountryCode;
+                countryCode = _serverConfig.CurrentValue.MetadataCountryCode;
             }
 
             if (_allParentalRatings.TryGetValue(countryCode, out var countryValue))
@@ -625,7 +631,7 @@ namespace Emby.Server.Implementations.Localization
         /// <inheritdoc />
         public string GetServerLocalizedString(string phrase)
         {
-            return GetLocalizedString(phrase, _configurationManager.Configuration.UICulture);
+            return GetLocalizedString(phrase, _serverConfig.CurrentValue.UICulture);
         }
 
         /// <inheritdoc />
@@ -633,7 +639,7 @@ namespace Emby.Server.Implementations.Localization
         {
             if (string.IsNullOrEmpty(culture))
             {
-                culture = _configurationManager.Configuration.UICulture;
+                culture = _serverConfig.CurrentValue.UICulture;
             }
 
             if (string.IsNullOrEmpty(culture))

@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using System.Xml;
 using Jellyfin.Extensions;
 using Jellyfin.LiveTv.Recordings;
-using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
@@ -13,6 +12,7 @@ using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.LiveTv;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -32,11 +32,8 @@ public sealed class RecordingsMetadataManagerTests
         var recordingPath = Path.Combine(_tempDir, "test-recording.ts");
         FileHelper.CreateEmpty(recordingPath);
 
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(c => c.GetConfiguration("livetv"))
-            .Returns(new LiveTvOptions { SaveRecordingNFO = true, SaveRecordingImages = false });
-        config.Setup(c => c.GetConfiguration("xbmcmetadata"))
-            .Returns(new XbmcMetadataOptions());
+        var liveTvOptions = new LiveTvOptions { SaveRecordingNFO = true, SaveRecordingImages = false };
+        var xbmcOptions = new XbmcMetadataOptions();
 
         var libraryManager = new Mock<ILibraryManager>();
         libraryManager
@@ -45,7 +42,8 @@ public sealed class RecordingsMetadataManagerTests
 
         var manager = new RecordingsMetadataManager(
             NullLogger<RecordingsMetadataManager>.Instance,
-            config.Object,
+            Mock.Of<IOptionsMonitor<LiveTvOptions>>(m => m.CurrentValue == liveTvOptions),
+            Mock.Of<IOptionsMonitor<XbmcMetadataOptions>>(m => m.CurrentValue == xbmcOptions),
             libraryManager.Object,
             Mock.Of<ISchedulesDirectService>());
 
@@ -85,9 +83,7 @@ public sealed class RecordingsMetadataManagerTests
         Directory.CreateDirectory(_tempDir);
         var recordingPath = Path.Combine(_tempDir, "test-recording.ts");
 
-        var config = new Mock<IConfigurationManager>();
-        config.Setup(c => c.GetConfiguration("livetv"))
-            .Returns(new LiveTvOptions { SaveRecordingNFO = false, SaveRecordingImages = true });
+        var liveTvOptions = new LiveTvOptions { SaveRecordingNFO = false, SaveRecordingImages = true };
 
         var program = new LiveTvProgram
         {
@@ -102,7 +98,8 @@ public sealed class RecordingsMetadataManagerTests
         var schedulesDirect = new Mock<ISchedulesDirectService>();
         var manager = new RecordingsMetadataManager(
             NullLogger<RecordingsMetadataManager>.Instance,
-            config.Object,
+            Mock.Of<IOptionsMonitor<LiveTvOptions>>(m => m.CurrentValue == liveTvOptions),
+            Mock.Of<IOptionsMonitor<XbmcMetadataOptions>>(),
             libraryManager.Object,
             schedulesDirect.Object);
 

@@ -7,7 +7,6 @@ using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Locking;
 using Jellyfin.Database.Providers.Sqlite;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Model.Configuration;
@@ -15,6 +14,7 @@ using MediaBrowser.Model.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using AudioBook = MediaBrowser.Controller.Entities.AudioBook;
@@ -47,10 +47,7 @@ public sealed class UserDataManagerTests : IDisposable
         var factory = new Mock<IDbContextFactory<JellyfinDbContext>>();
         factory.Setup(f => f.CreateDbContext()).Returns(CreateDbContext);
 
-        var config = new Mock<IServerConfigurationManager>();
-        config.SetupGet(c => c.Configuration).Returns(new ServerConfiguration());
-
-        _userDataManager = new UserDataManager(config.Object, factory.Object);
+        _userDataManager = new UserDataManager(Options.Create(new ServerConfiguration()), factory.Object);
         _user = new User("user", "auth-provider", "reset-provider")
         {
             Id = Guid.NewGuid()
@@ -78,11 +75,9 @@ public sealed class UserDataManagerTests : IDisposable
             MinAudioResumePct = minAudioResumePct,
             MaxAudioResumePct = maxAudioResumePct
         };
-        var configManager = new Mock<IServerConfigurationManager>();
-        configManager.Setup(m => m.Configuration).Returns(config);
 
         return new UserDataManager(
-            configManager.Object,
+            Options.Create(config),
             Mock.Of<IDbContextFactory<JellyfinDbContext>>());
     }
 

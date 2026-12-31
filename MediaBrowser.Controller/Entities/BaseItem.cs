@@ -20,7 +20,6 @@ using Jellyfin.Extensions;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Chapters;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -36,6 +35,7 @@ using MediaBrowser.Model.Library;
 using MediaBrowser.Model.LiveTv;
 using MediaBrowser.Model.MediaInfo;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace MediaBrowser.Controller.Entities
 {
@@ -515,7 +515,9 @@ namespace MediaBrowser.Controller.Entities
 
         public static ILibraryManager LibraryManager { get; set; }
 
-        public static IServerConfigurationManager ConfigurationManager { get; set; }
+        public static IOptions<ServerConfiguration> ServerConfigOptions { get; set; }
+
+        public static IServerApplicationPaths ServerApplicationPaths { get; set; }
 
         public static IProviderManager ProviderManager { get; set; }
 
@@ -570,7 +572,7 @@ namespace MediaBrowser.Controller.Entities
                     if (!string.IsNullOrEmpty(ForcedSortName))
                     {
                         // Run the forced sort name through the same cleaning as auto-generated sort names.
-                        _sortName = GetSortName(ForcedSortName, EnableAlphaNumericSorting, ConfigurationManager.Configuration);
+                        _sortName = GetSortName(ForcedSortName, EnableAlphaNumericSorting, ServerConfigOptions.Value);
                     }
                     else
                     {
@@ -954,7 +956,7 @@ namespace MediaBrowser.Controller.Entities
 
         public virtual string GetInternalMetadataPath()
         {
-            var basePath = ConfigurationManager.ApplicationPaths.InternalMetadataPath;
+            var basePath = ServerApplicationPaths.InternalMetadataPath;
 
             return GetInternalMetadataPath(basePath);
         }
@@ -977,7 +979,7 @@ namespace MediaBrowser.Controller.Entities
         /// <returns>System.String.</returns>
         protected virtual string CreateSortName()
         {
-            return GetSortName(Name, EnableAlphaNumericSorting, ConfigurationManager.Configuration);
+            return GetSortName(Name, EnableAlphaNumericSorting, ServerConfigOptions.Value);
         }
 
         /// <summary>
@@ -1082,7 +1084,7 @@ namespace MediaBrowser.Controller.Entities
         /// <param name="input">The raw filter value from the API.</param>
         /// <returns>The normalized value suitable for comparison against SortName. Casing is preserved; callers requiring case-sensitive matching must handle it themselves.</returns>
         public static string NormalizeSortNameFilter(string input)
-            => ModifySortChunks(ApplySortCharacterRules(input, ConfigurationManager.Configuration));
+            => ModifySortChunks(ApplySortCharacterRules(input, ServerConfigOptions.Value));
 
         /// <summary>
         /// Processes a name by zero-padding numeric chunks to 10 digits for natural sort order,
@@ -1858,7 +1860,7 @@ namespace MediaBrowser.Controller.Entities
 
             if (string.IsNullOrEmpty(lang))
             {
-                lang = ConfigurationManager.Configuration.PreferredMetadataLanguage;
+                lang = ServerConfigOptions.Value.PreferredMetadataLanguage;
             }
 
             return lang;
@@ -1893,7 +1895,7 @@ namespace MediaBrowser.Controller.Entities
 
             if (string.IsNullOrEmpty(lang))
             {
-                lang = ConfigurationManager.Configuration.MetadataCountryCode;
+                lang = ServerConfigOptions.Value.MetadataCountryCode;
             }
 
             return lang;

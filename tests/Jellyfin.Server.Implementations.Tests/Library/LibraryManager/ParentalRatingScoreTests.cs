@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using AutoFixture;
 using AutoFixture.AutoMoq;
 using Emby.Naming.Common;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
@@ -33,8 +33,8 @@ public sealed class ParentalRatingScoreTests : IDisposable
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        fixture.Freeze<Mock<IServerConfigurationManager>>()
-            .Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
+        fixture.Freeze<Mock<IServerApplicationPaths>>()
+            .Setup(p => p.ProgramDataPath).Returns("/data");
         fixture.Freeze<Mock<IItemPersistenceService>>()
             .Setup(p => p.SaveItems(It.IsAny<IReadOnlyList<BaseItem>>(), It.IsAny<CancellationToken>()))
             .Callback<IReadOnlyList<BaseItem>, CancellationToken>((items, _) => _saved.AddRange(items));

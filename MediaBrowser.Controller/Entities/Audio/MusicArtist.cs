@@ -173,7 +173,7 @@ namespace MediaBrowser.Controller.Entities.Audio
         {
             var validName = normalizeName ? GetItemByNameFolderName(name) : name;
 
-            return System.IO.Path.Combine(ConfigurationManager.ApplicationPaths.ArtistsPath, validName);
+            return System.IO.Path.Combine(ServerApplicationPaths.ArtistsPath, validName);
         }
 
         private string GetRebasedPath()

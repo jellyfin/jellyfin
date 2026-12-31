@@ -4,18 +4,19 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Controllers;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Controller.Subtitles;
+using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -125,7 +126,7 @@ public class SubtitleControllerTests
         fileSystem = new Mock<IFileSystem>();
 
         return new SubtitleController(
-            Mock.Of<IServerConfigurationManager>(),
+            Mock.Of<IOptions<EncodingOptions>>(),
             libraryManager.Object,
             Mock.Of<ISubtitleManager>(),
             subtitleEncoder.Object,

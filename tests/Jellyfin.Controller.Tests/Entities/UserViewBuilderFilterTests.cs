@@ -1,8 +1,7 @@
 using System.Linq;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Configuration;
-using Moq;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Jellyfin.Controller.Tests.Entities;
@@ -11,9 +10,7 @@ public class UserViewBuilderFilterTests
 {
     public UserViewBuilderFilterTests()
     {
-        var configManager = new Mock<IServerConfigurationManager>();
-        configManager.Setup(m => m.Configuration).Returns(new ServerConfiguration());
-        BaseItem.ConfigurationManager = configManager.Object;
+        BaseItem.ServerConfigOptions = Options.Create(new ServerConfiguration());
     }
 
     private static Video CreateVideo(string name) => new Video { Name = name };

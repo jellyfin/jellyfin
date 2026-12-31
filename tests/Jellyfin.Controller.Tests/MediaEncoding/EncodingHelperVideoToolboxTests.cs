@@ -162,7 +162,6 @@ public class EncodingHelperVideoToolboxTests
             mediaEncoder.Object,
             Mock.Of<ISubtitleEncoder>(),
             Mock.Of<IConfiguration>(),
-            Mock.Of<IConfigurationManager>(),
             Mock.Of<IPathManager>());
     }
 }

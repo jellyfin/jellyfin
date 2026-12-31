@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Emby.Server.Implementations.Configuration;
 using Emby.Server.Implementations.Serialization;
 using Jellyfin.Networking.Manager;
+using Jellyfin.Server.Configuration;
 using Jellyfin.Server.Extensions;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
@@ -39,7 +40,6 @@ public sealed class SetupServer : IDisposable
     private readonly Func<IServerApplicationHost?> _serverFactory;
     private readonly ILoggerFactory _loggerFactory;
     private readonly IConfiguration _startupConfiguration;
-    private readonly ServerConfigurationManager _configurationManager;
     private static volatile string _currentActivity = StartupActivity.Starting;
     private StartupUiRenderer? _startupUiRenderer;
     private IHost? _startupServer;
@@ -66,9 +66,6 @@ public sealed class SetupServer : IDisposable
         _serverFactory = serverApplicationHostFactory;
         _loggerFactory = loggerFactory;
         _startupConfiguration = startupConfiguration;
-        var xmlSerializer = new MyXmlSerializer();
-        _configurationManager = new ServerConfigurationManager(_applicationPaths, loggerFactory, xmlSerializer);
-        _configurationManager.RegisterConfiguration<NetworkConfigurationFactory>();
     }
 
     internal static ConcurrentQueue<StartupLogTopic>? LogQueue { get; set; } = new();
@@ -96,7 +93,7 @@ public sealed class SetupServer : IDisposable
 
         ThrowIfDisposed();
         var retryAfterValue = TimeSpan.FromSeconds(5);
-        var config = _configurationManager.GetNetworkConfiguration()!;
+        var config = LoadNetworkConfiguration();
         _startupServer?.Dispose();
         _startupServer = Host.CreateDefaultBuilder(["hostBuilder:reloadConfigOnChange=false"])
             .UseConsoleLifetime()
@@ -118,7 +115,7 @@ public sealed class SetupServer : IDisposable
                                 {
                                     var knownBindInterfaces = NetworkManager.GetInterfacesCore(_loggerFactory.CreateLogger<SetupServer>(), config.EnableIPv4, config.EnableIPv6);
                                     knownBindInterfaces = NetworkManager.FilterBindSettings(config, knownBindInterfaces.ToList(), config.EnableIPv4, config.EnableIPv6);
-                                    var bindInterfaces = NetworkManager.GetAllBindInterfaces(_loggerFactory.CreateLogger<NetworkManager>(), false, _configurationManager, knownBindInterfaces, config.EnableIPv4, config.EnableIPv6);
+                                    var bindInterfaces = NetworkManager.GetAllBindInterfaces(_loggerFactory.CreateLogger<NetworkManager>(), false, config, knownBindInterfaces, config.EnableIPv4, config.EnableIPv6);
                                     Extensions.WebHostBuilderExtensions.SetupJellyfinWebServer(
                                         bindInterfaces,
                                         config.InternalHttpPort,
@@ -271,6 +268,41 @@ public sealed class SetupServer : IDisposable
     internal void SoftStop()
     {
         _isUnhealthy = true;
+    }
+
+    /// <summary>
+    /// Loads the network settings the setup server listens with.
+    /// </summary>
+    /// <returns>The network settings.</returns>
+    internal NetworkConfiguration LoadNetworkConfiguration()
+    {
+        var config = ReadUnmigratedNetworkConfiguration() ?? new NetworkConfiguration();
+        _startupConfiguration.GetSection(JellyfinConfigurationConstants.NetworkConfigurationKey).BindOptions(config);
+        return config;
+    }
+
+    /// <summary>
+    /// The setup server starts before the migration that replaces network.xml, so on the first start after an upgrade
+    /// the settings only exist there. Without them it would listen on the default port of all interfaces.
+    /// </summary>
+    private NetworkConfiguration? ReadUnmigratedNetworkConfiguration()
+    {
+        var xmlPath = Path.Combine(_applicationPaths.ConfigurationDirectoryPath, "network.xml");
+        var jsonPath = Path.Combine(_applicationPaths.ConfigurationDirectoryPath, JellyfinConfigurationConstants.NetworkJsonFile);
+        if (File.Exists(jsonPath) || !File.Exists(xmlPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return (NetworkConfiguration?)new MyXmlSerializer().DeserializeFromFile(typeof(NetworkConfiguration), xmlPath);
+        }
+        catch (Exception ex)
+        {
+            _loggerFactory.CreateLogger<SetupServer>().LogWarning(ex, "Failed to read {Path}; using the default network settings", xmlPath);
+            return null;
+        }
     }
 
     private class SetupHealthcheck : IHealthCheck

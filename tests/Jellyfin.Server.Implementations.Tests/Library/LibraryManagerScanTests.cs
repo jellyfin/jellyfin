@@ -5,9 +5,10 @@ using AutoFixture;
 using AutoFixture.AutoMoq;
 using Emby.Naming.Common;
 using Emby.Server.Implementations.ScheduledTasks.Tasks;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Tasks;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using ServerLibraryManager = Emby.Server.Implementations.Library.LibraryManager;
@@ -23,9 +24,9 @@ public class LibraryManagerScanTests
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
+        var serverConfiguration = new ServerConfiguration();
+        fixture.Inject(Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfiguration));
+        fixture.Freeze<Mock<IServerApplicationPaths>>().Setup(p => p.ProgramDataPath).Returns("/data");
         var tasks = fixture.Freeze<Mock<ITaskManager>>();
         var manager = fixture.Create<ServerLibraryManager>();
         typeof(ServerLibraryManager).GetProperty(nameof(ServerLibraryManager.IsScanRunning))!.SetValue(manager, scanRunning);
@@ -41,9 +42,9 @@ public class LibraryManagerScanTests
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
+        var serverConfiguration = new ServerConfiguration();
+        fixture.Inject(Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfiguration));
+        fixture.Freeze<Mock<IServerApplicationPaths>>().Setup(p => p.ProgramDataPath).Returns("/data");
         var tasks = fixture.Freeze<Mock<ITaskManager>>();
         var manager = fixture.Create<ServerLibraryManager>();
 

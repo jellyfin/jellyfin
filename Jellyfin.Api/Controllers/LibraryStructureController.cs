@@ -14,7 +14,6 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.IO;
 using MediaBrowser.Controller.Library;
@@ -43,19 +42,19 @@ public class LibraryStructureController : BaseJellyfinApiController
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStructureController"/> class.
     /// </summary>
-    /// <param name="serverConfigurationManager">Instance of <see cref="IServerConfigurationManager"/> interface.</param>
+    /// <param name="serverApplicationPaths">Instance of <see cref="IServerApplicationPaths"/> interface.</param>
     /// <param name="libraryManager">Instance of <see cref="ILibraryManager"/> interface.</param>
     /// <param name="libraryMonitor">Instance of <see cref="ILibraryMonitor"/> interface.</param>
     /// <param name="directoryService">Instance of <see cref="IDirectoryService"/> interface.</param>
     /// <param name="userManager">Instance of <see cref="IUserManager"/> interface.</param>
     public LibraryStructureController(
-        IServerConfigurationManager serverConfigurationManager,
+        IServerApplicationPaths serverApplicationPaths,
         ILibraryManager libraryManager,
         ILibraryMonitor libraryMonitor,
         IDirectoryService directoryService,
         IUserManager userManager)
     {
-        _appPaths = serverConfigurationManager.ApplicationPaths;
+        _appPaths = serverApplicationPaths;
         _libraryManager = libraryManager;
         _libraryMonitor = libraryMonitor;
         _directoryService = directoryService;

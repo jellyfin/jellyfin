@@ -5,7 +5,6 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.IO;
@@ -17,6 +16,7 @@ using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Providers.Manager;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -471,7 +471,7 @@ namespace Jellyfin.Providers.Tests.Manager
         {
             public TestMetadataService()
                 : base(
-                    Mock.Of<IServerConfigurationManager>(),
+                    Mock.Of<IOptions<MetadataConfiguration>>(),
                     NullLogger<MetadataService<Movie, MovieInfo>>.Instance,
                     Mock.Of<IProviderManager>(),
                     Mock.Of<IFileSystem>(),
@@ -493,7 +493,7 @@ namespace Jellyfin.Providers.Tests.Manager
         {
             public TestItemMetadataService(ILibraryManager libraryManager, IProviderManager providerManager, IItemRepository itemRepository)
                 : base(
-                    Mock.Of<IServerConfigurationManager>(),
+                    Mock.Of<IOptions<MetadataConfiguration>>(),
                     NullLogger<MetadataService<TestItem, ItemLookupInfo>>.Instance,
                     providerManager,
                     Mock.Of<IFileSystem>(),

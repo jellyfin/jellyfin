@@ -85,7 +85,7 @@ namespace MediaBrowser.Controller.Entities
         {
             var validName = normalizeName ? GetItemByNameFolderName(name) : name;
 
-            return System.IO.Path.Combine(ConfigurationManager.ApplicationPaths.GenrePath, validName);
+            return System.IO.Path.Combine(ServerApplicationPaths.GenrePath, validName);
         }
 
         private string GetRebasedPath()

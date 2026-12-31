@@ -8,12 +8,12 @@ using Emby.Server.Implementations.Library.SimilarItems;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Tests.Item;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Configuration;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
@@ -61,13 +61,12 @@ public sealed class MovieSimilarItemsProviderTests : SqliteDbTestFixture
             Seed(context);
         }
 
-        var serverConfigurationManager = new Mock<IServerConfigurationManager>();
-        serverConfigurationManager.Setup(c => c.Configuration).Returns(new ServerConfiguration());
+        var serverConfiguration = new ServerConfiguration();
 
         _provider = new MovieSimilarItemsProvider(
             CreateDbContextFactory(),
             CreateBaseItemRepository(itemTypeLookup),
-            serverConfigurationManager.Object,
+            Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfiguration),
             _libraryManager.Object);
     }
 

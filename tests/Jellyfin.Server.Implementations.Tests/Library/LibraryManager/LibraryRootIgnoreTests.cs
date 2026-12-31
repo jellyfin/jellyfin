@@ -6,7 +6,6 @@ using Emby.Naming.Common;
 using Emby.Server.Implementations.IO;
 using Emby.Server.Implementations.Library;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -67,15 +66,15 @@ public sealed class LibraryRootIgnoreTests : IDisposable
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        var configMock = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configMock.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns(_tempDir);
-        configMock.Setup(c => c.ApplicationPaths.DefaultUserViewsPath).Returns(_userViewsPath);
+        var appPathsMock = fixture.Freeze<Mock<IServerApplicationPaths>>();
+        appPathsMock.Setup(p => p.ProgramDataPath).Returns(_tempDir);
+        appPathsMock.Setup(p => p.DefaultUserViewsPath).Returns(_userViewsPath);
         fixture.Freeze<Mock<IServerApplicationHost>>()
             .Setup(h => h.ExpandVirtualPath(It.IsAny<string>()))
             .Returns<string>(path => path);
         fixture.Inject<IFileSystem>(new ManagedFileSystem(
             NullLogger<ManagedFileSystem>.Instance,
-            configMock.Object.ApplicationPaths,
+            appPathsMock.Object,
             [new MbLinkShortcutHandler()]));
 
         // The same instance LibraryManager hands the roots to must be the one evaluating the rules

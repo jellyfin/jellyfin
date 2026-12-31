@@ -156,7 +156,6 @@ public class EncodingHelperDoviTests
             encoder.Object,
             Mock.Of<ISubtitleEncoder>(),
             Mock.Of<IConfiguration>(),
-            Mock.Of<IConfigurationManager>(),
             Mock.Of<IPathManager>());
     }
 }

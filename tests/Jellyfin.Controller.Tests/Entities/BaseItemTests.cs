@@ -8,7 +8,6 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
@@ -21,6 +20,7 @@ using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
 using MediaBrowser.Model.MediaInfo;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 
@@ -187,9 +187,7 @@ public class BaseItemTests
     [Fact]
     public void SortName_ForcedSortName_IsCleanedLikeAutoSortName()
     {
-        var configManager = new Mock<IServerConfigurationManager>();
-        configManager.Setup(x => x.Configuration).Returns(new ServerConfiguration());
-        BaseItem.ConfigurationManager = configManager.Object;
+        BaseItem.ServerConfigOptions = Options.Create(new ServerConfiguration());
 
         const string Raw = "The Spider-Man: Homecoming";
 

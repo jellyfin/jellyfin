@@ -16,7 +16,7 @@ using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Common.Net;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
@@ -32,14 +32,14 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
         private const string ApiKey = "195003";
         public const string BaseUrl = "https://www.theaudiodb.com/api/v1/json/" + ApiKey;
 
-        private readonly IServerConfigurationManager _config;
+        private readonly IServerApplicationPaths _appPaths;
         private readonly IFileSystem _fileSystem;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly JsonSerializerOptions _jsonOptions = JsonDefaults.Options;
 
-        public AudioDbArtistProvider(IServerConfigurationManager config, IFileSystem fileSystem, IHttpClientFactory httpClientFactory)
+        public AudioDbArtistProvider(IServerApplicationPaths appPaths, IFileSystem fileSystem, IHttpClientFactory httpClientFactory)
         {
-            _config = config;
+            _appPaths = appPaths;
             _fileSystem = fileSystem;
             _httpClientFactory = httpClientFactory;
             Current = this;
@@ -71,7 +71,7 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
             {
                 await EnsureArtistInfo(musicBrainzId, cancellationToken).ConfigureAwait(false);
 
-                var path = GetArtistInfoPath(_config.ApplicationPaths, musicBrainzId);
+                var path = GetArtistInfoPath(_appPaths, musicBrainzId);
 
                 FileStream jsonStream = AsyncFile.OpenRead(path);
                 await using (jsonStream.ConfigureAwait(false))
@@ -168,12 +168,12 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
             if (!string.IsNullOrWhiteSpace(musicBrainzId))
             {
                 await EnsureArtistInfo(musicBrainzId, cancellationToken).ConfigureAwait(false);
-                path = GetArtistInfoPath(_config.ApplicationPaths, musicBrainzId);
+                path = GetArtistInfoPath(_appPaths, musicBrainzId);
             }
             else if (!string.IsNullOrWhiteSpace(audioDbId))
             {
                 await EnsureArtistInfoByAudioDbId(audioDbId, cancellationToken).ConfigureAwait(false);
-                path = GetArtistInfoPath(_config.ApplicationPaths, audioDbId);
+                path = GetArtistInfoPath(_appPaths, audioDbId);
             }
             else
             {
@@ -276,7 +276,7 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
 
         internal async Task EnsureArtistInfo(string musicBrainzId, CancellationToken cancellationToken)
         {
-            var xmlPath = GetArtistInfoPath(_config.ApplicationPaths, musicBrainzId);
+            var xmlPath = GetArtistInfoPath(_appPaths, musicBrainzId);
 
             var fileInfo = _fileSystem.GetFileSystemInfo(xmlPath);
 
@@ -292,12 +292,12 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
         internal async Task DownloadArtistInfo(string musicBrainzId, CancellationToken cancellationToken)
         {
             var url = BaseUrl + "/artist-mb.php?i=" + musicBrainzId;
-            await DownloadArtistInfo(url, GetArtistInfoPath(_config.ApplicationPaths, musicBrainzId), cancellationToken).ConfigureAwait(false);
+            await DownloadArtistInfo(url, GetArtistInfoPath(_appPaths, musicBrainzId), cancellationToken).ConfigureAwait(false);
         }
 
         internal async Task EnsureArtistInfoByAudioDbId(string audioDbId, CancellationToken cancellationToken)
         {
-            var xmlPath = GetArtistInfoPath(_config.ApplicationPaths, audioDbId);
+            var xmlPath = GetArtistInfoPath(_appPaths, audioDbId);
 
             var fileInfo = _fileSystem.GetFileSystemInfo(xmlPath);
 

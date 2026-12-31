@@ -14,7 +14,6 @@ using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -26,6 +25,7 @@ using MediaBrowser.Model.IO;
 using MediaBrowser.Model.Querying;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Emby.Server.Implementations.Library.SimilarItems;
 
@@ -38,7 +38,7 @@ public class SimilarItemsManager : ISimilarItemsManager
     private readonly IServerApplicationPaths _appPaths;
     private readonly ILibraryManager _libraryManager;
     private readonly IFileSystem _fileSystem;
-    private readonly IServerConfigurationManager _serverConfigurationManager;
+    private readonly IOptionsMonitor<ServerConfiguration> _serverConfig;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IItemQueryHelpers _queryHelpers;
     private ISimilarItemsProvider[] _similarItemsProviders = [];
@@ -50,7 +50,7 @@ public class SimilarItemsManager : ISimilarItemsManager
     /// <param name="appPaths">The server application paths.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="fileSystem">The file system.</param>
-    /// <param name="serverConfigurationManager">The server configuration manager.</param>
+    /// <param name="serverConfig">The server configuration.</param>
     /// <param name="dbProvider">The database context factory.</param>
     /// <param name="queryHelpers">The shared item query helpers.</param>
     public SimilarItemsManager(
@@ -58,7 +58,7 @@ public class SimilarItemsManager : ISimilarItemsManager
         IServerApplicationPaths appPaths,
         ILibraryManager libraryManager,
         IFileSystem fileSystem,
-        IServerConfigurationManager serverConfigurationManager,
+        IOptionsMonitor<ServerConfiguration> serverConfig,
         IDbContextFactory<JellyfinDbContext> dbProvider,
         IItemQueryHelpers queryHelpers)
     {
@@ -66,7 +66,7 @@ public class SimilarItemsManager : ISimilarItemsManager
         _appPaths = appPaths;
         _libraryManager = libraryManager;
         _fileSystem = fileSystem;
-        _serverConfigurationManager = serverConfigurationManager;
+        _serverConfig = serverConfig;
         _dbProvider = dbProvider;
         _queryHelpers = queryHelpers;
     }
@@ -326,7 +326,7 @@ public class SimilarItemsManager : ISimilarItemsManager
         });
 
         var itemTypes = new List<BaseItemKind> { BaseItemKind.Movie };
-        if (_serverConfigurationManager.Configuration.EnableExternalContentInSuggestions)
+        if (_serverConfig.CurrentValue.EnableExternalContentInSuggestions)
         {
             itemTypes.Add(BaseItemKind.Trailer);
             itemTypes.Add(BaseItemKind.LiveTvProgram);

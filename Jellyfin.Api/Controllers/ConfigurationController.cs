@@ -3,7 +3,6 @@ using Jellyfin.Api.Helpers;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Branding;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.LiveTv;
@@ -21,15 +20,40 @@ namespace Jellyfin.Api.Controllers;
 [Tags("System")]
 public class ConfigurationController : BaseJellyfinApiController
 {
-    private readonly IServerConfigurationManager _configurationManager;
+    private readonly IWritableOptions<ServerConfiguration> _serverConfig;
+    private readonly IWritableOptions<EncodingOptions> _encodingOptions;
+    private readonly IWritableOptions<NetworkConfiguration> _networkOptions;
+    private readonly IWritableOptions<MetadataConfiguration> _metadataOptions;
+    private readonly IWritableOptions<XbmcMetadataOptions> _xbmcMetadataOptions;
+    private readonly IWritableOptions<LiveTvOptions> _liveTvOptions;
+    private readonly IWritableOptions<BrandingOptions> _brandingOptions;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConfigurationController"/> class.
     /// </summary>
-    /// <param name="configurationManager">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
-    public ConfigurationController(IServerConfigurationManager configurationManager)
+    /// <param name="serverConfig">Instance of the <see cref="IWritableOptions{ServerConfiguration}"/> interface.</param>
+    /// <param name="encodingOptions">Instance of the <see cref="IWritableOptions{EncodingOptions}"/> interface.</param>
+    /// <param name="networkOptions">Instance of the <see cref="IWritableOptions{NetworkConfiguration}"/> interface.</param>
+    /// <param name="metadataOptions">Instance of the <see cref="IWritableOptions{MetadataConfiguration}"/> interface.</param>
+    /// <param name="xbmcMetadataOptions">Instance of the <see cref="IWritableOptions{XbmcMetadataOptions}"/> interface.</param>
+    /// <param name="liveTvOptions">Instance of the <see cref="IWritableOptions{LiveTvOptions}"/> interface.</param>
+    /// <param name="brandingOptions">Instance of the <see cref="IWritableOptions{BrandingOptions}"/> interface.</param>
+    public ConfigurationController(
+        IWritableOptions<ServerConfiguration> serverConfig,
+        IWritableOptions<EncodingOptions> encodingOptions,
+        IWritableOptions<NetworkConfiguration> networkOptions,
+        IWritableOptions<MetadataConfiguration> metadataOptions,
+        IWritableOptions<XbmcMetadataOptions> xbmcMetadataOptions,
+        IWritableOptions<LiveTvOptions> liveTvOptions,
+        IWritableOptions<BrandingOptions> brandingOptions)
     {
-        _configurationManager = configurationManager;
+        _serverConfig = serverConfig;
+        _encodingOptions = encodingOptions;
+        _networkOptions = networkOptions;
+        _metadataOptions = metadataOptions;
+        _xbmcMetadataOptions = xbmcMetadataOptions;
+        _liveTvOptions = liveTvOptions;
+        _brandingOptions = brandingOptions;
     }
 
     /// <summary>
@@ -41,7 +65,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<ServerConfigurationDto> GetConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.Configuration);
+        return ConfigurationMapper.MapToDto(_serverConfig.Value);
     }
 
     /// <summary>
@@ -55,7 +79,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateConfiguration([FromBody, Required] ServerConfigurationDto configuration)
     {
-        _configurationManager.ReplaceConfiguration(ConfigurationMapper.MapToInternal(configuration));
+        Replace(_serverConfig, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -81,7 +105,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<EncodingOptionsDto> GetEncodingConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<EncodingOptions>("encoding"));
+        return ConfigurationMapper.MapToDto(_encodingOptions.Value);
     }
 
     /// <summary>
@@ -95,7 +119,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateEncodingConfiguration([FromBody, Required] EncodingOptionsDto configuration)
     {
-        _configurationManager.SaveConfiguration("encoding", ConfigurationMapper.MapToInternal(configuration));
+        Replace(_encodingOptions, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -108,7 +132,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<NetworkConfigurationDto> GetNetworkConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<NetworkConfiguration>("network"));
+        return ConfigurationMapper.MapToDto(_networkOptions.Value);
     }
 
     /// <summary>
@@ -122,7 +146,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateNetworkConfiguration([FromBody, Required] NetworkConfigurationDto configuration)
     {
-        _configurationManager.SaveConfiguration("network", ConfigurationMapper.MapToInternal(configuration));
+        Replace(_networkOptions, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -135,7 +159,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<MetadataConfigurationDto> GetMetadataConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<MetadataConfiguration>("metadata"));
+        return ConfigurationMapper.MapToDto(_metadataOptions.Value);
     }
 
     /// <summary>
@@ -149,7 +173,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateMetadataConfiguration([FromBody, Required] MetadataConfigurationDto configuration)
     {
-        _configurationManager.SaveConfiguration("metadata", ConfigurationMapper.MapToInternal(configuration));
+        Replace(_metadataOptions, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -162,7 +186,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<XbmcMetadataOptionsDto> GetXbmcMetadataConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<XbmcMetadataOptions>("xbmcmetadata"));
+        return ConfigurationMapper.MapToDto(_xbmcMetadataOptions.Value);
     }
 
     /// <summary>
@@ -176,7 +200,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateXbmcMetadataConfiguration([FromBody, Required] XbmcMetadataOptionsDto configuration)
     {
-        _configurationManager.SaveConfiguration("xbmcmetadata", ConfigurationMapper.MapToInternal(configuration));
+        Replace(_xbmcMetadataOptions, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -189,7 +213,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<LiveTvOptionsDto> GetLiveTvConfiguration()
     {
-        return ConfigurationMapper.MapToDto(_configurationManager.GetConfiguration<LiveTvOptions>("livetv"));
+        return ConfigurationMapper.MapToDto(_liveTvOptions.Value);
     }
 
     /// <summary>
@@ -203,7 +227,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateLiveTvConfiguration([FromBody, Required] LiveTvOptionsDto configuration)
     {
-        _configurationManager.SaveConfiguration("livetv", ConfigurationMapper.MapToInternal(configuration));
+        Replace(_liveTvOptions, ConfigurationMapper.MapToInternal(configuration));
         return NoContent();
     }
 
@@ -216,7 +240,7 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<BrandingOptionsDto> GetBrandingConfiguration()
     {
-        var brandingOptions = _configurationManager.GetConfiguration<BrandingOptions>("branding");
+        var brandingOptions = _brandingOptions.Value;
 
         var brandingOptionsDto = new BrandingOptionsDto
         {
@@ -239,16 +263,29 @@ public class ConfigurationController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public ActionResult UpdateBrandingConfiguration([FromBody, Required] BrandingOptionsDto configuration)
     {
-        // Get the current branding configuration to preserve SplashscreenLocation
-        var currentBranding = _configurationManager.GetConfiguration<BrandingOptions>("branding");
-
-        // Update only the properties from BrandingOptionsDto
-        currentBranding.LoginDisclaimer = configuration.LoginDisclaimer;
-        currentBranding.CustomCss = configuration.CustomCss;
-        currentBranding.SplashscreenEnabled = configuration.SplashscreenEnabled;
-
-        _configurationManager.SaveConfiguration("branding", currentBranding);
+        _brandingOptions.Update(c =>
+        {
+            // Preserve SplashscreenLocation; only update the properties exposed by BrandingOptionsDto.
+            c.LoginDisclaimer = configuration.LoginDisclaimer;
+            c.CustomCss = configuration.CustomCss;
+            c.SplashscreenEnabled = configuration.SplashscreenEnabled;
+        });
 
         return NoContent();
+    }
+
+    private static void Replace<T>(IWritableOptions<T> options, T replacement)
+        where T : class, new()
+    {
+        options.Update(current =>
+        {
+            foreach (var property in typeof(T).GetProperties())
+            {
+                if (property.CanWrite)
+                {
+                    property.SetValue(current, property.GetValue(replacement));
+                }
+            }
+        });
     }
 }

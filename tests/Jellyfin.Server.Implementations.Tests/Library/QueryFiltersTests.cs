@@ -13,7 +13,7 @@ using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Server.Implementations.Tests.Item;
-using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
@@ -23,6 +23,7 @@ using MediaBrowser.Model.Library;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Moq;
 using Xunit;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
@@ -59,10 +60,11 @@ public sealed class QueryFiltersTests : SqliteDbTestFixture
         fixture.Register(() => new NamingOptions());
         fixture.Inject<IItemRepository>(CreateBaseItemRepository(_itemTypeLookup));
         fixture.Inject(new Lazy<IUserViewManager>(() => _userViewManager.Object));
-        var configuration = fixture.Freeze<Mock<IServerConfigurationManager>>();
-        configuration.Setup(c => c.Configuration).Returns(new ServerConfiguration());
-        configuration.Setup(c => c.ApplicationPaths.ProgramDataPath).Returns(_rootDirectory.FullName);
-        configuration.Setup(c => c.ApplicationPaths.DefaultUserViewsPath).Returns(_rootDirectory.FullName);
+        var serverConfiguration = new ServerConfiguration();
+        fixture.Inject(Mock.Of<IOptionsMonitor<ServerConfiguration>>(m => m.CurrentValue == serverConfiguration));
+        var appPaths = fixture.Freeze<Mock<IServerApplicationPaths>>();
+        appPaths.Setup(p => p.ProgramDataPath).Returns(_rootDirectory.FullName);
+        appPaths.Setup(p => p.DefaultUserViewsPath).Returns(_rootDirectory.FullName);
 
         var libraryManager = fixture.Create<ServerLibraryManager>();
         _userRoot = new UserRootFolder
