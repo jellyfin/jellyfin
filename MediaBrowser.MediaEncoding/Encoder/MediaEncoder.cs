@@ -949,6 +949,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
                     var setPtsFilter = string.Create(CultureInfo.InvariantCulture, $"setpts=N/{inputFrameRate:F3}/TB,");
 
+                    // Reinitializing the filter graph on color metadata changes resets the setpts frame counter.
+                    inputArg = "-reinit_filter:v 0 " + inputArg;
                     filterParam = filterParam.Insert(fpsFilterIndex, setPtsFilter);
                 }
                 else
