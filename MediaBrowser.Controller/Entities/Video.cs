@@ -575,6 +575,20 @@ namespace MediaBrowser.Controller.Entities
             return hasChanges;
         }
 
+        /// <summary>
+        /// Gets a value indicating whether an item only survives in the in-memory item cache
+        /// because the folder it was first resolved under no longer exists. This happens when
+        /// a movie folder is briefly resolved as a plain Folder (for example, picked up by the
+        /// real-time monitor while files are still being copied) and that Folder is later
+        /// removed when the folder re-resolves as a Movie, while the alternate version
+        /// resolved under it stays cached. Saving such an item fails with a foreign key
+        /// violation on every scan until the server restarts and the cache clears.
+        /// </summary>
+        /// <param name="item">The item to check.</param>
+        /// <returns><c>true</c> if the item's parent no longer exists; otherwise, <c>false</c>.</returns>
+        internal static bool HasStaleParent(BaseItem item)
+            => !item.ParentId.IsEmpty() && item.GetParent() is null;
+
         private async Task RefreshMetadataForVersions(
             MetadataRefreshOptions options,
             bool copyTitleMetadata,
@@ -585,7 +599,12 @@ namespace MediaBrowser.Controller.Entities
             // before refreshing. This must happen here rather than in RefreshMetadataForOwnedVideo
             // because that method is also used for stacked parts which should keep their resolved type.
             var id = LibraryManager.GetNewItemId(path, GetType());
-            if (LibraryManager.GetItemById(id) is not Video && FileSystem.FileExists(path))
+            var existingVersion = LibraryManager.GetItemById(id) as Video;
+
+            // An existing version whose parent no longer exists is only a stale cache entry:
+            // it was never saved under a usable parent, so re-resolve it like a missing one
+            // instead of saving it as-is and failing with a foreign key violation.
+            if ((existingVersion is null || HasStaleParent(existingVersion)) && FileSystem.FileExists(path))
             {
                 var parentFolder = GetParent() as Folder;
                 var collectionType = LibraryManager.GetContentType(this);
