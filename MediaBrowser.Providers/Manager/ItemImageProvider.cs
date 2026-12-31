@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.Mime;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
@@ -532,6 +531,24 @@ namespace MediaBrowser.Providers.Manager
             return null;
         }
 
+        private static string ResolveImageMimeType(HttpResponseMessage response, string url)
+        {
+            var mimeType = response.Content.Headers.ContentType?.MediaType;
+            if (!MimeTypeUtils.IsGenericBinary(mimeType))
+            {
+                return mimeType;
+            }
+
+            // Providers can return a response without an absolute request uri, so fall back to the candidate url.
+            var uri = response.RequestMessage?.RequestUri;
+            if ((uri is null || !uri.IsAbsoluteUri) && !Uri.TryCreate(url, UriKind.Absolute, out uri))
+            {
+                return MimeTypes.GetMimeType(url);
+            }
+
+            return MimeTypes.GetMimeType(uri.GetLeftPart(UriPartial.Path));
+        }
+
         private bool UpdateMultiImages(BaseItem item, IReadOnlyList<LocalImageInfo> images, ImageType type)
         {
             var changed = false;
@@ -590,15 +607,16 @@ namespace MediaBrowser.Providers.Manager
                         break;
                     }
 
+                    var mimetype = ResolveImageMimeType(response, url);
+                    if (!MimeTypes.IsImage(mimetype))
+                    {
+                        _logger.LogDebug("{Url} returned {MimeType} instead of an image type, ignoring", url, mimetype);
+                        continue;
+                    }
+
                     var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                     await using (stream.ConfigureAwait(false))
                     {
-                        var mimetype = response.Content.Headers.ContentType?.MediaType;
-                        if (mimetype is null || mimetype.Equals(MediaTypeNames.Application.Octet, StringComparison.OrdinalIgnoreCase))
-                        {
-                            mimetype = MimeTypes.GetMimeType(response.RequestMessage.RequestUri.GetLeftPart(UriPartial.Path));
-                        }
-
                         await _providerManager.SaveImage(
                             item,
                             stream,
@@ -722,15 +740,16 @@ namespace MediaBrowser.Providers.Manager
                         }
                     }
 
+                    var mimetype = ResolveImageMimeType(response, url);
+                    if (!MimeTypes.IsImage(mimetype))
+                    {
+                        _logger.LogDebug("{Url} returned {MimeType} instead of an image type, ignoring", url, mimetype);
+                        continue;
+                    }
+
                     var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                     await using (stream.ConfigureAwait(false))
                     {
-                        var mimetype = response.Content.Headers.ContentType?.MediaType;
-                        if (mimetype is null || mimetype.Equals(MediaTypeNames.Application.Octet, StringComparison.OrdinalIgnoreCase))
-                        {
-                            mimetype = MimeTypes.GetMimeType(response.RequestMessage.RequestUri.GetLeftPart(UriPartial.Path));
-                        }
-
                         await _providerManager.SaveImage(
                             item,
                             stream,
