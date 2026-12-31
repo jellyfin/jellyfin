@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Jellyfin.MediaEncoding.Hls.Playlist;
 using Jellyfin.MediaEncoding.Keyframes;
 using Xunit;
@@ -68,7 +69,10 @@ namespace Jellyfin.MediaEncoding.Hls.Tests.Playlist
                 { 3000, MsToTicks(15000), new[] { 3.0, 3.0, 3.0, 3.0, 3.0 } },
                 { 6000, MsToTicks(25000), new[] { 6.0, 6.0, 6.0, 6.0, 1.0 } },
                 { 6000, MsToTicks(20123), new[] { 6.0, 6.0, 6.0, 2.123 } },
-                { 6000, MsToTicks(1234), new[] { 1.234 } }
+                { 6000, MsToTicks(1234), new[] { 1.234 } },
+                { 3000, MsToTicks(1326040), Enumerable.Repeat(3.0, 441).Append(3.04).ToArray() },
+                { 3000, MsToTicks(1326080), Enumerable.Repeat(3.0, 442).Append(0.08).ToArray() },
+                { 6000, MsToTicks(40), new[] { 0.04 } }
             };
 
             return data;
