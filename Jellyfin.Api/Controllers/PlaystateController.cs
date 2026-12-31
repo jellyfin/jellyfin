@@ -10,6 +10,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Streaming;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Session;
 using Microsoft.AspNetCore.Authorization;
@@ -32,6 +33,7 @@ public class PlaystateController : BaseJellyfinApiController
     private readonly ILibraryManager _libraryManager;
     private readonly ISessionManager _sessionManager;
     private readonly ILogger<PlaystateController> _logger;
+    private readonly IStreamCacheManager _streamCacheManager;
     private readonly ITranscodeManager _transcodeManager;
 
     /// <summary>
@@ -42,6 +44,7 @@ public class PlaystateController : BaseJellyfinApiController
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     /// <param name="loggerFactory">Instance of the <see cref="ILoggerFactory"/> interface.</param>
+    /// <param name="streamCacheManager">Instance of the <see cref="IStreamCacheManager"/> interface.</param>
     /// <param name="transcodeManager">Instance of the <see cref="ITranscodeManager"/> interface.</param>
     public PlaystateController(
         IUserManager userManager,
@@ -49,6 +52,7 @@ public class PlaystateController : BaseJellyfinApiController
         ILibraryManager libraryManager,
         ISessionManager sessionManager,
         ILoggerFactory loggerFactory,
+        IStreamCacheManager streamCacheManager,
         ITranscodeManager transcodeManager)
     {
         _userManager = userManager;
@@ -58,6 +62,7 @@ public class PlaystateController : BaseJellyfinApiController
         _logger = loggerFactory.CreateLogger<PlaystateController>();
 
         _transcodeManager = transcodeManager;
+        _streamCacheManager = streamCacheManager;
     }
 
     /// <summary>
@@ -252,6 +257,12 @@ public class PlaystateController : BaseJellyfinApiController
         if (!string.IsNullOrWhiteSpace(playbackStopInfo.PlaySessionId))
         {
             await _transcodeManager.KillTranscodingJobs(User.GetDeviceId()!, playbackStopInfo.PlaySessionId, s => true).ConfigureAwait(false);
+
+            // only the user who requested the stream can end it
+            if (Guid.TryParse(playbackStopInfo.PlaySessionId, out var streamId) && _streamCacheManager.Get(streamId) is { } cached && cached.UserId.Equals(User.GetUserId()))
+            {
+                _streamCacheManager.Remove(streamId);
+            }
         }
 
         playbackStopInfo.SessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);

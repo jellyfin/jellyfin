@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,8 +15,11 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
+using MediaBrowser.Controller.Streaming;
+using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.MediaInfo;
+using MediaBrowser.Model.Session;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -29,6 +34,7 @@ namespace Jellyfin.Api.Tests.Helpers
         private static MediaInfoHelper CreateHelper(
             IMediaSourceManager? mediaSourceManager = null,
             IServerApplicationHost? appHost = null,
+            IStreamProvider[]? streamProviders = null,
             string baseUrl = "")
         {
             var serverConfigurationManager = new Mock<IServerConfigurationManager>();
@@ -44,6 +50,7 @@ namespace Jellyfin.Api.Tests.Helpers
                 serverConfigurationManager.Object,
                 Mock.Of<ILogger<MediaInfoHelper>>(),
                 Mock.Of<INetworkManager>(),
+                streamProviders ?? Array.Empty<IStreamProvider>(),
                 Mock.Of<IDeviceManager>(),
                 appHost ?? Mock.Of<IServerApplicationHost>());
         }
@@ -59,6 +66,84 @@ namespace Jellyfin.Api.Tests.Helpers
                 SupportsDirectStream = true,
                 SupportsTranscoding = true
             };
+        }
+
+        [Fact]
+        public void SetDeviceSpecificData_BookWithProvider_SetsProgressiveTranscodingUrl()
+        {
+            var streamId = Guid.NewGuid();
+            var sourceId = Guid.NewGuid();
+            var source = new MediaSourceInfo { Id = sourceId.ToString("N", CultureInfo.InvariantCulture), Protocol = MediaProtocol.File, Path = "/books/a.pdf" };
+            SetBookData(CreateHelper(streamProviders: [CreateProvider(PlayMethod.Transcode, "cbz")]), source, streamId);
+
+            Assert.True(source.SupportsDirectPlay);
+            Assert.False(source.SupportsDirectStream);
+            Assert.True(source.SupportsTranscoding);
+            Assert.Equal("cbz", source.TranscodingContainer);
+            Assert.Equal($"/Stream/Progressive?streamId={streamId:N}&sourceId={sourceId:N}", source.TranscodingUrl);
+        }
+
+        [Fact]
+        public void SetDeviceSpecificData_BookWithoutProvider_LeavesTranscodingUnset()
+        {
+            var source = new MediaSourceInfo { Id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture), Protocol = MediaProtocol.File, Path = "/books/a.epub" };
+            SetBookData(CreateHelper(streamProviders: [CreateProvider(PlayMethod.Transcode, "zip")]), source, Guid.NewGuid());
+
+            Assert.False(source.SupportsTranscoding);
+            Assert.Null(source.TranscodingUrl);
+            Assert.Null(source.TranscodingContainer);
+        }
+
+        [Fact]
+        public void SetDeviceSpecificData_BookDirectStreamAndTranscodeProviders_PrefersDirectStream()
+        {
+            var source = new MediaSourceInfo { Id = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture), Protocol = MediaProtocol.File, Path = "/books/a.cbr" };
+            SetBookData(CreateHelper(streamProviders: [CreateProvider(PlayMethod.Transcode, "pdf"), CreateProvider(PlayMethod.DirectStream, "cbz")]), source, Guid.NewGuid());
+
+            Assert.True(source.SupportsDirectStream);
+            Assert.True(source.SupportsTranscoding);
+            Assert.Equal("cbz", source.TranscodingContainer);
+        }
+
+        private static IStreamProvider CreateProvider(PlayMethod playMethod, string container)
+        {
+            var provider = new Mock<IStreamProvider>();
+
+            provider.Setup(p => p.Supports(It.IsAny<BaseItem>(), It.Is<TranscodingProfile>(t => t.Container == container), playMethod)).Returns(true);
+            return provider.Object;
+        }
+
+        private static void SetBookData(MediaInfoHelper helper, MediaSourceInfo source, Guid streamId)
+        {
+            var profile = new DeviceProfile
+            {
+                TranscodingProfiles =
+                [
+                    new TranscodingProfile { Type = DlnaProfileType.Book, Container = "pdf", Context = EncodingContext.Streaming },
+                    new TranscodingProfile { Type = DlnaProfileType.Book, Container = "cbz", Context = EncodingContext.Streaming }
+                ]
+            };
+
+            helper.SetDeviceSpecificData(
+                new Book { Path = source.Path },
+                source,
+                profile,
+                new ClaimsPrincipal(new ClaimsIdentity()),
+                maxBitrate: null,
+                startTimeTicks: 0,
+                mediaSourceId: source.Id,
+                audioStreamIndex: null,
+                subtitleStreamIndex: null,
+                maxAudioChannels: null,
+                playSessionId: streamId.ToString("N", CultureInfo.InvariantCulture),
+                userId: Guid.Empty,
+                enableDirectPlay: true,
+                enableDirectStream: true,
+                enableTranscoding: true,
+                allowVideoStreamCopy: true,
+                allowAudioStreamCopy: true,
+                alwaysBurnInSubtitleWhenTranscoding: false,
+                ipAddress: IPAddress.Loopback);
         }
 
         [Fact]
