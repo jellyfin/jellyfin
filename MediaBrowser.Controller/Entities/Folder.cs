@@ -401,6 +401,46 @@ namespace MediaBrowser.Controller.Entities
             }
         }
 
+        // Decide before creating or updating a replacement. Deleting just the old
+        // primary later is not the only way a scan can change version ownership.
+        internal static HashSet<string> GetRetainedAlternatePaths(
+            IEnumerable<Video> primaries,
+            IEnumerable<BaseItem> resolved)
+        {
+            HashSet<string> present = null;
+            HashSet<string> retained = null;
+            foreach (var primary in primaries)
+            {
+                if (primary.PrimaryVersionId.HasValue || !primary.OwnerId.IsEmpty()
+                    || primary.LocalAlternateVersions is not { Length: > 0 } || string.IsNullOrEmpty(primary.Path))
+                {
+                    continue;
+                }
+
+                if (present is null)
+                {
+                    present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var child in resolved)
+                    {
+                        present.Add(child.Path);
+                        if (child is Video video)
+                        {
+                            present.UnionWith(video.LocalAlternateVersions ?? []);
+                        }
+                    }
+                }
+
+                // A present path may legitimately change type or become an alternate.
+                if (!present.Contains(primary.Path))
+                {
+                    retained ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    retained.UnionWith(primary.LocalAlternateVersions);
+                }
+            }
+
+            return retained;
+        }
+
         private static bool IsLibraryFolderAccessible(IDirectoryService directoryService, BaseItem item, bool checkCollection)
         {
             if (!checkCollection && (item is BoxSet || string.Equals(item.FileNameWithoutExtension, "collections", StringComparison.OrdinalIgnoreCase)))
@@ -483,8 +523,19 @@ namespace MediaBrowser.Controller.Entities
 
                 cancellationToken.ThrowIfCancellationRequested();
 
+                var retainedPaths = GetRetainedAlternatePaths(
+                    currentChildren.Values.OfType<Video>().Where(v => v.LocalAlternateVersions is { Length: > 0 }
+                        && v.IsFileProtocol && !LibraryManager.GetLibraryOptions(v).RemoveMissingItemsAutomatically),
+                    nonCachedChildren);
+
                 foreach (var child in nonCachedChildren)
                 {
+                    if (retainedPaths is not null && child is Video candidate
+                        && (retainedPaths.Contains(candidate.Path) || retainedPaths.Overlaps(candidate.LocalAlternateVersions ?? [])))
+                    {
+                        continue;
+                    }
+
                     if (!IsLibraryFolderAccessible(directoryService, child, allowRemoveRoot))
                     {
                         // Preserve inaccessible items so they aren't treated as removed.
@@ -571,6 +622,23 @@ namespace MediaBrowser.Controller.Entities
                             if (!string.IsNullOrEmpty(item.Path) && alternateVersionPaths.Contains(item.Path))
                             {
                                 Logger.LogDebug("Item path matches an alternate version, skipping deletion: {Path}", item.Path);
+                                continue;
+                            }
+                        }
+
+                        if (item.IsFileProtocol)
+                        {
+                            if (!LibraryManager.GetLibraryOptions(item).RemoveMissingItemsAutomatically)
+                            {
+                                validChildren.Add(item);
+                                continue;
+                            }
+
+                            var libraryRoot = item.GetTopParent()?.Path;
+                            if (!LibraryManager.CanRemoveMissingItem(item.Path, libraryRoot))
+                            {
+                                Logger.LogWarning("Keeping missing item {Path}: library root is unavailable", item.Path);
+                                validChildren.Add(item);
                                 continue;
                             }
                         }

@@ -22,6 +22,35 @@ public partial class ManagedFileSystemTests
     }
 
     [Fact]
+    public void HasDirectoryEntries_EmptyMountIsProtectedUntilPopulated()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            Assert.False(_sut.HasDirectoryEntries(directory.FullName));
+            directory.CreateSubdirectory("remaining");
+            Assert.True(_sut.HasDirectoryEntries(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HasDirectoryEntries_MissingRootIsUnavailable()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Assert.False(_sut.HasDirectoryEntries(path));
+    }
+
+    [Fact]
+    public void HasDirectoryEntries_InvalidPathExceptionIsUnavailable()
+    {
+        Assert.False(_sut.HasDirectoryEntries("\0"));
+    }
+
+    [Fact]
     public void MoveDirectory_SameFileSystem_Correct()
         => MoveDirectoryInternal();
 

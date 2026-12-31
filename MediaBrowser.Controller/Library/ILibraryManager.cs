@@ -54,6 +54,21 @@ namespace MediaBrowser.Controller.Library
         bool IsScanRunning { get; }
 
         /// <summary>
+        /// Determines whether a missing item belongs to a populated library root.
+        /// </summary>
+        /// <param name="path">The missing item's path.</param>
+        /// <param name="libraryRoot">The containing library root.</param>
+        /// <returns>Whether the item may be removed.</returns>
+        bool CanRemoveMissingItem(string? path, string? libraryRoot);
+
+        /// <summary>
+        /// Determines whether a library root has at least one accessible entry.
+        /// </summary>
+        /// <param name="libraryRoot">The library root.</param>
+        /// <returns>Whether the root is available.</returns>
+        bool IsLibraryRootAvailable(string? libraryRoot);
+
+        /// <summary>
         /// Resolves the path.
         /// </summary>
         /// <param name="fileInfo">The file information.</param>
@@ -740,6 +755,12 @@ namespace MediaBrowser.Controller.Library
         Task AddVirtualFolder(string name, CollectionTypeOptions? collectionType, LibraryOptions options, bool refreshLibrary);
 
         Task RemoveVirtualFolder(string name, bool refreshLibrary);
+
+        /// <summary>
+        /// Retires the old definition after a library rename changes its identifier.
+        /// </summary>
+        /// <param name="folder">The library whose definition was removed.</param>
+        void RetireRenamedVirtualFolder(CollectionFolder folder);
 
         void AddMediaPath(string virtualFolderName, MediaPathInfo mediaPath);
 

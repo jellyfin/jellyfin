@@ -49,6 +49,13 @@ public class ItemPersistenceService : IItemPersistenceService
 
     /// <inheritdoc />
     public void DeleteItem(params IReadOnlyList<Guid> ids)
+        => DeleteItems(ids, includeAncestors: true);
+
+    /// <inheritdoc />
+    public void DeleteRenamedCollectionFolder(Guid id)
+        => DeleteItems([id], includeAncestors: false);
+
+    private void DeleteItems(IReadOnlyList<Guid> ids, bool includeAncestors)
     {
         if (ids is null || ids.Count == 0 || ids.Any(f => f.Equals(BaseItemRepository.PlaceholderId)))
         {
@@ -60,7 +67,11 @@ public class ItemPersistenceService : IItemPersistenceService
 
         var date = (DateTime?)DateTime.UtcNow;
 
-        var descendantIds = DescendantQueryHelper.GetOwnedDescendantIdsBatch(context, ids);
+        // A collection appears in the ancestor index of its media even when another
+        // folder owns it. A rename must only follow actual parent and owner links.
+        var descendantIds = includeAncestors
+            ? DescendantQueryHelper.GetOwnedDescendantIdsBatch(context, ids)
+            : new HashSet<Guid>();
         foreach (var id in ids)
         {
             descendantIds.Add(id);

@@ -18,6 +18,12 @@ public interface IItemPersistenceService
     void DeleteItem(params IReadOnlyList<Guid> ids);
 
     /// <summary>
+    /// Removes a renamed collection's old definition without deleting media by library membership.
+    /// </summary>
+    /// <param name="id">The previous collection folder identifier.</param>
+    void DeleteRenamedCollectionFolder(Guid id);
+
+    /// <summary>
     /// Saves items to the database.
     /// </summary>
     /// <param name="items">The items to save.</param>
