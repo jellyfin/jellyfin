@@ -254,6 +254,7 @@
  - [klizas](https://github.com/klizas)
  - [p27ZuH6CNAdzr](https://github.com/p27ZuH6CNAdzr)
  - [mysticalsoap](https://github.com/mysticalsoap)
+ - [menes97](https://github.com/menes97)
  - [LoicBl0ndeau](https://github.com/LoicBl0ndeau)
  - [tiagonleal](https://github.com/tiagonleal)
  - [pcc0x](https://github.com/pcc0x)
