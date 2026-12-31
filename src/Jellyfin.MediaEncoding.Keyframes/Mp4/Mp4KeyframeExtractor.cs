@@ -36,6 +36,8 @@ public static class Mp4KeyframeExtractor
     private const uint GroupingRap = 0x72617020; // "rap "
     private const uint GroupingSync = 0x73796E63; // sync
 
+    private const uint NormalMediaRate = 0x00010000; // 1.0 as a 16.16 fixed point number
+
     /// <summary>
     /// Extracts the keyframes in ticks from the sample tables of the first video track.
     /// </summary>
@@ -138,12 +140,15 @@ public static class Mp4KeyframeExtractor
         // Partial sync samples and random access point groups add keyframes that are not listed in the sync sample table.
         if (TryFindBox(stream, stbl.PayloadStart, stbl.End, BoxStps, out _)
             || HasRandomAccessGroups(stream, stbl)
-            || !TryReadEditList(stream, trak, out var mediaTime, out var emptyDuration, out var hasMediaEdit)
+            || !TryReadEditList(stream, trak, out var mediaTime, out var editDuration, out var emptyDuration, out var hasMediaEdit)
             || !TryReadOptionalTable(stream, stbl, BoxCtts, 8, out var ctts, out _)
             || !TryReadOptionalTable(stream, stbl, BoxStss, 4, out var stss, out var hasSyncTable))
         {
             return false;
         }
+
+        // The end is relative to the media time in the edit list, so it has to be calculated before the media time is moved to a frame.
+        var editEnd = hasMediaEdit ? mediaTime + Rescale(editDuration, movieTimescale, mediaTimescale) : Int128.MaxValue;
 
         // With an edit list ffmpeg moves the first presented frame to the start of the edit,
         // even if the edit starts between two frames.
@@ -160,18 +165,17 @@ public static class Mp4KeyframeExtractor
         var startOffsetTicks = ScaleToTicks(emptyDuration, movieTimescale);
         foreach (var time in times)
         {
-            // Keyframes before the start of the edit are not presented.
-            var ticks = ScaleToTicks(time - mediaTime, mediaTimescale) + startOffsetTicks;
-            if (ticks >= 0)
+            // Keyframes before the start or at or after the end of the edit are not presented.
+            if (time >= mediaTime && time < editEnd)
             {
-                keyframes.Add(ticks);
+                keyframes.Add(ScaleToTicks(time - mediaTime, mediaTimescale) + startOffsetTicks);
             }
         }
 
         keyframes.Sort();
         mediaDurationTicks = ScaleToTicks(mediaDuration, mediaTimescale);
-        isUnsupported = false;
-        return keyframes.Count > 0;
+        isUnsupported = keyframes.Count == 0;
+        return !isUnsupported;
     }
 
     /// <summary>
@@ -292,11 +296,12 @@ public static class Mp4KeyframeExtractor
 
     /// <summary>
     /// Reads the edit list of a track.
-    /// Only the usual layout is handled: any number of leading empty edits followed by one edit that presents the media.
+    /// Only the usual layout is handled: any number of leading empty edits followed by one edit that presents the media at normal speed.
     /// </summary>
-    private static bool TryReadEditList(Stream stream, Box trak, out long mediaTime, out long emptyDuration, out bool hasMediaEdit)
+    private static bool TryReadEditList(Stream stream, Box trak, out long mediaTime, out long editDuration, out long emptyDuration, out bool hasMediaEdit)
     {
         mediaTime = 0;
+        editDuration = 0;
         emptyDuration = 0;
         hasMediaEdit = false;
 
@@ -313,7 +318,7 @@ public static class Mp4KeyframeExtractor
 
         for (var i = 0; i < entryCount; i++)
         {
-            ReadEdit(stream, isVersion1, out var segmentDuration, out var entryMediaTime);
+            ReadEdit(stream, isVersion1, out var segmentDuration, out var entryMediaTime, out var mediaRate);
 
             // Nothing may follow the edit that presents the media.
             if (hasMediaEdit || entryMediaTime < -1 || segmentDuration < 0)
@@ -328,8 +333,15 @@ public static class Mp4KeyframeExtractor
             }
             else
             {
+                // An edit without a duration or with a different playback rate is not handled.
+                if (segmentDuration == 0 || mediaRate != NormalMediaRate)
+                {
+                    return false;
+                }
+
                 hasMediaEdit = true;
                 mediaTime = entryMediaTime;
+                editDuration = segmentDuration;
             }
         }
 
@@ -363,9 +375,9 @@ public static class Mp4KeyframeExtractor
     }
 
     /// <summary>
-    /// Reads the duration and the media time of the next edit list entry.
+    /// Reads the duration, the media time and the media rate of the next edit list entry.
     /// </summary>
-    private static void ReadEdit(Stream stream, bool isVersion1, out long segmentDuration, out long mediaTime)
+    private static void ReadEdit(Stream stream, bool isVersion1, out long segmentDuration, out long mediaTime, out uint mediaRate)
     {
         Span<byte> buffer = stackalloc byte[20];
         if (isVersion1)
@@ -373,12 +385,14 @@ public static class Mp4KeyframeExtractor
             stream.ReadExactly(buffer);
             segmentDuration = BinaryPrimitives.ReadInt64BigEndian(buffer);
             mediaTime = BinaryPrimitives.ReadInt64BigEndian(buffer[8..]);
+            mediaRate = BinaryPrimitives.ReadUInt32BigEndian(buffer[16..]);
         }
         else
         {
             stream.ReadExactly(buffer[..12]);
             segmentDuration = BinaryPrimitives.ReadUInt32BigEndian(buffer);
             mediaTime = BinaryPrimitives.ReadInt32BigEndian(buffer[4..]);
+            mediaRate = BinaryPrimitives.ReadUInt32BigEndian(buffer[8..]);
         }
     }
 
@@ -540,6 +554,14 @@ public static class Mp4KeyframeExtractor
     private static long ScaleToTicks(long value, long timescale)
     {
         return (long)((Int128)value * TimeSpan.TicksPerSecond / timescale);
+    }
+
+    /// <summary>
+    /// Converts a value between timescales, rounded to the nearest unit like ffmpeg does.
+    /// </summary>
+    private static Int128 Rescale(long value, long fromTimescale, long toTimescale)
+    {
+        return (((Int128)value * toTimescale) + (fromTimescale / 2)) / fromTimescale;
     }
 
     /// <summary>

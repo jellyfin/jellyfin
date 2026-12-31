@@ -104,6 +104,55 @@ public class Mp4KeyframeExtractorTests
         Assert.Equal([1_000_000, 5_000_000], result.KeyframeTicks);
     }
 
+    [Theory]
+    [InlineData(240u, new long[] { 0 })] // Ends at 400, exactly where the second keyframe is presented.
+    [InlineData(241u, new long[] { 0, 4_000_000 })]
+    [InlineData(480u, new long[] { 0, 4_000_000 })]
+    [InlineData(481u, new long[] { 0, 4_000_000, 8_000_000 })]
+    public void GetKeyframeData_EditEndsBeforeMedia_DropsKeyframesAfterEnd(uint duration, long[] expected)
+    {
+        var elst = FullBox("elst", 0, U32(1), U32(duration), U32(0), U32(0x00010000));
+
+        var result = Extract(Movie(VideoTrack(_stts, _stss, null, elst)));
+
+        Assert.Equal(expected, result.KeyframeTicks);
+    }
+
+    [Fact]
+    public void GetKeyframeData_EditTrimsBothEnds_EndIsRelativeToMediaTime()
+    {
+        // The empty edit delays the track by 0.5 seconds and the media is presented from 350 to 800.
+        // The end is not affected by the start moving to the first frame at 400.
+        var elst = FullBox("elst", 0, U32(2), U32(300), U32(uint.MaxValue), U32(0x00010000), U32(270), U32(350), U32(0x00010000));
+
+        var result = Extract(Movie(VideoTrack(_stts, _stss, null, elst)));
+
+        Assert.Equal([5_000_000], result.KeyframeTicks);
+    }
+
+    [Theory]
+    [InlineData(0x00000000u)]
+    [InlineData(0x00008000u)]
+    [InlineData(0x00020000u)]
+    public void GetKeyframeData_UnsupportedMediaRate_ReturnsNoKeyframes(uint mediaRate)
+    {
+        var version0 = FullBox("elst", 0, U32(1), U32(600), U32(0), U32(mediaRate));
+        var version1 = FullBox("elst", 1, U32(1), U64(600), U64(0), U32(mediaRate));
+
+        Assert.Empty(Extract(Movie(VideoTrack(_stts, _stss, null, version0))).KeyframeTicks);
+        Assert.Empty(Extract(Movie(VideoTrack(_stts, _stss, null, version1))).KeyframeTicks);
+    }
+
+    [Fact]
+    public void GetKeyframeData_EditWithoutDuration_ReturnsNoKeyframes()
+    {
+        var elst = FullBox("elst", 0, U32(1), U32(0), U32(0), U32(0x00010000));
+
+        var result = Extract(Movie(VideoTrack(_stts, _stss, null, elst)));
+
+        Assert.Empty(result.KeyframeTicks);
+    }
+
     [Fact]
     public void GetKeyframeData_NoSyncSampleTable_ReturnsEverySample()
     {
