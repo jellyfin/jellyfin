@@ -17,6 +17,7 @@
     <Project Path="src/Jellyfin.MediaEncoding.Hls/Jellyfin.MediaEncoding.Hls.csproj" />
     <Project Path="src/Jellyfin.MediaEncoding.Keyframes/Jellyfin.MediaEncoding.Keyframes.csproj" />
     <Project Path="src/Jellyfin.Networking/Jellyfin.Networking.csproj" />
+    <Project Path="src/Jellyfin.Scanner/Jellyfin.Scanner.csproj" />
   </Folder>
   <Folder Name="/src/Jellyfin.Database/">
     <File Path="src/Jellyfin.Database/readme.md" />
@@ -37,6 +38,7 @@
     <Project Path="tests/Jellyfin.Naming.Tests/Jellyfin.Naming.Tests.csproj" />
     <Project Path="tests/Jellyfin.Networking.Tests/Jellyfin.Networking.Tests.csproj" />
     <Project Path="tests/Jellyfin.Providers.Tests/Jellyfin.Providers.Tests.csproj" />
+    <Project Path="tests/Jellyfin.Scanner.Tests/Jellyfin.Scanner.Tests.csproj" />
     <Project Path="tests/Jellyfin.Server.Implementations.Tests/Jellyfin.Server.Implementations.Tests.csproj" />
     <Project Path="tests/Jellyfin.Server.Integration.Tests/Jellyfin.Server.Integration.Tests.csproj" />
     <Project Path="tests/Jellyfin.Server.Tests/Jellyfin.Server.Tests.csproj" />

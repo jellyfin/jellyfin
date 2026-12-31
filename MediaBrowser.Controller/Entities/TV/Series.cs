@@ -8,7 +8,6 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
-using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -24,7 +23,7 @@ namespace MediaBrowser.Controller.Entities.TV
     /// <summary>
     /// Class Series.
     /// </summary>
-    public class Series : Folder, IHasTrailers, IHasDisplayOrder, IHasLookupInfo<SeriesInfo>, IMetadataContainer, ISupportsBoxSetGrouping
+    public class Series : Folder, IHasTrailers, IHasDisplayOrder, IHasLookupInfo<SeriesInfo>, ISupportsBoxSetGrouping
     {
         public Series()
         {
@@ -328,85 +327,6 @@ namespace MediaBrowser.Controller.Entities.TV
             // When this happens, remove the duplicate from season 0
 
             return allEpisodes.DistinctBy(i => i.Id).Reverse();
-        }
-
-        public async Task RefreshAllMetadata(MetadataRefreshOptions refreshOptions, IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            Children = null; // invalidate cached children.
-
-            try
-            {
-                await RefreshAllMetadataInternal(refreshOptions, progress, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                ReleaseCachedChildren();
-            }
-        }
-
-        private async Task RefreshAllMetadataInternal(MetadataRefreshOptions refreshOptions, IProgress<double> progress, CancellationToken cancellationToken)
-        {
-            // Refresh bottom up, seasons and episodes first, then the series
-            var items = GetRecursiveChildren();
-
-            var totalItems = items.Count;
-            var numComplete = 0;
-
-            // Refresh seasons
-            foreach (var item in items)
-            {
-                if (item is not Season)
-                {
-                    continue;
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (refreshOptions.RefreshItem(item))
-                {
-                    await item.RefreshMetadata(refreshOptions, cancellationToken).ConfigureAwait(false);
-                }
-
-                numComplete++;
-                double percent = numComplete;
-                percent /= totalItems;
-                progress.Report(percent * 100);
-            }
-
-            // Refresh episodes and other children
-            foreach (var item in items)
-            {
-                if (item is Season)
-                {
-                    continue;
-                }
-
-                cancellationToken.ThrowIfCancellationRequested();
-
-                bool skipItem = item is Episode episode
-                    && refreshOptions.MetadataRefreshMode != MetadataRefreshMode.FullRefresh
-                    && !refreshOptions.ReplaceAllMetadata
-                    && episode.IsMissingEpisode
-                    && episode.LocationType == LocationType.Virtual
-                    && episode.PremiereDate.HasValue
-                    && (DateTime.UtcNow - episode.PremiereDate.Value).TotalDays > 30;
-
-                if (!skipItem)
-                {
-                    if (refreshOptions.RefreshItem(item))
-                    {
-                        await item.RefreshMetadata(refreshOptions, cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                numComplete++;
-                double percent = numComplete;
-                percent /= totalItems;
-                progress.Report(percent * 100);
-            }
-
-            refreshOptions = new MetadataRefreshOptions(refreshOptions);
-            await ProviderManager.RefreshSingleItem(this, refreshOptions, cancellationToken).ConfigureAwait(false);
         }
 
         public List<BaseItem> GetSeasonEpisodes(Season parentSeason, User user, DtoOptions options, bool shouldIncludeMissingEpisodes)

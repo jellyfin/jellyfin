@@ -1,47 +1,37 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Trickplay;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Tasks;
-using Microsoft.Extensions.Logging;
 
 namespace MediaBrowser.Providers.Trickplay;
 
 /// <summary>
-/// Class TrickplayImagesTask.
+/// Queues the generation of trickplay images for all videos.
 /// </summary>
 public class TrickplayImagesTask : IScheduledTask
 {
-    private const int QueryPageLimit = 100;
-
-    private readonly ILogger<TrickplayImagesTask> _logger;
     private readonly ILibraryManager _libraryManager;
+    private readonly IPostProcessingQueue _queue;
     private readonly ILocalizationManager _localization;
-    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayImagesTask"/> class.
     /// </summary>
-    /// <param name="logger">The logger.</param>
     /// <param name="libraryManager">The library manager.</param>
+    /// <param name="queue">The post-processing queue.</param>
     /// <param name="localization">The localization manager.</param>
-    /// <param name="trickPlayManager">The trick play manager.</param>
-    public TrickplayImagesTask(
-        ILogger<TrickplayImagesTask> logger,
-        ILibraryManager libraryManager,
-        ILocalizationManager localization,
-        ITrickplayManager trickPlayManager)
+    public TrickplayImagesTask(ILibraryManager libraryManager, IPostProcessingQueue queue, ILocalizationManager localization)
     {
         _libraryManager = libraryManager;
-        _logger = logger;
+        _queue = queue;
         _localization = localization;
-        _trickPlayManager = trickPlayManager;
     }
 
     /// <inheritdoc />
@@ -70,50 +60,18 @@ public class TrickplayImagesTask : IScheduledTask
     }
 
     /// <inheritdoc />
-    public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        var query = new InternalItemsQuery
+        var videoIds = _libraryManager.GetItemIds(new InternalItemsQuery
         {
             MediaTypes = [MediaType.Video],
             SourceTypes = [SourceType.Library],
             IsVirtualItem = false,
             IsFolder = false,
             Recursive = true,
-            IncludeOwnedItems = true,
-            Limit = QueryPageLimit
-        };
+            IncludeOwnedItems = true
+        });
 
-        var numberOfVideos = _libraryManager.GetCount(query);
-
-        var startIndex = 0;
-        var numComplete = 0;
-
-        while (startIndex < numberOfVideos)
-        {
-            query.StartIndex = startIndex;
-            var videos = _libraryManager.GetItemList(query).OfType<Video>();
-
-            foreach (var video in videos)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                try
-                {
-                    var libraryOptions = _libraryManager.GetLibraryOptions(video);
-                    await _trickPlayManager.RefreshTrickplayDataAsync(video, false, libraryOptions, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error creating trick play files for {ItemName}", video.Name);
-                }
-
-                numComplete++;
-                progress.Report(100d * numComplete / numberOfVideos);
-            }
-
-            startIndex += QueryPageLimit;
-        }
-
-        progress.Report(100);
+        return _queue.BackfillAsync(PostProcessingJobTypes.Trickplay, videoIds, progress, -20, cancellationToken);
     }
 }

@@ -248,7 +248,7 @@ namespace MediaBrowser.Providers.Manager
                     }
                 }
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
@@ -259,6 +259,23 @@ namespace MediaBrowser.Providers.Manager
                 _logger.LogError(ex, "Error in {Provider} for {Item}", provider.Name, item.Path ?? item.Name);
             }
         }
+
+        /// <summary>
+        /// Gets the images that an online provider offers for an item, the preferred language first.
+        /// </summary>
+        /// <param name="item">The item.</param>
+        /// <param name="provider">The provider.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The images.</returns>
+        protected virtual Task<IEnumerable<RemoteImageInfo>> GetAvailableImagesAsync(BaseItem item, IRemoteImageProvider provider, CancellationToken cancellationToken)
+            => _providerManager.GetAvailableRemoteImages(
+                item,
+                new RemoteImageQuery(provider.Name)
+                {
+                    IncludeAllLanguages = true,
+                    IncludeDisabledProviders = false,
+                },
+                cancellationToken);
 
         /// <summary>
         /// Refreshes from a remote provider.
@@ -298,14 +315,7 @@ namespace MediaBrowser.Providers.Manager
 
                 _logger.LogDebug("Running {Provider} for {Item}", provider.GetType().Name, item.Path ?? item.Name);
 
-                var images = await _providerManager.GetAvailableRemoteImages(
-                    item,
-                    new RemoteImageQuery(provider.Name)
-                    {
-                        IncludeAllLanguages = true,
-                        IncludeDisabledProviders = false,
-                    },
-                    cancellationToken).ConfigureAwait(false);
+                var images = await GetAvailableImagesAsync(item, provider, cancellationToken).ConfigureAwait(false);
 
                 var list = images.ToList();
                 int minWidth;
@@ -333,7 +343,7 @@ namespace MediaBrowser.Providers.Manager
                 var listWithNoLangFirst = list.OrderByDescending(i => string.IsNullOrEmpty(i.Language));
                 await DownloadMultiImages(item, ImageType.Backdrop, refreshOptions, backdropLimit, provider, result, listWithNoLangFirst, minWidth, cancellationToken).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }

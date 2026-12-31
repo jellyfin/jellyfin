@@ -54,6 +54,22 @@ public interface IJellyfinDatabaseProvider
     Task RefreshStatistics(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
+    /// If supported this should prepare the database for a long run of large writes, such as library scans. The run is
+    /// ended by <see cref="EndBulkWritesAsync"/>; a run does not start again before that.
+    /// </summary>
+    void BeginBulkWrites()
+    {
+    }
+
+    /// <summary>
+    /// If supported this should end what <see cref="BeginBulkWrites"/> started. The caller
+    /// does not wait for the task, so the work it does must not hold up other users of the database, and it must not
+    /// fail.
+    /// </summary>
+    /// <returns>A <see cref="Task"/> representing the asynchronous operation.</returns>
+    Task EndBulkWritesAsync() => Task.CompletedTask;
+
+    /// <summary>
     /// If supported this should perform any actions that are required on stopping the jellyfin server. This runs
     /// against a deadline imposed by the service manager, so unlike
     /// <see cref="RunScheduledOptimisation(CancellationToken)"/> it should only do work whose cost does not grow with

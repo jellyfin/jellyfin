@@ -252,7 +252,7 @@ namespace MediaBrowser.Providers.Plugins.Tmdb.TV
             };
 
             series.AddChild(season);
-            await season.RefreshMetadata(new MetadataRefreshOptions(new DirectoryService(_fileSystem)), cancellationToken).ConfigureAwait(false);
+            await _providerManager.RefreshSingleItem(season, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), cancellationToken).ConfigureAwait(false);
 
             seasonsByNumber[seasonNumber] = season;
             return season;

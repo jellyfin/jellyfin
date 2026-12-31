@@ -8,43 +8,37 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
-using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
+using MediaBrowser.Controller.Scanning.Model;
 using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.Tasks;
-using Microsoft.Extensions.Logging;
 
 namespace MediaBrowser.Providers.MediaInfo
 {
+    /// <summary>
+    /// Queues the download of subtitles for the movies and episodes that miss some.
+    /// </summary>
     public class SubtitleScheduledTask : IScheduledTask
     {
         private readonly ILibraryManager _libraryManager;
-        private readonly IServerConfigurationManager _config;
-        private readonly ISubtitleManager _subtitleManager;
-        private readonly ILogger<SubtitleScheduledTask> _logger;
+        private readonly IPostProcessingQueue _queue;
         private readonly ILocalizationManager _localization;
         private readonly ISubtitleProvider[] _subtitleProviders;
 
         public SubtitleScheduledTask(
             ILibraryManager libraryManager,
-            IServerConfigurationManager config,
-            ISubtitleManager subtitleManager,
-            ILogger<SubtitleScheduledTask> logger,
+            IPostProcessingQueue queue,
             ILocalizationManager localization,
             IEnumerable<ISubtitleProvider> subtitleProviders)
         {
             _libraryManager = libraryManager;
-            _config = config;
-            _subtitleManager = subtitleManager;
-            _logger = logger;
+            _queue = queue;
             _localization = localization;
-            _subtitleProviders = subtitleProviders
-                .OrderBy(i => i is IHasOrder hasOrder ? hasOrder.Order : 0)
-                .ToArray();
+            _subtitleProviders = subtitleProviders.ToArray();
         }
 
         public string Name => _localization.GetLocalizedString("TaskDownloadMissingSubtitles");
@@ -62,11 +56,11 @@ namespace MediaBrowser.Providers.MediaInfo
         public bool IsLogged => true;
 
         /// <inheritdoc />
-        public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+        public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         {
             var types = new[] { BaseItemKind.Episode, BaseItemKind.Movie };
 
-            var dict = new Dictionary<Guid, BaseItem>();
+            var videoIds = new HashSet<Guid>();
 
             foreach (var library in _libraryManager.RootFolder.Children.ToList())
             {
@@ -99,7 +93,7 @@ namespace MediaBrowser.Providers.MediaInfo
                         MediaTypes = new[] { MediaType.Video },
                         IsVirtualItem = false,
                         IncludeItemTypes = types,
-                        DtoOptions = new DtoOptions(true),
+                        DtoOptions = new DtoOptions(false),
                         SourceTypes = new[] { SourceType.Library },
                         Parent = library,
                         Recursive = true,
@@ -122,90 +116,11 @@ namespace MediaBrowser.Providers.MediaInfo
                         query.HasNoExternalSubtitleTrackWithLanguage = lang;
                     }
 
-                    var videosByLanguage = _libraryManager.GetItemList(query);
-
-                    foreach (var video in videosByLanguage)
-                    {
-                        dict[video.Id] = video;
-                    }
+                    videoIds.UnionWith(_libraryManager.GetItemList(query).Select(v => v.Id));
                 }
             }
 
-            var videos = dict.Values.ToList();
-            if (videos.Count == 0)
-            {
-                return;
-            }
-
-            var numComplete = 0;
-
-            foreach (var video in videos)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                try
-                {
-                    await DownloadSubtitles(video as Video, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error downloading subtitles for {Path}", video.Path);
-                }
-
-                // Update progress
-                numComplete++;
-                double percent = numComplete;
-                percent /= videos.Count;
-
-                progress.Report(100 * percent);
-            }
-        }
-
-        private async Task<bool> DownloadSubtitles(Video video, CancellationToken cancellationToken)
-        {
-            var mediaStreams = video.GetMediaStreams();
-
-            var libraryOptions = _libraryManager.GetLibraryOptions(video);
-
-            string[] subtitleDownloadLanguages;
-            bool skipIfEmbeddedSubtitlesPresent;
-            bool skipIfAudioTrackMatches;
-            bool requirePerfectMatch;
-
-            if (libraryOptions.SubtitleDownloadLanguages is null)
-            {
-                // Subtitle downloading is not configured for this library
-                return true;
-            }
-
-            subtitleDownloadLanguages = libraryOptions.SubtitleDownloadLanguages;
-            skipIfEmbeddedSubtitlesPresent = libraryOptions.SkipSubtitlesIfEmbeddedSubtitlesPresent;
-            skipIfAudioTrackMatches = libraryOptions.SkipSubtitlesIfAudioTrackMatches;
-            requirePerfectMatch = libraryOptions.RequirePerfectSubtitleMatch;
-
-            var downloadedLanguages = await new SubtitleDownloader(
-                _logger,
-                _subtitleManager,
-                _localization).DownloadSubtitles(
-                    video,
-                    mediaStreams,
-                    skipIfEmbeddedSubtitlesPresent,
-                    skipIfAudioTrackMatches,
-                    requirePerfectMatch,
-                    subtitleDownloadLanguages,
-                    libraryOptions.DisabledSubtitleFetchers,
-                    libraryOptions.SubtitleFetcherOrder,
-                    true,
-                    cancellationToken).ConfigureAwait(false);
-
-            // Rescan
-            if (downloadedLanguages.Count > 0)
-            {
-                await video.RefreshMetadata(cancellationToken).ConfigureAwait(false);
-                return false;
-            }
-
-            return true;
+            return _queue.BackfillAsync(PostProcessingJobTypes.Subtitles, videoIds, progress, 0, cancellationToken);
         }
 
         /// <inheritdoc />

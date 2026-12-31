@@ -171,6 +171,11 @@ public class JellyfinDbContext(DbContextOptions<JellyfinDbContext> options, ILog
     /// </summary>
     public DbSet<KeyframeData> KeyframeData => Set<KeyframeData>();
 
+    /// <summary>
+    /// Gets the <see cref="DbSet{TEntity}"/> containing the work that is left to do for items after they were scanned.
+    /// </summary>
+    public DbSet<PostProcessingJobEntity> PostProcessingJobs => Set<PostProcessingJobEntity>();
+
     /*public DbSet<Artwork> Artwork => Set<Artwork>();
 
     public DbSet<Book> Books => Set<Book>();

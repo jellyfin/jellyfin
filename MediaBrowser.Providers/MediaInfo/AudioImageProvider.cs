@@ -23,7 +23,7 @@ namespace MediaBrowser.Providers.MediaInfo
     /// <summary>
     /// Uses <see cref="IMediaEncoder"/> to extract embedded images.
     /// </summary>
-    public class AudioImageProvider : IDynamicImageProvider
+    public class AudioImageProvider : IStreamImageProvider
     {
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly IMediaEncoder _mediaEncoder;
@@ -58,8 +58,20 @@ namespace MediaBrowser.Providers.MediaInfo
 
         /// <inheritdoc />
         public Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
+            => GetImage(item, _mediaSourceManager.GetMediaStreams, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<DynamicImageResponse> GetImage(
+            BaseItem item,
+            ImageType type,
+            IReadOnlyList<MediaStream> streams,
+            IReadOnlyList<MediaAttachment> attachments,
+            CancellationToken cancellationToken)
+            => GetImage(item, q => q.Filter(streams), cancellationToken);
+
+        private Task<DynamicImageResponse> GetImage(BaseItem item, Func<MediaStreamQuery, IReadOnlyList<MediaStream>> getStreams, CancellationToken cancellationToken)
         {
-            var imageStreams = _mediaSourceManager.GetMediaStreams(new MediaStreamQuery
+            var imageStreams = getStreams(new MediaStreamQuery
             {
                 ItemId = item.Id,
                 Type = MediaStreamType.EmbeddedImage

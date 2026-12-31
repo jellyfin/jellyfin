@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
@@ -72,6 +74,185 @@ public sealed class LibraryStructureControllerTests : IClassFixture<JellyfinAppl
 
         using var cleanup = await client.DeleteAsync($"Library/VirtualFolders?name={Name}&refreshLibrary=false", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NoContent, cleanup.StatusCode);
+    }
+
+    // A user can only give a folder to one library, whichever way they do it.
+    [Theory]
+    [Priority(-3)]
+    [InlineData("Movies", false)]
+    [InlineData("Movies/", false)]
+    [InlineData("Movies/Kids", false)]
+    [InlineData("", false)]
+    [InlineData("Movies 2", true)]
+    public async Task FolderOfAnotherLibrary_IsRefused(string relativePath, bool isAllowed)
+    {
+        const string First = "one-library-first";
+        const string Second = "one-library-second";
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var media = Path.Combine(_factory.Services.GetRequiredService<IServerApplicationPaths>().ProgramDataPath, "one-library-media");
+        foreach (var folder in new[] { "Movies/Kids", "Movies 2" })
+        {
+            Directory.CreateDirectory(Path.Combine(media, folder));
+        }
+
+        var path = relativePath.Length == 0 ? media : Path.Combine(media, relativePath);
+        var status = isAllowed ? HttpStatusCode.NoContent : HttpStatusCode.BadRequest;
+        await AssertStatusAsync(HttpStatusCode.NoContent, client.PostAsJsonAsync(GetUrl(First, Path.Combine(media, "Movies")), new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken));
+        try
+        {
+            // A new library with the folder.
+            await AssertStatusAsync(status, client.PostAsJsonAsync(GetUrl(Second, path), new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken));
+            Assert.Equal(isAllowed ? [Second] : [], (await GetLibrariesAsync()).Where(l => l.Name.StartsWith(Second, StringComparison.Ordinal)).Select(l => l.Name));
+            if (isAllowed)
+            {
+                await AssertStatusAsync(HttpStatusCode.NoContent, client.DeleteAsync(GetUrl(Second, null), TestContext.Current.CancellationToken));
+            }
+
+            // One that is there already gets it.
+            await AssertStatusAsync(HttpStatusCode.NoContent, client.PostAsJsonAsync(GetUrl(Second, null), new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken));
+            await AssertStatusAsync(status, client.PostAsJsonAsync("Library/VirtualFolders/Paths", new MediaPathDto { Name = Second, Path = path }, _jsonOptions, TestContext.Current.CancellationToken));
+            Assert.Equal(isAllowed ? 1 : 0, (await GetSecondAsync()).Locations.Length);
+
+            // Its options can name folders as well.
+            var second = await GetSecondAsync();
+            second.LibraryOptions.PathInfos = [new MediaPathInfo(path)];
+            var update = new UpdateLibraryOptionsDto { Id = Guid.Parse(second.ItemId), LibraryOptions = second.LibraryOptions };
+            await AssertStatusAsync(status, client.PostAsJsonAsync("Library/VirtualFolders/LibraryOptions", update, _jsonOptions, TestContext.Current.CancellationToken));
+            Assert.Equal(isAllowed ? 1 : 0, (await GetSecondAsync()).Locations.Length);
+
+            // A library can have a folder and one inside it.
+            await AssertStatusAsync(HttpStatusCode.NoContent, client.PostAsJsonAsync("Library/VirtualFolders/Paths", new MediaPathDto { Name = First, Path = Path.Combine(media, "Movies", "Kids") }, _jsonOptions, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            foreach (var library in (await GetLibrariesAsync()).Where(l => l.Name.StartsWith("one-library", StringComparison.Ordinal)))
+            {
+                await AssertStatusAsync(HttpStatusCode.NoContent, client.DeleteAsync(GetUrl(library.Name, null), TestContext.Current.CancellationToken));
+            }
+        }
+
+        static string GetUrl(string name, string? path) => $"Library/VirtualFolders?name={name}&refreshLibrary=false" + (path is null ? string.Empty : "&paths=" + Uri.EscapeDataString(path));
+
+        static async Task AssertStatusAsync(HttpStatusCode expected, Task<HttpResponseMessage> request)
+        {
+            using var response = await request;
+            Assert.Equal(expected, response.StatusCode);
+        }
+
+        async Task<List<VirtualFolderInfo>> GetLibrariesAsync()
+            => (await client.GetFromJsonAsync<List<VirtualFolderInfo>>("Library/VirtualFolders", _jsonOptions, TestContext.Current.CancellationToken))!;
+
+        async Task<VirtualFolderInfo> GetSecondAsync() => (await GetLibrariesAsync()).Single(l => l.Name == Second);
+    }
+
+    // Libraries of earlier versions can share folders, and the server itself still adds some, for recordings. Their settings can be saved as
+    // before, also if these do not name the folder.
+    [Theory]
+    [Priority(-3)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LibraryThatSharesAFolderAlready_CanBeChanged(bool isFolderInOptions)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var libraryManager = _factory.Services.GetRequiredService<ILibraryManager>();
+        var media = Path.Combine(_factory.Services.GetRequiredService<IServerApplicationPaths>().ProgramDataPath, "shared-media");
+        var (shared, free) = (Directory.CreateDirectory(Path.Combine(media, "Shared")).FullName, Directory.CreateDirectory(Path.Combine(media, "Free")).FullName);
+        try
+        {
+            foreach (var name in new[] { "shared-first", "shared-second" })
+            {
+                await libraryManager.AddVirtualFolder(name, null, new LibraryOptions { PathInfos = [new MediaPathInfo(shared)] }, false);
+            }
+
+            var library = (await client.GetFromJsonAsync<List<VirtualFolderInfo>>("Library/VirtualFolders", _jsonOptions, TestContext.Current.CancellationToken))!.Single(l => l.Name == "shared-second");
+            Assert.Equal([shared], library.Locations);
+            if (!isFolderInOptions)
+            {
+                var folder = libraryManager.GetItemById<CollectionFolder>(Guid.Parse(library.ItemId))!;
+                folder.UpdateLibraryOptions(new LibraryOptions());
+            }
+
+            library.LibraryOptions.PathInfos = [new MediaPathInfo(shared), new MediaPathInfo(free)];
+            using var response = await client.PostAsJsonAsync("Library/VirtualFolders/LibraryOptions", new UpdateLibraryOptionsDto { Id = Guid.Parse(library.ItemId), LibraryOptions = library.LibraryOptions }, _jsonOptions, TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        }
+        finally
+        {
+            foreach (var name in new[] { "shared-first", "shared-second" })
+            {
+                using var cleanup = await client.DeleteAsync($"Library/VirtualFolders?name={name}&refreshLibrary=false", TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
+    // The file is empty if the server was stopped while it was written.
+    [Fact]
+    [Priority(-3)]
+    public async Task BrokenShortcutOfALibrary_DoesNotKeepOthersFromGettingFolders()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var paths = _factory.Services.GetRequiredService<IServerApplicationPaths>();
+        var broken = Directory.CreateDirectory(Path.Combine(paths.DefaultUserViewsPath, "broken-shortcut")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(broken, "Media.mblink"), string.Empty, TestContext.Current.CancellationToken);
+        var media = Directory.CreateDirectory(Path.Combine(paths.ProgramDataPath, "broken-shortcut-media")).FullName;
+        try
+        {
+            using var response = await client.PostAsJsonAsync($"Library/VirtualFolders?name=next-to-broken&refreshLibrary=false&paths={Uri.EscapeDataString(media)}", new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+            // Nor the library itself.
+            var other = Directory.CreateDirectory(Path.Combine(paths.ProgramDataPath, "broken-shortcut-other")).FullName;
+            using var added = await client.PostAsJsonAsync("Library/VirtualFolders/Paths", new MediaPathDto { Name = "broken-shortcut", Path = other }, _jsonOptions, TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.NoContent, added.StatusCode);
+        }
+        finally
+        {
+            foreach (var name in new[] { "next-to-broken", "broken-shortcut" })
+            {
+                using var cleanup = await client.DeleteAsync($"Library/VirtualFolders?name={name}&refreshLibrary=false", TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
+    // One of two new folders is refused. Whoever leaves that one out and tries again must not get the other one twice.
+    [Fact]
+    [Priority(-3)]
+    public async Task UpdateLibraryOptions_WithARefusedFolder_AddsNoneOfThem()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+        var media = Path.Combine(_factory.Services.GetRequiredService<IServerApplicationPaths>().ProgramDataPath, "refused-media");
+        var (free, taken) = (Directory.CreateDirectory(Path.Combine(media, "Free")).FullName, Directory.CreateDirectory(Path.Combine(media, "Taken")).FullName);
+        try
+        {
+            using var first = await client.PostAsJsonAsync($"Library/VirtualFolders?name=refused-first&refreshLibrary=false&paths={Uri.EscapeDataString(taken)}", new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken);
+            using var second = await client.PostAsJsonAsync("Library/VirtualFolders?name=refused-second&refreshLibrary=false", new AddVirtualFolderDto(), _jsonOptions, TestContext.Current.CancellationToken);
+
+            Assert.Equal((HttpStatusCode.BadRequest, 0), await UpdateAsync(free, taken));
+            Assert.Equal((HttpStatusCode.NoContent, 1), await UpdateAsync(free));
+        }
+        finally
+        {
+            foreach (var name in new[] { "refused-first", "refused-second" })
+            {
+                using var cleanup = await client.DeleteAsync($"Library/VirtualFolders?name={name}&refreshLibrary=false", TestContext.Current.CancellationToken);
+            }
+        }
+
+        async Task<(HttpStatusCode Status, int Folders)> UpdateAsync(params string[] paths)
+        {
+            var library = await GetLibraryAsync();
+            library.LibraryOptions.PathInfos = Array.ConvertAll(paths, p => new MediaPathInfo(p));
+            using var response = await client.PostAsJsonAsync("Library/VirtualFolders/LibraryOptions", new UpdateLibraryOptionsDto { Id = Guid.Parse(library.ItemId), LibraryOptions = library.LibraryOptions }, _jsonOptions, TestContext.Current.CancellationToken);
+            return (response.StatusCode, (await GetLibraryAsync()).Locations.Length);
+        }
+
+        async Task<VirtualFolderInfo> GetLibraryAsync()
+            => (await client.GetFromJsonAsync<List<VirtualFolderInfo>>("Library/VirtualFolders", _jsonOptions, TestContext.Current.CancellationToken))!.Single(l => l.Name == "refused-second");
     }
 
     [Fact]
@@ -279,7 +460,7 @@ public sealed class LibraryStructureControllerTests : IClassFixture<JellyfinAppl
         Assert.Equal([newId, otherId], reloaded.GetPreferenceValues<Guid>(PreferenceKind.EnableContentDeletionFromFolders));
         Assert.Equal([newId], reloaded.GetPreferenceValues<Guid>(PreferenceKind.LatestItemExcludes));
         // The endpoint refreshes in the background; make sure the renamed library has been picked up.
-        await libraryManager.ValidateTopLibraryFolders(CancellationToken.None, true);
+        await libraryManager.ValidateTopLibraryFolders(CancellationToken.None);
         var newLibrary = libraryManager.GetUserRootFolder().Children.OfType<CollectionFolder>().Single(f => f.Id.Equals(newId));
         var newShadowId = libraryManager.GetShadowView(newLibrary, newLibrary.CollectionType, string.Empty).Id;
         var newUserViewId = libraryManager.GetNamedView(reloaded, newLibrary.Name, newId, newLibrary.CollectionType, string.Empty).Id;

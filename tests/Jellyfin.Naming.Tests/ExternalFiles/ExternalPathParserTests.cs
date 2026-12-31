@@ -38,6 +38,11 @@ public class ExternalPathParserTests
     [InlineData("MyVideo.sami")]
     [InlineData("MyVideo.srt")]
     [InlineData("MyVideo.m4v")]
+
+    // These only point to audio
+    [InlineData("MyVideo.cue")]
+    [InlineData("MyVideo.pls")]
+    [InlineData("MyVideo.strm")]
     public void ParseFile_AudioExtensionsNotMatched_ReturnsNull(string path)
     {
         Assert.Null(_audioPathParser.ParseFile(path, string.Empty));

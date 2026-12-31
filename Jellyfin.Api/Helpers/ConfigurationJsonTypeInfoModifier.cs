@@ -40,6 +40,10 @@ public static class ConfigurationJsonTypeInfoModifier
         {
             typeInfo.CreateObject = static () => ConfigurationMapper.MapToDto(new XbmcMetadataOptions());
         }
+        else if (typeInfo.Type == typeof(ScannerOptionsDto))
+        {
+            typeInfo.CreateObject = static () => ConfigurationMapper.MapToDto(new ScannerOptions());
+        }
         else if (typeInfo.Type == typeof(LiveTvOptionsDto))
         {
             typeInfo.CreateObject = static () => ConfigurationMapper.MapToDto(new LiveTvOptions());

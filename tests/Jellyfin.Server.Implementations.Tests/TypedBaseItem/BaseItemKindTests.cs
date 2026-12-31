@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Reflection;
 using Jellyfin.Data.Enums;
 using Xunit;
 
@@ -11,12 +13,13 @@ namespace Jellyfin.Server.Implementations.Tests.TypedBaseItem
         {
             var data = new TheoryData<Type>();
 
-            var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies();
-            foreach (var assembly in loadedAssemblies)
+            // Not only those that are loaded already, because that depends on which tests were discovered before.
+            foreach (var path in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))
             {
-                if (IsProjectAssemblyName(assembly.FullName))
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (IsProjectAssemblyName(name))
                 {
-                    var baseItemTypes = assembly.GetTypes()
+                    var baseItemTypes = Assembly.Load(name).GetTypes()
                         .Where(targetType => targetType.IsClass
                                              && !targetType.IsAbstract
                                              && targetType.IsSubclassOf(typeof(MediaBrowser.Controller.Entities.BaseItem)));

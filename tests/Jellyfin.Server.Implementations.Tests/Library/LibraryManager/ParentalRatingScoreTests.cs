@@ -12,8 +12,6 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Persistence;
-using MediaBrowser.Controller.Resolvers;
-using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using Moq;
@@ -40,12 +38,7 @@ public sealed class ParentalRatingScoreTests : IDisposable
             .Callback<IReadOnlyList<BaseItem>, CancellationToken>((items, _) => _saved.AddRange(items));
 
         _libraryManager = fixture.Build<Emby.Server.Implementations.Library.LibraryManager>()
-            .Do(s => s.AddParts(
-                fixture.Create<IEnumerable<IResolverIgnoreRule>>(),
-                [],
-                fixture.Create<IEnumerable<IIntroProvider>>(),
-                fixture.Create<IEnumerable<IBaseItemComparer>>(),
-                fixture.Create<IEnumerable<ILibraryPostScanTask>>()))
+            .Do(s => s.AddParts([], []))
             .Create();
 
         // BaseItem resolves these through process-wide statics; restored in Dispose.

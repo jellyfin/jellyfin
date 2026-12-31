@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Emby.Naming.Common;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -17,9 +16,7 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Lyrics;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Globalization;
 using MediaBrowser.Model.IO;
@@ -33,14 +30,14 @@ namespace MediaBrowser.Providers.MediaInfo
     /// <summary>
     /// The probe provider.
     /// </summary>
-    public class ProbeProvider : ICustomMetadataProvider<Episode>,
-        ICustomMetadataProvider<MusicVideo>,
-        ICustomMetadataProvider<Movie>,
-        ICustomMetadataProvider<Trailer>,
-        ICustomMetadataProvider<Video>,
-        ICustomMetadataProvider<Audio>,
-        ICustomMetadataProvider<AudioBook>,
-        ICustomMetadataProvider<Book>,
+    public class ProbeProvider : IMetadataProvider<Episode>,
+        IMetadataProvider<MusicVideo>,
+        IMetadataProvider<Movie>,
+        IMetadataProvider<Trailer>,
+        IMetadataProvider<Video>,
+        IMetadataProvider<Audio>,
+        IMetadataProvider<AudioBook>,
+        IMetadataProvider<Book>,
         IHasOrder,
         IForcedProvider,
         IPreRefreshProvider,
@@ -62,31 +59,23 @@ namespace MediaBrowser.Providers.MediaInfo
         /// <param name="mediaEncoder">Instance of the <see cref="IMediaEncoder"/> interface.</param>
         /// <param name="blurayExaminer">Instance of the <see cref="IBlurayExaminer"/> interface.</param>
         /// <param name="localization">Instance of the <see cref="ILocalizationManager"/> interface.</param>
-        /// <param name="chapterManager">Instance of the <see cref="IChapterManager"/> interface.</param>
         /// <param name="config">Instance of the <see cref="IServerConfigurationManager"/> interface.</param>
-        /// <param name="subtitleManager">Instance of the <see cref="ISubtitleManager"/> interface.</param>
         /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
         /// <param name="loggerFactory">Instance of the <see cref="ILoggerFactory"/>.</param>
         /// <param name="fileSystem">Instance of the <see cref="IFileSystem"/> interface.</param>
         /// <param name="namingOptions">The <see cref="NamingOptions"/>.</param>
         /// <param name="lyricManager">Instance of the <see cref="ILyricManager"/> interface.</param>
-        /// <param name="mediaAttachmentRepository">Instance of the <see cref="IMediaAttachmentRepository"/> interface.</param>
-        /// <param name="mediaStreamRepository">Instance of the <see cref="IMediaStreamRepository"/> interface.</param>
         public ProbeProvider(
             IMediaSourceManager mediaSourceManager,
             IMediaEncoder mediaEncoder,
             IBlurayExaminer blurayExaminer,
             ILocalizationManager localization,
-            IChapterManager chapterManager,
             IServerConfigurationManager config,
-            ISubtitleManager subtitleManager,
             ILibraryManager libraryManager,
             IFileSystem fileSystem,
             ILoggerFactory loggerFactory,
             NamingOptions namingOptions,
-            ILyricManager lyricManager,
-            IMediaAttachmentRepository mediaAttachmentRepository,
-            IMediaStreamRepository mediaStreamRepository)
+            ILyricManager lyricManager)
         {
             _logger = loggerFactory.CreateLogger<ProbeProvider>();
             _namingOptions = namingOptions;
@@ -100,14 +89,10 @@ namespace MediaBrowser.Providers.MediaInfo
                 mediaEncoder,
                 blurayExaminer,
                 localization,
-                chapterManager,
                 config,
-                subtitleManager,
                 libraryManager,
                 _audioResolver,
-                _subtitleResolver,
-                mediaAttachmentRepository,
-                mediaStreamRepository);
+                _subtitleResolver);
 
             _audioProber = new AudioFileProber(
                 loggerFactory.CreateLogger<AudioFileProber>(),
@@ -115,9 +100,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 mediaEncoder,
                 libraryManager,
                 _lyricResolver,
-                lyricManager,
-                mediaStreamRepository,
-                chapterManager);
+                lyricManager);
         }
 
         /// <inheritdoc />
@@ -203,50 +186,7 @@ namespace MediaBrowser.Providers.MediaInfo
             };
         }
 
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Episode item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchVideoInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(MusicVideo item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchVideoInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Movie item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchVideoInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Trailer item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchVideoInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Video item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchVideoInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Audio item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchAudioInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(AudioBook item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            return FetchAudioInfo(item, options, cancellationToken);
-        }
-
-        /// <inheritdoc />
-        public Task<ItemUpdateType> FetchAsync(Book item, MetadataRefreshOptions options, CancellationToken cancellationToken)
+        private Task<ItemUpdateType> ProbeBookAsync(Book item)
         {
             if (item.IsVirtualItem || !item.IsFileProtocol)
             {
@@ -290,15 +230,23 @@ namespace MediaBrowser.Providers.MediaInfo
         }
 
         /// <summary>
-        /// Fetches video information for an item.
+        /// Probes a file without storing anything.
         /// </summary>
-        /// <param name="item">The item.</param>
-        /// <param name="options">The <see cref="MetadataRefreshOptions"/>.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
-        /// <typeparam name="T">The type of item to resolve.</typeparam>
-        /// <returns>A <see cref="Task"/> fetching the <see cref="ItemUpdateType"/> for an item.</returns>
-        public Task<ItemUpdateType> FetchVideoInfo<T>(T item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-            where T : Video
+        /// <param name="item">The item. Its own values are updated.</param>
+        /// <param name="options">The refresh options.</param>
+        /// <param name="sink">Receives everything that is not part of the item.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>What changed.</returns>
+        public Task<ItemUpdateType> ProbeAsync(BaseItem item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
+            => item switch
+            {
+                Video video => ProbeVideoAsync(video, options, sink, cancellationToken),
+                Audio audio => ProbeAudioAsync(audio, options, sink, cancellationToken),
+                Book book => ProbeBookAsync(book),
+                _ => _cachedTask
+            };
+
+        private Task<ItemUpdateType> ProbeVideoAsync(Video item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
         {
             if (item.IsPlaceHolder)
             {
@@ -325,7 +273,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 FetchShortcutInfo(item);
             }
 
-            return _videoProber.ProbeVideo(item, options, cancellationToken);
+            return _videoProber.ProbeVideo(item, options, sink, cancellationToken);
         }
 
         private string NormalizeStrmLine(string line)
@@ -362,16 +310,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
         }
 
-        /// <summary>
-        /// Fetches audio information for an item.
-        /// </summary>
-        /// <param name="item">The item.</param>
-        /// <param name="options">The <see cref="MetadataRefreshOptions"/>.</param>
-        /// <param name="cancellationToken">The <see cref="CancellationToken"/>.</param>
-        /// <typeparam name="T">The type of item to resolve.</typeparam>
-        /// <returns>A <see cref="Task"/> fetching the <see cref="ItemUpdateType"/> for an item.</returns>
-        public Task<ItemUpdateType> FetchAudioInfo<T>(T item, MetadataRefreshOptions options, CancellationToken cancellationToken)
-            where T : Audio
+        private Task<ItemUpdateType> ProbeAudioAsync(Audio item, MetadataRefreshOptions options, IProbeResultSink sink, CancellationToken cancellationToken)
         {
             if (item.IsVirtualItem)
             {
@@ -388,7 +327,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 FetchShortcutInfo(item);
             }
 
-            return _audioProber.Probe(item, options, cancellationToken);
+            return _audioProber.Probe(item, options, sink, cancellationToken);
         }
     }
 }

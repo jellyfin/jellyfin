@@ -64,7 +64,13 @@ public class MediaAttachmentRepository(IDbContextFactory<JellyfinDbContext> dbPr
         };
     }
 
-    private AttachmentStreamInfo Map(MediaAttachment attachment, Guid id)
+    /// <summary>
+    /// Maps an attachment to its database entity.
+    /// </summary>
+    /// <param name="attachment">The attachment.</param>
+    /// <param name="id">The ID of the item.</param>
+    /// <returns>The entity.</returns>
+    internal static AttachmentStreamInfo Map(MediaAttachment attachment, Guid id)
     {
         return new AttachmentStreamInfo()
         {

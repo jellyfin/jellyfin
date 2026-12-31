@@ -15,7 +15,6 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Entities;
@@ -45,11 +44,8 @@ public sealed class UpdateItemImagesTests : IDisposable
 
         _libraryManager = fixture.Build<Emby.Server.Implementations.Library.LibraryManager>()
             .Do(s => s.AddParts(
-                fixture.Create<IEnumerable<IResolverIgnoreRule>>(),
-                [],
                 fixture.Create<IEnumerable<IIntroProvider>>(),
-                fixture.Create<IEnumerable<IBaseItemComparer>>(),
-                fixture.Create<IEnumerable<ILibraryPostScanTask>>()))
+                fixture.Create<IEnumerable<IBaseItemComparer>>()))
             .Create();
 
         // BaseItem resolves this through a process-wide static; restored in Dispose.

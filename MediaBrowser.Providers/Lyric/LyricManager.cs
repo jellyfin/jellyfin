@@ -33,6 +33,7 @@ public class LyricManager : ILyricManager
     private readonly ILibraryMonitor _libraryMonitor;
     private readonly IMediaSourceManager _mediaSourceManager;
     private readonly IDirectoryService _directoryService;
+    private readonly Lazy<IProviderManager> _providerManagerFactory;
 
     private readonly ILyricProvider[] _lyricProviders;
     private readonly ILyricParser[] _lyricParsers;
@@ -47,6 +48,7 @@ public class LyricManager : ILyricManager
     /// <param name="directoryService">Instance of the <see cref="IDirectoryService"/> interface.</param>
     /// <param name="lyricProviders">The list of <see cref="ILyricProvider"/>.</param>
     /// <param name="lyricParsers">The list of <see cref="ILyricParser"/>.</param>
+    /// <param name="providerManagerFactory">The provider manager (lazy, because it needs this class).</param>
     public LyricManager(
         ILogger<LyricManager> logger,
         IFileSystem fileSystem,
@@ -54,8 +56,10 @@ public class LyricManager : ILyricManager
         IMediaSourceManager mediaSourceManager,
         IDirectoryService directoryService,
         IEnumerable<ILyricProvider> lyricProviders,
-        IEnumerable<ILyricParser> lyricParsers)
+        IEnumerable<ILyricParser> lyricParsers,
+        Lazy<IProviderManager> providerManagerFactory)
     {
+        _providerManagerFactory = providerManagerFactory;
         _logger = logger;
         _fileSystem = fileSystem;
         _libraryMonitor = libraryMonitor;
@@ -258,7 +262,7 @@ public class LyricManager : ILyricManager
             _directoryService.Invalidate(path);
         }
 
-        return audio.RefreshMetadata(CancellationToken.None);
+        return _providerManagerFactory.Value.RefreshSingleItem(audio, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), CancellationToken.None);
     }
 
     /// <inheritdoc />

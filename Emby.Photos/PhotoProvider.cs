@@ -23,6 +23,10 @@ namespace Emby.Photos;
 /// </summary>
 public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IHasItemChangeMonitor
 {
+    // TagLib detects loops in EXIF data with dictionaries that all files share and that are not thread safe. Photos are
+    // enriched in parallel, so two readers at once corrupt them, and one of the photos loses its EXIF data.
+    private static readonly SemaphoreSlim _tagLibGate = new(1, 1);
+
     private readonly ILogger<PhotoProvider> _logger;
     private readonly IImageProcessor _imageProcessor;
 
@@ -56,13 +60,14 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
     }
 
     /// <inheritdoc />
-    public Task<ItemUpdateType> FetchAsync(Photo item, MetadataRefreshOptions options, CancellationToken cancellationToken)
+    public async Task<ItemUpdateType> FetchAsync(Photo item, MetadataRefreshOptions options, CancellationToken cancellationToken)
     {
         item.SetImagePath(ImageType.Primary, item.Path);
 
         // Examples: https://github.com/mono/taglib-sharp/blob/a5f6949a53d09ce63ee7495580d6802921a21f14/tests/fixtures/TagLib.Tests.Images/NullOrientationTest.cs
         if (_includeExtensions.Contains(Path.GetExtension(item.Path.AsSpan()), StringComparison.OrdinalIgnoreCase))
         {
+            await _tagLibGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 using var file = TagLib.File.Create(item.Path);
@@ -147,6 +152,10 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
             {
                 _logger.LogError(ex, "Image Provider - Error reading image tag for {0}", item.Path);
             }
+            finally
+            {
+                _tagLibGate.Release();
+            }
         }
 
         if (item.Width <= 0 || item.Height <= 0)
@@ -169,7 +178,6 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
             }
         }
 
-        const ItemUpdateType Result = ItemUpdateType.ImageUpdate | ItemUpdateType.MetadataImport;
-        return Task.FromResult(Result);
+        return ItemUpdateType.ImageUpdate | ItemUpdateType.MetadataImport;
     }
 }

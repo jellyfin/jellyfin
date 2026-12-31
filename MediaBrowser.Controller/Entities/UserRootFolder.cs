@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
 using System.Threading;
-using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Library;
@@ -39,10 +38,27 @@ namespace MediaBrowser.Controller.Entities
         public override bool SupportsPlayedStatus => false;
 
         [JsonIgnore]
-        protected override bool SupportsShortcutChildren => true;
-
-        [JsonIgnore]
         public override bool IsPreSorted => true;
+
+        // LoadChildren replays the IDs, so that list has to be dropped as well.
+        [JsonIgnore]
+        public override IEnumerable<BaseItem> Children
+        {
+            get
+            {
+                return base.Children;
+            }
+
+            set
+            {
+                if (value is null)
+                {
+                    ClearCache();
+                }
+
+                base.Children = value;
+            }
+        }
 
         private void ClearCache()
         {
@@ -104,7 +120,6 @@ namespace MediaBrowser.Controller.Entities
 
         public override bool BeforeMetadataRefresh(bool replaceAllMetadata)
         {
-            ClearCache();
             var hasChanges = base.BeforeMetadataRefresh(replaceAllMetadata);
 
             if (string.Equals("default", Name, StringComparison.OrdinalIgnoreCase))
@@ -114,34 +129,6 @@ namespace MediaBrowser.Controller.Entities
             }
 
             return hasChanges;
-        }
-
-        protected override IEnumerable<BaseItem> GetNonCachedChildren(IDirectoryService directoryService)
-        {
-            ClearCache();
-
-            return base.GetNonCachedChildren(directoryService);
-        }
-
-        protected override async Task ValidateChildrenInternal(IProgress<double> progress, bool recursive, bool refreshChildMetadata, bool allowRemoveRoot, MetadataRefreshOptions refreshOptions, IDirectoryService directoryService, CancellationToken cancellationToken)
-        {
-            ClearCache();
-
-            await base.ValidateChildrenInternal(progress, recursive, refreshChildMetadata, allowRemoveRoot, refreshOptions, directoryService, cancellationToken)
-                .ConfigureAwait(false);
-
-            ClearCache();
-
-            // Not the best way to handle this, but it solves an issue
-            // CollectionFolders aren't always getting saved after changes
-            // This means that grabbing the item by Id may end up returning the old one
-            // Fix is in two places - make sure the folder gets saved
-            // And here to remedy it for affected users.
-            // In theory this can be removed eventually.
-            foreach (var item in Children)
-            {
-                LibraryManager.RegisterItem(item);
-            }
         }
     }
 }

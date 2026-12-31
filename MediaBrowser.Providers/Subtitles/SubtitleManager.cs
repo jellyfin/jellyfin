@@ -34,6 +34,7 @@ namespace MediaBrowser.Providers.Subtitles
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly ILocalizationManager _localization;
         private readonly IDirectoryService _directoryService;
+        private readonly Lazy<IProviderManager> _providerManagerFactory;
         private readonly HashSet<string> _allowedSubtitleFormats;
 
         private readonly ISubtitleProvider[] _subtitleProviders;
@@ -46,8 +47,10 @@ namespace MediaBrowser.Providers.Subtitles
             ILocalizationManager localizationManager,
             IDirectoryService directoryService,
             IEnumerable<ISubtitleProvider> subtitleProviders,
-            NamingOptions namingOptions)
+            NamingOptions namingOptions,
+            Lazy<IProviderManager> providerManagerFactory)
         {
+            _providerManagerFactory = providerManagerFactory;
             _logger = logger;
             _fileSystem = fileSystem;
             _monitor = monitor;
@@ -402,7 +405,7 @@ namespace MediaBrowser.Providers.Subtitles
 
             _directoryService.Invalidate(path);
 
-            return item.RefreshMetadata(CancellationToken.None);
+            return _providerManagerFactory.Value.RefreshSingleItem(item, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), CancellationToken.None);
         }
 
         /// <inheritdoc />

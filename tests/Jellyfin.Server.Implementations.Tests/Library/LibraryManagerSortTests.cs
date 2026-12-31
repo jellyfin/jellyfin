@@ -12,7 +12,6 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
-using MediaBrowser.Controller.Resolvers;
 using MediaBrowser.Controller.Sorting;
 using MediaBrowser.Model.IO;
 using Moq;
@@ -77,12 +76,7 @@ public class LibraryManagerSortTests
         var fileSystemMock = fixture.Freeze<Mock<IFileSystem>>();
         fileSystemMock.Setup(f => f.GetFileInfo(It.IsAny<string>())).Returns<string>(path => new FileSystemMetadata { FullName = path });
 
-        return fixture.Build<Emby.Server.Implementations.Library.LibraryManager>().Do(s => s.AddParts(
-                fixture.Create<IEnumerable<IResolverIgnoreRule>>(),
-                fixture.Create<IEnumerable<IItemResolver>>(),
-                fixture.Create<IEnumerable<IIntroProvider>>(),
-                comparers,
-                fixture.Create<IEnumerable<ILibraryPostScanTask>>()))
+        return fixture.Build<Emby.Server.Implementations.Library.LibraryManager>().Do(s => s.AddParts(fixture.Create<IEnumerable<IIntroProvider>>(), comparers))
             .Create();
     }
 }

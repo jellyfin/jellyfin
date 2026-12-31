@@ -73,7 +73,7 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
 
                 var path = GetArtistInfoPath(_config.ApplicationPaths, musicBrainzId);
 
-                FileStream jsonStream = AsyncFile.OpenRead(path);
+                var jsonStream = ResponseFiles.OpenRead(_fileSystem, path);
                 await using (jsonStream.ConfigureAwait(false))
                 {
                     var obj = await JsonSerializer.DeserializeAsync<RootObject>(jsonStream, _jsonOptions, cancellationToken).ConfigureAwait(false);
@@ -180,7 +180,7 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
                 return null;
             }
 
-            FileStream jsonStream = AsyncFile.OpenRead(path);
+            var jsonStream = ResponseFiles.OpenRead(_fileSystem, path);
             await using (jsonStream.ConfigureAwait(false))
             {
                 var obj = await JsonSerializer.DeserializeAsync<RootObject>(jsonStream, _jsonOptions, cancellationToken).ConfigureAwait(false);
@@ -317,11 +317,7 @@ namespace MediaBrowser.Providers.Plugins.AudioDb
 
             using var response = await _httpClientFactory.CreateClient(NamedClient.Default).GetAsync(url, cancellationToken).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-
-            var fileStreamOptions = AsyncFile.WriteOptions;
-            fileStreamOptions.Mode = FileMode.Create;
-            var xmlFileStream = new FileStream(path, fileStreamOptions);
+            var xmlFileStream = ResponseFiles.Create(_fileSystem, path);
             await using (xmlFileStream.ConfigureAwait(false))
             {
                 await response.Content.CopyToAsync(xmlFileStream, cancellationToken).ConfigureAwait(false);

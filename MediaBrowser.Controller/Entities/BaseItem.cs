@@ -808,20 +808,6 @@ namespace MediaBrowser.Controller.Entities
         public virtual bool SupportsAncestors => true;
 
         [JsonIgnore]
-        protected virtual bool SupportsOwnedItems => !ParentId.IsEmpty() && IsFileProtocol;
-
-        /// <summary>
-        /// Gets a value indicating whether this item searches the folder it lives in for its own extras.
-        /// </summary>
-        [JsonIgnore]
-        protected virtual bool SearchesContainingFolderForExtras =>
-            IsFileProtocol
-            && SupportsOwnedItems
-            && !IsInMixedFolder
-            && this is not (ICollectionFolder or UserRootFolder or AggregateFolder)
-            && GetType() != typeof(Folder);
-
-        [JsonIgnore]
         public virtual bool SupportsPeople => false;
 
         [JsonIgnore]
@@ -1561,48 +1547,6 @@ namespace MediaBrowser.Controller.Entities
             return true;
         }
 
-        public Task RefreshMetadata(CancellationToken cancellationToken)
-        {
-            return RefreshMetadata(new MetadataRefreshOptions(new DirectoryService(FileSystem)), cancellationToken);
-        }
-
-        /// <summary>
-        /// The base implementation to refresh metadata.
-        /// </summary>
-        /// <param name="options">The options.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>true if a provider reports we changed.</returns>
-        public async Task<ItemUpdateType> RefreshMetadata(MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            var requiresSave = false;
-
-            if (SupportsOwnedItems)
-            {
-                try
-                {
-                    if (IsFileProtocol)
-                    {
-                        requiresSave = await RefreshedOwnedItems(options, GetFileSystemChildren(options.DirectoryService), cancellationToken).ConfigureAwait(false);
-                    }
-
-                    await LibraryManager.UpdateImagesAsync(this).ConfigureAwait(false); // ensure all image properties in DB are fresh
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(ex, "Error refreshing owned items for {Path}", Path ?? Name);
-                }
-            }
-
-            var refreshOptions = requiresSave
-                ? new MetadataRefreshOptions(options)
-                {
-                    ForceSave = true
-                }
-                : options;
-
-            return await ProviderManager.RefreshSingleItem(this, refreshOptions, cancellationToken).ConfigureAwait(false);
-        }
-
         protected bool IsVisibleStandaloneInternal(User user, bool checkFolders)
         {
             if (!IsVisible(user))
@@ -1662,120 +1606,6 @@ namespace MediaBrowser.Controller.Entities
         public void SetParent(Folder parent)
         {
             ParentId = parent is null ? Guid.Empty : parent.Id;
-        }
-
-        /// <summary>
-        /// Refreshes owned items such as trailers, theme videos, special features, etc.
-        /// Returns true or false indicating if changes were found.
-        /// </summary>
-        /// <param name="options">The metadata refresh options.</param>
-        /// <param name="fileSystemChildren">The list of filesystem children.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns><c>true</c> if any items have changed, else <c>false</c>.</returns>
-        protected virtual async Task<bool> RefreshedOwnedItems(MetadataRefreshOptions options, IReadOnlyList<FileSystemMetadata> fileSystemChildren, CancellationToken cancellationToken)
-        {
-            if (!SearchesContainingFolderForExtras)
-            {
-                return false;
-            }
-
-            if (GetParent() is Folder container
-                && container.SearchesContainingFolderForExtras
-                && string.Equals(container.Path, ContainingFolderPath, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return await RefreshExtras(this, options, fileSystemChildren, cancellationToken).ConfigureAwait(false);
-        }
-
-        protected virtual FileSystemMetadata[] GetFileSystemChildren(IDirectoryService directoryService)
-        {
-            return directoryService.GetFileSystemEntries(ContainingFolderPath);
-        }
-
-        private async Task<bool> RefreshExtras(BaseItem item, MetadataRefreshOptions options, IReadOnlyList<FileSystemMetadata> fileSystemChildren, CancellationToken cancellationToken)
-        {
-            // An extra is owned by the version it is named after, so all of them are maintained together.
-            var currentExtras = LibraryManager.GetItemList(new InternalItemsQuery()
-            {
-                OwnerIds = item.GetOwnedVersionIds()
-            }).Where(e => e.ExtraType.HasValue).ToList();
-
-            var currentExtraIds = currentExtras.Select(e => e.Id).ToArray();
-
-            // Snapshot the persisted names before resolving, as FindExtras corrects the name on the
-            // items it hands back and may well hand back these very instances.
-            var currentExtraNames = new Dictionary<Guid, string>();
-            foreach (var extra in currentExtras)
-            {
-                currentExtraNames[extra.Id] = extra.Name;
-            }
-
-            var extras = LibraryManager.FindExtras(item, fileSystemChildren, options.DirectoryService).ToArray();
-            var newExtraIds = Array.ConvertAll(extras, x => x.Id);
-
-            var renamedExtraIds = extras
-                .Where(e => currentExtraNames.TryGetValue(e.Id, out var oldName) && !string.Equals(oldName, e.Name, StringComparison.Ordinal))
-                .Select(e => e.Id)
-                .ToHashSet();
-
-            var extrasChanged = !currentExtraIds.OrderBy(x => x).SequenceEqual(newExtraIds.OrderBy(x => x));
-
-            if (!extrasChanged && renamedExtraIds.Count == 0 && !options.ReplaceAllMetadata && options.MetadataRefreshMode != MetadataRefreshMode.FullRefresh)
-            {
-                // The owner's dates may only have become known after its extras were created, so keep
-                // them in sync even when there is nothing to refresh.
-                foreach (var extra in currentExtras)
-                {
-                    if (extra.ExtraType is not null && InheritDatesFromOwner(item, extra))
-                    {
-                        await extra.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
-                    }
-                }
-
-                return false;
-            }
-
-            var tasks = extras.Select(i =>
-            {
-                var ownerId = item.GetOwnerIdForExtra(i);
-                var subOptions = new MetadataRefreshOptions(options);
-                if (!i.OwnerId.Equals(ownerId) || !i.ParentId.IsEmpty() || renamedExtraIds.Contains(i.Id))
-                {
-                    subOptions.ForceSave = true;
-                }
-
-                i.OwnerId = ownerId;
-                i.ParentId = Guid.Empty;
-
-                return RefreshMetadataForOwnedItem(i, true, subOptions, cancellationToken);
-            });
-
-            var removedExtraIds = currentExtraIds.Where(e => !newExtraIds.Contains(e)).ToArray();
-            if (removedExtraIds.Length > 0)
-            {
-                var removedExtras = LibraryManager.GetItemList(new InternalItemsQuery()
-                {
-                    ItemIds = removedExtraIds
-                });
-                foreach (var removedExtra in removedExtras)
-                {
-                    // Only delete items that are actual extras (have ExtraType set)
-                    // Items with OwnerId but no ExtraType might be alternate versions, not extras
-                    if (removedExtra.ExtraType.HasValue)
-                    {
-                        LibraryManager.DeleteItem(removedExtra, new DeleteOptions()
-                        {
-                            DeleteFileLocation = false
-                        });
-                    }
-                }
-            }
-
-            await Task.WhenAll(tasks).ConfigureAwait(false);
-
-            return true;
         }
 
         public string GetPresentationUniqueKey()
@@ -2335,14 +2165,6 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
-        /// Do whatever refreshing is necessary when the filesystem pertaining to this item has changed.
-        /// </summary>
-        public virtual void ChangedExternally()
-        {
-            ProviderManager.QueueRefresh(Id, new MetadataRefreshOptions(new DirectoryService(FileSystem)), RefreshPriority.High);
-        }
-
-        /// <summary>
         /// Gets an image.
         /// </summary>
         /// <param name="type">The type.</param>
@@ -2449,9 +2271,6 @@ namespace MediaBrowser.Controller.Entities
 
         public virtual async Task UpdateToRepositoryAsync(ItemUpdateType updateReason, CancellationToken cancellationToken)
          => await LibraryManager.UpdateItemAsync(this, GetParent(), updateReason, cancellationToken).ConfigureAwait(false);
-
-        public async Task ReattachUserDataAsync(CancellationToken cancellationToken) =>
-            await LibraryManager.ReattachUserDataAsync(this, cancellationToken).ConfigureAwait(false);
 
         /// <summary>
         /// Validates that images within the item are still on the filesystem.
@@ -2822,131 +2641,6 @@ namespace MediaBrowser.Controller.Entities
             }
         }
 
-        /// <summary>
-        /// Applies the owner's premiere date and production year to an owned item, returning whether anything changed.
-        /// </summary>
-        /// <param name="owner">The owner.</param>
-        /// <param name="ownedItem">The owned item.</param>
-        /// <returns><c>true</c> if the owned item was changed, else <c>false</c>.</returns>
-        internal static bool InheritDatesFromOwner(BaseItem owner, BaseItem ownedItem)
-        {
-            // Extras have no release date of their own, so the owner's is authoritative.
-            var changed = false;
-
-            if (owner.ProductionYear is not null && ownedItem.ProductionYear != owner.ProductionYear)
-            {
-                ownedItem.ProductionYear = owner.ProductionYear;
-                changed = true;
-            }
-
-            if (owner.PremiereDate is not null && ownedItem.PremiereDate != owner.PremiereDate)
-            {
-                ownedItem.PremiereDate = owner.PremiereDate;
-                changed = true;
-            }
-
-            return changed;
-        }
-
-        protected async Task RefreshMetadataForOwnedItem(BaseItem ownedItem, bool copyTitleMetadata, MetadataRefreshOptions options, CancellationToken cancellationToken)
-        {
-            var newOptions = new MetadataRefreshOptions(options)
-            {
-                SearchResult = null
-            };
-
-            var item = this;
-
-            if (copyTitleMetadata)
-            {
-                // Take some data from the main item, for querying purposes
-                if (!item.Genres.SequenceEqual(ownedItem.Genres, StringComparer.Ordinal))
-                {
-                    newOptions.ForceSave = true;
-                    ownedItem.Genres = item.Genres;
-                }
-
-                if (!item.Studios.SequenceEqual(ownedItem.Studios, StringComparer.Ordinal))
-                {
-                    newOptions.ForceSave = true;
-                    ownedItem.Studios = item.Studios;
-                }
-
-                if (!item.ProductionLocations.SequenceEqual(ownedItem.ProductionLocations, StringComparer.Ordinal))
-                {
-                    newOptions.ForceSave = true;
-                    ownedItem.ProductionLocations = item.ProductionLocations;
-                }
-
-                if (item.CommunityRating != ownedItem.CommunityRating)
-                {
-                    ownedItem.CommunityRating = item.CommunityRating;
-                    newOptions.ForceSave = true;
-                }
-
-                if (item.CriticRating != ownedItem.CriticRating)
-                {
-                    ownedItem.CriticRating = item.CriticRating;
-                    newOptions.ForceSave = true;
-                }
-
-                if (!string.Equals(item.Overview, ownedItem.Overview, StringComparison.Ordinal))
-                {
-                    ownedItem.Overview = item.Overview;
-                    newOptions.ForceSave = true;
-                }
-
-                if (!string.Equals(item.OfficialRating, ownedItem.OfficialRating, StringComparison.Ordinal))
-                {
-                    ownedItem.OfficialRating = item.OfficialRating;
-                    newOptions.ForceSave = true;
-                }
-
-                if (!string.Equals(item.CustomRating, ownedItem.CustomRating, StringComparison.Ordinal))
-                {
-                    ownedItem.CustomRating = item.CustomRating;
-                    newOptions.ForceSave = true;
-                }
-
-                if (InheritDatesFromOwner(item, ownedItem))
-                {
-                    newOptions.ForceSave = true;
-                }
-            }
-
-            await ownedItem.RefreshMetadata(newOptions, cancellationToken).ConfigureAwait(false);
-        }
-
-        protected async Task RefreshMetadataForOwnedVideo(MetadataRefreshOptions options, bool copyTitleMetadata, string path, CancellationToken cancellationToken)
-        {
-            var newOptions = new MetadataRefreshOptions(options)
-            {
-                SearchResult = null
-            };
-
-            var id = LibraryManager.GetNewItemId(path, typeof(Video));
-
-            // Try to retrieve it from the db. If we don't find it, use the resolved version
-            if (LibraryManager.GetItemById(id) is not Video video)
-            {
-                video = LibraryManager.ResolvePath(FileSystem.GetFileSystemInfo(path)) as Video;
-
-                newOptions.ForceSave = true;
-            }
-
-            if (video is null)
-            {
-                return;
-            }
-
-            if (video.OwnerId.IsEmpty())
-            {
-                video.OwnerId = Id;
-            }
-
-            await RefreshMetadataForOwnedItem(video, copyTitleMetadata, newOptions, cancellationToken).ConfigureAwait(false);
-        }
-
         public string GetEtag(User user)
         {
             var list = GetEtagValues(user);
@@ -3075,25 +2769,6 @@ namespace MediaBrowser.Controller.Entities
         protected virtual Guid[] GetExtraOwnerIds()
         {
             return [Id];
-        }
-
-        /// <summary>
-        /// Gets the ids of this item and the versions of it whose extras it maintains.
-        /// </summary>
-        /// <returns>An array containing the version ids.</returns>
-        protected virtual Guid[] GetOwnedVersionIds()
-        {
-            return [Id];
-        }
-
-        /// <summary>
-        /// Gets the id of the version an extra belongs to.
-        /// </summary>
-        /// <param name="extra">The extra.</param>
-        /// <returns>The id of the owning version.</returns>
-        protected virtual Guid GetOwnerIdForExtra(BaseItem extra)
-        {
-            return Id;
         }
 
         /// <summary>

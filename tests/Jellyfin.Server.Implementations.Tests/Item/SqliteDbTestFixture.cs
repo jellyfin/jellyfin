@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Locking;
@@ -15,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using SQLitePCL;
 
 namespace Jellyfin.Server.Implementations.Tests.Item;
 
@@ -57,6 +59,38 @@ public abstract class SqliteDbTestFixture : IDisposable
         NullLogger<JellyfinDbContext>.Instance,
         new SqliteDatabaseProvider(ApplicationPaths, NullLogger<SqliteDatabaseProvider>.Instance),
         new NoLockBehavior(NullLogger<NoLockBehavior>.Instance));
+
+    /// <summary>
+    /// Counts the steps that SQLite takes for queries. Unlike the time, this is the same in every run, and it grows with the rows that are
+    /// read, whether or not they are returned.
+    /// </summary>
+    /// <param name="action">Runs the queries.</param>
+    /// <returns>The number of steps.</returns>
+    protected async Task<int> CountStepsAsync(Func<Task> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        var steps = 0;
+        raw.sqlite3_progress_handler(
+            _connection.Handle,
+            1,
+            _ =>
+            {
+                steps++;
+                return 0;
+            },
+            null);
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            raw.sqlite3_progress_handler(_connection.Handle, 0, null, null);
+        }
+
+        return steps;
+    }
 
     protected IDbContextFactory<JellyfinDbContext> CreateDbContextFactory()
     {

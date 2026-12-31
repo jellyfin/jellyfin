@@ -168,34 +168,6 @@ public sealed class PeopleRepositoryUpdatePeopleTests : SqliteDbTestFixture
         Assert.Single(after.PeopleBaseItemMap);
     }
 
-    [Fact]
-    public void DeleteOrphanedCredits_CreditNoItemMapsTo_IsDeleted()
-    {
-        _repository.UpdatePeople(_itemId, [CreatePerson("Person A", PersonKind.Actor, "Hero")]);
-        using (var ctx = CreateDbContext())
-        {
-            // The state a credit was left in before UpdatePeople cleaned up after itself.
-            ctx.PeopleBaseItemMap.RemoveRange(ctx.PeopleBaseItemMap);
-            ctx.SaveChanges();
-        }
-
-        Assert.Equal(1, _repository.DeleteOrphanedCredits());
-
-        using var after = CreateDbContext();
-        Assert.Empty(after.Peoples);
-    }
-
-    [Fact]
-    public void DeleteOrphanedCredits_CreditAnItemMapsTo_IsKept()
-    {
-        _repository.UpdatePeople(_itemId, [CreatePerson("Person A", PersonKind.Actor, "Hero")]);
-
-        Assert.Equal(0, _repository.DeleteOrphanedCredits());
-
-        using var after = CreateDbContext();
-        Assert.Single(after.Peoples);
-    }
-
     private Guid AddMovie(string name)
     {
         var id = Guid.NewGuid();

@@ -2,10 +2,13 @@ using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Jellyfin.Api.Extensions;
+using Jellyfin.Api.Helpers;
+using Jellyfin.Api.Models.ScannerDtos;
 using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.IO;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -24,6 +27,7 @@ public class ItemRefreshController : BaseJellyfinApiController
     private readonly ILibraryManager _libraryManager;
     private readonly IProviderManager _providerManager;
     private readonly IFileSystem _fileSystem;
+    private readonly ILibraryScanner _libraryScanner;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ItemRefreshController"/> class.
@@ -31,14 +35,48 @@ public class ItemRefreshController : BaseJellyfinApiController
     /// <param name="libraryManager">Instance of <see cref="ILibraryManager"/> interface.</param>
     /// <param name="providerManager">Instance of <see cref="IProviderManager"/> interface.</param>
     /// <param name="fileSystem">Instance of <see cref="IFileSystem"/> interface.</param>
+    /// <param name="libraryScanner">Instance of <see cref="ILibraryScanner"/> interface.</param>
     public ItemRefreshController(
         ILibraryManager libraryManager,
         IProviderManager providerManager,
-        IFileSystem fileSystem)
+        IFileSystem fileSystem,
+        ILibraryScanner libraryScanner)
     {
         _libraryManager = libraryManager;
         _providerManager = providerManager;
         _fileSystem = fileSystem;
+        _libraryScanner = libraryScanner;
+    }
+
+    /// <summary>
+    /// Gets the progress of the refresh of an item.
+    /// </summary>
+    /// <param name="itemId">Item id.</param>
+    /// <response code="200">Progress retrieved.</response>
+    /// <response code="404">Item not found.</response>
+    /// <returns>The scans that cover the item, or a <see cref="NotFoundResult"/> if the item could not be found.</returns>
+    [HttpGet("{itemId}/Refresh")]
+    [Description("Gets the progress of the refresh of an item.")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<ItemRefreshProgressDto> GetItemRefreshProgress([FromRoute, Required] Guid itemId)
+    {
+        var item = _libraryManager.GetItemById<BaseItem>(itemId, User.GetUserId());
+        if (item is null)
+        {
+            return NotFound();
+        }
+
+        // Read first. A refresh stays in there until its scans are done, so it cannot be missed between the two.
+        var isWaiting = _providerManager.GetRefreshQueue().Contains(item.Id);
+        var scans = ScanProgressHelper.Describe(ScanProgressHelper.FindForItem(_libraryScanner.GetScans(), item, _libraryManager, _fileSystem));
+        var state = ScanProgressHelper.GetState(scans);
+        return new ItemRefreshProgressDto
+        {
+            ItemId = item.Id,
+            State = state == ScanState.Idle && isWaiting ? ScanState.Waiting : state,
+            Scans = scans
+        };
     }
 
     /// <summary>

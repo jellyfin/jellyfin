@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Build it once for each server:
+    dotnet build -p:ServerDir=<published server> -o <output>
+  -->
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="$(ServerDir)/MediaBrowser.Common.dll" Private="false" />
+    <Reference Include="$(ServerDir)/MediaBrowser.Controller.dll" Private="false" />
+    <Reference Include="$(ServerDir)/MediaBrowser.Model.dll" Private="false" />
+    <Reference Include="$(ServerDir)/Jellyfin.Data.dll" Private="false" />
+    <Reference Include="$(ServerDir)/Jellyfin.Database.Implementations.dll" Private="false" />
+    <Reference Include="$(ServerDir)/Microsoft.EntityFrameworkCore.dll" Private="false" />
+    <Reference Include="$(ServerDir)/Microsoft.EntityFrameworkCore.Abstractions.dll" Private="false" />
+    <Reference Include="$(ServerDir)/Microsoft.EntityFrameworkCore.Relational.dll" Private="false" />
+  </ItemGroup>
+
+</Project>

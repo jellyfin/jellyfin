@@ -44,7 +44,7 @@ namespace MediaBrowser.XbmcMetadata.Parsers
         {
             item.ResetPeople();
 
-            var xmlFile = File.ReadAllText(metadataFile);
+            var xmlFile = ReadFile(metadataFile);
 
             // Split the nfo into its episodedetails blocks.
             // This is needed because XBMC metadata uses multiple episodedetails blocks instead of an episodenumberend tag.

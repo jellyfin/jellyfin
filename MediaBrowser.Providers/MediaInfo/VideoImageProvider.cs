@@ -21,7 +21,7 @@ namespace MediaBrowser.Providers.MediaInfo
     /// <summary>
     /// Uses <see cref="IMediaEncoder"/> to create still images from the main video.
     /// </summary>
-    public class VideoImageProvider : IDynamicImageProvider, IHasOrder
+    public class VideoImageProvider : IStreamImageProvider, IHasOrder
     {
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly IMediaEncoder _mediaEncoder;
@@ -55,6 +55,18 @@ namespace MediaBrowser.Providers.MediaInfo
 
         /// <inheritdoc />
         public Task<DynamicImageResponse> GetImage(BaseItem item, ImageType type, CancellationToken cancellationToken)
+            => GetImage(item, _mediaSourceManager.GetMediaStreams, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<DynamicImageResponse> GetImage(
+            BaseItem item,
+            ImageType type,
+            IReadOnlyList<MediaStream> streams,
+            IReadOnlyList<MediaAttachment> attachments,
+            CancellationToken cancellationToken)
+            => GetImage(item, q => q.Filter(streams), cancellationToken);
+
+        private Task<DynamicImageResponse> GetImage(BaseItem item, Func<MediaStreamQuery, IReadOnlyList<MediaStream>> getStreams, CancellationToken cancellationToken)
         {
             var video = (Video)item;
 
@@ -71,10 +83,10 @@ namespace MediaBrowser.Providers.MediaInfo
                 return Task.FromResult(new DynamicImageResponse { HasImage = false });
             }
 
-            return GetVideoImage(video, cancellationToken);
+            return GetVideoImage(video, getStreams, cancellationToken);
         }
 
-        private async Task<DynamicImageResponse> GetVideoImage(Video item, CancellationToken cancellationToken)
+        private async Task<DynamicImageResponse> GetVideoImage(Video item, Func<MediaStreamQuery, IReadOnlyList<MediaStream>> getStreams, CancellationToken cancellationToken)
         {
             MediaSourceInfo mediaSource = new MediaSourceInfo
             {
@@ -90,12 +102,12 @@ namespace MediaBrowser.Providers.MediaInfo
                                   : TimeSpan.FromSeconds(10);
 
             var query = new MediaStreamQuery { ItemId = item.Id, Index = item.DefaultVideoStreamIndex };
-            var videoStream = _mediaSourceManager.GetMediaStreams(query).FirstOrDefault();
+            var videoStream = getStreams(query).FirstOrDefault();
             if (videoStream is null)
             {
                 query.Type = MediaStreamType.Video;
                 query.Index = null;
-                videoStream = _mediaSourceManager.GetMediaStreams(query).FirstOrDefault();
+                videoStream = getStreams(query).FirstOrDefault();
             }
 
             if (videoStream is null)

@@ -7,14 +7,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Extensions;
-using MediaBrowser.Controller.Chapters;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
-using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Providers;
-using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Dlna;
 using MediaBrowser.Model.Dto;
@@ -32,14 +29,10 @@ namespace MediaBrowser.Providers.MediaInfo
         private readonly IMediaEncoder _mediaEncoder;
         private readonly IBlurayExaminer _blurayExaminer;
         private readonly ILocalizationManager _localization;
-        private readonly IChapterManager _chapterManager;
         private readonly IServerConfigurationManager _config;
-        private readonly ISubtitleManager _subtitleManager;
         private readonly ILibraryManager _libraryManager;
         private readonly AudioResolver _audioResolver;
         private readonly SubtitleResolver _subtitleResolver;
-        private readonly IMediaAttachmentRepository _mediaAttachmentRepository;
-        private readonly IMediaStreamRepository _mediaStreamRepository;
 
         public FFProbeVideoInfo(
             ILogger<FFProbeVideoInfo> logger,
@@ -47,33 +40,26 @@ namespace MediaBrowser.Providers.MediaInfo
             IMediaEncoder mediaEncoder,
             IBlurayExaminer blurayExaminer,
             ILocalizationManager localization,
-            IChapterManager chapterManager,
             IServerConfigurationManager config,
-            ISubtitleManager subtitleManager,
             ILibraryManager libraryManager,
             AudioResolver audioResolver,
-            SubtitleResolver subtitleResolver,
-            IMediaAttachmentRepository mediaAttachmentRepository,
-            IMediaStreamRepository mediaStreamRepository)
+            SubtitleResolver subtitleResolver)
         {
             _logger = logger;
             _mediaSourceManager = mediaSourceManager;
             _mediaEncoder = mediaEncoder;
             _blurayExaminer = blurayExaminer;
             _localization = localization;
-            _chapterManager = chapterManager;
             _config = config;
-            _subtitleManager = subtitleManager;
             _libraryManager = libraryManager;
             _audioResolver = audioResolver;
             _subtitleResolver = subtitleResolver;
-            _mediaAttachmentRepository = mediaAttachmentRepository;
-            _mediaStreamRepository = mediaStreamRepository;
         }
 
         public async Task<ItemUpdateType> ProbeVideo<T>(
             T item,
             MetadataRefreshOptions options,
+            IProbeResultSink sink,
             CancellationToken cancellationToken)
             where T : Video
         {
@@ -144,7 +130,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            await Fetch(item, cancellationToken, mediaInfoResult, blurayDiscInfo, options).ConfigureAwait(false);
+            await Fetch(item, cancellationToken, mediaInfoResult, blurayDiscInfo, options, sink).ConfigureAwait(false);
 
             return ItemUpdateType.MetadataImport;
         }
@@ -180,12 +166,13 @@ namespace MediaBrowser.Providers.MediaInfo
                 cancellationToken);
         }
 
-        protected async Task Fetch(
+        private async Task Fetch(
             Video video,
             CancellationToken cancellationToken,
             Model.MediaInfo.MediaInfo? mediaInfo,
             BlurayDiscInfo? blurayInfo,
-            MetadataRefreshOptions options)
+            MetadataRefreshOptions options,
+            IProbeResultSink sink)
         {
             List<MediaStream> mediaStreams = new List<MediaStream>();
             IReadOnlyList<MediaAttachment> mediaAttachments;
@@ -227,7 +214,7 @@ namespace MediaBrowser.Providers.MediaInfo
                 chapters = [];
             }
 
-            // Download and insert external streams before the streams from the file to preserve stream IDs on remote videos
+            // Insert external streams before the streams from the file to preserve stream IDs on remote videos
             await AddExternalSubtitlesAsync(video, mediaStreams, options, cancellationToken).ConfigureAwait(false);
 
             for (var i = 0; i < mediaStreams.Count; i++)
@@ -240,7 +227,7 @@ namespace MediaBrowser.Providers.MediaInfo
             if (mediaInfo is not null)
             {
                 FetchEmbeddedInfo(video, mediaInfo, options, libraryOptions);
-                FetchPeople(video, mediaInfo, options);
+                FetchPeople(video, mediaInfo, options, sink);
                 video.Timestamp = mediaInfo.Timestamp;
                 video.Video3DFormat ??= mediaInfo.Video3DFormat;
             }
@@ -266,30 +253,18 @@ namespace MediaBrowser.Providers.MediaInfo
 
             video.HasSubtitles = mediaStreams.Any(i => i.Type == MediaStreamType.Subtitle);
 
-            _mediaStreamRepository.SaveMediaStreams(video.Id, mediaStreams, cancellationToken);
+            sink.SetMediaStreams(video, mediaStreams);
 
-            _mediaAttachmentRepository.SaveMediaAttachments(video.Id, mediaAttachments, cancellationToken);
+            sink.SetMediaAttachments(video, mediaAttachments);
 
-            if (options.MetadataRefreshMode == MetadataRefreshMode.FullRefresh
-                || options.MetadataRefreshMode == MetadataRefreshMode.Default)
+            // They replace the stored ones like the streams do, so they are reported whatever is refreshed.
+            if (_config.Configuration.DummyChapterDuration > 0 && chapters.Length <= 1 && mediaStreams.Any(i => i.Type == MediaStreamType.Video))
             {
-                if (_config.Configuration.DummyChapterDuration > 0 && chapters.Length <= 1 && mediaStreams.Any(i => i.Type == MediaStreamType.Video))
-                {
-                    chapters = CreateDummyChapters(video);
-                }
-
-                NormalizeChapterNames(chapters);
-
-                var extractDuringScan = false;
-                if (libraryOptions is not null)
-                {
-                    extractDuringScan = libraryOptions.ExtractChapterImagesDuringLibraryScan;
-                }
-
-                await _chapterManager.RefreshChapterImages(video, options.DirectoryService, chapters, extractDuringScan, false, cancellationToken).ConfigureAwait(false);
-
-                _chapterManager.SaveChapters(video, chapters);
+                chapters = CreateDummyChapters(video);
             }
+
+            NormalizeChapterNames(chapters);
+            sink.SetChapters(video, chapters);
         }
 
         private void NormalizeChapterNames(ChapterInfo[] chapters)
@@ -504,7 +479,7 @@ namespace MediaBrowser.Providers.MediaInfo
             }
         }
 
-        private void FetchPeople(Video video, Model.MediaInfo.MediaInfo data, MetadataRefreshOptions options)
+        private void FetchPeople(Video video, Model.MediaInfo.MediaInfo data, MetadataRefreshOptions options, IProbeResultSink sink)
         {
             if (video.IsLocked
                 || video.LockedFields.Contains(MetadataField.Cast)
@@ -530,7 +505,7 @@ namespace MediaBrowser.Providers.MediaInfo
                     }
                 }
 
-                _libraryManager.UpdatePeople(video, people);
+                sink.SetPeople(video, people);
             }
         }
 
@@ -549,35 +524,6 @@ namespace MediaBrowser.Providers.MediaInfo
             CancellationToken cancellationToken)
         {
             var externalSubtitleStreams = await _subtitleResolver.GetExternalStreamsAsync(video, 0, options.DirectoryService, false, cancellationToken).ConfigureAwait(false);
-
-            var enableSubtitleDownloading = options.MetadataRefreshMode == MetadataRefreshMode.Default ||
-                                            options.MetadataRefreshMode == MetadataRefreshMode.FullRefresh;
-
-            var libraryOptions = _libraryManager.GetLibraryOptions(video);
-
-            if (enableSubtitleDownloading && libraryOptions.SubtitleDownloadLanguages is not null)
-            {
-                var downloadedLanguages = await new SubtitleDownloader(
-                    _logger,
-                    _subtitleManager,
-                    _localization).DownloadSubtitles(
-                        video,
-                        currentStreams.Concat(externalSubtitleStreams).ToList(),
-                        libraryOptions.SkipSubtitlesIfEmbeddedSubtitlesPresent,
-                        libraryOptions.SkipSubtitlesIfAudioTrackMatches,
-                        libraryOptions.RequirePerfectSubtitleMatch,
-                        libraryOptions.SubtitleDownloadLanguages,
-                        libraryOptions.DisabledSubtitleFetchers,
-                        libraryOptions.SubtitleFetcherOrder,
-                        true,
-                        cancellationToken).ConfigureAwait(false);
-
-                // Rescan
-                if (downloadedLanguages.Count > 0)
-                {
-                    externalSubtitleStreams = await _subtitleResolver.GetExternalStreamsAsync(video, 0, options.DirectoryService, true, cancellationToken).ConfigureAwait(false);
-                }
-            }
 
             video.SubtitleFiles = externalSubtitleStreams.Select(i => i.Path).Distinct().ToArray();
 

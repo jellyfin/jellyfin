@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
+using MediaBrowser.Controller.Scanning;
 using MediaBrowser.Model.IO;
 using MediaBrowser.XbmcMetadata.Savers;
 
@@ -40,6 +41,7 @@ namespace MediaBrowser.XbmcMetadata.Providers
             }
 
             var path = file.FullName;
+            FileScanScope.CheckContentOfCurrent(path, file.LastWriteTimeUtc);
 
             try
             {
