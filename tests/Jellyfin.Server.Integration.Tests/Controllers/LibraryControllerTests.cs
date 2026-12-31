@@ -1,7 +1,12 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Jellyfin.Api.Models.LibraryDtos;
+using Jellyfin.Extensions.Json;
 using Xunit;
 
 namespace Jellyfin.Server.Integration.Tests.Controllers;
@@ -59,6 +64,25 @@ public sealed class LibraryControllerTests : IClassFixture<JellyfinApplicationFa
         client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
 
         var response = await client.DeleteAsync(string.Format(CultureInfo.InvariantCulture, format, Guid.NewGuid()), TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2000)]
+    public async Task Delete_NonexistentItemIdsInBody_NotFound(int count)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "Items")
+        {
+            Content = JsonContent.Create(
+                new DeleteItemsDto { Ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray() },
+                options: JsonDefaults.Options)
+        };
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 }
