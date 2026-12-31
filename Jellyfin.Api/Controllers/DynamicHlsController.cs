@@ -1540,7 +1540,7 @@ public class DynamicHlsController : BaseJellyfinApiController
                             if (cancellationTokenSource is not null)
                             {
                                 var startedJob = state.TranscodingJob ?? _transcodeManager.GetTranscodingJob(playlistPath, TranscodingJobType);
-                                if (startedJob?.CancellationTokenSource == cancellationTokenSource)
+                                if (!ReferenceEquals(startedJob, jobToWaitFor))
                                 {
                                     job = startedJob;
                                 }

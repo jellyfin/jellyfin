@@ -10,7 +10,9 @@ using AutoFixture;
 using AutoFixture.AutoMoq;
 using Jellyfin.Api.Controllers;
 using Jellyfin.Api.Helpers;
+using MediaBrowser.Common;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
@@ -49,6 +51,8 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         configuration.Setup(x => x.GetConfiguration("encoding"))
             .Returns(new EncodingOptions { TranscodingTempPath = _directory.FullName });
         configuration.SetupGet(x => x.CommonApplicationPaths).Returns(Mock.Of<IApplicationPaths>());
+        configuration.SetupGet(x => x.ApplicationPaths)
+            .Returns(Mock.Of<IServerApplicationPaths>(x => x.LogDirectoryPath == _directory.FullName));
         _fixture.Inject(configuration.Object);
         _fixture.Inject<ILoggerFactory>(NullLoggerFactory.Instance);
         _fixture.Inject<ILogger<DynamicHlsController>>(NullLogger<DynamicHlsController>.Instance);
@@ -89,6 +93,8 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         sources.Setup(x => x.GetPlaybackMediaSources(_item, null, false, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { source });
         _fixture.Inject(sources.Object);
+        // The dotnet host rejects FFmpeg arguments, so every transcode exits with an error on all platforms.
+        _fixture.Inject(Mock.Of<IMediaEncoder>(x => x.EncoderPath == "dotnet"));
         _fixture.Inject(_fixture.Create<EncodingHelper>());
         _manager = _fixture.Create<TranscodeManager>();
         _fixture.Inject<ITranscodeManager>(_manager);
@@ -261,6 +267,23 @@ public sealed class DynamicHlsSegmentTests : IAsyncLifetime
         Assert.Equal(1, _job.ActiveRequestCount);
         await request.Complete();
         Assert.Equal(0, _job.ActiveRequestCount);
+    }
+
+    [Fact]
+    public async Task FailedStart_ReleasesRequestSoRetryDoesNotWait()
+    {
+        _job.HasExited = true;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var request = Request(0, TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<FfmpegException>(() => AwaitResult(request.Result));
+
+            var failedJob = _manager.GetTranscodingJob(_job.Path!, TranscodingJobType.Hls);
+            Assert.NotNull(failedJob);
+            Assert.NotSame(_job, failedJob);
+            Assert.Equal(0, failedJob.ActiveRequestCount);
+        }
     }
 
     public async ValueTask DisposeAsync()
