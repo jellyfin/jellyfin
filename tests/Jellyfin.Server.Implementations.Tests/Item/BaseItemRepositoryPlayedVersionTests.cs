@@ -8,6 +8,7 @@ using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller.Entities;
 using Xunit;
 using BaseItemKind = Jellyfin.Data.Enums.BaseItemKind;
+using MediaType = Jellyfin.Data.Enums.MediaType;
 
 namespace Jellyfin.Server.Implementations.Tests.Item;
 
@@ -93,6 +94,49 @@ public sealed class BaseItemRepositoryPlayedVersionTests : SqliteDbTestFixture
         // Nothing is left to watch, so the series is not half finished.
         Assert.DoesNotContain(_seriesPlayedAcrossVersions, resumable);
         Assert.Contains(_partiallyPlayedSeries, resumable);
+    }
+
+    [Fact]
+    public void IsResumable_KeepsASeriesWhoseOnlyPlayedEpisodeWasPlayedThroughAnAlternateVersion()
+    {
+        var seriesId = Guid.NewGuid();
+        using (var context = CreateDbContext())
+        {
+            AddSeriesWithAlternateEpisode(context, seriesId, "I", playedAlternate: true);
+
+            var unplayedId = Guid.NewGuid();
+            AddItem(context, unplayedId, EpisodeType, "I 2");
+            context.AncestorIds.Add(new AncestorId { ItemId = unplayedId, ParentItemId = seriesId, Item = null!, ParentItem = null! });
+            context.SaveChanges();
+        }
+
+        Assert.Contains(seriesId, _repository.GetItemIdsList(new InternalItemsQuery(_user) { IsResumable = true }));
+        Assert.DoesNotContain(seriesId, _repository.GetItemIdsList(new InternalItemsQuery(_user) { IsResumable = false }));
+    }
+
+    [Fact]
+    public void IsNotResumable_KeepsAPlaylistMatchingTheMediaType()
+    {
+        // Playlists are folders that carry a media type of their own.
+        var playlistId = Guid.NewGuid();
+        using (var context = CreateDbContext())
+        {
+            context.BaseItems.Add(new BaseItemEntity
+            {
+                Id = playlistId,
+                Type = "MediaBrowser.Controller.Playlists.Playlist",
+                Name = "Playlist",
+                SortName = "Playlist",
+                PresentationUniqueKey = playlistId.ToString("N"),
+                MediaType = nameof(MediaType.Video),
+                IsFolder = true
+            });
+            context.SaveChanges();
+        }
+
+        var query = new InternalItemsQuery(_user) { MediaTypes = [MediaType.Video], IsResumable = false };
+
+        Assert.Contains(playlistId, _repository.GetItemIdsList(query));
     }
 
     private HashSet<Guid> Ids(BaseItemKind kind, bool isPlayed)

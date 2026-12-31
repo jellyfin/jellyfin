@@ -103,7 +103,10 @@ public sealed class BaseItemRepositoryAncestorFilterTests : SqliteDbTestFixture
             Limit = 1
         });
 
-        var query = Assert.Single(_recorder.Commands, c => c.Sql.Contains("\"AncestorIds\"", StringComparison.Ordinal));
+        // The size probe deciding which side drives the query reads AncestorIds alone.
+        var query = Assert.Single(
+            _recorder.Commands,
+            c => c.Sql.Contains("\"AncestorIds\"", StringComparison.Ordinal) && c.Sql.Contains("\"BaseItems\"", StringComparison.Ordinal));
         AssertDrivenByDescendants(Explain(query));
     }
 
