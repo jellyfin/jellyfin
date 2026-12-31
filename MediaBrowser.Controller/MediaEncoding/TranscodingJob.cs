@@ -248,7 +248,7 @@ public sealed class TranscodingJob : IDisposable
     /// <param name="intervalMs">Callback interval.</param>
     public void StartKillTimer(Action<object?> callback, int intervalMs)
     {
-        if (HasExited)
+        if (HasExited && Type == TranscodingJobType.Progressive)
         {
             return;
         }
