@@ -1272,7 +1272,7 @@ namespace MediaBrowser.Controller.MediaEncoding
                     _mediaEncoder.GenerateConcatConfig(state.MediaSource, concatFilePath);
                 }
 
-                arg.Append(" -f concat -safe 0 -i \"")
+                arg.Append(" -protocol_whitelist concat,crypto,data,file,subfile -f concat -safe 0 -i \"")
                     .Append(concatFilePath)
                     .Append("\" ");
             }
