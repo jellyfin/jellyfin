@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
@@ -18,6 +20,8 @@ namespace Jellyfin.Server.Implementations.Item;
 /// </summary>
 public class NextUpService : INextUpService
 {
+    private static readonly string[] SeriesProviders = ["tvdb", "imdb", "custom"];
+
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IItemTypeLookup _itemTypeLookup;
     private readonly IItemQueryHelpers _queryHelpers;
@@ -59,14 +63,116 @@ public class NextUpService : INextUpService
             .Select(g => new { g.Key, LastPlayedDate = g.Max(u => u.UserData.LastPlayedDate) })
             .Where(g => g.Key != null && g.LastPlayedDate != null && g.LastPlayedDate >= dateCutoff)
             .OrderByDescending(g => g.LastPlayedDate)
-            .Select(g => g.Key!);
+            .Select(g => new { Key = g.Key!, Date = g.LastPlayedDate!.Value });
 
         if (filter.Limit.HasValue)
         {
             query = query.Take(filter.Limit.Value);
         }
 
-        return query.ToArray();
+        var detached = GetDetachedHistory(context, filter, dateCutoff);
+        if (detached.Count == 0)
+        {
+            return query.Select(x => x.Key).ToArray();
+        }
+
+        var dates = query.ToDictionary(x => x.Key, x => x.Date);
+        foreach (var (key, position) in detached)
+        {
+            if (position.Date > dates.GetValueOrDefault(key))
+            {
+                dates[key] = position.Date;
+            }
+        }
+
+        var keys = dates.OrderByDescending(x => x.Value).Take(filter.Limit ?? int.MaxValue).Select(x => x.Key);
+        return new SeriesKeys(keys.ToArray(), filter.User.Id, detached);
+    }
+
+    private Dictionary<string, (int Season, int Episode, DateTime Date)> GetDetachedHistory(
+        JellyfinDbContext context, InternalItemsQuery filter, DateTime dateCutoff)
+    {
+        var history = context.UserData.AsNoTracking()
+            .Where(u => u.ItemId == EF.Constant(BaseItemRepository.PlaceholderId) && u.UserId == filter.User!.Id)
+            .Where(u => u.Played && u.LastPlayedDate >= dateCutoff)
+            .Select(u => new { u.CustomDataKey, u.LastPlayedDate });
+
+        // Episode.GetUserDataKeys appends the season and episode as two three-digit numbers.
+        // The remaining prefix identifies a series, not necessarily its presentation key.
+        var byIdentity = new Dictionary<string, List<(int Season, int Episode, DateTime Date)>>();
+        foreach (var row in history)
+        {
+            var key = row.CustomDataKey;
+            if (key.Length <= 6 || Guid.TryParseExact(key, "D", out _)
+                || !int.TryParse(key.AsSpan(key.Length - 6, 3), NumberStyles.None, CultureInfo.InvariantCulture, out var season)
+                || !int.TryParse(key.AsSpan(key.Length - 3), NumberStyles.None, CultureInfo.InvariantCulture, out var episode)
+                || season == 0 || episode == 0)
+            {
+                continue;
+            }
+
+            var identity = key[..^6];
+            if (!byIdentity.TryGetValue(identity, out var positions))
+            {
+                positions = [];
+                byIdentity[identity] = positions;
+            }
+
+            positions.Add((season, episode, row.LastPlayedDate!.Value));
+        }
+
+        var result = new Dictionary<string, (int Season, int Episode, DateTime Date)>();
+        if (byIdentity.Count == 0 || filter.TopParentIds.Length == 0)
+        {
+            return result;
+        }
+
+        var identities = byIdentity.Keys.ToArray();
+        var ids = identities.Select(k => Guid.TryParseExact(k, "D", out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToArray();
+        var series = context.BaseItems.AsNoTracking()
+            .Where(s => s.Type == _itemTypeLookup.BaseItemKindNames[BaseItemKind.Series] && s.PresentationUniqueKey != null);
+#pragma warning disable CA1304, CA1311 // EF translates parameterless ToLower to SQL LOWER.
+        var local = series
+            .Where(s => EF.Parameter(ids).Contains(s.Id))
+            .Select(s => new { Identity = s.Id.ToString().ToLower(), s.TopParentId, s.PresentationUniqueKey });
+        var providers = series
+            .SelectMany(s => s.Provider!, (s, p) => new { Series = s, Provider = p })
+            .Where(x => EF.Parameter(identities).Contains(x.Provider.ProviderValue))
+            .Where(x => SeriesProviders.Contains(x.Provider.ProviderId.ToLower()))
+            .Select(x => new { Identity = x.Provider.ProviderValue, x.Series.TopParentId, x.Series.PresentationUniqueKey });
+#pragma warning restore CA1304, CA1311
+
+        var resets = context.CustomItemDisplayPreferences.AsNoTracking()
+            .Where(p => p.UserId == filter.User!.Id && p.Client == "Jellyfin.NextUp" && p.Key == "ResetAt")
+            .Join(series, p => p.ItemId, s => s.Id, (p, s) => new { s.PresentationUniqueKey, p.Value })
+            .AsEnumerable()
+            .GroupBy(p => p.PresentationUniqueKey!)
+            .ToDictionary(g => g.Key, g => g.Max(p =>
+                DateTime.TryParseExact(p.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var reset) ? reset : DateTime.MinValue));
+
+        // Detached provider keys carry no library ID. Never guess between distinct presentations.
+        foreach (var group in local.Concat(providers).AsEnumerable().GroupBy(x => x.Identity))
+        {
+            var key = group.First().PresentationUniqueKey!;
+            if (!byIdentity.TryGetValue(group.Key, out var positions)
+                || group.Any(x => x.PresentationUniqueKey != key || !x.TopParentId.HasValue || !filter.TopParentIds.Contains(x.TopParentId.Value)))
+            {
+                continue;
+            }
+
+            var reset = resets.GetValueOrDefault(key);
+            foreach (var position in positions)
+            {
+                if (position.Date > reset && position.CompareTo(result.GetValueOrDefault(key)) > 0)
+                {
+                    result[key] = position;
+                }
+            }
+        }
+
+        return result;
     }
 
     /// <inheritdoc />
@@ -201,6 +307,20 @@ public class NextUpService : INextUpService
             }
         }
 
+        var detached = seriesKeys is SeriesKeys keys && keys.UserId == userId ? keys.Detached : null;
+        if (detached is not null)
+        {
+            foreach (var (key, position) in detached)
+            {
+                var previous = positionLookup.GetValueOrDefault(key);
+                if ((position.Season, position.Episode).CompareTo(previous) > 0)
+                {
+                    positionLookup[key] = (position.Season, position.Episode);
+                    lastWatchedInfo.Remove(key);
+                }
+            }
+        }
+
         var allUnplayedBase = context.BaseItems
             .AsNoTracking()
             .Where(e => e.Type == episodeTypeName)
@@ -326,6 +446,11 @@ public class NextUpService : INextUpService
                 }
             }
 
+            if (batchResult.LastWatched is null && detached is not null && detached.TryGetValue(seriesKey, out var position))
+            {
+                batchResult.DetachedPosition = position;
+            }
+
             if (seriesNextIdMap.TryGetValue(seriesKey, out var nextId) && nextEpisodes.TryGetValue(nextId, out var nextEntity))
             {
                 batchResult.NextUp = _queryHelpers.DeserializeBaseItem(nextEntity, filter.SkipDeserialization);
@@ -359,5 +484,14 @@ public class NextUpService : INextUpService
         }
 
         return result;
+    }
+
+    // Carry the positions through the two stages of a home query without a second history lookup.
+    private sealed class SeriesKeys(string[] keys, Guid userId, IReadOnlyDictionary<string, (int Season, int Episode, DateTime Date)> detached)
+        : ReadOnlyCollection<string>(keys)
+    {
+        public Guid UserId { get; } = userId;
+
+        public IReadOnlyDictionary<string, (int Season, int Episode, DateTime Date)> Detached { get; } = detached;
     }
 }
