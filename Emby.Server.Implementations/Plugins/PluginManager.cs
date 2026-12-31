@@ -631,19 +631,7 @@ namespace Emby.Server.Implementations.Plugins
                 {
                     plugin.Instance = instance;
                     var manifest = plugin.Manifest;
-                    var pluginStr = instance.Version.ToString();
-                    bool changed = false;
-                    if (string.Equals(manifest.Version, pluginStr, StringComparison.Ordinal)
-                        || !manifest.Id.Equals(instance.Id))
-                    {
-                        // If a plugin without a manifest failed to load due to an external issue (eg config),
-                        // this updates the manifest to the actual plugin values.
-                        manifest.Version = pluginStr;
-                        manifest.Name = plugin.Instance.Name;
-                        manifest.Description = plugin.Instance.Description;
-                        manifest.Id = plugin.Instance.Id;
-                        changed = true;
-                    }
+                    bool changed = UpdateManifestFromInstance(manifest, instance);
 
                     changed = changed || manifest.Status != PluginStatus.Active;
                     manifest.Status = PluginStatus.Active;
@@ -675,6 +663,33 @@ namespace Emby.Server.Implementations.Plugins
                 _logger.LogDebug("Unable to auto-disable.");
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Syncs a manifest from the loaded plugin instance, but only when the
+        /// manifest is not the packaged one for that plugin.
+        /// </summary>
+        /// <param name="manifest">The manifest to update.</param>
+        /// <param name="instance">The loaded plugin instance.</param>
+        /// <returns>True if the manifest was changed.</returns>
+        internal static bool UpdateManifestFromInstance(PluginManifest manifest, IPlugin instance)
+        {
+            if (manifest.Id.Equals(instance.Id))
+            {
+                // A packaged manifest for this plugin: keep its catalog
+                // name, description and version instead of replacing them
+                // with the values hardcoded in the plugin assembly.
+                return false;
+            }
+
+            // If a plugin without a manifest failed to load due to an external issue (eg config),
+            // its auto-created manifest carries a generated Id, so update it
+            // to the actual plugin values.
+            manifest.Version = instance.Version.ToString();
+            manifest.Name = instance.Name;
+            manifest.Description = instance.Description;
+            manifest.Id = instance.Id;
+            return true;
         }
 
         private void UpdatePluginSupersededStatus(LocalPlugin plugin)
