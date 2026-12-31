@@ -1830,12 +1830,26 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
+        /// Gets the item whose preferred metadata language and country code are used before the parents' ones.
+        /// </summary>
+        /// <returns>The item, or <c>null</c> if there is none.</returns>
+        protected virtual BaseItem GetMetadataPreferenceSource()
+        {
+            return null;
+        }
+
+        /// <summary>
         /// Gets the preferred metadata language.
         /// </summary>
         /// <returns>System.String.</returns>
         public string GetPreferredMetadataLanguage()
         {
             string lang = PreferredMetadataLanguage;
+
+            if (string.IsNullOrEmpty(lang))
+            {
+                lang = GetMetadataPreferenceSource()?.PreferredMetadataLanguage;
+            }
 
             if (string.IsNullOrEmpty(lang))
             {
@@ -1871,6 +1885,11 @@ namespace MediaBrowser.Controller.Entities
         public string GetPreferredMetadataCountryCode()
         {
             string lang = PreferredMetadataCountryCode;
+
+            if (string.IsNullOrEmpty(lang))
+            {
+                lang = GetMetadataPreferenceSource()?.PreferredMetadataCountryCode;
+            }
 
             if (string.IsNullOrEmpty(lang))
             {

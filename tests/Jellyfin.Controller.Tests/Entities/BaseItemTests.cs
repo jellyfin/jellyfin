@@ -758,6 +758,57 @@ public class BaseItemTests
         Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
     }
 
+    [Fact]
+    public void GetPreferredMetadataLanguage_AlternateVersionWithoutOverride_InheritsThePrimaryVersions()
+    {
+        var (primary, alt1, _) = SetupVersionGroup();
+        SetupMetadataDefaults();
+        primary.PreferredMetadataLanguage = "zh-TW";
+        primary.PreferredMetadataCountryCode = "TW";
+
+        Assert.Equal("zh-TW", alt1.GetPreferredMetadataLanguage());
+        Assert.Equal("TW", alt1.GetPreferredMetadataCountryCode());
+    }
+
+    [Fact]
+    public void GetPreferredMetadataLanguage_AlternateVersionWithOwnOverride_KeepsIt()
+    {
+        var (primary, alt1, _) = SetupVersionGroup();
+        SetupMetadataDefaults();
+        primary.PreferredMetadataLanguage = "zh-TW";
+        primary.PreferredMetadataCountryCode = "TW";
+        alt1.PreferredMetadataLanguage = "ja";
+        alt1.PreferredMetadataCountryCode = "JP";
+
+        Assert.Equal("ja", alt1.GetPreferredMetadataLanguage());
+        Assert.Equal("JP", alt1.GetPreferredMetadataCountryCode());
+        Assert.Equal("zh-TW", primary.GetPreferredMetadataLanguage());
+    }
+
+    [Fact]
+    public void GetPreferredMetadataLanguage_PrimaryVersion_IgnoresItsAlternateVersions()
+    {
+        var (primary, alt1, _) = SetupVersionGroup();
+        SetupMetadataDefaults();
+        alt1.PreferredMetadataLanguage = "ja";
+        alt1.PreferredMetadataCountryCode = "JP";
+
+        // The primary has no override of its own, so it keeps the library and server defaults
+        Assert.Equal("en", primary.GetPreferredMetadataLanguage());
+        Assert.Equal("US", primary.GetPreferredMetadataCountryCode());
+    }
+
+    private static void SetupMetadataDefaults()
+    {
+        var configManager = new Mock<IServerConfigurationManager>();
+        configManager.Setup(x => x.Configuration).Returns(new ServerConfiguration());
+        BaseItem.ConfigurationManager = configManager.Object;
+
+        var libraryManager = Mock.Get(BaseItem.LibraryManager);
+        libraryManager.Setup(x => x.GetCollectionFolders(It.IsAny<BaseItem>())).Returns(new List<Folder>());
+        libraryManager.Setup(x => x.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
+    }
+
     private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
     {
         public bool EnumerationAttempted { get; private set; }
