@@ -23,10 +23,26 @@ namespace Emby.Server.Implementations.Library.Search;
 /// </summary>
 public class SearchManager : ISearchManager
 {
+    // Media kinds an external provider may surface from outside every library.
+    private static readonly BaseItemKind[] _libraryFreeKinds =
+    [
+        BaseItemKind.Movie,
+        BaseItemKind.Series,
+        BaseItemKind.Season,
+        BaseItemKind.Episode,
+        BaseItemKind.Video,
+        BaseItemKind.MusicVideo,
+        BaseItemKind.MusicAlbum,
+        BaseItemKind.Audio,
+        BaseItemKind.AudioBook,
+        BaseItemKind.Book
+    ];
+
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _userManager;
     private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IItemQueryHelpers _queryHelpers;
+    private readonly IItemTypeLookup _itemTypeLookup;
     private readonly ILogger<SearchManager> _logger;
     private IExternalSearchProvider[] _externalProviders = [];
     private IInternalSearchProvider[] _internalProviders = [];
@@ -38,18 +54,21 @@ public class SearchManager : ISearchManager
     /// <param name="userManager">The user manager.</param>
     /// <param name="dbProvider">The database context factory.</param>
     /// <param name="queryHelpers">The shared item query helpers.</param>
+    /// <param name="itemTypeLookup">The item type lookup.</param>
     /// <param name="logger">The logger.</param>
     public SearchManager(
         ILibraryManager libraryManager,
         IUserManager userManager,
         IDbContextFactory<JellyfinDbContext> dbProvider,
         IItemQueryHelpers queryHelpers,
+        IItemTypeLookup itemTypeLookup,
         ILogger<SearchManager> logger)
     {
         _libraryManager = libraryManager;
         _userManager = userManager;
         _dbProvider = dbProvider;
         _queryHelpers = queryHelpers;
+        _itemTypeLookup = itemTypeLookup;
         _logger = logger;
     }
 
@@ -141,10 +160,24 @@ public class SearchManager : ISearchManager
                 .AsNoTracking()
                 .WhereOneOrMany(candidateIds, e => e.Id);
 
-            baseQuery = _queryHelpers.ApplyAccessFiltering(dbContext, baseQuery, accessFilter);
+            var accessibleQuery = _queryHelpers.ApplyAccessFiltering(dbContext, baseQuery, accessFilter)
+                .Select(e => new { e.Id, e.PrimaryVersionId });
 
-            var allowed = await baseQuery
-                .Select(e => new { e.Id, e.PrimaryVersionId })
+            // An external provider may return media it created outside every library (for example
+            // on-demand titles that are not downloaded yet). Such an item has no TopParentId, so the
+            // library filter above always drops it, yet it cannot belong to a library the user is
+            // denied. Let it through, still subject to parental and tag restrictions.
+            if (accessFilter.TopParentIds.Length > 0 && (!query.ParentId.HasValue || query.ParentId.Value.IsEmpty()))
+            {
+                var libraryFreeFilter = SearchQueryAccessFilter.BuildOutsideLibraries(user, query);
+                var libraryFreeQuery = _queryHelpers.ApplyAccessFiltering(
+                    dbContext,
+                    WhereOutsideAnyLibrary(dbContext, baseQuery),
+                    libraryFreeFilter);
+                accessibleQuery = accessibleQuery.Union(libraryFreeQuery.Select(e => new { e.Id, e.PrimaryVersionId }));
+            }
+
+            var allowed = await accessibleQuery
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
@@ -172,6 +205,24 @@ public class SearchManager : ISearchManager
 
             return filtered;
         }
+    }
+
+    /// <summary>
+    /// Restricts a query to media items that belong to no library: no top parent, no ancestor that
+    /// sits in a library, and not owned by another item. Only playable media kinds qualify, so
+    /// folders, playlists, collections and Live TV items never take this path.
+    /// </summary>
+    /// <param name="context">The database context.</param>
+    /// <param name="query">The candidate query.</param>
+    /// <returns>The candidates that are outside every library.</returns>
+    private IQueryable<BaseItemEntity> WhereOutsideAnyLibrary(JellyfinDbContext context, IQueryable<BaseItemEntity> query)
+    {
+        var mediaTypeNames = _libraryFreeKinds.Select(k => _itemTypeLookup.BaseItemKindNames[k]).ToArray();
+
+        return query.Where(e => !e.TopParentId.HasValue
+            && !e.OwnerId.HasValue
+            && mediaTypeNames.Contains(e.Type)
+            && !context.AncestorIds.Any(a => a.ItemId.Equals(e.Id) && a.ParentItem.TopParentId.HasValue));
     }
 
     /// <inheritdoc/>
