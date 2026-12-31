@@ -21,7 +21,7 @@ public class TrickplayMoveImagesTask : IScheduledTask
     private readonly ILogger<TrickplayMoveImagesTask> _logger;
     private readonly ILibraryManager _libraryManager;
     private readonly ILocalizationManager _localization;
-    private readonly ITrickplayManager _trickplayManager;
+    private readonly ITrickplayManager _trickPlayManager;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayMoveImagesTask"/> class.
@@ -29,17 +29,17 @@ public class TrickplayMoveImagesTask : IScheduledTask
     /// <param name="logger">The logger.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="localization">The localization manager.</param>
-    /// <param name="trickplayManager">The trickplay manager.</param>
+    /// <param name="trickPlayManager">The trick play manager.</param>
     public TrickplayMoveImagesTask(
         ILogger<TrickplayMoveImagesTask> logger,
         ILibraryManager libraryManager,
         ILocalizationManager localization,
-        ITrickplayManager trickplayManager)
+        ITrickplayManager trickPlayManager)
     {
         _libraryManager = libraryManager;
         _logger = logger;
         _localization = localization;
-        _trickplayManager = trickplayManager;
+        _trickPlayManager = trickPlayManager;
     }
 
     /// <inheritdoc />
@@ -74,7 +74,7 @@ public class TrickplayMoveImagesTask : IScheduledTask
             IncludeOwnedItems = true
         });
 
-        var trickplayQuery = new InternalItemsQuery
+        var trickPlayQuery = new InternalItemsQuery
         {
             MediaTypes = [MediaType.Video],
             SourceTypes = [SourceType.Library],
@@ -85,17 +85,17 @@ public class TrickplayMoveImagesTask : IScheduledTask
 
         do
         {
-            var trickplayInfos = await _trickplayManager.GetTrickplayItemsAsync(Limit, offset).ConfigureAwait(false);
-            previousCount = trickplayInfos.Count;
+            var trickPlayInfos = await _trickPlayManager.GetTrickplayItemsAsync(Limit, offset).ConfigureAwait(false);
+            previousCount = trickPlayInfos.Count;
             offset += Limit;
 
-            trickplayQuery.ItemIds = trickplayInfos.Select(i => i.ItemId).Distinct().ToArray();
-            var items = _libraryManager.GetItemList(trickplayQuery);
-            foreach (var trickplayInfo in trickplayInfos)
+            trickPlayQuery.ItemIds = trickPlayInfos.Select(i => i.ItemId).Distinct().ToArray();
+            var items = _libraryManager.GetItemList(trickPlayQuery);
+            foreach (var trickPlayInfo in trickPlayInfos)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var video = items.OfType<Video>().FirstOrDefault(i => i.Id.Equals(trickplayInfo.ItemId));
+                var video = items.OfType<Video>().FirstOrDefault(i => i.Id.Equals(trickPlayInfo.ItemId));
                 if (video is null)
                 {
                     continue;
@@ -105,11 +105,11 @@ public class TrickplayMoveImagesTask : IScheduledTask
                 try
                 {
                     var libraryOptions = _libraryManager.GetLibraryOptions(video);
-                    await _trickplayManager.MoveGeneratedTrickplayDataAsync(video, libraryOptions, cancellationToken).ConfigureAwait(false);
+                    await _trickPlayManager.MoveGeneratedTrickplayDataAsync(video, libraryOptions, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error moving trickplay files for {ItemName}", video.Name);
+                    _logger.LogError(ex, "Error moving trick play files for {ItemName}", video.Name);
                 }
             }
 

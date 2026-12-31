@@ -122,7 +122,7 @@ namespace MediaBrowser.Controller.LiveTv
 
         public IEnumerable<BaseItem> GetTaggedItems() => [];
 
-        public override IReadOnlyList<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
+        public override IReadOnlyList<MediaSourceInfo> GetMediaSources()
         {
             var info = new MediaSourceInfo
             {

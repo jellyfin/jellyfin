@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO;
-using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.IO;
-using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Streaming;
 using MediaBrowser.Model.Configuration;
@@ -22,6 +21,19 @@ namespace Jellyfin.Controller.Tests.MediaEncoding;
 
 public class EncodingHelperTests
 {
+    [Theory]
+    [InlineData(40, true)]
+    [InlineData(41, true)]
+    [InlineData(256, true)]
+    [InlineData(257, false)]
+    public void ContainerValidationRegex_EnforcesLengthLimit(int length, bool valid)
+    {
+        var value = new string('a', length);
+        var validator = new RegularExpressionAttribute(EncodingHelper.ContainerValidationRegexStr);
+        Assert.Equal(valid, validator.IsValid(value));
+        Assert.Equal(valid, EncodingHelper.ContainerValidationRegex().IsMatch(value));
+    }
+
     [Fact]
     public void GetMapArgs_NoSubtitle_ExcludesAllSubs()
     {

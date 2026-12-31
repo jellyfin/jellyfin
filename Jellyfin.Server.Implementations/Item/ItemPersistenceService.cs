@@ -297,11 +297,14 @@ public class ItemPersistenceService : IItemPersistenceService
                     AudioStreamIndex = winner.AudioStreamIndex,
                     IsFavorite = winner.IsFavorite,
                     LastPlayedDate = winner.LastPlayedDate,
+                    LastSkippedDate = winner.LastSkippedDate,
                     Likes = winner.Likes,
+                    PartiallyPlayed = winner.PartiallyPlayed,
                     PlaybackPositionTicks = winner.PlaybackPositionTicks,
                     PlayCount = winner.PlayCount,
                     Played = winner.Played,
                     Rating = winner.Rating,
+                    SkipCount = winner.SkipCount,
                     SubtitleStreamIndex = winner.SubtitleStreamIndex
                 });
             }
@@ -318,9 +321,9 @@ public class ItemPersistenceService : IItemPersistenceService
         var tuples = new List<(BaseItemDto Item, List<Guid>? AncestorIds, BaseItemDto TopParent, IEnumerable<string> UserDataKey, List<string> InheritedTags)>();
         foreach (var item in items.GroupBy(e => e.Id).Select(e => e.Last()).Where(e => e.Id != BaseItemRepository.PlaceholderId))
         {
-            var ancestorIds = item.SupportsAncestors ?
-                item.GetAncestorIds().Distinct().ToList() :
-                null;
+            var ancestorIds = item.SupportsAncestors
+                ? item.GetAncestorIds().Distinct().ToList()
+                : null;
 
             var topParent = item.GetTopParent();
 

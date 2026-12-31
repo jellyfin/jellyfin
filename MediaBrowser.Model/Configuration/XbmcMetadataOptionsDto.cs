@@ -1,3 +1,5 @@
+using System;
+
 namespace MediaBrowser.Model.Configuration;
 
 /// <summary>
@@ -23,6 +25,7 @@ public class XbmcMetadataOptionsDto
     /// <summary>
     /// Gets or sets a value indicating whether to enable path substitution.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public bool EnablePathSubstitution { get; set; }
 
     /// <summary>

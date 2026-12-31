@@ -1,8 +1,11 @@
+using System;
+
 namespace MediaBrowser.Model.Configuration
 {
     /// <summary>
     /// Defines the <see cref="PathSubstitution" />.
     /// </summary>
+    [Obsolete("Deprecated Feature")]
     public class PathSubstitution
     {
         /// <summary>

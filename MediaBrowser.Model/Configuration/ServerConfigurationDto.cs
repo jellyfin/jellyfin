@@ -1,6 +1,7 @@
 #pragma warning disable CS1591
 #pragma warning disable CA1819
 
+using System;
 using MediaBrowser.Model.Drawing;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.System;
@@ -95,7 +96,8 @@ public class ServerConfigurationDto
 
     public int ImageExtractionTimeoutMs { get; set; }
 
-    public PathSubstitution[] PathSubstitutions { get; set; } = null!;
+    [Obsolete("Deprecated Feature")]
+    public PathSubstitution[] PathSubstitutions { get; set; } = [];
 
     public bool EnableSlowResponseWarning { get; set; }
 

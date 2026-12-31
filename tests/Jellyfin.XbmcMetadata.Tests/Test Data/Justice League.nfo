@@ -2,6 +2,7 @@
 <movie>
     <title>Justice League</title>
     <originaltitle>Justice League</originaltitle>
+    <originallanguage>en</originallanguage>
     <ratings>
         <rating name="imdb" max="10" default="true">
             <value>6.400000</value>
