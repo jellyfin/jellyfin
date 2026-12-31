@@ -84,7 +84,7 @@ namespace Emby.Naming.TV
                 {
                     result.SeriesName = result.SeriesName
                         .Trim()
-                        .Trim('_', '.', '-')
+                        .Trim('_', '.', '-', ',')
                         .Trim();
                 }
             }

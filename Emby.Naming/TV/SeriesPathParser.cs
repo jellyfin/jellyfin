@@ -40,7 +40,7 @@ namespace Emby.Naming.TV
             {
                 if (!string.IsNullOrEmpty(result.SeriesName))
                 {
-                    result.SeriesName = result.SeriesName.Trim(' ', '_', '.', '-');
+                    result.SeriesName = result.SeriesName.Trim(' ', '_', '.', '-', ',');
                 }
             }
 
