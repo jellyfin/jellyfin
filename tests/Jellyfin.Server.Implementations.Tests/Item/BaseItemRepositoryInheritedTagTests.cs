@@ -1,9 +1,11 @@
 using System;
 using System.Linq;
 using Emby.Server.Implementations.Data;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Extensions;
 using Jellyfin.Server.Implementations.Item;
 using MediaBrowser.Controller.Entities;
@@ -22,8 +24,10 @@ public sealed class BaseItemRepositoryInheritedTagTests : SqliteDbTestFixture
     private const string SeriesType = "MediaBrowser.Controller.Entities.TV.Series";
     private const string SeasonType = "MediaBrowser.Controller.Entities.TV.Season";
     private const string EpisodeType = "MediaBrowser.Controller.Entities.TV.Episode";
+    private const string PlaylistType = "MediaBrowser.Controller.Playlists.Playlist";
 
     private const string Tag = "Adult";
+    private const string BlockedTag = "Blocked";
 
     private readonly BaseItemRepository _repository;
 
@@ -96,6 +100,124 @@ public sealed class BaseItemRepositoryInheritedTagTests : SqliteDbTestFixture
         var ids = _repository.GetItemIdsList(new InternalItemsQuery { ExcludeInheritedTags = ["Unused"] });
 
         Assert.Equal(9, ids.Count);
+    }
+
+    [Fact]
+    public void IncludeInheritedTags_IncludesPublicPlaylistWithAllowedLinkedChild()
+    {
+        var ownerA = new User("ownerA", "auth", "reset");
+        var userB = new User("userB", "auth", "reset");
+        userB.SetPreference(PreferenceKind.AllowedTags, [Tag]);
+
+        var publicWithAllowedItem = Guid.NewGuid();
+        var publicWithInheritedAllowedItem = Guid.NewGuid();
+        var publicWithOnlyUntaggedItem = Guid.NewGuid();
+        var emptyPublicPlaylist = Guid.NewGuid();
+        var ownedByUserB = Guid.NewGuid();
+
+        using (var ctx = CreateDbContext())
+        {
+            var ownerAData = $"{{\"OwnerUserId\":\"{ownerA.Id:N}\",\"OpenAccess\":true}}";
+            var ownerBData = $"{{\"OwnerUserId\":\"{userB.Id:N}\",\"OpenAccess\":false}}";
+
+            AddPlaylist(ctx, publicWithAllowedItem, "Public With Allowed", ownerAData, _taggedSeries);
+            AddPlaylist(ctx, publicWithInheritedAllowedItem, "Public With Inherited Allowed", ownerAData, _episodeUnderTaggedSeason);
+            AddPlaylist(ctx, publicWithOnlyUntaggedItem, "Public Only Untagged", ownerAData, _untaggedEpisode);
+            AddPlaylist(ctx, emptyPublicPlaylist, "Empty Public", ownerAData);
+            AddPlaylist(ctx, ownedByUserB, "Owned By B", ownerBData);
+            ctx.SaveChanges();
+        }
+
+        var ids = _repository.GetItemIdsList(new InternalItemsQuery(userB)
+        {
+            IncludeItemTypes = [BaseItemKind.Playlist],
+            Recursive = true
+        });
+
+        Assert.Equal(
+            new[] { publicWithAllowedItem, publicWithInheritedAllowedItem, ownedByUserB }.Order(),
+            ids.Order());
+    }
+
+    [Fact]
+    public void IncludeInheritedTags_HidesPlaylistBlockedByOwnTagOrWhoseOnlyAllowedChildIsBlocked()
+    {
+        var ownerA = new User("ownerA", "auth", "reset");
+        var userB = new User("userB", "auth", "reset");
+        userB.SetPreference(PreferenceKind.AllowedTags, [Tag]);
+        userB.SetPreference(PreferenceKind.BlockedTags, [BlockedTag]);
+
+        var blockedPlaylist = Guid.NewGuid();
+        var playlistWithOnlyBlockedAllowedChild = Guid.NewGuid();
+        var playlistWithCleanAllowedChild = Guid.NewGuid();
+        var allowedAndBlockedEpisode = Guid.NewGuid();
+
+        using (var ctx = CreateDbContext())
+        {
+            var ownerAData = $"{{\"OwnerUserId\":\"{ownerA.Id:N}\",\"OpenAccess\":true}}";
+
+            AddItem(ctx, allowedAndBlockedEpisode, EpisodeType, "Allowed And Blocked", false, _taggedSeries);
+            AddAncestors(ctx, allowedAndBlockedEpisode, _taggedSeries, _library);
+            AddPlaylist(ctx, blockedPlaylist, "Blocked Playlist", ownerAData, _taggedSeries);
+            AddPlaylist(ctx, playlistWithOnlyBlockedAllowedChild, "Only Blocked Child", ownerAData, allowedAndBlockedEpisode);
+            AddPlaylist(ctx, playlistWithCleanAllowedChild, "Clean Allowed Child", ownerAData, _episodeUnderTaggedSeason, allowedAndBlockedEpisode);
+            AddTagValue(ctx, BlockedTag, blockedPlaylist, allowedAndBlockedEpisode);
+            ctx.SaveChanges();
+        }
+
+        var ids = _repository.GetItemIdsList(new InternalItemsQuery(userB)
+        {
+            IncludeItemTypes = [BaseItemKind.Playlist],
+            Recursive = true
+        });
+
+        Assert.Equal([playlistWithCleanAllowedChild], ids);
+    }
+
+    private void AddPlaylist(JellyfinDbContext context, Guid id, string name, string data, params Guid[] childIds)
+    {
+        context.BaseItems.Add(new BaseItemEntity
+        {
+            Id = id,
+            Type = PlaylistType,
+            Name = name,
+            IsFolder = true,
+            Data = data
+        });
+
+        for (var i = 0; i < childIds.Length; i++)
+        {
+            context.LinkedChildren.Add(new LinkedChildEntity
+            {
+                ParentId = id,
+                ChildId = childIds[i],
+                ChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType.Manual,
+                SortOrder = i
+            });
+        }
+    }
+
+    private static void AddTagValue(JellyfinDbContext context, string tag, params Guid[] itemIds)
+    {
+        var itemValue = new ItemValue
+        {
+            ItemValueId = Guid.NewGuid(),
+            Type = ItemValueType.Tags,
+            Value = tag,
+            CleanValue = tag.GetCleanValue()
+        };
+
+        context.ItemValues.Add(itemValue);
+        foreach (var itemId in itemIds)
+        {
+            context.ItemValuesMap.Add(new ItemValueMap
+            {
+                ItemId = itemId,
+                ItemValueId = itemValue.ItemValueId,
+                Item = null!,
+                ItemValue = null!
+            });
+        }
     }
 
     private void Seed(JellyfinDbContext context)
