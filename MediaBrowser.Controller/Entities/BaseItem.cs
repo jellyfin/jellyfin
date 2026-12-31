@@ -3036,8 +3036,9 @@ namespace MediaBrowser.Controller.Entities
                 .Where(i => !string.IsNullOrEmpty(i))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Select(rating => (rating, LocalizationManager.GetRatingScore(rating, GetPreferredMetadataCountryCode())))
-                .OrderBy(i => i.Item2 is null ? 1001 : i.Item2.Score)
-                .ThenBy(i => i.Item2 is null ? 1001 : i.Item2.SubScore)
+                .OrderByDescending(i => i.Item2 is not null)
+                .ThenByDescending(i => i.Item2?.Score)
+                .ThenByDescending(i => i.Item2?.SubScore ?? 0)
                 .Select(i => i.rating);
 
             OfficialRating = ratings.FirstOrDefault() ?? currentOfficialRating;
