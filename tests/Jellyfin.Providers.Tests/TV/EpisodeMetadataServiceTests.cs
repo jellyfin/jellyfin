@@ -155,6 +155,65 @@ public sealed class EpisodeMetadataServiceTests : IDisposable
         Assert.Equal(indexNumberEnd, item.IndexNumberEnd);
     }
 
+    [Fact]
+    public void PreservePathIdentity_KeepsEpisodeRangeWhenProviderReturnsNone()
+    {
+        var source = new Episode
+        {
+            ParentIndexNumber = 4,
+            IndexNumber = 99,
+            IndexNumberEnd = 100
+        };
+        var target = new Episode
+        {
+            ParentIndexNumber = 4
+        };
+
+        _service.Preserve(source, target);
+
+        Assert.Equal(99, target.IndexNumber);
+        Assert.Equal(100, target.IndexNumberEnd);
+    }
+
+    [Fact]
+    public void PreservePathIdentity_ProviderEpisodeNumberReplacesRange()
+    {
+        var source = new Episode
+        {
+            IndexNumber = 99,
+            IndexNumberEnd = 100
+        };
+        var target = new Episode
+        {
+            IndexNumber = 1,
+            IndexNumberEnd = 2
+        };
+
+        _service.Preserve(source, target);
+
+        Assert.Equal(1, target.IndexNumber);
+        Assert.Equal(2, target.IndexNumberEnd);
+    }
+
+    [Fact]
+    public void PreservePathIdentity_ReplacedEpisodeNumberDropsPathRangeEnd()
+    {
+        var source = new Episode
+        {
+            IndexNumber = 99,
+            IndexNumberEnd = 100
+        };
+        var target = new Episode
+        {
+            IndexNumber = 1
+        };
+
+        _service.Preserve(source, target);
+
+        Assert.Equal(1, target.IndexNumber);
+        Assert.Null(target.IndexNumberEnd);
+    }
+
     private sealed class TestEpisodeMetadataService : EpisodeMetadataService
     {
         public TestEpisodeMetadataService()
@@ -177,6 +236,11 @@ public sealed class EpisodeMetadataServiceTests : IDisposable
         public ItemUpdateType BeforeSave(Episode item)
         {
             return BeforeSaveInternal(item, false, ItemUpdateType.None);
+        }
+
+        public void Preserve(Episode source, Episode target)
+        {
+            PreservePathIdentity(source, target);
         }
     }
 }

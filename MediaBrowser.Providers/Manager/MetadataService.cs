@@ -904,6 +904,12 @@ namespace MediaBrowser.Providers.Manager
                         // Add existing metadata to provider result if it does not exist there
                         MergeData(metadata, temp, [], false, false);
                     }
+                    else
+                    {
+                        // Filename parsing is not a provider result. Keep its numbers when nothing
+                        // returned them, without blocking a number a provider did return.
+                        PreservePathIdentity(item, temp.Item);
+                    }
 
                     if (isLocalLocked)
                     {
@@ -950,6 +956,19 @@ namespace MediaBrowser.Providers.Manager
         protected virtual TItemType CreateNew()
         {
             return new TItemType();
+        }
+
+        /// <summary>
+        /// Keeps path-derived identity when a replace-all refresh has no provider value to put in its place.
+        /// </summary>
+        /// <param name="source">The item being refreshed.</param>
+        /// <param name="target">The temporary item providers merged into.</param>
+        protected virtual void PreservePathIdentity(TItemType source, TItemType target)
+        {
+            if (!target.IndexNumber.HasValue)
+            {
+                target.IndexNumber = source.IndexNumber;
+            }
         }
 
         private async Task<RefreshResult> ExecuteRemoteProviders(MetadataResult<TItemType> temp, string logName, bool replaceData, TIdType id, IEnumerable<IRemoteMetadataProvider<TItemType, TIdType>> providers, CancellationToken cancellationToken)
