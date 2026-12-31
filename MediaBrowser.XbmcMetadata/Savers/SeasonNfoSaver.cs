@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -53,6 +54,11 @@ namespace MediaBrowser.XbmcMetadata.Savers
             }
 
             if (item is not Season)
+            {
+                return false;
+            }
+
+            if (item.DateLastRefreshed == DateTime.MinValue && File.Exists(GetSavePath(item)))
             {
                 return false;
             }
