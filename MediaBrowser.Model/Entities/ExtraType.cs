@@ -63,6 +63,11 @@ namespace MediaBrowser.Model.Entities
         /// <summary>
         /// A short film.
         /// </summary>
-        Short = 11
+        Short = 11,
+
+        /// <summary>
+        /// Motion artwork.
+        /// </summary>
+        MotionArtwork = 12
     }
 }
