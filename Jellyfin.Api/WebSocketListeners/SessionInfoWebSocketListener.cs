@@ -3,11 +3,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Extensions;
 using MediaBrowser.Controller.Authentication;
+using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Session;
 using Microsoft.Extensions.Logging;
 
@@ -19,6 +22,8 @@ namespace Jellyfin.Api.WebSocketListeners;
 public class SessionInfoWebSocketListener : BasePeriodicWebSocketListener<IEnumerable<SessionInfoDto>, WebSocketListenerState>
 {
     private readonly ISessionManager _sessionManager;
+    private readonly IDeviceManager _deviceManager;
+    private readonly IUserManager _userManager;
     private bool _disposed;
 
     /// <summary>
@@ -26,10 +31,18 @@ public class SessionInfoWebSocketListener : BasePeriodicWebSocketListener<IEnume
     /// </summary>
     /// <param name="logger">Instance of the <see cref="ILogger{SessionInfoWebSocketListener}"/> interface.</param>
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
-    public SessionInfoWebSocketListener(ILogger<SessionInfoWebSocketListener> logger, ISessionManager sessionManager)
+    /// <param name="deviceManager">Instance of the <see cref="IDeviceManager"/> interface.</param>
+    /// <param name="userManager">Instance of the <see cref="IUserManager"/> interface.</param>
+    public SessionInfoWebSocketListener(
+        ILogger<SessionInfoWebSocketListener> logger,
+        ISessionManager sessionManager,
+        IDeviceManager deviceManager,
+        IUserManager userManager)
         : base(logger)
     {
         _sessionManager = sessionManager;
+        _deviceManager = deviceManager;
+        _userManager = userManager;
 
         _sessionManager.SessionStarted += OnSessionManagerSessionStarted;
         _sessionManager.SessionEnded += OnSessionManagerSessionEnded;
@@ -62,17 +75,70 @@ public class SessionInfoWebSocketListener : BasePeriodicWebSocketListener<IEnume
     protected override Task<IEnumerable<SessionInfoDto>> GetDataToSendForConnection(IWebSocketConnection connection)
     {
         var sessions = _sessionManager.Sessions;
-
-        // For non-admin users, filter the sessions to only include their own sessions
-        if (connection.AuthorizationInfo?.User is not null &&
-            !connection.AuthorizationInfo.IsApiKey &&
-            !connection.AuthorizationInfo.User.HasPermission(PermissionKind.IsAdministrator))
+        var connectedUser = connection.AuthorizationInfo?.User;
+        if (connectedUser is null
+            || connection.AuthorizationInfo!.IsApiKey
+            || connectedUser.HasPermission(PermissionKind.IsAdministrator))
         {
-            var userId = connection.AuthorizationInfo.User.Id;
-            sessions = sessions.Where(s => s.UserId.Equals(userId) || s.ContainsUser(userId));
+            return Task.FromResult(sessions.Select(_sessionManager.ToSessionInfoDto));
         }
 
-        return Task.FromResult(sessions.Select(_sessionManager.ToSessionInfoDto));
+        // Reload a non-admin user, so a permission removed after the socket connected, a lockout or a
+        // deletion applies to the next update, as it does for REST requests.
+        var user = _userManager.GetUserById(connectedUser.Id);
+        if (user is null || user.HasPermission(PermissionKind.IsDisabled))
+        {
+            return Task.FromResult(Enumerable.Empty<SessionInfoDto>());
+        }
+
+        if (user.HasPermission(PermissionKind.IsAdministrator))
+        {
+            return Task.FromResult(sessions.Select(_sessionManager.ToSessionInfoDto));
+        }
+
+        // Non-admin users get their own sessions, plus the sessions of other users they are allowed to
+        // remote control, matching GET /Sessions?controllableByUserId. Without the latter, clients that
+        // rely on this feed drop a cast target owned by another user.
+        var userId = user.Id;
+        var canControlOthers = user.HasPermission(PermissionKind.EnableRemoteControlOfOtherUsers);
+        sessions = sessions.Where(s => s.ContainsUser(userId)
+            || (canControlOthers
+                && !s.UserId.IsEmpty()
+                && s.SupportsRemoteControl
+                && (string.IsNullOrWhiteSpace(s.DeviceId) || _deviceManager.CanAccessDevice(user, s.DeviceId))));
+
+        return Task.FromResult(sessions.Select(s => HideHardwareAcceleration(_sessionManager.ToSessionInfoDto(s))));
+    }
+
+    /// <summary>
+    /// Hides the hardware acceleration type from non-admin users, as GET /Sessions does.
+    /// </summary>
+    /// <param name="session">The session DTO to send.</param>
+    /// <returns>The DTO, with a copy of its transcoding info that has no hardware acceleration type.</returns>
+    private static SessionInfoDto HideHardwareAcceleration(SessionInfoDto session)
+    {
+        // The DTO shares its TranscodingInfo with the live session, so change a copy.
+        if (session.TranscodingInfo is { } info)
+        {
+            session.TranscodingInfo = new TranscodingInfo
+            {
+                AudioCodec = info.AudioCodec,
+                VideoCodec = info.VideoCodec,
+                Container = info.Container,
+                IsVideoDirect = info.IsVideoDirect,
+                IsAudioDirect = info.IsAudioDirect,
+                Bitrate = info.Bitrate,
+                Framerate = info.Framerate,
+                CompletionPercentage = info.CompletionPercentage,
+                Width = info.Width,
+                Height = info.Height,
+                AudioChannels = info.AudioChannels,
+                HardwareAccelerationType = HardwareAccelerationType.none,
+                TranscodeReasons = info.TranscodeReasons
+            };
+        }
+
+        return session;
     }
 
     /// <inheritdoc />
