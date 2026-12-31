@@ -39,16 +39,34 @@ public static class WebHostBuilderExtensions
         return builder
             .UseKestrel((builderContext, options) =>
             {
+                var addresses = appHost.NetManager.GetAllBindInterfaces(false);
+                int? httpsPort = appHost.ListenWithHttps ? appHost.HttpsPort : null;
                 SetupJellyfinWebServer(
-                    appHost.NetManager.GetAllBindInterfaces(false),
+                    addresses,
                     appHost.HttpPort,
-                    appHost.ListenWithHttps ? appHost.HttpsPort : null,
+                    httpsPort,
                     appHost.Certificate,
                     startupConfig,
                     appPaths,
                     logger,
                     builderContext,
                     options);
+
+                var serverConfig = appHost.ConfigurationManager.Configuration;
+                var metricsPort = MetricsExtensions.GetDedicatedMetricsPort(serverConfig, appHost.HttpPort, httpsPort);
+                if (metricsPort.HasValue)
+                {
+                    foreach (var netAdd in addresses)
+                    {
+                        options.Listen(netAdd.Address, metricsPort.Value);
+                    }
+
+                    logger.LogInformation("Kestrel is serving metrics on dedicated port {MetricsPort}", metricsPort.Value);
+                }
+                else if (serverConfig.EnableMetrics && serverConfig.MetricsListenPort > 0)
+                {
+                    logger.LogWarning("MetricsListenPort {MetricsPort} collides with the server port; serving metrics on the main port instead", serverConfig.MetricsListenPort);
+                }
             })
             .UseStartup(context => new Startup(appHost, context.Configuration));
     }
