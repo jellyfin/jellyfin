@@ -48,7 +48,7 @@ public sealed class IntervalTrigger : ITaskTrigger, IDisposable
         }
         else
         {
-            triggerDate = new[] { lastResult.EndTimeUtc, _lastStartDate, now.AddMinutes(1) }.Max().Add(_interval);
+            triggerDate = GetNextTriggerDate(now, lastResult.EndTimeUtc, _lastStartDate, _interval);
         }
 
         var dueTime = triggerDate - now;
@@ -60,6 +60,22 @@ public sealed class IntervalTrigger : ITaskTrigger, IDisposable
         }
 
         _timer = new Timer(_ => OnTriggered(), null, dueTime, TimeSpan.FromMilliseconds(-1));
+    }
+
+    /// <summary>
+    /// Computes when the task should next run: one interval after it last
+    /// started or finished, but no sooner than a minute from now, so an
+    /// overdue task runs shortly after startup instead of a full interval
+    /// after every restart.
+    /// </summary>
+    /// <param name="now">The current time.</param>
+    /// <param name="lastEndTimeUtc">When the task last finished.</param>
+    /// <param name="lastStartDate">When the task last started in this process.</param>
+    /// <param name="interval">The interval between runs.</param>
+    /// <returns>The next trigger date.</returns>
+    internal static DateTime GetNextTriggerDate(DateTime now, DateTime lastEndTimeUtc, DateTime lastStartDate, TimeSpan interval)
+    {
+        return new[] { lastEndTimeUtc.Add(interval), lastStartDate.Add(interval), now.AddMinutes(1) }.Max();
     }
 
     /// <inheritdoc />
