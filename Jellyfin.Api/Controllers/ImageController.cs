@@ -1376,6 +1376,19 @@ public class ImageController : BaseJellyfinApiController
     /// <param name="userId">User id.</param>
     /// <param name="tag">Optional. Supply the cache tag from the item object to receive strong caching headers.</param>
     /// <param name="format">Determines the output format of the image - original,gif,jpg,png.</param>
+    /// <param name="maxWidth">The maximum image width to return.</param>
+    /// <param name="maxHeight">The maximum image height to return.</param>
+    /// <param name="percentPlayed">Optional. Percent to render for the percent played overlay.</param>
+    /// <param name="unplayedCount">Optional. Unplayed count overlay to render.</param>
+    /// <param name="width">The fixed image width to return.</param>
+    /// <param name="height">The fixed image height to return.</param>
+    /// <param name="quality">Optional. Quality setting, from 0-100. Defaults to 90 and should suffice in most cases.</param>
+    /// <param name="fillWidth">Width of box to fill.</param>
+    /// <param name="fillHeight">Height of box to fill.</param>
+    /// <param name="blur">Optional. Blur image.</param>
+    /// <param name="backgroundColor">Optional. Apply a background color for transparent images.</param>
+    /// <param name="foregroundLayer">Optional. Apply a foreground layer on top of the image.</param>
+    /// <param name="imageIndex">Image index.</param>
     /// <response code="200">Image stream returned.</response>
     /// <response code="400">User id not provided.</response>
     /// <response code="404">Item not found.</response>
@@ -1392,7 +1405,20 @@ public class ImageController : BaseJellyfinApiController
     public async Task<ActionResult> GetUserImage(
         [FromQuery] Guid? userId,
         [FromQuery] string? tag,
-        [FromQuery] ImageFormat? format)
+        [FromQuery] ImageFormat? format,
+        [FromQuery] int? maxWidth,
+        [FromQuery] int? maxHeight,
+        [FromQuery] double? percentPlayed,
+        [FromQuery] int? unplayedCount,
+        [FromQuery] int? width,
+        [FromQuery] int? height,
+        [FromQuery] int? quality,
+        [FromQuery] int? fillWidth,
+        [FromQuery] int? fillHeight,
+        [FromQuery] int? blur,
+        [FromQuery] string? backgroundColor,
+        [FromQuery] string? foregroundLayer,
+        [FromQuery] int? imageIndex)
     {
         var requestUserId = userId ?? User.GetUserId();
         if (requestUserId.IsEmpty())
@@ -1413,14 +1439,18 @@ public class ImageController : BaseJellyfinApiController
             DateModified = user.ProfileImage.LastModified
         };
 
+        var originalSize = _imageProcessor.GetImageDimensions(info.Path);
+        var clampedMaxWidth = GetClampedPublicUserImageMaxDimension(maxWidth, originalSize.Width);
+        var clampedMaxHeight = GetClampedPublicUserImageMaxDimension(maxHeight, originalSize.Height);
+
         return await GetImageInternal(
                 user.Id,
                 ImageType.Profile,
                 null,
                 tag,
                 format,
-                null,
-                null,
+                clampedMaxWidth,
+                clampedMaxHeight,
                 null,
                 null,
                 null,
@@ -1434,6 +1464,21 @@ public class ImageController : BaseJellyfinApiController
                 null,
                 info)
             .ConfigureAwait(false);
+    }
+
+    private static int? GetClampedPublicUserImageMaxDimension(int? requested, int sourceDimension)
+    {
+        if (!requested.HasValue || requested.Value <= 0)
+        {
+            return null;
+        }
+
+        if (sourceDimension > 0)
+        {
+            return Math.Min(requested.Value, sourceDimension);
+        }
+
+        return requested.Value;
     }
 
     /// <summary>
@@ -1490,7 +1535,20 @@ public class ImageController : BaseJellyfinApiController
         => GetUserImage(
             userId,
             tag,
-            format);
+            format,
+            maxWidth,
+            maxHeight,
+            percentPlayed,
+            unplayedCount,
+            width,
+            height,
+            quality,
+            fillWidth,
+            fillHeight,
+            blur,
+            backgroundColor,
+            foregroundLayer,
+            imageIndex);
 
     /// <summary>
     /// Generates or gets the splashscreen.
