@@ -1170,5 +1170,94 @@ namespace Jellyfin.Naming.Tests.Video
             Assert.Equal(3, result.Count);
             Assert.All(result, r => Assert.Empty(r.AlternateVersions));
         }
+
+        [Theory]
+        [InlineData("Show - 2024-05-10 - First Title", "Show - 2024-05-10 - Second Title")]
+        [InlineData("Show - 2024-05-10 - First Title - 1080p", "Show - 2024-05-10 - Second Title - 1080p")]
+        [InlineData("Show.2024.05.10.First.Title.1080p.WEB.h264", "Show.2024.05.10.Second.Title.1080p.WEB.h264")]
+        [InlineData("Show - 10-05-2024 - First Title", "Show - 10-05-2024 - Second Title")]
+        [InlineData("Show - 2024-05-10 - Limited Title", "Show - 2024-05-10 - Internal Title")]
+        public void TestMultiVersionEpisodeSameDateDifferentTitleDontCollapse(string first, string second)
+        {
+            var files = new[]
+            {
+                $"/TV/Show/Season 2024/{first}.mkv",
+                $"/TV/Show/Season 2024/{second}.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Equal(2, result.Count);
+            Assert.All(result, r => Assert.Empty(r.AlternateVersions));
+        }
+
+        [Theory]
+        [InlineData("Show - 2024-05-10 - 1080p", "Show - 2024-05-10 - 720p")]
+        [InlineData("Show - 2024-05-10 - Title - 1080p", "Show - 2024-05-10 - Title")]
+        [InlineData("Show - 2024-05-10 - Title [1080p]", "Show - 2024-05-10 - Title (720p)")]
+        [InlineData("Show.2024.05.10.Title.1080p.WEB.h264", "Show.2024.05.10.Title.720p.HDTV.x264")]
+        [InlineData("Show - 10-05-2024 - Title - 1080p", "Show - 10-05-2024 - Title - 720p")]
+        public void TestMultiVersionEpisodeSameDateWithResolutions(string primary, string alternate)
+        {
+            var files = new[]
+            {
+                $"/TV/Show/Season 2024/{alternate}.mkv",
+                $"/TV/Show/Season 2024/{primary}.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Single(result);
+            Assert.EndsWith($"/{primary}.mkv", result[0].Files[0].Path, StringComparison.Ordinal);
+            Assert.Single(result[0].AlternateVersions);
+            Assert.EndsWith($"/{alternate}.mkv", result[0].AlternateVersions[0].Files[0].Path, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void TestMultiVersionEpisodeSameDateDifferentTitleWithResolutions()
+        {
+            var files = new[]
+            {
+                "/TV/Show/Season 2024/Show - 2024-05-10 - First Title - 1080p.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - First Title - 720p.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Second Title - 1080p.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Second Title - 720p.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Equal(2, result.Count);
+            Assert.All(result, r => Assert.Single(r.AlternateVersions));
+        }
+
+        [Fact]
+        public void TestMultiVersionEpisodeSameDatePartStackAlongsideSingleFile()
+        {
+            var files = new[]
+            {
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Title - 1080p.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Title - Part 1.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Title - Part 2.mkv",
+                "/TV/Show/Season 2024/Show - 2024-05-10 - Second Title.mkv"
+            };
+
+            var result = _videoListResolver.Resolve(
+                files.Select(i => VideoResolver.Resolve(i, false, _namingOptions)).OfType<VideoFileInfo>().ToList(),
+                collectionType: CollectionType.tvshows).ToList();
+
+            Assert.Equal(2, result.Count);
+
+            var stack = Assert.Single(result, r => r.Files.Count == 2);
+            Assert.Single(stack.AlternateVersions);
+
+            var single = Assert.Single(result, r => r.Files.Count == 1);
+            Assert.Empty(single.AlternateVersions);
+        }
     }
 }
