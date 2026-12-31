@@ -174,6 +174,79 @@ public class BaseItemTests
         => Assert.Equal(expected, BaseItem.ModifySortChunks(input));
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AddImage_AppendsRegardlessOfIncomingSortOrder(int incomingSortOrder)
+    {
+        var item = new Video
+        {
+            ImageInfos =
+            [
+                new ItemImageInfo { Path = "/media/backdrop-a.jpg", Type = ImageType.Backdrop, SortOrder = 0 },
+                new ItemImageInfo { Path = "/media/backdrop-b.jpg", Type = ImageType.Backdrop, SortOrder = 1 }
+            ]
+        };
+
+        item.AddImage(new ItemImageInfo { Path = "/media/backdrop-c.jpg", Type = ImageType.Backdrop, SortOrder = incomingSortOrder });
+
+        var images = item.GetImages(ImageType.Backdrop).ToArray();
+        Assert.Equal(["/media/backdrop-a.jpg", "/media/backdrop-b.jpg", "/media/backdrop-c.jpg"], images.Select(i => i.Path));
+        Assert.Equal([0, 1, 2], images.Select(i => i.SortOrder));
+    }
+
+    [Fact]
+    public void RemoveImage_Null_LeavesImagesUntouched()
+    {
+        // GuideManager passes null when a program has no image of the type being cleared.
+        var image = new ItemImageInfo { Path = "/media/poster.jpg", Type = ImageType.Primary };
+        var item = new Video { ImageInfos = [image] };
+
+        item.RemoveImage(null!);
+
+        Assert.Equal([image], item.ImageInfos);
+    }
+
+    [Fact]
+    public async Task SwapImagesAsync_Backdrop_SwapsSortOrderAndPersistsImageUpdate()
+    {
+        var item = new Video
+        {
+            ImageInfos =
+            [
+                new ItemImageInfo { Path = "/media/backdrop-a.jpg", Type = ImageType.Backdrop, SortOrder = 0 },
+                new ItemImageInfo { Path = "/media/backdrop-b.jpg", Type = ImageType.Backdrop, SortOrder = 1 },
+                new ItemImageInfo { Path = "/media/backdrop-c.jpg", Type = ImageType.Backdrop, SortOrder = 2 }
+            ]
+        };
+
+        var originalLibraryManager = BaseItem.LibraryManager;
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager
+            .Setup(x => x.UpdateItemAsync(item, It.IsAny<BaseItem>(), ItemUpdateType.ImageUpdate, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        try
+        {
+            BaseItem.LibraryManager = libraryManager.Object;
+
+            await item.SwapImagesAsync(ImageType.Backdrop, 0, 2);
+        }
+        finally
+        {
+            BaseItem.LibraryManager = originalLibraryManager;
+        }
+
+        var orderedImages = item.GetImages(ImageType.Backdrop).ToArray();
+        Assert.Equal(
+            ["/media/backdrop-c.jpg", "/media/backdrop-b.jpg", "/media/backdrop-a.jpg"],
+            orderedImages.Select(i => i.Path));
+        Assert.Equal([0, 1, 2], orderedImages.Select(i => i.SortOrder));
+        libraryManager.Verify(
+            x => x.UpdateItemAsync(item, It.IsAny<BaseItem>(), ItemUpdateType.ImageUpdate, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Theory]
     [InlineData("The Matrix", "matrix")]
     [InlineData("Spider-Man", "spiderman")]
     [InlineData("A Movie: Part 2", "movie: part 0000000002")]

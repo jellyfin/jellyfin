@@ -103,6 +103,41 @@ public class DtoServiceImageInheritanceTests
     }
 
     [Fact]
+    public void GetBaseItemDtos_InheritedBackdrops_FollowSortOrder()
+    {
+        var artist = new MusicArtist
+        {
+            Id = Guid.NewGuid(),
+            Name = "Some Artist",
+            ImageInfos =
+            [
+                new ItemImageInfo { Type = ImageType.Backdrop, Path = "/images/second.jpg", SortOrder = 1 },
+                new ItemImageInfo { Type = ImageType.Backdrop, Path = "/images/first.jpg", SortOrder = 0 }
+            ]
+        };
+        var album = new MusicAlbum
+        {
+            Id = Guid.NewGuid(),
+            Name = "Album",
+            AlbumArtists = ["Some Artist"],
+            ImageInfos = []
+        };
+
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager
+            .Setup(x => x.GetArtists(It.IsAny<IReadOnlyList<string>>()))
+            .Returns(new Dictionary<string, MusicArtist[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Some Artist"] = [artist]
+            });
+
+        var dto = Assert.Single(BuildDtoService(libraryManager).GetBaseItemDtos([album], new DtoOptions(false)));
+
+        Assert.Equal(artist.Id, dto.ParentBackdropItemId);
+        Assert.Equal("/images/first.jpg", dto.ParentBackdropImageTags?[0]);
+    }
+
+    [Fact]
     public void GetBaseItemDtos_MusicAlbums_ResolveInheritedThumbFromArtistBatch_WithoutPerAlbumLookup()
     {
         var artist = new MusicArtist
