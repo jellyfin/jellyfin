@@ -26,6 +26,9 @@ namespace Emby.Server.Implementations.Library
 {
     public class UserViewManager : IUserViewManager
     {
+        // How many items HasVisibleItem looks up one by one before loading them all.
+        private const int MaxCachedVisibilityChecks = 20;
+
         private readonly ILibraryManager _libraryManager;
         private readonly ILocalizationManager _localizationManager;
 
@@ -166,15 +169,24 @@ namespace Emby.Server.Implementations.Library
                 return false;
             }
 
-            var items = _libraryManager.GetItemList(new InternalItemsQuery(user)
+            var query = new InternalItemsQuery(user)
             {
                 IncludeItemTypes = [itemKind],
                 TopParentIds = topParentIds,
                 GroupByPresentationUniqueKey = false,
                 DtoOptions = DtoOptions.StoredColumnsOnly
-            });
+            };
 
-            return items.Any(item => item.IsVisible(user));
+            // This runs for every query that is not limited to a library, and loading a playlist or box set also
+            // loads all of its links. One visible item is enough, so ask the item cache about the first few.
+            var itemIds = _libraryManager.GetItemIds(query);
+            if (itemIds.Take(MaxCachedVisibilityChecks).Any(id => _libraryManager.GetItemById(id)?.IsVisible(user) == true))
+            {
+                return true;
+            }
+
+            return itemIds.Count > MaxCachedVisibilityChecks
+                && _libraryManager.GetItemList(query).Any(item => item.IsVisible(user));
         }
 
         private static IEnumerable<Guid> GetTopParentIds(Folder folder)
