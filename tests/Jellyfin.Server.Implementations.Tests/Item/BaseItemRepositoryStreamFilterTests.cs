@@ -1,10 +1,14 @@
 using System;
+using System.Threading.Tasks;
 using Emby.Server.Implementations.Data;
+using Emby.Server.Implementations.Localization;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Server.Implementations.Item;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Globalization;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 using LinkedChildType = Jellyfin.Database.Implementations.Entities.LinkedChildType;
@@ -175,6 +179,20 @@ public sealed class BaseItemRepositoryStreamFilterTests : SqliteDbTestFixture
     public void AudioLanguages_MatchesTheLanguageOnAnAlternateVersion()
     {
         Assert.Contains(_versionedMovie, _repository.GetItemIdsList(new InternalItemsQuery { AudioLanguages = ["fre"] }));
+    }
+
+    [Fact]
+    public async Task Languages_MatchEquivalentCodesButNotVariants()
+    {
+        var localizationManager = new LocalizationManager(Mock.Of<IServerConfigurationManager>(), new NullLogger<LocalizationManager>());
+        await localizationManager.LoadAll();
+        var repository = CreateBaseItemRepository(new ItemTypeLookup(), localizationManager);
+
+        Assert.Contains(_versionedMovie, repository.GetItemIdsList(new InternalItemsQuery { AudioLanguages = ["fr"] }));
+        Assert.DoesNotContain(_versionedMovie, repository.GetItemIdsList(new InternalItemsQuery { AudioLanguages = ["fr-ca"] }));
+        Assert.Contains(_withSubtitles, repository.GetItemIdsList(new InternalItemsQuery { SubtitleLanguages = ["de"] }));
+        Assert.Contains(_library, repository.GetItemIdsList(new InternalItemsQuery { SubtitleLanguages = ["de"] }));
+        Assert.DoesNotContain(_withSubtitles, repository.GetItemIdsList(new InternalItemsQuery { SubtitleLanguages = ["fr"] }));
     }
 
     [Fact]

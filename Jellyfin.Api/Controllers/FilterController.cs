@@ -251,26 +251,28 @@ public class FilterController : BaseJellyfinApiController
                 .GetMediaStreamLanguages(MediaStreamType.Audio, streamLanguageQuery)
                 .Select(language =>
                 {
-                    var culture = _localization.FindLanguageInfo(language);
+                    var name = _localization.FindLanguageInfo(language)?.DisplayName ?? language;
                     return new NameValuePair
                     {
-                        Name = culture is null ? language : $"{culture.DisplayName} ({language})",
-                        Value = language
+                        Name = name,
+                        Value = _localization.FindLanguageInfo(name)?.ThreeLetterISOLanguageName ?? name
                     };
                 })
+                .DistinctBy(l => l.Name)
                 .OrderBy(l => l.Name)
                 .ToArray();
             filters.SubtitleLanguages = _libraryManager
                 .GetMediaStreamLanguages(MediaStreamType.Subtitle, streamLanguageQuery)
                 .Select(language =>
                 {
-                    var culture = _localization.FindLanguageInfo(language);
+                    var name = _localization.FindLanguageInfo(language)?.DisplayName ?? language;
                     return new NameValuePair
                     {
-                        Name = culture is null ? language : $"{culture.DisplayName} ({language})",
-                        Value = language
+                        Name = name,
+                        Value = _localization.FindLanguageInfo(name)?.ThreeLetterISOLanguageName ?? name
                     };
                 })
+                .DistinctBy(l => l.Name)
                 .OrderBy(l => l.Name)
                 .ToArray();
         }
