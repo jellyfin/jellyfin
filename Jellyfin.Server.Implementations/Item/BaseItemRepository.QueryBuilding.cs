@@ -817,4 +817,24 @@ public sealed partial class BaseItemRepository
                 && (descendants.Any(d => d.Id == lc.ChildId)
                     || context.AncestorIds.Any(a => a.ParentItemId == lc.ChildId && descendants.Any(d => d.Id == a.ItemId))));
     }
+
+    /// <summary>
+    /// Builds the same filter as <see cref="BuildHasDescendantFilter"/>, reading the folders up from the descendants.
+    /// </summary>
+    /// <param name="context">The database context the resulting filter is bound to.</param>
+    /// <param name="descendants">A query yielding the descendants to look for.</param>
+    /// <returns>A filter expression matching items with a matching descendant.</returns>
+    private static Expression<Func<BaseItemEntity, bool>> BuildIsAboveFilter(JellyfinDbContext context, IQueryable<BaseItemEntity> descendants)
+    {
+        // The ancestors are not correlated to the outer row, so the descendants are read once instead of once
+        // per folder. That pays off when they are few next to the library, such as the items a user has played.
+        var descendantIds = descendants.Select(d => d.Id);
+        var ancestorIds = context.AncestorIds
+            .Where(a => descendantIds.Contains(a.ItemId))
+            .Select(a => a.ParentItemId);
+
+        return e => ancestorIds.Contains(e.Id)
+            || context.LinkedChildren.Any(lc => lc.ParentId == e.Id
+                && (descendantIds.Contains(lc.ChildId) || ancestorIds.Contains(lc.ChildId)));
+    }
 }
