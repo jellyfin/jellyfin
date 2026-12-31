@@ -1,3 +1,4 @@
+using System;
 using Emby.Naming.Common;
 using Emby.Server.Implementations.Library.Resolvers.TV;
 using Jellyfin.Data.Enums;
@@ -98,6 +99,62 @@ namespace Jellyfin.Server.Implementations.Tests.Library
             Assert.False(series.TryGetProviderId("AniDB", out _));
             Assert.False(series.TryGetProviderId("AniList", out _));
             Assert.False(series.TryGetProviderId("AniSearch", out _));
+        }
+
+        private MediaBrowser.Controller.Library.ItemResolveArgs MakeMixedArgs(string folder, params string[] fileNames) =>
+            new(Mock.Of<IServerApplicationPaths>(), _libraryManagerMock.Object)
+            {
+                CollectionType = null,
+                FileSystemChildren = Array.ConvertAll(
+                    fileNames,
+                    f => new FileSystemMetadata { FullName = folder + "/" + f, IsDirectory = false }),
+                FileInfo = new FileSystemMetadata
+                {
+                    FullName = folder,
+                    IsDirectory = true
+                }
+            };
+
+        [Theory]
+        [InlineData("Some Show S01E01.mkv", "Some Show S01E02.mkv")]
+        [InlineData("Some Show - 1x01.mp4", "Some Show - 1x02.mp4")]
+        [InlineData("Some.Show.S02E10.1080p.WEB-DL.mkv")]
+        public void ResolvePath_MixedLibraryFolderWithEpisodeFiles_ResolvesAsSeries(params string[] fileNames)
+        {
+            // Mixed movies and shows libraries have no collection type. A folder holding episode files
+            // directly (no season folder, no tvshow.nfo) must still be detected as a series.
+            var series = _resolver.ResolvePath(MakeMixedArgs("/media/mixed/Some Show", fileNames)) as Series;
+
+            Assert.NotNull(series);
+            Assert.Equal("Some Show", series.Name);
+        }
+
+        [Theory]
+        [InlineData("Some Movie (2020).mkv")]
+        [InlineData("The.Matrix.1999.1080p.BluRay.x264.mkv")]
+        [InlineData("Blade Runner 2049 (2017).mkv")]
+        [InlineData("Apollo 13 (1995).mp4")]
+        [InlineData("Se7en (1995) - 720p.avi")]
+        [InlineData("Ocean's 11 (2001).mkv")]
+        [InlineData("Toy Story 4 (2019).mkv")]
+        [InlineData("District 9 (2009) [1080p].mkv")]
+        [InlineData("Friday the 13th Part 2 (1981).mkv")]
+        [InlineData("Mission Impossible 3 (2006).mp4")]
+        [InlineData("2001 A Space Odyssey (1968).mkv")]
+        [InlineData("Halloween 4 (1988) - 2160p.mkv")]
+        [InlineData("Movie.2020.2160p.WEB-DL.x265.mkv")]
+        public void ResolvePath_MixedLibraryFolderWithMovieFile_DoesNotResolveAsSeries(string fileName)
+        {
+            Assert.Null(_resolver.ResolvePath(MakeMixedArgs("/media/mixed/Some Movie", fileName)));
+        }
+
+        [Fact]
+        public void ResolvePath_MixedLibraryFolderWithNonVideoEpisodeNamedFiles_DoesNotResolveAsSeries()
+        {
+            // Only video files count as episodes, so sidecar files named like episodes must not make a series.
+            var args = MakeMixedArgs("/media/mixed/Some Show", "Some Show S01E01.nfo", "Some Show S01E01.srt", "Some Show S01E01-thumb.jpg");
+
+            Assert.Null(_resolver.ResolvePath(args));
         }
 
         [Fact]

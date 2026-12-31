@@ -133,7 +133,7 @@ namespace Emby.Server.Implementations.Library.Resolvers.TV
                 else
                 {
                     string fullName = child.FullName;
-                    if (VideoResolver.IsVideoFile(path, _namingOptions))
+                    if (VideoResolver.IsVideoFile(fullName, _namingOptions))
                     {
                         if (isTvContentType)
                         {
@@ -145,7 +145,10 @@ namespace Emby.Server.Implementations.Library.Resolvers.TV
                         var episodeResolver = new Naming.TV.EpisodeResolver(namingOptions);
 
                         var episodeInfo = episodeResolver.Resolve(fullName, false, true, false, fillExtendedInfo: false);
-                        if (episodeInfo is not null && episodeInfo.EpisodeNumber.HasValue)
+                        // Require a season number as well. Without one, names like "Apollo 13 (1995)" or
+                        // "Blade Runner 2049 (2017)" are read as episode 13 or 2049 of a show, which would turn
+                        // movie folders into series. S01E01 and 1x01 style names do carry a season number.
+                        if (episodeInfo is not null && episodeInfo.SeasonNumber.HasValue && episodeInfo.EpisodeNumber.HasValue)
                         {
                             return true;
                         }
