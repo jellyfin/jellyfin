@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Emby.Server.Implementations.Data;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
@@ -52,6 +53,48 @@ public sealed class NextUpServiceTests : SqliteDbTestFixture
         Assert.Equal(_unplayed, batch.NextUp?.Id);
     }
 
+    [Fact]
+    public void GetNextUpEpisodesBatch_SeveralSeries_ReturnsTheNextEpisodesOfEach()
+    {
+        string[] seriesKeys = ["series-a", "series-b"];
+        var episodes = seriesKeys.ToDictionary(key => key, _ => new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() });
+        using (var context = CreateDbContext())
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                foreach (var key in seriesKeys)
+                {
+                    AddEpisode(context, episodes[key][i], i + 1, key);
+                }
+            }
+
+            context.SaveChanges();
+
+            // Both series were watched up to the second episode, then started again from the first.
+            foreach (var key in seriesKeys)
+            {
+                AddPlayed(context, episodes[key][0], new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
+                AddPlayed(context, episodes[key][1], new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+            }
+
+            context.SaveChanges();
+        }
+
+        var batch = _service.GetNextUpEpisodesBatch(
+            new InternalItemsQuery(_user),
+            [.. seriesKeys, "no-episodes"],
+            includeSpecials: false,
+            includeWatchedForRewatching: true);
+
+        foreach (var key in seriesKeys)
+        {
+            Assert.Equal(episodes[key][2], batch[key].NextUp?.Id);
+            Assert.Equal(episodes[key][1], batch[key].NextPlayedForRewatching?.Id);
+        }
+
+        Assert.Null(batch["no-episodes"].NextUp);
+    }
+
     private void Seed(JellyfinDbContext context)
     {
         context.Users.Add(_user);
@@ -86,28 +129,32 @@ public sealed class NextUpServiceTests : SqliteDbTestFixture
             SortOrder = 0
         });
 
-        context.UserData.Add(new UserData
-        {
-            ItemId = alternateId,
-            UserId = _user.Id,
-            CustomDataKey = alternateId.ToString("N"),
-            Played = true,
-            Item = null!,
-            User = null!
-        });
+        AddPlayed(context, alternateId);
 
         context.SaveChanges();
     }
 
-    private void AddEpisode(JellyfinDbContext context, Guid id, int indexNumber)
+    private void AddEpisode(JellyfinDbContext context, Guid id, int indexNumber, string seriesKey = SeriesKey)
         => context.BaseItems.Add(new BaseItemEntity
         {
             Id = id,
             Type = EpisodeType,
             Name = $"Episode {indexNumber}",
-            SeriesPresentationUniqueKey = SeriesKey,
+            SeriesPresentationUniqueKey = seriesKey,
             ParentIndexNumber = 1,
             IndexNumber = indexNumber,
             PresentationUniqueKey = id.ToString("N")
+        });
+
+    private void AddPlayed(JellyfinDbContext context, Guid itemId, DateTime? lastPlayedDate = null)
+        => context.UserData.Add(new UserData
+        {
+            ItemId = itemId,
+            UserId = _user.Id,
+            CustomDataKey = itemId.ToString("N"),
+            Played = true,
+            LastPlayedDate = lastPlayedDate,
+            Item = null!,
+            User = null!
         });
 }
