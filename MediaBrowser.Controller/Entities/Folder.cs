@@ -25,6 +25,7 @@ using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.LibraryTaskScheduler;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.IO;
@@ -1285,6 +1286,12 @@ namespace MediaBrowser.Controller.Entities
             }
 
             if (queryParent is MusicArtist)
+            {
+                return false;
+            }
+
+            // A playlist lists exactly the items the user put in it
+            if (queryParent is Playlist)
             {
                 return false;
             }
