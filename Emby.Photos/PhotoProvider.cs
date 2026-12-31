@@ -25,6 +25,7 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
 {
     private readonly ILogger<PhotoProvider> _logger;
     private readonly IImageProcessor _imageProcessor;
+    private readonly ILibraryManager _libraryManager;
 
     // Other extensions might cause taglib to hang
     private readonly string[] _includeExtensions = [".jpg", ".jpeg", ".png", ".tiff", ".cr2", ".webp", ".avif"];
@@ -34,10 +35,12 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
     /// </summary>
     /// <param name="logger">The logger.</param>
     /// <param name="imageProcessor">The image processor.</param>
-    public PhotoProvider(ILogger<PhotoProvider> logger, IImageProcessor imageProcessor)
+    /// <param name="libraryManager">The library manager.</param>
+    public PhotoProvider(ILogger<PhotoProvider> logger, IImageProcessor imageProcessor, ILibraryManager libraryManager)
     {
         _logger = logger;
         _imageProcessor = imageProcessor;
+        _libraryManager = libraryManager;
     }
 
     /// <inheritdoc />
@@ -99,10 +102,20 @@ public class PhotoProvider : ICustomMetadataProvider<Photo>, IForcedProvider, IH
 
                     item.Overview = image.ImageTag.Comment;
 
-                    if (!string.IsNullOrWhiteSpace(image.ImageTag.Title)
-                        && !item.LockedFields.Contains(MetadataField.Name))
+                    var embeddedTitle = image.ImageTag.Title;
+                    if (!string.IsNullOrWhiteSpace(embeddedTitle) && !item.LockedFields.Contains(MetadataField.Name))
                     {
-                        item.Name = image.ImageTag.Title;
+                        if (_libraryManager.GetLibraryOptions(item).EnableEmbeddedTitles)
+                        {
+                            item.Name = embeddedTitle;
+                        }
+                        else if (options.ReplaceAllMetadata
+                            && string.Equals(item.Name, embeddedTitle, StringComparison.Ordinal)
+                            && Path.GetFileNameWithoutExtension(item.Path) is { Length: > 0 } fileName)
+                        {
+                            // The saved name still matches the tag, so replacement can restore the filename.
+                            item.Name = fileName;
+                        }
                     }
 
                     var dateTaken = image.ImageTag.DateTime;
