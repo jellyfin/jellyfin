@@ -3,65 +3,76 @@
     "supportsSubScores": false,
     "ratings": [
         {
-            "ratingStrings": ["0+", "Public Averti", "Tous Publics", "TP", "U"],
+            "ratingStrings": [
+                "Tous publics",
+                "Tous publics avec avertissement"
+            ],
             "ratingScore": {
                 "score": 0,
                 "subScore": null
             }
         },
         {
-            "ratingStrings": ["6+"],
-            "ratingScore": {
-                "score": 6,
-                "subScore": null
-            }
-        },
-        {
-            "ratingStrings": ["9+"],
-            "ratingScore": {
-                "score": 9,
-                "subScore": null
-            }
-        },
-        {
-            "ratingStrings": ["10", "Interdit aux moins de 10 ans"],
+            "ratingStrings": [
+                "-10 ans",
+                "Déconseillé aux moins de 10 ans"
+            ],
             "ratingScore": {
                 "score": 10,
                 "subScore": null
             }
         },
         {
-            "ratingStrings": ["12", "–12", "Interdit aux moins de 12 ans"],
+            "ratingStrings": [
+                "-12 ans",
+                "Déconseillé aux moins de 12 ans",
+                "Interdit aux moins de 12 ans",
+                "Interdit aux moins de 12 ans avec avertissement"
+            ],
             "ratingScore": {
                 "score": 12,
                 "subScore": null
             }
         },
         {
-            "ratingStrings": ["14+"],
-            "ratingScore": {
-                "score": 14,
-                "subScore": null
-            }
-        },
-        {
-            "ratingStrings": ["16", "–16", "Interdit aux moins de 16 ans"],
+            "ratingStrings": [
+                "-16 ans",
+                "Déconseillé aux moins de 16 ans",
+                "Interdit aux moins de 16 ans",
+                "Interdit aux moins de 16 ans avec avertissement"
+            ],
             "ratingScore": {
                 "score": 16,
                 "subScore": null
             }
         },
         {
-            "ratingStrings": ["18", "–18", "Interdit aux moins de 18 ans"],
+            "ratingStrings": [
+                "-18 ans",
+                "Déconseillé aux moins de 18 ans",
+                "Interdit aux moins de 18 ans",
+                "Interdit aux moins de 18 ans avec avertissement"
+            ],
             "ratingScore": {
                 "score": 18,
                 "subScore": null
             }
         },
         {
-            "ratingStrings": ["X"],
+            "ratingStrings": [
+                "Classement X (pornographique)"
+            ],
             "ratingScore": {
-                "score": 1000,
+                "score": 18,
+                "subScore": null
+            }
+        },
+        {
+            "ratingStrings": [
+                "Classement X (incitation à la violence)"
+            ],
+            "ratingScore": {
+                "score": 18,
                 "subScore": null
             }
         }
