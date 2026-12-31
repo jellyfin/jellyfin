@@ -176,6 +176,23 @@ public class EncodingHelperTests
     }
 
     [Theory]
+    [InlineData(SubtitleDeliveryMethod.External, true)]
+    [InlineData(SubtitleDeliveryMethod.Encode, false)]
+    public void CanStreamCopyVideo_AlwaysBurnWhenTranscoding_OnlyExplicitBurnInPreventsCopy(
+        SubtitleDeliveryMethod deliveryMethod,
+        bool expected)
+    {
+        var sub = new MediaStream { Index = 2, Type = MediaStreamType.Subtitle, Codec = "srt" };
+        var state = BuildState(sub, deliveryMethod);
+        state.BaseRequest.SubtitleStreamIndex = sub.Index;
+        state.BaseRequest.AlwaysBurnInSubtitleWhenTranscoding = true;
+        state.OutputVideoCodec = "h264";
+        state.SupportedVideoCodecs = ["h264"];
+
+        Assert.Equal(expected, CreateHelper().CanStreamCopyVideo(state, state.VideoStream));
+    }
+
+    [Theory]
     [InlineData(SubtitleDeliveryMethod.Embed, true, "movie.idx")]
     [InlineData(SubtitleDeliveryMethod.Encode, true, "movie.idx")]
     [InlineData(SubtitleDeliveryMethod.Embed, false, "movie.sub")]
