@@ -182,6 +182,130 @@ public sealed class ItemPersistenceAlternateVersionTests : SqliteDbTestFixture
         Assert.Equal(oldPrimaryId, ctx.BaseItems.First(e => e.Id.Equals(promotedId)).PrimaryVersionId);
     }
 
+    [Fact]
+    public void SaveItems_LocalAlternateVersionReassignedToNewPrimary_UpdatesOwnerIdAndPrimaryVersionId()
+    {
+        var oldPrimaryId = Guid.Parse("44444444-4444-4444-4444-444444444441");
+        var alternateId = Guid.Parse("44444444-4444-4444-4444-444444444442");
+        var newPrimaryId = Guid.Parse("44444444-4444-4444-4444-444444444443");
+        const string newPrimaryPath = "/movies/Movie/Movie - 2160p.mkv";
+
+        var oldPrimary = CreateMovie(oldPrimaryId, PrimaryPath);
+        var alternate = CreateMovie(alternateId, VersionPath);
+        alternate.OwnerId = oldPrimaryId;
+        alternate.SetPrimaryVersionId(oldPrimaryId);
+        oldPrimary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([oldPrimary, alternate], CancellationToken.None);
+
+        var newPrimary = CreateMovie(newPrimaryId, newPrimaryPath);
+        newPrimary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([newPrimary], CancellationToken.None);
+
+        using var ctx = CreateDbContext();
+        var storedAlternate = ctx.BaseItems.First(e => e.Id.Equals(alternateId));
+        Assert.Equal(newPrimaryId, storedAlternate.PrimaryVersionId);
+        Assert.Equal(newPrimaryId, storedAlternate.OwnerId);
+    }
+
+    [Fact]
+    public void SaveItems_LocalAlternateAlreadyPointingAtPrimaryWithStaleOwnerId_UpdatesOwnerId()
+    {
+        var oldPrimaryId = Guid.Parse("55555555-5555-5555-5555-555555555551");
+        var alternateId = Guid.Parse("55555555-5555-5555-5555-555555555552");
+        var newPrimaryId = Guid.Parse("55555555-5555-5555-5555-555555555553");
+        const string newPrimaryPath = "/movies/Movie/Movie - 2160p.mkv";
+
+        var oldPrimary = CreateMovie(oldPrimaryId, PrimaryPath);
+        var newPrimary = CreateMovie(newPrimaryId, newPrimaryPath);
+        var alternate = CreateMovie(alternateId, VersionPath);
+        alternate.OwnerId = oldPrimaryId;
+        alternate.SetPrimaryVersionId(newPrimaryId);
+        _service.SaveItems([oldPrimary, newPrimary, alternate], CancellationToken.None);
+
+        newPrimary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([newPrimary], CancellationToken.None);
+
+        using var ctx = CreateDbContext();
+        var storedAlternate = ctx.BaseItems.First(e => e.Id.Equals(alternateId));
+        Assert.Equal(newPrimaryId, storedAlternate.PrimaryVersionId);
+        Assert.Equal(newPrimaryId, storedAlternate.OwnerId);
+    }
+
+    [Fact]
+    public void SaveItems_OrphanedLocalAlternateWithLinkedChildrenAndOwnedExtra_DeletesCleanly()
+    {
+        var primaryId = Guid.Parse("66666666-6666-6666-6666-666666666661");
+        var demotedId = Guid.Parse("66666666-6666-6666-6666-666666666662");
+        var extraId = Guid.Parse("66666666-6666-6666-6666-666666666663");
+        var boxSetId = Guid.Parse("66666666-6666-6666-6666-666666666664");
+        const string extraPath = "/movies/Movie/trailers/trailer.mkv";
+
+        var primary = CreateMovie(primaryId, PrimaryPath);
+        var demoted = CreateMovie(demotedId, VersionPath);
+        demoted.OwnerId = primaryId;
+        demoted.SetPrimaryVersionId(primaryId);
+
+        var extra = new Video
+        {
+            Id = extraId,
+            Name = "Trailer",
+            Path = extraPath,
+            OwnerId = demotedId,
+            ExtraType = MediaBrowser.Model.Entities.ExtraType.Trailer
+        };
+
+        var boxSet = new MediaBrowser.Controller.Entities.Movies.BoxSet
+        {
+            Id = boxSetId,
+            Name = "Collection",
+            LinkedChildren = [new LinkedChild { ItemId = demotedId, Type = LinkedChildType.Manual }]
+        };
+
+        primary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([primary, demoted, extra, boxSet], CancellationToken.None);
+
+        // Removing the missing alternate from LocalAlternateVersions triggers orphan cleanup in UpdateOrInsertItems.
+        primary.LocalAlternateVersions = [];
+        _service.SaveItems([primary], CancellationToken.None);
+
+        using var ctx = CreateDbContext();
+        Assert.False(ctx.BaseItems.Any(e => e.Id.Equals(demotedId)));
+        Assert.False(ctx.BaseItems.Any(e => e.Id.Equals(extraId)));
+        Assert.Empty(ctx.LinkedChildren.Where(e => e.ParentId.Equals(demotedId) || e.ChildId.Equals(demotedId)));
+        Assert.True(ctx.BaseItems.Any(e => e.Id.Equals(primaryId)));
+        Assert.True(ctx.BaseItems.Any(e => e.Id.Equals(boxSetId)));
+    }
+
+    [Fact]
+    public void SaveItems_ReplacedPrimaryReassignsAlternateAndDropsOldPrimary_DeletesWithoutForeignKeyFailure()
+    {
+        var oldPrimaryId = Guid.Parse("77777777-7777-7777-7777-777777777771");
+        var alternateId = Guid.Parse("77777777-7777-7777-7777-777777777772");
+        var newPrimaryId = Guid.Parse("77777777-7777-7777-7777-777777777773");
+        const string newPrimaryPath = "/movies/Movie/Movie - 2160p.mkv";
+
+        var oldPrimary = CreateMovie(oldPrimaryId, PrimaryPath);
+        var alternate = CreateMovie(alternateId, VersionPath);
+        alternate.OwnerId = oldPrimaryId;
+        alternate.SetPrimaryVersionId(oldPrimaryId);
+        oldPrimary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([oldPrimary, alternate], CancellationToken.None);
+
+        var newPrimary = CreateMovie(newPrimaryId, newPrimaryPath);
+        newPrimary.LocalAlternateVersions = [PrimaryPath, VersionPath];
+        _service.SaveItems([newPrimary], CancellationToken.None);
+
+        // Old primary file is later removed while the surviving alternate remains.
+        newPrimary.LocalAlternateVersions = [VersionPath];
+        _service.SaveItems([newPrimary], CancellationToken.None);
+
+        using var ctx = CreateDbContext();
+        Assert.False(ctx.BaseItems.Any(e => e.Id.Equals(oldPrimaryId)));
+        var storedAlternate = ctx.BaseItems.First(e => e.Id.Equals(alternateId));
+        Assert.Equal(newPrimaryId, storedAlternate.PrimaryVersionId);
+        Assert.Equal(newPrimaryId, storedAlternate.OwnerId);
+    }
+
     private static Movie CreateMovie(Guid id, string path) => new()
     {
         Id = id,
