@@ -171,8 +171,11 @@ namespace Emby.Server.Implementations.TV
                 }
             }
 
+            // The normal and the rewatching candidate of a series can be the same episode
+            // (e.g. an unwatched special both paths reach), so only keep its most recent entry
             var sortedEpisodes = nextUpList
                 .OrderByDescending(x => x.LastWatchedDate)
+                .DistinctBy(x => x.Episode.PrimaryVersionId ?? x.Episode.Id)
                 .Select(x => (BaseItem)x.Episode);
 
             return GetResult(sortedEpisodes, request);
