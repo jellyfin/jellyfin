@@ -383,8 +383,8 @@ namespace Emby.Naming.Common
 
                 // This isn't a Kodi naming rule, but the expression below causes false episode numbers for
                 // Title Season X Episode X naming schemes.
-                // "Series Season X Episode X - Title.avi", "Series S03 E09.avi", "s3 e9 - Title.avi"
-                new EpisodeExpression(@".*[\\\/]((?<seriesname>[^\\/]+?)\s)?[Ss](?:eason)?\s*(?<seasonnumber>[0-9]+)\s+[Ee](?:pisode)?\s*(?<epnumber>[0-9]+).*$")
+                // "Series Season X Episode X - Title.avi", "Season X, Episode X Title.avi", "Series S03 E09.avi", "s3 e9 - Title.avi"
+                new EpisodeExpression(@".*[\\\/]((?<seriesname>[^\\/]+?)\s)?[Ss](?:eason)?\s*(?<seasonnumber>[0-9]+),?\s+[Ee](?:pisode)?\s*(?<epnumber>[0-9]+).*$")
                 {
                     IsNamed = true
                 },
