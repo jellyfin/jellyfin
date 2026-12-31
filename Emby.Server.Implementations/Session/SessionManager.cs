@@ -1794,7 +1794,11 @@ namespace Emby.Server.Implementations.Session
                 throw new SecurityException("User is not allowed access from this device.");
             }
 
-            int sessionsCount = Sessions.Count(i => i.UserId.Equals(user.Id));
+            // Sessions on the requesting device are logged out by GetAuthorizationToken below, so they
+            // must not count toward the session limit. This lets a device reauthenticate without
+            // needing an extra session slot when the user is already at the limit.
+            int sessionsCount = Sessions.Count(i => i.UserId.Equals(user.Id)
+                && !string.Equals(i.DeviceId, request.DeviceId, StringComparison.OrdinalIgnoreCase));
             int maxActiveSessions = user.MaxActiveSessions;
             _logger.LogInformation("Current/Max sessions for user {User}: {Sessions}/{Max}", user.Username, sessionsCount, maxActiveSessions);
             if (maxActiveSessions >= 1 && sessionsCount >= maxActiveSessions)
