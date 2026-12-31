@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using AsyncKeyedLock;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Data.Events;
@@ -62,6 +63,8 @@ namespace Emby.Server.Implementations.Session
         private readonly IMediaSourceManager _mediaSourceManager;
         private readonly IServerApplicationHost _appHost;
         private readonly IDeviceManager _deviceManager;
+        private static readonly TimeSpan TokenReuseWindow = TimeSpan.FromSeconds(30);
+        private readonly AsyncKeyedLocker<string> _tokenIssueLock = new();
         private readonly CancellationTokenRegistration _shutdownCallback;
         private readonly ConcurrentDictionary<string, SessionInfo> _activeConnections
             = new(StringComparer.OrdinalIgnoreCase);
@@ -1802,7 +1805,8 @@ namespace Emby.Server.Implementations.Session
                 throw new SecurityException("User is at their maximum number of sessions.");
             }
 
-            var token = await GetAuthorizationToken(user, request.DeviceId, request.App, request.AppVersion, request.DeviceName).ConfigureAwait(false);
+            // Only a password login may reuse a fresh token; Quick Connect always gets a new one.
+            var token = await GetAuthorizationToken(user, request.DeviceId, request.App, request.AppVersion, request.DeviceName, allowReuse: enforcePassword).ConfigureAwait(false);
 
             var session = await LogSessionActivity(
                 request.App,
@@ -1824,35 +1828,62 @@ namespace Emby.Server.Implementations.Session
             return returnResult;
         }
 
-        internal async Task<string> GetAuthorizationToken(User user, string deviceId, string app, string appVersion, string deviceName)
+        internal async Task<string> GetAuthorizationToken(User user, string deviceId, string app, string appVersion, string deviceName, bool allowReuse = false)
         {
             // This should be validated above, but if it isn't don't delete all tokens.
             ArgumentException.ThrowIfNullOrEmpty(deviceId);
 
-            var existing = _deviceManager.GetDevices(
-                new DeviceQuery
-                {
-                    DeviceId = deviceId,
-                    UserId = user.Id
-                }).Items;
-
-            foreach (var auth in existing)
+            // Serialize token issuance per user and device, so that parallel logins from one
+            // client see the token that the first of them created.
+            using (await _tokenIssueLock.LockAsync(user.Id.ToString("N", CultureInfo.InvariantCulture) + "|" + deviceId, CancellationToken.None).ConfigureAwait(false))
             {
-                try
+                var existing = _deviceManager.GetDevices(
+                    new DeviceQuery
+                    {
+                        DeviceId = deviceId,
+                        UserId = user.Id
+                    }).Items;
+
+                // Some clients (for example Infuse) send several logins for one device at the same time.
+                // If each login revoked the token that a parallel login just created, the requests that
+                // carry that token would fail with 401, and the client would log in again in a loop.
+                // Reuse only a token of the same client that was created moments ago; an older token
+                // is still revoked and replaced, so a login keeps rotating the token.
+                var now = DateTime.UtcNow;
+                var reusable = allowReuse
+                    ? existing.FirstOrDefault(d => string.Equals(d.AppName, app, StringComparison.OrdinalIgnoreCase)
+                        && now - d.DateCreated < TokenReuseWindow)
+                    : null;
+
+                foreach (var auth in existing)
                 {
-                    // Logout any existing sessions for the user on this device
-                    await Logout(auth).ConfigureAwait(false);
+                    if (ReferenceEquals(auth, reusable))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        // Logout any existing sessions for the user on this device
+                        await Logout(auth).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Error while logging out existing session.");
+                    }
                 }
-                catch (Exception ex)
+
+                if (reusable is not null)
                 {
-                    _logger.LogError(ex, "Error while logging out existing session.");
+                    _logger.LogInformation("Reusing access token created {Age}s ago for user {User}", (int)(now - reusable.DateCreated).TotalSeconds, user.Id);
+                    return reusable.AccessToken;
                 }
+
+                _logger.LogInformation("Creating new access token for user {0}", user.Id);
+                var device = await _deviceManager.CreateDevice(new Device(user.Id, app, appVersion, deviceName, deviceId)).ConfigureAwait(false);
+
+                return device.AccessToken;
             }
-
-            _logger.LogInformation("Creating new access token for user {0}", user.Id);
-            var device = await _deviceManager.CreateDevice(new Device(user.Id, app, appVersion, deviceName, deviceId)).ConfigureAwait(false);
-
-            return device.AccessToken;
         }
 
         /// <inheritdoc />
