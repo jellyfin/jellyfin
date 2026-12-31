@@ -543,6 +543,88 @@ public class BaseItemTests
             expectSearch ? Times.Once() : Times.Never());
     }
 
+    [Theory]
+    // The extra list is unchanged, but its own change monitor (e.g. the probe provider noticing a
+    // new external subtitle next to the trailer) reports a change: the extra has to be refreshed.
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task RefreshedOwnedItems_ExistingExtraChangedOnDisk_RefreshesExtraOnlyWhenChanged(bool extraChangedOnDisk, bool expectRefresh)
+    {
+        var seriesPath = Path.Combine("TV", "Show");
+        var series = new Series
+        {
+            Id = Guid.NewGuid(),
+            ParentId = Guid.NewGuid(),
+            Path = seriesPath,
+            Genres = [],
+            Studios = [],
+            ProductionLocations = []
+        };
+        var trailer = new Trailer
+        {
+            Id = Guid.NewGuid(),
+            OwnerId = series.Id,
+            Path = Path.Combine(seriesPath, "trailer.mp4"),
+            ExtraType = ExtraType.Trailer,
+            Genres = [],
+            Studios = [],
+            ProductionLocations = []
+        };
+
+        var changeMonitor = new FakeChangeMonitor<Video> { Changed = extraChangedOnDisk };
+        var providerManager = new Mock<IProviderManager>();
+        providerManager
+            .Setup(x => x.GetMetadataProviders<Video>(It.IsAny<BaseItem>(), It.IsAny<LibraryOptions>()))
+            .Returns(new IMetadataProvider<Video>[] { changeMonitor });
+        providerManager
+            .Setup(x => x.RefreshSingleItem(It.IsAny<BaseItem>(), It.IsAny<MetadataRefreshOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ItemUpdateType.None);
+
+        // The series owns the trailer; the trailer is not part of the folder tree (empty ParentId)
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(x => x.GetLibraryOptions(It.IsAny<BaseItem>())).Returns(new LibraryOptions());
+        libraryManager.Setup(x => x.GetItemById(It.IsAny<Guid>())).Returns((BaseItem?)null);
+        libraryManager.Setup(x => x.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(new[] { trailer });
+        libraryManager.Setup(x => x.FindExtras(series, It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()))
+            .Returns(new[] { trailer });
+
+        var mediaSourceManager = new Mock<IMediaSourceManager>();
+        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
+
+        var previousLibrary = BaseItem.LibraryManager;
+        var previousProvider = BaseItem.ProviderManager;
+        var previousMediaSource = BaseItem.MediaSourceManager;
+
+        try
+        {
+            BaseItem.LibraryManager = libraryManager.Object;
+            BaseItem.ProviderManager = providerManager.Object;
+            BaseItem.MediaSourceManager = mediaSourceManager.Object;
+
+            var method = typeof(BaseItem).GetMethod("RefreshedOwnedItems", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(method);
+
+            var options = new MetadataRefreshOptions(Mock.Of<IDirectoryService>());
+            var children = new FileSystemMetadata[]
+            {
+                new() { FullName = trailer.Path, Name = "trailer.mp4", IsDirectory = false }
+            };
+
+            var result = await (Task<bool>)method!.Invoke(series, [options, children, CancellationToken.None])!;
+
+            Assert.Equal(expectRefresh, result);
+            providerManager.Verify(
+                x => x.RefreshSingleItem(trailer, It.IsAny<MetadataRefreshOptions>(), It.IsAny<CancellationToken>()),
+                expectRefresh ? Times.Once() : Times.Never());
+        }
+        finally
+        {
+            BaseItem.LibraryManager = previousLibrary;
+            BaseItem.ProviderManager = previousProvider;
+            BaseItem.MediaSourceManager = previousMediaSource;
+        }
+    }
+
     private static (Video Primary, Video Alt1, Video Alt2) SetupVersionGroup()
     {
         var primary = new Video { Id = Guid.NewGuid(), Path = "/Movies/Movie/Movie.mkv" };
@@ -777,5 +859,15 @@ public class BaseItemTests
 
             throw new IOException("Simulated directory read failure");
         }
+    }
+
+    private sealed class FakeChangeMonitor<T> : IMetadataProvider<T>, IHasItemChangeMonitor
+        where T : BaseItem
+    {
+        public string Name => "Fake Change Monitor";
+
+        public bool Changed { get; set; }
+
+        public bool HasChanged(BaseItem item, IDirectoryService directoryService) => Changed;
     }
 }
