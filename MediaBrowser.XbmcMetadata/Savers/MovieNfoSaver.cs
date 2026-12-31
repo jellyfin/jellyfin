@@ -52,8 +52,8 @@ namespace MediaBrowser.XbmcMetadata.Savers
                 yield return Path.Combine(path, "VIDEO_TS", "VIDEO_TS.nfo");
             }
 
-            // only allow movie object to read movie.nfo, not owned videos (which will be itemtype video, not movie)
-            if (!item.IsInMixedFolder && item.ItemType == typeof(Movie))
+            // Local alternate versions share the primary movie's folder but use their own filename-based NFOs.
+            if (!item.IsInMixedFolder && item.ItemType == typeof(Movie) && item.OwnerId.IsEmpty())
             {
                 yield return Path.Combine(path, "movie.nfo");
             }
