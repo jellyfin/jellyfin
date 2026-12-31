@@ -44,6 +44,9 @@ public class BackupService : IBackupService
 
     private readonly Version _backupEngineVersion = new Version(0, 2, 0);
 
+    // Held across awaits, so this cannot be a lock that has to be released by the thread that acquired it.
+    private static readonly SemaphoreSlim _manifestFileLock = new(1, 1);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="BackupService"/> class.
     /// </summary>
@@ -315,6 +318,7 @@ public class BackupService : IBackupService
 
         var backupPath = Path.Combine(backupFolder, $"jellyfin-backup-{manifest.DateCreated.ToLocalTime():yyyyMMddHHmmss}.zip");
 
+        await _manifestFileLock.WaitAsync(_hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
         try
         {
             _logger.LogInformation("Attempting to create a new backup at {BackupPath}", backupPath);
@@ -499,6 +503,10 @@ public class BackupService : IBackupService
 
             throw;
         }
+        finally
+        {
+            _manifestFileLock.Release();
+        }
     }
 
     /// <inheritdoc/>
@@ -560,23 +568,35 @@ public class BackupService : IBackupService
         return manifests.ToArray();
     }
 
-    private static async ValueTask<BackupManifest?> GetManifest(string archivePath)
+    private async ValueTask<BackupManifest?> GetManifest(string archivePath)
     {
-        var archiveStream = File.OpenRead(archivePath);
-        await using (archiveStream.ConfigureAwait(false))
+        if (!await _manifestFileLock.WaitAsync(TimeSpan.FromSeconds(10), _hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false))
         {
-            using var zipStream = new ZipArchive(archiveStream, ZipArchiveMode.Read);
-            var manifestEntry = zipStream.GetEntry(ManifestEntryName);
-            if (manifestEntry is null)
-            {
-                return null;
-            }
+            return null;
+        }
 
-            var manifestStream = await manifestEntry.OpenAsync().ConfigureAwait(false);
-            await using (manifestStream.ConfigureAwait(false))
+        try
+        {
+            var archiveStream = File.OpenRead(archivePath);
+            await using (archiveStream.ConfigureAwait(false))
             {
-                return await JsonSerializer.DeserializeAsync<BackupManifest>(manifestStream, _serializerSettings).ConfigureAwait(false);
+                using var zipStream = new ZipArchive(archiveStream, ZipArchiveMode.Read);
+                var manifestEntry = zipStream.GetEntry(ManifestEntryName);
+                if (manifestEntry is null)
+                {
+                    return null;
+                }
+
+                var manifestStream = await manifestEntry.OpenAsync(_hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
+                await using (manifestStream.ConfigureAwait(false))
+                {
+                    return await JsonSerializer.DeserializeAsync<BackupManifest>(manifestStream, _serializerSettings, _hostApplicationLifetime.ApplicationStopping).ConfigureAwait(false);
+                }
             }
+        }
+        finally
+        {
+            _manifestFileLock.Release();
         }
     }
 
