@@ -1,15 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Authentication;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Events;
+using MediaBrowser.Controller.Events.Authentication;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Net;
 using MediaBrowser.Controller.Session;
@@ -71,6 +74,52 @@ public class SessionManagerTests
             Mock.Of<IHostApplicationLifetime>());
 
         await Assert.ThrowsAsync(exceptionType, () => sessionManager.AuthenticateNewSessionInternal(authenticationRequest, false));
+    }
+
+    [Fact]
+    public async Task AuthenticateNewSessionInternal_Should_PublishAuthenticationFailedEvent_WhenUserIsUnknown()
+    {
+        var publishedEvents = new List<AuthenticationRequestEventArgs>();
+        var eventManager = new Mock<IEventManager>();
+        eventManager
+            .Setup(i => i.PublishAsync(It.IsAny<AuthenticationRequestEventArgs>()))
+            .Callback<AuthenticationRequestEventArgs>(publishedEvents.Add);
+
+        var userManager = new Mock<IUserManager>();
+        userManager
+            .Setup(i => i.AuthenticateUser(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ThrowsAsync(new AuthenticationException("Invalid username or password entered."));
+
+        await using var sessionManager = new Emby.Server.Implementations.Session.SessionManager(
+            NullLogger<Emby.Server.Implementations.Session.SessionManager>.Instance,
+            eventManager.Object,
+            Mock.Of<IUserDataManager>(),
+            Mock.Of<IServerConfigurationManager>(),
+            Mock.Of<ILibraryManager>(),
+            userManager.Object,
+            Mock.Of<IMusicManager>(),
+            Mock.Of<IDtoService>(),
+            Mock.Of<IImageProcessor>(),
+            Mock.Of<IServerApplicationHost>(),
+            Mock.Of<IDeviceManager>(),
+            Mock.Of<IMediaSourceManager>(),
+            Mock.Of<IHostApplicationLifetime>());
+
+        var request = new AuthenticationRequest
+        {
+            App = "app_name",
+            DeviceId = "device_id",
+            DeviceName = "device_name",
+            AppVersion = "app_version",
+            Username = "unknown_user",
+            Password = "some_password",
+            RemoteEndPoint = "127.0.0.1"
+        };
+
+        await Assert.ThrowsAsync<AuthenticationException>(() => sessionManager.AuthenticateNewSessionInternal(request, true));
+
+        var publishedEvent = Assert.Single(publishedEvents);
+        Assert.Equal("unknown_user", publishedEvent.Username);
     }
 
     public static TheoryData<AuthenticationRequest, Type> AuthenticateNewSessionInternal_Exception_TestData()
