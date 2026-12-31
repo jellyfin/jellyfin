@@ -182,12 +182,16 @@ public class SearchManager : ISearchManager
 
         var providerQuery = BuildProviderQuery(query);
         var candidates = await GetSearchResultsAsync(providerQuery, cancellationToken).ConfigureAwait(false);
-        if (candidates.Count == 0)
+
+        // Page here, on the order the providers rank by: equal scores are ordered differently below.
+        var startIndex = query.StartIndex ?? 0;
+        var page = candidates.Skip(startIndex).ToList();
+        if (page.Count == 0)
         {
-            return new QueryResult<SearchHintInfo>();
+            return new QueryResult<SearchHintInfo>(query.StartIndex, candidates.Count, []);
         }
 
-        var candidateScores = BuildScoreLookup(candidates);
+        var candidateScores = BuildScoreLookup(page);
         var user = query.UserId.IsEmpty() ? null : _userManager.GetUserById(query.UserId);
 
         var excludeItemTypes = BuildExcludeItemTypes(query);
@@ -248,12 +252,7 @@ public class SearchManager : ISearchManager
             .OrderByDescending(hint => candidateScores.GetValueOrDefault(hint.Item.Id, 0f))
             .ToList();
 
-        var totalCount = orderedResults.Count;
-
-        if (query.StartIndex.HasValue)
-        {
-            orderedResults = orderedResults.Skip(query.StartIndex.Value).ToList();
-        }
+        var totalCount = startIndex + orderedResults.Count;
 
         if (query.Limit.HasValue)
         {
@@ -379,7 +378,7 @@ public class SearchManager : ISearchManager
             IncludeItemTypes = includeItemTypes.ToArray(),
             ExcludeItemTypes = excludeItemTypes.ToArray(),
             MediaTypes = query.MediaTypes.ToArray(),
-            Limit = query.Limit,
+            Limit = query.Limit + (query.StartIndex ?? 0),
             ParentId = query.ParentId
         };
     }
