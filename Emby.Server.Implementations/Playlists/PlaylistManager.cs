@@ -65,7 +65,7 @@ namespace Emby.Server.Implementations.Playlists
 
         public IEnumerable<Playlist> GetPlaylists(Guid userId)
         {
-            var user = _userManager.GetUserById(userId);
+            var user = userId.IsEmpty() ? null : _userManager.GetUserById(userId);
             return _libraryManager.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = [BaseItemKind.Playlist],
@@ -73,7 +73,7 @@ namespace Emby.Server.Implementations.Playlists
                 DtoOptions = new DtoOptions(false)
             })
             .Cast<Playlist>()
-            .Where(p => p.IsVisible(user));
+            .Where(p => user is null || p.IsVisible(user));
         }
 
         public async Task<PlaylistCreationResult> CreatePlaylist(PlaylistCreationRequest request)
@@ -317,9 +317,11 @@ namespace Emby.Server.Implementations.Playlists
                 throw new ArgumentException("No Playlist exists with the supplied Id");
             }
 
-            var user = _userManager.GetUserById(callingUserId);
+            var user = callingUserId.IsEmpty() ? null : _userManager.GetUserById(callingUserId);
             var children = playlist.GetManageableItems().ToList();
-            var accessibleChildren = children.Where(c => c.Item2.IsVisible(user)).ToArray();
+            var accessibleChildren = user is null
+                ? children.ToArray()
+                : children.Where(c => c.Item2.IsVisible(user)).ToArray();
 
             var oldIndexAll = children.FindIndex(i => string.Equals(entryId, i.Item1.ItemId?.ToString("N", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase));
             var oldIndexAccessible = accessibleChildren.FindIndex(i => string.Equals(entryId, i.Item1.ItemId?.ToString("N", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase));
@@ -609,7 +611,7 @@ namespace Emby.Server.Implementations.Playlists
                 playlist.LinkedChildren = [];
                 await UpdatePlaylistInternal(playlist).ConfigureAwait(false);
 
-                var user = _userManager.GetUserById(request.UserId);
+                var user = request.UserId.IsEmpty() ? null : _userManager.GetUserById(request.UserId);
                 await AddToPlaylistInternal(request.Id, request.Ids, user, new DtoOptions(false)
                 {
                     EnableImages = true
