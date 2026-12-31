@@ -117,7 +117,35 @@ public class PeopleValidator
             _logger.LogInformation("Deleting dead {ItemType} {ItemId} {ItemName}", item.GetType().Name, item.Id.ToString("N", CultureInfo.InvariantCulture), item.Name);
         }
 
-        _libraryManager.DeleteItemsUnsafeFast(deadEntities, deleteSourceFiles: true);
+        // The same person can exist under an old and a new id at once, sharing one metadata
+        // folder. Only delete the folders of persons no live person uses any more.
+        var sharedFolderDead = new List<Person>();
+        var ownedFolderDead = new List<Person>();
+        foreach (var item in deadEntities)
+        {
+            var live = string.IsNullOrEmpty(item.Name) ? null : _libraryManager.GetPerson(item.Name);
+            if (live is not null && !live.Id.Equals(item.Id))
+            {
+                sharedFolderDead.Add(item);
+            }
+            else
+            {
+                ownedFolderDead.Add(item);
+            }
+        }
+
+        if (sharedFolderDead.Count > 0)
+        {
+            _logger.LogInformation(
+                "Keeping the metadata folders of {Count} dead persons still used by a live person",
+                sharedFolderDead.Count);
+            _libraryManager.DeleteItemsUnsafeFast(sharedFolderDead, deleteSourceFiles: false);
+        }
+
+        if (ownedFolderDead.Count > 0)
+        {
+            _libraryManager.DeleteItemsUnsafeFast(ownedFolderDead, deleteSourceFiles: true);
+        }
 
         progress.Report(100);
     }
