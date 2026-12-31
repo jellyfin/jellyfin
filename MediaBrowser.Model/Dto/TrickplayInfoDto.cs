@@ -11,6 +11,17 @@ public record TrickplayInfoDto
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
     /// </summary>
+    /// <remarks>
+    /// Required to deserialize the DTO: the other constructor takes a <see cref="TrickplayInfo"/>
+    /// that no property binds to.
+    /// </remarks>
+    public TrickplayInfoDto()
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
+    /// </summary>
     /// <param name="info">The trick play info.</param>
     public TrickplayInfoDto(TrickplayInfo info)
     {
