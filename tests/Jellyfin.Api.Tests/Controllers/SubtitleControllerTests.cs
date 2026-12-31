@@ -14,6 +14,7 @@ using MediaBrowser.Controller.Subtitles;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.IO;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -91,6 +92,20 @@ public class SubtitleControllerTests
         Assert.IsType<FileStreamResult>(result);
     }
 
+    [Theory]
+    [InlineData("vtt")]
+    [InlineData("pgssub")]
+    public async Task GetSubtitle_ItemNotVisibleToUser_ReturnsNotFound(string format)
+    {
+        var encoder = new Mock<ISubtitleEncoder>(MockBehavior.Strict);
+        var controller = CreateController("pgssub", "/cache/subs/sub.sup", encoder, out _);
+        var hiddenItemId = Guid.NewGuid();
+
+        var result = await controller.GetSubtitle(hiddenItemId, hiddenItemId.ToString("N"), SubtitleIndex, format, null, null, null, null, null);
+
+        Assert.IsType<NotFoundResult>(result);
+    }
+
     private static SubtitleController CreateController(
         string codec,
         string subtitlePath,
@@ -114,7 +129,7 @@ public class SubtitleControllerTests
         };
 
         var libraryManager = new Mock<ILibraryManager>();
-        libraryManager.Setup(l => l.GetItemById<BaseItem>(_itemId)).Returns(item);
+        libraryManager.Setup(l => l.GetItemById<BaseItem>(_itemId, It.IsAny<Guid>())).Returns(item);
 
         var mediaSourceManager = new Mock<IMediaSourceManager>();
         mediaSourceManager.Setup(m => m.GetStaticMediaSources(item, null)).Returns([mediaSource]);
@@ -132,7 +147,10 @@ public class SubtitleControllerTests
             mediaSourceManager.Object,
             Mock.Of<IProviderManager>(),
             fileSystem.Object,
-            NullLogger<SubtitleController>.Instance);
+            NullLogger<SubtitleController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
     }
 
     [Theory]

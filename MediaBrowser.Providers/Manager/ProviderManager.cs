@@ -47,6 +47,12 @@ namespace MediaBrowser.Providers.Manager
     /// </summary>
     public class ProviderManager : IProviderManager, IDisposable
     {
+        /// <summary>
+        /// The maximum size, in bytes, of a remote image that will be downloaded and buffered.
+        /// Guards against decompression bombs / oversized responses exhausting memory.
+        /// </summary>
+        private const long MaxRemoteImageSizeBytes = 30 * 1024 * 1024;
+
         private readonly Lock _refreshQueueLock = new();
         private readonly ILogger<ProviderManager> _logger;
         private readonly IHttpClientFactory _httpClientFactory;
@@ -206,6 +212,9 @@ namespace MediaBrowser.Providers.Manager
                 }
 
                 var httpClient = _httpClientFactory.CreateClient(NamedClient.Default);
+
+                // Applies to the decompressed body and to error bodies as well, and stops the download at the limit.
+                httpClient.MaxResponseContentBufferSize = MaxRemoteImageSizeBytes;
                 using var response = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
 
                 if (!response.IsSuccessStatusCode)
