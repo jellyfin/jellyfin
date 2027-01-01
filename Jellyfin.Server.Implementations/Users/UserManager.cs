@@ -830,8 +830,8 @@ namespace Jellyfin.Server.Implementations.Users
                     user.MaxParentalRatingScore = policy.MaxParentalRating;
                     user.MaxParentalRatingSubScore = policy.MaxParentalSubRating;
                     user.RemoteClientBitrateLimit = policy.RemoteClientBitrateLimit;
-                    user.AuthenticationProviderId = policy.AuthenticationProviderId;
-                    user.PasswordResetProviderId = policy.PasswordResetProviderId;
+                    user.AuthenticationProviderId = policy.AuthenticationProviderId ?? _defaultAuthenticationProvider.GetType().FullName!;
+                    user.PasswordResetProviderId = policy.PasswordResetProviderId ?? _defaultPasswordResetProvider.GetType().FullName!;
                     user.InvalidLoginAttemptCount = policy.InvalidLoginAttemptCount;
                     user.LoginAttemptsBeforeLockout = maxLoginAttempts;
                     user.MaxActiveSessions = policy.MaxActiveSessions;
@@ -862,19 +862,19 @@ namespace Jellyfin.Server.Implementations.Users
                     user.SetPermission(PermissionKind.EnablePublicSharing, policy.EnablePublicSharing);
 
                     user.AccessSchedules.Clear();
-                    foreach (var policyAccessSchedule in policy.AccessSchedules)
+                    foreach (var policyAccessSchedule in policy.AccessSchedules ?? Array.Empty<AccessSchedule>())
                     {
                         user.AccessSchedules.Add(policyAccessSchedule);
                     }
 
                     // TODO: fix this at some point
                     user.SetPreference(PreferenceKind.BlockUnratedItems, policy.BlockUnratedItems ?? Array.Empty<UnratedItem>());
-                    user.SetPreference(PreferenceKind.BlockedTags, policy.BlockedTags);
-                    user.SetPreference(PreferenceKind.AllowedTags, policy.AllowedTags);
-                    user.SetPreference(PreferenceKind.EnabledChannels, policy.EnabledChannels);
-                    user.SetPreference(PreferenceKind.EnabledDevices, policy.EnabledDevices);
-                    user.SetPreference(PreferenceKind.EnabledFolders, policy.EnabledFolders);
-                    user.SetPreference(PreferenceKind.EnableContentDeletionFromFolders, policy.EnableContentDeletionFromFolders);
+                    user.SetPreference(PreferenceKind.BlockedTags, policy.BlockedTags ?? Array.Empty<string>());
+                    user.SetPreference(PreferenceKind.AllowedTags, policy.AllowedTags ?? Array.Empty<string>());
+                    user.SetPreference(PreferenceKind.EnabledChannels, policy.EnabledChannels ?? Array.Empty<Guid>());
+                    user.SetPreference(PreferenceKind.EnabledDevices, policy.EnabledDevices ?? Array.Empty<string>());
+                    user.SetPreference(PreferenceKind.EnabledFolders, policy.EnabledFolders ?? Array.Empty<Guid>());
+                    user.SetPreference(PreferenceKind.EnableContentDeletionFromFolders, policy.EnableContentDeletionFromFolders ?? Array.Empty<string>());
 
                     dbContext.Update(user);
                     await dbContext.SaveChangesAsync().ConfigureAwait(false);
@@ -947,6 +947,10 @@ namespace Jellyfin.Server.Implementations.Users
         private List<IAuthenticationProvider> GetAuthenticationProviders(User? user)
         {
             var authenticationProviderId = user?.AuthenticationProviderId;
+            if (user is not null && string.IsNullOrEmpty(authenticationProviderId))
+            {
+                return new List<IAuthenticationProvider> { _defaultAuthenticationProvider };
+            }
 
             var providers = _authenticationProviders.Where(i => i.IsEnabled).ToList();
 
@@ -974,6 +978,11 @@ namespace Jellyfin.Server.Implementations.Users
         private IPasswordResetProvider[] GetPasswordResetProviders(User user)
         {
             var passwordResetProviderId = user.PasswordResetProviderId;
+            if (string.IsNullOrEmpty(passwordResetProviderId))
+            {
+                return new IPasswordResetProvider[] { _defaultPasswordResetProvider };
+            }
+
             var providers = _passwordResetProviders.Where(i => i.IsEnabled).ToArray();
 
             if (!string.IsNullOrEmpty(passwordResetProviderId))
