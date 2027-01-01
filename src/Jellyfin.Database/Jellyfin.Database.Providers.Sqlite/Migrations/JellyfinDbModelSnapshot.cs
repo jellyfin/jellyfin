@@ -15,7 +15,7 @@ namespace Jellyfin.Server.Implementations.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.11");
 
             modelBuilder.Entity("Jellyfin.Database.Implementations.Entities.AccessSchedule", b =>
                 {
@@ -104,7 +104,7 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasKey("ItemId", "ParentItemId");
 
-                    b.HasIndex("ParentItemId", "ItemId");
+                    b.HasIndex("ParentItemId");
 
                     b.ToTable("AncestorIds");
 
@@ -258,6 +258,9 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<string>("Name")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Networks")
+                        .HasColumnType("TEXT");
+
                     b.Property<float?>("NormalizationGain")
                         .HasColumnType("REAL");
 
@@ -365,8 +368,7 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasIndex("Name");
 
-                    b.HasIndex("OwnerId")
-                        .HasFilter("\"OwnerId\" IS NOT NULL");
+                    b.HasIndex("OwnerId");
 
                     b.HasIndex("ParentId");
 
@@ -383,8 +385,7 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.HasIndex("SeriesName");
 
-                    b.HasIndex("ExtraType", "OwnerId")
-                        .HasFilter("\"ExtraType\" IS NOT NULL");
+                    b.HasIndex("ExtraType", "OwnerId");
 
                     b.HasIndex("TopParentId", "Id");
 
@@ -860,8 +861,6 @@ namespace Jellyfin.Server.Implementations.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("ItemId", "Type");
 
                     b.ToTable("MediaSegments");
 
@@ -1425,13 +1424,7 @@ namespace Jellyfin.Server.Implementations.Migrations
                     b.Property<DateTime?>("LastPlayedDate")
                         .HasColumnType("TEXT");
 
-                    b.Property<DateTime?>("LastSkippedDate")
-                        .HasColumnType("TEXT");
-
                     b.Property<bool?>("Likes")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("PartiallyPlayed")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("PlayCount")
@@ -1448,9 +1441,6 @@ namespace Jellyfin.Server.Implementations.Migrations
 
                     b.Property<DateTime?>("RetentionDate")
                         .HasColumnType("TEXT");
-
-                    b.Property<int>("SkipCount")
-                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("SubtitleStreamIndex")
                         .HasColumnType("INTEGER");
