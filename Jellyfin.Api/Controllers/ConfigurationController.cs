@@ -105,6 +105,7 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <response code="200">Network configuration returned.</response>
     /// <returns>Network configuration.</returns>
     [HttpGet("Configuration/Network")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<NetworkConfigurationDto> GetNetworkConfiguration()
     {
@@ -132,6 +133,7 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <response code="200">Metadata configuration returned.</response>
     /// <returns>Metadata configuration.</returns>
     [HttpGet("Configuration/Metadata")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<MetadataConfigurationDto> GetMetadataConfiguration()
     {
@@ -159,6 +161,7 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <response code="200">XBMC metadata configuration returned.</response>
     /// <returns>XBMC metadata configuration.</returns>
     [HttpGet("Configuration/XbmcMetadata")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<XbmcMetadataOptionsDto> GetXbmcMetadataConfiguration()
     {
@@ -186,6 +189,7 @@ public class ConfigurationController : BaseJellyfinApiController
     /// <response code="200">Live TV configuration returned.</response>
     /// <returns>Live TV configuration.</returns>
     [HttpGet("Configuration/LiveTv")]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<LiveTvOptionsDto> GetLiveTvConfiguration()
     {

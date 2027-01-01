@@ -51,12 +51,12 @@ public class ListenBrainzPlugin : BasePlugin<PluginConfiguration>, IHasWebPages,
         var resourcePrefix = GetType().Namespace + ".Configuration.";
         yield return new PluginPageInfo
         {
-            Name = Name,
+            Name = "ListenBrainzIndex",
             EmbeddedResourcePath = resourcePrefix + "config.html"
         };
         yield return new PluginPageInfo
         {
-            Name = Name + "Notice",
+            Name = "ListenBrainzNotice",
             EmbeddedResourcePath = resourcePrefix + "NOTICE.md"
         };
     }
