@@ -758,6 +758,82 @@ public class BaseItemTests
         Assert.Equal([primary.Id, alt1.Id, alt2.Id], ids);
     }
 
+    [Fact]
+    public async Task RefreshedOwnedItems_AdditionalPart_LeavesExtrasToTheFirstPart()
+    {
+        var folder = Path.Combine("Movies", "Movie");
+        var firstPart = new Video
+        {
+            Id = Guid.NewGuid(),
+            ParentId = Guid.NewGuid(),
+            Path = Path.Combine(folder, "Movie - part 1.mkv"),
+            AdditionalParts = [Path.Combine(folder, "Movie - part 2.mkv")]
+        };
+        var secondPart = new Video
+        {
+            Id = Guid.NewGuid(),
+            ParentId = firstPart.ParentId,
+            OwnerId = firstPart.Id,
+            Path = firstPart.AdditionalParts[0]
+        };
+
+        var mediaSourceManager = new Mock<IMediaSourceManager>();
+        mediaSourceManager.Setup(x => x.GetPathProtocol(It.IsAny<string>())).Returns(MediaProtocol.File);
+        BaseItem.MediaSourceManager = mediaSourceManager.Object;
+
+        var fileSystem = new Mock<IFileSystem>();
+        fileSystem.Setup(x => x.FileExists(It.IsAny<string>())).Returns(true);
+        BaseItem.FileSystem = fileSystem.Object;
+
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(x => x.GetItemById(firstPart.Id)).Returns(firstPart);
+        libraryManager.Setup(x => x.GetLinkedAlternateVersions(It.IsAny<Video>())).Returns(Array.Empty<Video>());
+        libraryManager.Setup(x => x.GetLocalAlternateVersionIds(It.IsAny<Video>())).Returns(Array.Empty<Guid>());
+        libraryManager.Setup(x => x.GetItemList(It.IsAny<InternalItemsQuery>())).Returns(Array.Empty<BaseItem>());
+        libraryManager.Setup(x => x.FindExtras(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()))
+            .Returns(Array.Empty<BaseItem>());
+        BaseItem.LibraryManager = libraryManager.Object;
+
+        var method = typeof(Video).GetMethod("RefreshedOwnedItems", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        var options = new MetadataRefreshOptions(Mock.Of<IDirectoryService>());
+        await (Task<bool>)method!.Invoke(secondPart, [options, Array.Empty<FileSystemMetadata>(), CancellationToken.None])!;
+
+        // The second part shares the folder with the first, so searching it would move the
+        // movie's extras onto a part whose page nobody opens
+        libraryManager.Verify(
+            x => x.FindExtras(It.IsAny<BaseItem>(), It.IsAny<IReadOnlyList<FileSystemMetadata>>(), It.IsAny<IDirectoryService>()),
+            Times.Never());
+    }
+
+    [Fact]
+    public void GetOwnedVersionIds_CoversAdditionalParts()
+    {
+        var partPath = "/Movies/Movie/Movie - part 2.mkv";
+        var partId = Guid.NewGuid();
+        var primary = new Video
+        {
+            Id = Guid.NewGuid(),
+            Path = "/Movies/Movie/Movie - part 1.mkv",
+            AdditionalParts = [partPath]
+        };
+
+        var libraryManager = new Mock<ILibraryManager>();
+        libraryManager.Setup(x => x.GetLocalAlternateVersionIds(primary)).Returns(Array.Empty<Guid>());
+        libraryManager.Setup(x => x.GetNewItemId(partPath, typeof(Video))).Returns(partId);
+        BaseItem.LibraryManager = libraryManager.Object;
+
+        var method = typeof(Video).GetMethod("GetOwnedVersionIds", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        // Extras an additional part claimed are read back by the first part, so the next
+        // refresh hands them back instead of leaving them on the part
+        var ids = (Guid[])method!.Invoke(primary, null)!;
+
+        Assert.Equal([primary.Id, partId], ids);
+    }
+
     private sealed class FailingEnumerationFolder(bool failAfterFirstChild, bool accessDenied) : Folder
     {
         public bool EnumerationAttempted { get; private set; }

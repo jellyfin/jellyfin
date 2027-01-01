@@ -529,8 +529,10 @@ namespace MediaBrowser.Controller.Entities
         {
             var hasChanges = false;
 
-            // The extras of a version group are maintained by its primary.
-            if (!PrimaryVersionId.HasValue)
+            // The extras of a version group are maintained by its primary, and the extras of a
+            // stacked video by its first part. An additional part lives in the same folder, so
+            // letting it search for extras would move them onto a part nobody opens.
+            if (!PrimaryVersionId.HasValue && !IsAdditionalPart())
             {
                 hasChanges = await base.RefreshedOwnedItems(options, fileSystemChildren, cancellationToken).ConfigureAwait(false);
             }
@@ -762,8 +764,13 @@ namespace MediaBrowser.Controller.Entities
         /// <returns>An array containing the owner ids.</returns>
         protected override Guid[] GetExtraOwnerIds()
         {
-            return GetAllItemsForMediaSources()
-                .Select(i => i.Item.Id)
+            // Extras a stacked video's additional parts claimed before they stopped searching
+            // for extras of their own still belong to the video as a whole, so read those back
+            // until the next refresh hands them to the first part.
+            var grouped = GetAllItemsForMediaSources().Select(i => i.Item).ToList();
+            return grouped
+                .Select(i => i.Id)
+                .Concat(grouped.OfType<Video>().SelectMany(i => i.GetAdditionalPartIds()))
                 .Distinct()
                 .ToArray();
         }
@@ -772,8 +779,27 @@ namespace MediaBrowser.Controller.Entities
         protected override Guid[] GetOwnedVersionIds()
         {
             // Only the versions that live beside this one in the folder this scan covers. Linked
-            // versions are items of their own and maintain their extras themselves.
-            return [Id, .. LibraryManager.GetLocalAlternateVersionIds(this)];
+            // versions are items of their own and maintain their extras themselves. The
+            // additional parts of a stacked video are included so that extras they claimed are
+            // read back here and handed to the first part on refresh.
+            var versionIds = LibraryManager.GetLocalAlternateVersionIds(this).ToList();
+            var partIds = GetAdditionalPartIds()
+                .Concat(versionIds
+                    .Select(LibraryManager.GetItemById)
+                    .OfType<Video>()
+                    .SelectMany(i => i.GetAdditionalPartIds()));
+            return [Id, .. versionIds, .. partIds.Distinct()];
+        }
+
+        private bool IsAdditionalPart()
+        {
+            if (OwnerId.IsEmpty() || ExtraType.HasValue || string.IsNullOrEmpty(Path))
+            {
+                return false;
+            }
+
+            return LibraryManager.GetItemById(OwnerId) is Video owner
+                && owner.AdditionalParts.Contains(Path, StringComparer.OrdinalIgnoreCase);
         }
 
         /// <inheritdoc />
