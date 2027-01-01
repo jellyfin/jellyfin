@@ -1,3 +1,4 @@
+using System;
 using System.Net.Mime;
 using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
@@ -43,6 +44,7 @@ public class ClientLogController : BaseJellyfinApiController
     /// <response code="413">Upload size too large.</response>
     /// <returns>Create response.</returns>
     [HttpPost("Document")]
+    [Obsolete("Use CreateLog")]
     [ProducesResponseType(typeof(ClientLogDocumentResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]

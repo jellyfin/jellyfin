@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -619,9 +618,9 @@ public class StreamInfo
                 // Convert to seconds
                 totalSeconds /= 1000;
 
-                return totalBitrate.HasValue ?
-                    Convert.ToInt64(totalBitrate.Value * totalSeconds) :
-                    null;
+                return totalBitrate.HasValue
+                    ? Convert.ToInt64(totalBitrate.Value * totalSeconds)
+                    : null;
             }
 
             return null;
@@ -952,7 +951,9 @@ public class StreamInfo
             sb.Append(AudioStreamIndex.Value.ToString(CultureInfo.InvariantCulture));
         }
 
-        if (SubtitleStreamIndex.HasValue && (AlwaysBurnInSubtitleWhenTranscoding || SubtitleDeliveryMethod != SubtitleDeliveryMethod.External) && SubtitleStreamIndex != -1)
+        // Keep an explicit "off" (-1) distinct from an omitted index when the server can select a default.
+        if (SubtitleStreamIndex.HasValue
+            && (AlwaysBurnInSubtitleWhenTranscoding || (SubtitleStreamIndex != -1 && SubtitleDeliveryMethod != SubtitleDeliveryMethod.External)))
         {
             sb.Append("&SubtitleStreamIndex=");
             sb.Append(SubtitleStreamIndex.Value.ToString(CultureInfo.InvariantCulture));

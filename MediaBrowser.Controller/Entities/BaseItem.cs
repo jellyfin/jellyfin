@@ -102,6 +102,14 @@ namespace MediaBrowser.Controller.Entities
 
         private string _originalLanguage;
 
+        private float? _lufs;
+
+        private float? _normalizationGain;
+
+        private float? _criticRating;
+
+        private float? _communityRating;
+
         public const char SlugChar = '-';
 
         protected BaseItem()
@@ -155,14 +163,22 @@ namespace MediaBrowser.Controller.Entities
         /// </summary>
         /// <value>The LUFS Value.</value>
         [JsonIgnore]
-        public float? LUFS { get; set; }
+        public float? LUFS
+        {
+            get => _lufs;
+            set => _lufs = FiniteOrNull(value);
+        }
 
         /// <summary>
         /// Gets or sets the gain required for audio normalization.
         /// </summary>
         /// <value>The gain required for audio normalization.</value>
         [JsonIgnore]
-        public float? NormalizationGain { get; set; }
+        public float? NormalizationGain
+        {
+            get => _normalizationGain;
+            set => _normalizationGain = FiniteOrNull(value);
+        }
 
         /// <summary>
         /// Gets or sets the channel identifier.
@@ -200,7 +216,11 @@ namespace MediaBrowser.Controller.Entities
         [JsonIgnore]
         public virtual string Name
         {
-            get => _name;
+            get
+            {
+                return _name;
+            }
+
             set
             {
                 _name = value;
@@ -525,7 +545,11 @@ namespace MediaBrowser.Controller.Entities
         [JsonIgnore]
         public string ForcedSortName
         {
-            get => _forcedSortName;
+            get
+            {
+                return _forcedSortName;
+            }
+
             set
             {
                 _forcedSortName = value;
@@ -558,7 +582,10 @@ namespace MediaBrowser.Controller.Entities
                 return _sortName;
             }
 
-            set => _sortName = value;
+            set
+            {
+                _sortName = value;
+            }
         }
 
         [JsonIgnore]
@@ -611,7 +638,11 @@ namespace MediaBrowser.Controller.Entities
         /// </summary>
         /// <value>The critic rating.</value>
         [JsonIgnore]
-        public float? CriticRating { get; set; }
+        public float? CriticRating
+        {
+            get => _criticRating;
+            set => _criticRating = FiniteOrNull(value);
+        }
 
         /// <summary>
         /// Gets or sets the custom rating.
@@ -674,7 +705,11 @@ namespace MediaBrowser.Controller.Entities
         /// </summary>
         /// <value>The community rating.</value>
         [JsonIgnore]
-        public float? CommunityRating { get; set; }
+        public float? CommunityRating
+        {
+            get => _communityRating;
+            set => _communityRating = FiniteOrNull(value);
+        }
 
         /// <summary>
         /// Gets or sets the run time ticks.
@@ -1033,20 +1068,41 @@ namespace MediaBrowser.Controller.Entities
                 }
             }
 
+            return ModifySortChunks(ApplySortCharacterRules(sortable, configuration));
+        }
+
+        private static string ApplySortCharacterRules(string name, ServerConfiguration configuration)
+        {
             foreach (var removeChar in configuration.SortRemoveCharacters)
             {
-                sortable = sortable.Replace(removeChar, string.Empty, StringComparison.Ordinal);
+                name = name.Replace(removeChar, string.Empty, StringComparison.Ordinal);
             }
 
             foreach (var replaceChar in configuration.SortReplaceCharacters)
             {
-                sortable = sortable.Replace(replaceChar, " ", StringComparison.Ordinal);
+                name = name.Replace(replaceChar, " ", StringComparison.Ordinal);
             }
 
-            return ModifySortChunks(sortable);
+            return name;
         }
 
-        internal static string ModifySortChunks(ReadOnlySpan<char> name)
+        /// <summary>
+        /// Normalizes a user-provided name filter value to match against <see cref="SortName"/>.
+        /// Applies the same character removal/replacement, zero-padding, diacritics removal, and transliteration
+        /// as sort name generation, but not <c>SortRemoveWords</c> since stripping articles from a prefix is unsafe.
+        /// </summary>
+        /// <param name="input">The raw filter value from the API.</param>
+        /// <returns>The normalized value suitable for comparison against SortName. Casing is preserved; callers requiring case-sensitive matching must handle it themselves.</returns>
+        public static string NormalizeSortNameFilter(string input)
+            => ModifySortChunks(ApplySortCharacterRules(input, ConfigurationManager.Configuration));
+
+        /// <summary>
+        /// Processes a name by zero-padding numeric chunks to 10 digits for natural sort order,
+        /// removing diacritics, and transliterating non-ASCII characters.
+        /// </summary>
+        /// <param name="name">The input name to process.</param>
+        /// <returns>The processed string with padded numeric chunks.</returns>
+        public static string ModifySortChunks(ReadOnlySpan<char> name)
         {
             static void AppendChunk(StringBuilder builder, bool isDigitChunk, ReadOnlySpan<char> chunk)
             {
@@ -1165,7 +1221,7 @@ namespace MediaBrowser.Controller.Entities
             return false;
         }
 
-        public virtual IReadOnlyList<MediaSourceInfo> GetMediaSources(bool enablePathSubstitution)
+        public virtual IReadOnlyList<MediaSourceInfo> GetMediaSources()
         {
             if (SourceType == SourceType.Channel)
             {
@@ -1180,7 +1236,7 @@ namespace MediaBrowser.Controller.Entities
 
             var list = GetAllItemsForMediaSources().ToList();
             var commonPrefix = GetCommonNamePrefix(list);
-            var result = list.Select(i => GetVersionInfo(enablePathSubstitution, i.Item, i.MediaSourceType, commonPrefix)).ToList();
+            var result = list.Select(i => GetVersionInfo(i.Item, i.MediaSourceType, commonPrefix)).ToList();
 
             if (IsActiveRecording())
             {
@@ -1206,7 +1262,7 @@ namespace MediaBrowser.Controller.Entities
             return Enumerable.Empty<(BaseItem, MediaSourceType)>();
         }
 
-        private MediaSourceInfo GetVersionInfo(bool enablePathSubstitution, BaseItem item, MediaSourceType type, string commonPrefix = null)
+        private MediaSourceInfo GetVersionInfo(BaseItem item, MediaSourceType type, string commonPrefix = null)
         {
             ArgumentNullException.ThrowIfNull(item);
 
@@ -1220,7 +1276,7 @@ namespace MediaBrowser.Controller.Entities
                 MediaStreams = MediaSourceManager.GetMediaStreams(item.Id),
                 MediaAttachments = MediaSourceManager.GetMediaAttachments(item.Id),
                 Name = GetMediaSourceName(item, commonPrefix),
-                Path = enablePathSubstitution ? GetMappedPath(item, itemPath, protocol) : itemPath,
+                Path = itemPath,
                 RunTimeTicks = item.RunTimeTicks,
                 Container = item.Container,
                 Size = item.Size,
@@ -1240,6 +1296,20 @@ namespace MediaBrowser.Controller.Entities
                 info.ETag = item.DateModified.Ticks.ToString(CultureInfo.InvariantCulture).GetMD5().ToString("N", CultureInfo.InvariantCulture);
             }
 
+            if (item.IsShortcut && !string.IsNullOrEmpty(item.ShortcutPath))
+            {
+                var shortcutProtocol = MediaSourceManager.GetPathProtocol(item.ShortcutPath);
+
+                // Only allow remote shortcut paths — local file paths in .strm files
+                // could be used to read arbitrary files from the server.
+                if (shortcutProtocol != MediaProtocol.File)
+                {
+                    info.IsRemote = true;
+                    info.Path = item.ShortcutPath;
+                    info.Protocol = shortcutProtocol;
+                }
+            }
+
             var video = item as Video;
             if (video is not null)
             {
@@ -1247,20 +1317,6 @@ namespace MediaBrowser.Controller.Entities
                 info.VideoType = video.VideoType;
                 info.Video3DFormat = video.Video3DFormat;
                 info.Timestamp = video.Timestamp;
-
-                if (video.IsShortcut && !string.IsNullOrEmpty(video.ShortcutPath))
-                {
-                    var shortcutProtocol = MediaSourceManager.GetPathProtocol(video.ShortcutPath);
-
-                    // Only allow remote shortcut paths — local file paths in .strm files
-                    // could be used to read arbitrary files from the server.
-                    if (shortcutProtocol != MediaProtocol.File)
-                    {
-                        info.IsRemote = true;
-                        info.Path = video.ShortcutPath;
-                        info.Protocol = shortcutProtocol;
-                    }
-                }
 
                 if (string.IsNullOrEmpty(info.Container))
                 {
@@ -1388,6 +1444,15 @@ namespace MediaBrowser.Controller.Entities
         }
 
         /// <summary>
+        /// Treats a rating or gain that is not a finite number as no value, since NaN and infinity
+        /// cannot be stored by every database or written as JSON.
+        /// </summary>
+        /// <param name="value">The value to check.</param>
+        /// <returns><paramref name="value"/> when it is finite or has no value, otherwise <see langword="null"/>.</returns>
+        private static float? FiniteOrNull(float? value)
+            => value.HasValue && !float.IsFinite(value.Value) ? null : value;
+
+        /// <summary>
         /// Derives the prefix shared by the supplied media source items' file names, used to strip the
         /// common part and surface a short version label per source. Returns null when there are fewer
         /// than two file-based sources, since there is nothing to differentiate.
@@ -1423,7 +1488,8 @@ namespace MediaBrowser.Controller.Entities
         /// token shared by the descriptors but separated only by spaces (e.g. a common "2160p ") is
         /// kept in the label, falling back to a space only when no structural delimiter is shared. The
         /// separators mirror the version delimiters recognised by the naming layer (Emby.Naming
-        /// VideoFlagDelimiters).
+        /// VideoFlagDelimiters), except that a dot between digits is a decimal point rather than a
+        /// delimiter, so numeric version labels stay whole.
         /// </summary>
         /// <param name="fileNames">The version file names without extension; must contain at least one entry.</param>
         /// <returns>The shared prefix retreated to a separator boundary, or an empty string when none is shared.</returns>
@@ -1457,9 +1523,12 @@ namespace MediaBrowser.Controller.Entities
 
             if (!prefixIsWholeName)
             {
-                // Retreat to the last structural delimiter ('-', '_', '.').
+                // Retreat to the last structural delimiter ('-', '_', '.'), skipping dots that are
+                // decimal points within a number rather than delimiters (see IsDecimalPoint).
                 var cut = prefix.Length;
-                while (cut > 0 && Array.IndexOf(VersionDelimiters, prefix[cut - 1]) < 0)
+                while (cut > 0
+                    && (Array.IndexOf(VersionDelimiters, prefix[cut - 1]) < 0
+                        || IsDecimalPoint(prefix, cut - 1, fileNames)))
                 {
                     cut--;
                 }
@@ -1477,6 +1546,31 @@ namespace MediaBrowser.Controller.Entities
             }
 
             return prefix;
+        }
+
+        private static bool IsDecimalPoint(string prefix, int index, IReadOnlyList<string> fileNames)
+        {
+            if (index == 0 || prefix[index] != '.' || !char.IsDigit(prefix[index - 1]))
+            {
+                return false;
+            }
+
+            if (index + 1 < prefix.Length)
+            {
+                return char.IsDigit(prefix[index + 1]);
+            }
+
+            // The dot ends the prefix, so the character after it is the first one that differs between
+            // the versions: only a decimal point when every version continues the number.
+            for (var i = 0; i < fileNames.Count; i++)
+            {
+                if (fileNames[i].Length <= index + 1 || !char.IsDigit(fileNames[i][index + 1]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         public Task RefreshMetadata(CancellationToken cancellationToken)
@@ -2572,8 +2666,9 @@ namespace MediaBrowser.Controller.Entities
                     {
                         var newDateModified = FileSystem.GetLastWriteTimeUtc(newImage);
 
-                        // If date changed then we need to reset saved image dimensions
-                        if (existing.DateModified != newDateModified && (existing.Width > 0 || existing.Height > 0))
+                        // If date changed then we need to reset saved image dimensions. Stores such as PostgreSQL keep
+                        // only microseconds, so an exact comparison would treat every unchanged image as modified.
+                        if (Math.Abs((existing.DateModified - newDateModified).TotalSeconds) > 1 && (existing.Width > 0 || existing.Height > 0))
                         {
                             existing.Width = 0;
                             existing.Height = 0;
@@ -2742,16 +2837,6 @@ namespace MediaBrowser.Controller.Entities
             }
 
             return hasChanges;
-        }
-
-        protected static string GetMappedPath(BaseItem item, string path, MediaProtocol? protocol)
-        {
-            if (protocol == MediaProtocol.File)
-            {
-                return LibraryManager.GetPathAfterNetworkSubstitution(path, item);
-            }
-
-            return path;
         }
 
         public virtual void FillUserDataDtoValues(

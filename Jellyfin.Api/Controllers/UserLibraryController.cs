@@ -13,7 +13,6 @@ using Jellyfin.Extensions;
 using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Dto;
@@ -144,20 +143,6 @@ public class UserLibraryController : BaseJellyfinApiController
         var dtoOptions = new DtoOptions();
         return _dtoService.GetBaseItemDto(item, dtoOptions, user);
     }
-
-    /// <summary>
-    /// Gets the root folder from a user's library.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <response code="200">Root folder returned.</response>
-    /// <returns>An <see cref="OkResult"/> containing the user's root folder.</returns>
-    [HttpGet("Users/{userId}/Items/Root")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<BaseItemDto> GetRootFolderLegacy(
-        [FromRoute, Required] Guid userId)
-        => GetRootFolder(userId);
 
     /// <summary>
     /// Gets intros to play before the main media item plays.
@@ -339,22 +324,6 @@ public class UserLibraryController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Deletes a user's saved personal rating for an item.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <param name="itemId">Item id.</param>
-    /// <response code="200">Personal rating removed.</response>
-    /// <returns>An <see cref="OkResult"/> containing the <see cref="UserItemDataDto"/>.</returns>
-    [HttpDelete("Users/{userId}/Items/{itemId}/Rating")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<UserItemDataDto?> DeleteUserItemRatingLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] Guid itemId)
-        => DeleteUserItemRating(userId, itemId);
-
-    /// <summary>
     /// Updates a user's rating for an item.
     /// </summary>
     /// <param name="userId">User id.</param>
@@ -387,24 +356,6 @@ public class UserLibraryController : BaseJellyfinApiController
 
         return UpdateUserItemRatingInternal(user, item, likes);
     }
-
-    /// <summary>
-    /// Updates a user's rating for an item.
-    /// </summary>
-    /// <param name="userId">User id.</param>
-    /// <param name="itemId">Item id.</param>
-    /// <param name="likes">Whether this <see cref="UpdateUserItemRating" /> is likes.</param>
-    /// <response code="200">Item rating updated.</response>
-    /// <returns>An <see cref="OkResult"/> containing the <see cref="UserItemDataDto"/>.</returns>
-    [HttpPost("Users/{userId}/Items/{itemId}/Rating")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [Obsolete("Kept for backwards compatibility")]
-    [ApiExplorerSettings(IgnoreApi = true)]
-    public ActionResult<UserItemDataDto?> UpdateUserItemRatingLegacy(
-        [FromRoute, Required] Guid userId,
-        [FromRoute, Required] Guid itemId,
-        [FromQuery] bool? likes)
-        => UpdateUserItemRating(userId, itemId, likes);
 
     /// <summary>
     /// Gets local trailers for an item.

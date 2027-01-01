@@ -39,9 +39,9 @@ namespace MediaBrowser.MediaEncoding.Probing
         /// <summary>
         /// Gets or sets the codec_type.
         /// </summary>
-        /// <value>The codec_type.</value>
+        /// <value>The codec_type, or <c>null</c> when ffprobe does not report one.</value>
         [JsonPropertyName("codec_type")]
-        public CodecType CodecType { get; set; }
+        public CodecType? CodecType { get; set; }
 
         /// <summary>
         /// Gets or sets the sample_rate.
@@ -198,10 +198,10 @@ namespace MediaBrowser.MediaEncoding.Probing
         public string? CodecTag { get; set; }
 
         /// <summary>
-        /// Gets or sets the codec_tag_string?.
+        /// Gets or sets the codec_tag_string.
         /// </summary>
-        /// <value>The codec_tag_string?.</value>
-        [JsonPropertyName("codec_tag_string?")]
+        /// <value>The codec_tag_string.</value>
+        [JsonPropertyName("codec_tag_string")]
         public string? CodecTagString { get; set; }
 
         /// <summary>

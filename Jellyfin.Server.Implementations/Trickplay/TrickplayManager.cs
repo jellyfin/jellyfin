@@ -11,6 +11,7 @@ using AsyncKeyedLock;
 using J2N.Collections.Generic.Extensions;
 using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Extensions;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Drawing;
@@ -42,7 +43,7 @@ public partial class TrickplayManager : ITrickplayManager
     private readonly IPathManager _pathManager;
 
     private static readonly AsyncNonKeyedLocker _resourcePool = new(1);
-    private static readonly string[] _trickplayImgExtensions = [".jpg"];
+    private static readonly string[] _trickPlayImgExtensions = [".jpg"];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayManager"/> class.
@@ -105,7 +106,7 @@ public partial class TrickplayManager : ITrickplayManager
                 {
                     // Move images from local dir to media dir
                     MoveContent(localOutputDir.FullName, mediaOutputDir.FullName);
-                    _logger.LogInformation("Moved trickplay images for {ItemName} to {Location}", video.Name, mediaOutputDir);
+                    _logger.LogInformation("Moved trick play images for {ItemName} to {Location}", video.Name, mediaOutputDir);
                 }
             }
             else if (!shouldBeSavedWithMedia && mediaOutputDir.Exists)
@@ -116,7 +117,7 @@ public partial class TrickplayManager : ITrickplayManager
                 {
                     // Move images from media dir to local dir
                     MoveContent(mediaOutputDir.FullName, localOutputDir.FullName);
-                    _logger.LogInformation("Moved trickplay images for {ItemName} to {Location}", video.Name, localOutputDir);
+                    _logger.LogInformation("Moved trick play images for {ItemName} to {Location}", video.Name, localOutputDir);
                 }
             }
         }
@@ -168,18 +169,18 @@ public partial class TrickplayManager : ITrickplayManager
 
             foreach (var width in orphanedWidths)
             {
-                _logger.LogInformation("Removed orphaned trickplay DB entry width={Width} for {Path}", width, video.Path);
+                _logger.LogInformation("Removed orphaned trick play DB entry width={Width} for {Path}", width, video.Path);
                 existing.Remove(width);
             }
         }
 
-        var trickplayDirectory = _pathManager.GetTrickplayDirectory(video, saveWithMedia);
-        if (!Directory.Exists(trickplayDirectory))
+        var trickPlayDirectory = _pathManager.GetTrickplayDirectory(video, saveWithMedia);
+        if (!Directory.Exists(trickPlayDirectory))
         {
             return;
         }
 
-        foreach (var subdir in new DirectoryInfo(trickplayDirectory).EnumerateDirectories())
+        foreach (var subdir in new DirectoryInfo(trickPlayDirectory).EnumerateDirectories())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -267,7 +268,7 @@ public partial class TrickplayManager : ITrickplayManager
 
             await SaveTrickplayInfo(info).ConfigureAwait(false);
             _logger.LogInformation(
-                "Discovered existing trickplay {Width} - {TileWidth}x{TileHeight} ({ThumbnailCount} thumbnails, {Interval}ms interval) for {Path}",
+                "Discovered existing trick play {Width} - {TileWidth}x{TileHeight} ({ThumbnailCount} thumbnails, {Interval}ms interval) for {Path}",
                 width,
                 tileWidth,
                 tileHeight,
@@ -288,7 +289,7 @@ public partial class TrickplayManager : ITrickplayManager
 
         var saveWithMedia = libraryOptions.SaveTrickplayWithMedia;
 
-        // Catalog any existing trickplay folders on disk before any prune/generate. This picks up
+        // Catalog any existing trick play folders on disk before any prune/generate. This picks up
         // user-placed files even when their (width, tile dims) don't match the server's configured values.
         if (!replace)
         {
@@ -298,7 +299,7 @@ public partial class TrickplayManager : ITrickplayManager
         var dbContext = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
         await using (dbContext.ConfigureAwait(false))
         {
-            var trickplayDirectory = _pathManager.GetTrickplayDirectory(video, saveWithMedia);
+            var trickPlayDirectory = _pathManager.GetTrickplayDirectory(video, saveWithMedia);
 
             // When extraction is disabled and files live next to media, treat them as user-managed:
             // discovery above already catalogued whatever is on disk, leave it alone.
@@ -310,15 +311,15 @@ public partial class TrickplayManager : ITrickplayManager
             if (!libraryOptions.EnableTrickplayImageExtraction || replace)
             {
                 // Prune existing data
-                if (Directory.Exists(trickplayDirectory))
+                if (Directory.Exists(trickPlayDirectory))
                 {
                     try
                     {
-                        Directory.Delete(trickplayDirectory, true);
+                        Directory.Delete(trickPlayDirectory, true);
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning("Unable to clear trickplay directory: {Directory}: {Exception}", trickplayDirectory, ex);
+                        _logger.LogWarning("Unable to clear trick play directory: {Directory}: {Exception}", trickPlayDirectory, ex);
                     }
                 }
 
@@ -353,27 +354,27 @@ public partial class TrickplayManager : ITrickplayManager
                     cancellationToken).ConfigureAwait(false);
             }
 
-            // Cleanup old trickplay files
-            if (Directory.Exists(trickplayDirectory))
+            // Clean up old trick play files
+            if (Directory.Exists(trickPlayDirectory))
             {
-                var existingFolders = Directory.GetDirectories(trickplayDirectory);
-                var trickplayInfos = await dbContext.TrickplayInfos
+                var existingFolders = Directory.GetDirectories(trickPlayDirectory);
+                var trickPlayInfos = await dbContext.TrickplayInfos
                         .AsNoTracking()
                         .Where(i => i.ItemId.Equals(video.Id))
                         .ToListAsync(cancellationToken)
                         .ConfigureAwait(false);
-                var expectedFolders = trickplayInfos.Select(i => GetTrickplayDirectory(video, i.TileWidth, i.TileHeight, i.Width, saveWithMedia));
+                var expectedFolders = trickPlayInfos.Select(i => GetTrickplayDirectory(video, i.TileWidth, i.TileHeight, i.Width, saveWithMedia));
                 var foldersToRemove = existingFolders.Except(expectedFolders);
                 foreach (var folder in foldersToRemove)
                 {
                     try
                     {
-                        _logger.LogWarning("Pruning trickplay files for {Item}", video.Path);
+                        _logger.LogWarning("Pruning trick play files for {Item}", video.Path);
                         Directory.Delete(folder, true);
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning("Unable to remove trickplay directory: {Directory}: {Exception}", folder, ex);
+                        _logger.LogWarning("Unable to remove trick play directory: {Directory}: {Exception}", folder, ex);
                     }
                 }
             }
@@ -395,8 +396,8 @@ public partial class TrickplayManager : ITrickplayManager
             try
             {
                 // Extract images
-                // Note: Media sources under parent items exist as their own video/item as well. Only use this video stream for trickplay.
-                var mediaSource = video.GetMediaSources(false).FirstOrDefault(source => Guid.Parse(source.Id).Equals(video.Id));
+                // Note: Media sources under parent items exist as their own video/item as well. Only use this video stream for trick play.
+                var mediaSource = video.GetMediaSources().FirstOrDefault(source => Guid.Parse(source.Id).Equals(video.Id));
 
                 if (mediaSource is null)
                 {
@@ -411,7 +412,7 @@ public partial class TrickplayManager : ITrickplayManager
                     return;
                 }
 
-                // We support video backdrops, but we should not generate trickplay images for them
+                // We support video backdrops, but we should not generate trick play images for them
                 var parentDirectory = Directory.GetParent(video.Path);
                 if (parentDirectory is not null && string.Equals(parentDirectory.Name, "backdrops", StringComparison.OrdinalIgnoreCase))
                 {
@@ -422,10 +423,10 @@ public partial class TrickplayManager : ITrickplayManager
                 // The width has to be even, otherwise a lot of filters will not be able to sample it
                 var actualWidth = 2 * (width / 2);
 
-                // Force using the video width when the trickplay setting has a too large width
+                // Force using the video width when the trick play setting has a too large width
                 if (mediaSource.VideoStream.Width is not null && mediaSource.VideoStream.Width < width)
                 {
-                    _logger.LogWarning("Video width {VideoWidth} is smaller than trickplay setting {TrickPlayWidth}, using video width for thumbnails", mediaSource.VideoStream.Width, width);
+                    _logger.LogWarning("Video width {VideoWidth} is smaller than trick play setting {TrickPlayWidth}, using video width for thumbnails", mediaSource.VideoStream.Width, width);
                     actualWidth = 2 * ((int)mediaSource.VideoStream.Width / 2);
                 }
 
@@ -433,7 +434,7 @@ public partial class TrickplayManager : ITrickplayManager
                 var tileHeight = options.TileHeight;
                 var outputDir = new DirectoryInfo(GetTrickplayDirectory(video, tileWidth, tileHeight, actualWidth, saveWithMedia));
 
-                // Import existing trickplay tiles
+                // Import existing trick play tiles
                 if (!replace && outputDir.Exists)
                 {
                     var existingFiles = outputDir.GetFiles();
@@ -442,7 +443,7 @@ public partial class TrickplayManager : ITrickplayManager
                         var hasTrickplayResolution = await HasTrickplayResolutionAsync(video.Id, actualWidth).ConfigureAwait(false);
                         if (hasTrickplayResolution)
                         {
-                            _logger.LogDebug("Found existing trickplay files for {ItemId}.", video.Id);
+                            _logger.LogDebug("Found existing trick play files for {ItemId}.", video.Id);
                             return;
                         }
 
@@ -469,16 +470,24 @@ public partial class TrickplayManager : ITrickplayManager
 
                         await SaveTrickplayInfo(localTrickplayInfo).ConfigureAwait(false);
 
-                        _logger.LogDebug("Imported existing trickplay files for {ItemId}.", video.Id);
+                        _logger.LogDebug("Imported existing trick play files for {ItemId}.", video.Id);
                         return;
                     }
                 }
 
-                // Generate trickplay tiles
+                // Generate trick play tiles
                 var mediaStream = mediaSource.VideoStream;
                 var container = mediaSource.Container;
 
-                _logger.LogInformation("Creating trickplay files at {Width} width, for {Path} [ID: {ItemId}]", actualWidth, mediaPath, video.Id);
+                // Checks for write permission before generating images
+                if (saveWithMedia)
+                {
+                    _logger.LogDebug("Verifying write permission in media directory {OutputDir}", outputDir);
+                    Directory.CreateDirectory(outputDir.FullName);
+                    FileHelper.CreateEmpty(Path.Combine(outputDir.FullName, ".jellyfin-trickplay"));
+                }
+
+                _logger.LogInformation("Creating trick play files at {Width} width, for {Path} [ID: {ItemId}]", actualWidth, mediaPath, video.Id);
                 imgTempDir = await _mediaEncoder.ExtractVideoImagesOnIntervalAccelerated(
                     mediaPath,
                     container,
@@ -500,32 +509,54 @@ public partial class TrickplayManager : ITrickplayManager
                     throw new InvalidOperationException("Null or invalid directory from media encoder.");
                 }
 
-                var images = _fileSystem.GetFiles(imgTempDir, _trickplayImgExtensions, false, false)
+                var images = _fileSystem.GetFiles(imgTempDir, _trickPlayImgExtensions, false, false)
                     .Select(i => i.FullName)
                     .OrderBy(i => i)
                     .ToList();
 
+                // A clean ffmpeg run can still produce nothing: a stills gallery holds each frame for many seconds,
+                // and for those videos PTS normalisation squeezes those few frames into less than one interval.
+                if (images.Count == 0)
+                {
+                    _logger.LogInformation(
+                        "Skipping trickplay for {Path} [ID: {ItemId}] as no images were extracted. The video may have too few frames, such as a stills gallery",
+                        mediaPath,
+                        video.Id);
+
+                    // Remove files created earlier since no trickplay images generated
+                    if (saveWithMedia)
+                    {
+                        File.Delete(Path.Combine(outputDir.FullName, ".jellyfin-trickplay"));
+                        if (!outputDir.EnumerateFileSystemInfos().Any())
+                        {
+                            outputDir.Delete();
+                        }
+                    }
+
+                    return;
+                }
+
                 // Create tiles
-                var trickplayInfo = CreateTiles(images, actualWidth, options, outputDir.FullName);
+                var trickPlayInfo = CreateTiles(images, actualWidth, options, outputDir.FullName);
 
                 // Save tiles info
                 try
                 {
-                    if (trickplayInfo is not null)
+                    if (trickPlayInfo is not null)
                     {
-                        trickplayInfo.ItemId = video.Id;
-                        await SaveTrickplayInfo(trickplayInfo).ConfigureAwait(false);
+                        trickPlayInfo.ItemId = video.Id;
+                        await SaveTrickplayInfo(trickPlayInfo).ConfigureAwait(false);
 
-                        _logger.LogInformation("Finished creation of trickplay files for {0}", mediaPath);
+                        _logger.LogInformation("Finished creation of trick play files for {0}", mediaPath);
                     }
                     else
                     {
-                        throw new InvalidOperationException("Null trickplay tiles info from CreateTiles.");
+                        throw new InvalidOperationException("Null trick play tiles info from CreateTiles.");
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error while saving trickplay tiles info.");
+                    _logger.LogError(ex, "Error while saving trick play tiles info.");
 
                     // Make sure no files stay in metadata folders on failure
                     // if tiles info wasn't saved.
@@ -534,7 +565,7 @@ public partial class TrickplayManager : ITrickplayManager
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error creating trickplay images.");
+                _logger.LogError(ex, "Error creating trick play images.");
             }
             finally
             {
@@ -551,7 +582,7 @@ public partial class TrickplayManager : ITrickplayManager
     {
         if (images.Count == 0)
         {
-            throw new ArgumentException("Can't create trickplay from 0 images.");
+            throw new ArgumentException("Can't create trick play from 0 images.");
         }
 
         var workDir = Path.Combine(_appPaths.TempDirectory, "trickplay_" + Guid.NewGuid().ToString("N"));
@@ -559,7 +590,7 @@ public partial class TrickplayManager : ITrickplayManager
 
         try
         {
-            var trickplayInfo = new TrickplayInfo
+            var trickPlayInfo = new TrickplayInfo
             {
                 Width = width,
                 Interval = options.Interval,
@@ -572,15 +603,15 @@ public partial class TrickplayManager : ITrickplayManager
             };
 
             /*
-             * Generate trickplay tiles from sets of thumbnails
+             * Generate trick play tiles from sets of thumbnails
              */
             var imageOptions = new ImageCollageOptions
             {
-                Width = trickplayInfo.TileWidth,
-                Height = trickplayInfo.TileHeight
+                Width = trickPlayInfo.TileWidth,
+                Height = trickPlayInfo.TileHeight
             };
 
-            var thumbnailsPerTile = trickplayInfo.TileWidth * trickplayInfo.TileHeight;
+            var thumbnailsPerTile = trickPlayInfo.TileWidth * trickPlayInfo.TileHeight;
             var requiredTiles = (int)Math.Ceiling((double)images.Count / thumbnailsPerTile);
 
             for (int i = 0; i < requiredTiles; i++)
@@ -592,19 +623,19 @@ public partial class TrickplayManager : ITrickplayManager
                 imageOptions.InputPaths = images.Skip(i * thumbnailsPerTile).Take(Math.Min(thumbnailsPerTile, images.Count - (i * thumbnailsPerTile))).ToList();
 
                 // Generate image and use returned height for tiles info
-                var height = _imageEncoder.CreateTrickplayTile(imageOptions, options.JpegQuality, trickplayInfo.Width, trickplayInfo.Height != 0 ? trickplayInfo.Height : null);
-                if (trickplayInfo.Height == 0)
+                var height = _imageEncoder.CreateTrickplayTile(imageOptions, options.JpegQuality, trickPlayInfo.Width, trickPlayInfo.Height != 0 ? trickPlayInfo.Height : null);
+                if (trickPlayInfo.Height == 0)
                 {
-                    trickplayInfo.Height = height;
+                    trickPlayInfo.Height = height;
                 }
 
                 // Update bitrate
-                var bitrate = (int)Math.Ceiling(new FileInfo(tilePath).Length * 8m / trickplayInfo.TileWidth / trickplayInfo.TileHeight / (trickplayInfo.Interval / 1000m));
-                trickplayInfo.Bandwidth = Math.Max(trickplayInfo.Bandwidth, bitrate);
+                var bitrate = (int)Math.Ceiling(new FileInfo(tilePath).Length * 8m / trickPlayInfo.TileWidth / trickPlayInfo.TileHeight / (trickPlayInfo.Interval / 1000m));
+                trickPlayInfo.Bandwidth = Math.Max(trickPlayInfo.Bandwidth, bitrate);
             }
 
             /*
-             * Move trickplay tiles to output directory
+             * Move trick play tiles to output directory
              */
             Directory.CreateDirectory(Directory.GetParent(outputDir)!.FullName);
 
@@ -616,7 +647,7 @@ public partial class TrickplayManager : ITrickplayManager
 
             _fileSystem.MoveDirectory(workDir, outputDir);
 
-            return trickplayInfo;
+            return trickPlayInfo;
         }
         catch
         {
@@ -660,35 +691,35 @@ public partial class TrickplayManager : ITrickplayManager
     /// <inheritdoc />
     public async Task<Dictionary<int, TrickplayInfo>> GetTrickplayResolutions(Guid itemId)
     {
-        var trickplayResolutions = new Dictionary<int, TrickplayInfo>();
+        var trickPlayResolutions = new Dictionary<int, TrickplayInfo>();
 
         var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
         await using (dbContext.ConfigureAwait(false))
         {
-            var trickplayInfos = await dbContext.TrickplayInfos
+            var trickPlayInfos = await dbContext.TrickplayInfos
                 .AsNoTracking()
                 .Where(i => i.ItemId.Equals(itemId))
                 .ToListAsync()
                 .ConfigureAwait(false);
 
-            foreach (var info in trickplayInfos)
+            foreach (var info in trickPlayInfos)
             {
-                trickplayResolutions[info.Width] = info;
+                trickPlayResolutions[info.Width] = info;
             }
         }
 
-        return trickplayResolutions;
+        return trickPlayResolutions;
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<TrickplayInfo>> GetTrickplayItemsAsync(int limit, int offset)
     {
-        IReadOnlyList<TrickplayInfo> trickplayItems;
+        IReadOnlyList<TrickplayInfo> trickPlayItems;
 
         var dbContext = await _dbProvider.CreateDbContextAsync().ConfigureAwait(false);
         await using (dbContext.ConfigureAwait(false))
         {
-            trickplayItems = await dbContext.TrickplayInfos
+            trickPlayItems = await dbContext.TrickplayInfos
                 .AsNoTracking()
                 .OrderBy(i => i.ItemId)
                 .Skip(offset)
@@ -697,7 +728,7 @@ public partial class TrickplayManager : ITrickplayManager
                 .ConfigureAwait(false);
         }
 
-        return trickplayItems;
+        return trickPlayItems;
     }
 
     /// <inheritdoc />
@@ -722,38 +753,41 @@ public partial class TrickplayManager : ITrickplayManager
     public async Task DeleteTrickplayDataAsync(Guid itemId, CancellationToken cancellationToken)
     {
         var dbContext = await _dbProvider.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
-        await dbContext.TrickplayInfos.Where(i => i.ItemId.Equals(itemId)).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await using (dbContext.ConfigureAwait(false))
+        {
+            await dbContext.TrickplayInfos.Where(i => i.ItemId.Equals(itemId)).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc />
     public async Task<Dictionary<string, Dictionary<int, TrickplayInfo>>> GetTrickplayManifest(BaseItem item)
     {
-        var trickplayManifest = new Dictionary<string, Dictionary<int, TrickplayInfo>>();
-        foreach (var mediaSource in item.GetMediaSources(false))
+        var trickPlayManifest = new Dictionary<string, Dictionary<int, TrickplayInfo>>();
+        foreach (var mediaSource in item.GetMediaSources())
         {
             if (mediaSource.IsRemote || !Guid.TryParse(mediaSource.Id, out var mediaSourceId))
             {
                 continue;
             }
 
-            var trickplayResolutions = await GetTrickplayResolutions(mediaSourceId).ConfigureAwait(false);
+            var trickPlayResolutions = await GetTrickplayResolutions(mediaSourceId).ConfigureAwait(false);
 
-            if (trickplayResolutions.Count > 0)
+            if (trickPlayResolutions.Count > 0)
             {
-                trickplayManifest[mediaSource.Id] = trickplayResolutions;
+                trickPlayManifest[mediaSource.Id] = trickPlayResolutions;
             }
         }
 
-        return trickplayManifest;
+        return trickPlayManifest;
     }
 
     /// <inheritdoc />
     public async Task<string> GetTrickplayTilePathAsync(BaseItem item, int width, int index, bool saveWithMedia)
     {
-        var trickplayResolutions = await GetTrickplayResolutions(item.Id).ConfigureAwait(false);
-        if (trickplayResolutions is not null && trickplayResolutions.TryGetValue(width, out var trickplayInfo))
+        var trickPlayResolutions = await GetTrickplayResolutions(item.Id).ConfigureAwait(false);
+        if (trickPlayResolutions is not null && trickPlayResolutions.TryGetValue(width, out var trickPlayInfo))
         {
-            return Path.Combine(GetTrickplayDirectory(item, trickplayInfo.TileWidth, trickplayInfo.TileHeight, width, saveWithMedia), index + ".jpg");
+            return Path.Combine(GetTrickplayDirectory(item, trickPlayInfo.TileWidth, trickPlayInfo.TileHeight, width, saveWithMedia), index + ".jpg");
         }
 
         return string.Empty;
@@ -762,22 +796,22 @@ public partial class TrickplayManager : ITrickplayManager
     /// <inheritdoc />
     public async Task<string?> GetHlsPlaylist(Guid itemId, int width, string? apiKey)
     {
-        var trickplayResolutions = await GetTrickplayResolutions(itemId).ConfigureAwait(false);
-        if (trickplayResolutions is not null && trickplayResolutions.TryGetValue(width, out var trickplayInfo))
+        var trickPlayResolutions = await GetTrickplayResolutions(itemId).ConfigureAwait(false);
+        if (trickPlayResolutions is not null && trickPlayResolutions.TryGetValue(width, out var trickPlayInfo))
         {
             var builder = new StringBuilder(128);
 
-            if (trickplayInfo.ThumbnailCount > 0)
+            if (trickPlayInfo.ThumbnailCount > 0)
             {
                 const string urlFormat = "{0}.jpg?MediaSourceId={1}&ApiKey={2}";
                 const string decimalFormat = "{0:0.###}";
 
-                var resolution = $"{trickplayInfo.Width}x{trickplayInfo.Height}";
-                var layout = $"{trickplayInfo.TileWidth}x{trickplayInfo.TileHeight}";
-                var thumbnailsPerTile = trickplayInfo.TileWidth * trickplayInfo.TileHeight;
-                var thumbnailDuration = trickplayInfo.Interval / 1000d;
+                var resolution = $"{trickPlayInfo.Width}x{trickPlayInfo.Height}";
+                var layout = $"{trickPlayInfo.TileWidth}x{trickPlayInfo.TileHeight}";
+                var thumbnailsPerTile = trickPlayInfo.TileWidth * trickPlayInfo.TileHeight;
+                var thumbnailDuration = trickPlayInfo.Interval / 1000d;
                 var infDuration = thumbnailDuration * thumbnailsPerTile;
-                var tileCount = (int)Math.Ceiling((decimal)trickplayInfo.ThumbnailCount / thumbnailsPerTile);
+                var tileCount = (int)Math.Ceiling((decimal)trickPlayInfo.ThumbnailCount / thumbnailsPerTile);
 
                 builder
                     .AppendLine("#EXTM3U")
@@ -793,7 +827,7 @@ public partial class TrickplayManager : ITrickplayManager
                     // All tiles prior to the last must contain full amount of thumbnails (no black).
                     if (i == tileCount - 1)
                     {
-                        thumbnailsPerTile = trickplayInfo.ThumbnailCount - (i * thumbnailsPerTile);
+                        thumbnailsPerTile = trickPlayInfo.ThumbnailCount - (i * thumbnailsPerTile);
                         infDuration = thumbnailDuration * thumbnailsPerTile;
                     }
 
