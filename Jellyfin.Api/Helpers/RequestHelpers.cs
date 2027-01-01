@@ -92,16 +92,8 @@ public static class RequestHelpers
     /// <returns>A <see cref="bool"/> whether the user can update the entry.</returns>
     internal static bool AssertCanUpdateUser(ClaimsPrincipal claimsPrincipal, User user)
     {
-        var authenticatedUserId = claimsPrincipal.GetUserId();
-        var isAdministrator = claimsPrincipal.IsInRole(UserRoles.Administrator);
-
-        // If they're going to update the record of another user, they must be an administrator
-        if (!user.Id.Equals(authenticatedUserId) && !isAdministrator)
-        {
-            return false;
-        }
-
-        return isAdministrator;
+        // users can update themselves but anything else requires an administrator
+        return user.Id.Equals(claimsPrincipal.GetUserId()) || claimsPrincipal.IsInRole(UserRoles.Administrator);
     }
 
     /// <summary>
