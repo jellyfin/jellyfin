@@ -11,6 +11,13 @@ public record TrickplayInfoDto
     /// <summary>
     /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
     /// </summary>
+    public TrickplayInfoDto()
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="TrickplayInfoDto"/> class.
+    /// </summary>
     /// <param name="info">The trick play info.</param>
     public TrickplayInfoDto(TrickplayInfo info)
     {
