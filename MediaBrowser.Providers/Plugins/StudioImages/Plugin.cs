@@ -59,7 +59,7 @@ namespace MediaBrowser.Providers.Plugins.StudioImages
         {
             yield return new PluginPageInfo
             {
-                Name = Name,
+                Name = "StudioImagesIndex",
                 EmbeddedResourcePath = GetType().Namespace + ".Configuration.config.html"
             };
         }

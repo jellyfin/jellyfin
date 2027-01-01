@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.IO;
 using System.Linq;
+using System.Net.Mime;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Jellyfin.Api.Attributes;
+using Jellyfin.Api.Models;
 using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Api;
@@ -253,6 +255,52 @@ public class PluginsController : BaseJellyfinApiController
 
             Response.Headers.ContentDisposition = "attachment";
             return File(stream, MimeTypes.GetMimeType(resourceName));
+        }
+
+        return NotFound();
+    }
+
+    /// <summary>
+    /// Gets the embedded assets for all installed plugins.
+    /// </summary>
+    /// <response code="200">Assets returned.</response>
+    /// <returns>An <see cref="IEnumerable{ConfigurationPageInfo}"/> with information about the assets.</returns>
+    [HttpGet("/Assets")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IEnumerable<ConfigurationPageInfo>> GetPluginAssets()
+    {
+        var assets = new List<ConfigurationPageInfo>();
+        foreach (var plugin in _pluginManager.Plugins.Select(p => p.Instance).OfType<IHasWebPages>())
+        {
+            assets.AddRange(plugin.GetPages().Select(page => new ConfigurationPageInfo((IPlugin)plugin, page)));
+        }
+
+        return assets;
+    }
+
+    /// <summary>
+    /// Gets an embedded asset from the installed plugins.
+    /// </summary>
+    /// <param name="assetName">Asset name.</param>
+    /// <response code="200">Asset returned successfully.</response>
+    /// <response code="404">Asset not found.</response>
+    /// <returns>The embedded asset.</returns>
+    [HttpGet("/Assets/{assetName}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesFile("*/*")]
+    public ActionResult GetPluginAsset([FromRoute, Required, MinLength(1), MaxLength(255), RegularExpression(@"^[a-zA-Z0-9_.-]+$")] string assetName)
+    {
+        foreach (var plugin in _pluginManager.Plugins.Select(p => p.Instance).OfType<IHasWebPages>())
+        {
+            var page = plugin.GetPages().FirstOrDefault(p => string.Equals(p.Name, assetName, StringComparison.OrdinalIgnoreCase));
+            if (page is null)
+            {
+                continue;
+            }
+
+            var stream = plugin.GetType().Assembly.GetManifestResourceStream(page.EmbeddedResourcePath);
+            return stream is null ? NotFound() : File(stream, MimeTypes.GetMimeType(page.EmbeddedResourcePath));
         }
 
         return NotFound();
