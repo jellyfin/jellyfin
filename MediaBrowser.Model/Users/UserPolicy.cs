@@ -1,10 +1,8 @@
-#nullable disable
 #pragma warning disable CS1591, CA1819
 
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Xml.Serialization;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using AccessSchedule = Jellyfin.Database.Implementations.Entities.AccessSchedule;
@@ -111,16 +109,16 @@ namespace MediaBrowser.Model.Users
 
         public int? MaxParentalSubRating { get; set; }
 
-        public string[] BlockedTags { get; set; }
+        public string[]? BlockedTags { get; set; }
 
-        public string[] AllowedTags { get; set; }
+        public string[]? AllowedTags { get; set; }
 
         [Obsolete("Deprecated Feature")]
         public bool EnableUserPreferenceAccess { get; set; }
 
-        public AccessSchedule[] AccessSchedules { get; set; }
+        public AccessSchedule[]? AccessSchedules { get; set; }
 
-        public UnratedItem[] BlockUnratedItems { get; set; }
+        public UnratedItem[]? BlockUnratedItems { get; set; }
 
         public bool EnableRemoteControlOfOtherUsers { get; set; }
 
@@ -144,7 +142,7 @@ namespace MediaBrowser.Model.Users
 
         public bool EnableContentDeletion { get; set; }
 
-        public string[] EnableContentDeletionFromFolders { get; set; }
+        public string[]? EnableContentDeletionFromFolders { get; set; }
 
         public bool EnableContentDownloading { get; set; }
 
@@ -156,15 +154,15 @@ namespace MediaBrowser.Model.Users
 
         public bool EnableMediaConversion { get; set; }
 
-        public string[] EnabledDevices { get; set; }
+        public string[]? EnabledDevices { get; set; }
 
         public bool EnableAllDevices { get; set; }
 
-        public Guid[] EnabledChannels { get; set; }
+        public Guid[]? EnabledChannels { get; set; }
 
         public bool EnableAllChannels { get; set; }
 
-        public Guid[] EnabledFolders { get; set; }
+        public Guid[]? EnabledFolders { get; set; }
 
         public bool EnableAllFolders { get; set; }
 
@@ -176,18 +174,27 @@ namespace MediaBrowser.Model.Users
 
         public bool EnablePublicSharing { get; set; }
 
-        public Guid[] BlockedMediaFolders { get; set; }
+        public Guid[]? BlockedMediaFolders { get; set; }
 
-        public Guid[] BlockedChannels { get; set; }
+        public Guid[]? BlockedChannels { get; set; }
 
         public int RemoteClientBitrateLimit { get; set; }
 
-        [XmlElement(ElementName = "AuthenticationProviderId")]
-        [Required(AllowEmptyStrings = false)]
-        public string AuthenticationProviderId { get; set; }
+        /// <summary>
+        /// Gets or sets the ID of the authentication provider. The built-in provider is used when null.
+        /// </summary>
+        [MinLength(1)]
+        [MaxLength(255)]
+        [RegularExpression(@"^[a-zA-Z0-9_.]+$")]
+        public string? AuthenticationProviderId { get; set; }
 
-        [Required(AllowEmptyStrings = false)]
-        public string PasswordResetProviderId { get; set; }
+        /// <summary>
+        /// Gets or sets the ID of the password reset provider. The built-in provider is used when null.
+        /// </summary>
+        [MinLength(1)]
+        [MaxLength(255)]
+        [RegularExpression(@"^[a-zA-Z0-9_.]+$")]
+        public string? PasswordResetProviderId { get; set; }
 
         /// <summary>
         /// Gets or sets a value indicating what SyncPlay features the user can access.

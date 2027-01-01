@@ -184,16 +184,16 @@ public class MigrateUserDb : IAsyncMigrationRoutine
                 user.SetPermission(PermissionKind.EnablePublicSharing, policy.EnablePublicSharing);
                 user.SetPermission(PermissionKind.EnableCollectionManagement, policy.EnableCollectionManagement);
 
-                foreach (var policyAccessSchedule in policy.AccessSchedules)
+                foreach (var policyAccessSchedule in policy.AccessSchedules ?? Array.Empty<AccessSchedule>())
                 {
                     user.AccessSchedules.Add(policyAccessSchedule);
                 }
 
-                user.SetPreference(PreferenceKind.BlockedTags, policy.BlockedTags);
-                user.SetPreference(PreferenceKind.EnabledChannels, policy.EnabledChannels);
-                user.SetPreference(PreferenceKind.EnabledDevices, policy.EnabledDevices);
-                user.SetPreference(PreferenceKind.EnabledFolders, policy.EnabledFolders);
-                user.SetPreference(PreferenceKind.EnableContentDeletionFromFolders, policy.EnableContentDeletionFromFolders);
+                user.SetPreference(PreferenceKind.BlockedTags, policy.BlockedTags ?? Array.Empty<string>());
+                user.SetPreference(PreferenceKind.EnabledChannels, policy.EnabledChannels ?? Array.Empty<Guid>());
+                user.SetPreference(PreferenceKind.EnabledDevices, policy.EnabledDevices ?? Array.Empty<string>());
+                user.SetPreference(PreferenceKind.EnabledFolders, policy.EnabledFolders ?? Array.Empty<Guid>());
+                user.SetPreference(PreferenceKind.EnableContentDeletionFromFolders, policy.EnableContentDeletionFromFolders ?? Array.Empty<string>());
                 user.SetPreference(PreferenceKind.OrderedViews, config.OrderedViews);
                 user.SetPreference(PreferenceKind.GroupedFolders, config.GroupedFolders);
                 user.SetPreference(PreferenceKind.MyMediaExcludes, config.MyMediaExcludes);

@@ -73,40 +73,39 @@ public class UserControllerTests
     }
 
     [Theory]
-    [InlineAutoData(null)]
-    [InlineAutoData("")]
-    [InlineAutoData("   ")]
-    public void UpdateUserPolicy_WhenPasswordResetProviderIdNotSupplied_ReturnsBadRequest(string? passwordResetProviderId)
-    {
-        var userPolicy = new UserPolicy
-        {
-            PasswordResetProviderId = passwordResetProviderId,
-            AuthenticationProviderId = "AuthenticationProviderId"
-        };
-
-        Assert.Contains(
-            Validate(userPolicy), v =>
-                v.MemberNames.Contains("PasswordResetProviderId") &&
-                v.ErrorMessage is not null &&
-                v.ErrorMessage.Contains("required", StringComparison.CurrentCultureIgnoreCase));
-    }
-
-    [Theory]
-    [InlineAutoData(null)]
-    [InlineAutoData("")]
-    [InlineAutoData("   ")]
-    public void UpdateUserPolicy_WhenAuthenticationProviderIdNotSupplied_ReturnsBadRequest(string? authenticationProviderId)
+    [InlineData(null, null)]
+    [InlineData("Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider", null)]
+    [InlineData("Jellyfin.Plugin.LDAP_Auth.LdapAuthenticationProviderPlugin", null)]
+    [InlineData(null, "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider")]
+    public void UpdateUserPolicy_WhenProviderIdsValidOrNotSupplied_IsValid(string? authenticationProviderId, string? passwordResetProviderId)
     {
         var userPolicy = new UserPolicy
         {
             AuthenticationProviderId = authenticationProviderId,
-            PasswordResetProviderId = "PasswordResetProviderId"
+            PasswordResetProviderId = passwordResetProviderId
         };
 
-        Assert.Contains(Validate(userPolicy), v =>
-            v.MemberNames.Contains("AuthenticationProviderId") &&
-            v.ErrorMessage is not null &&
-            v.ErrorMessage.Contains("required", StringComparison.CurrentCultureIgnoreCase));
+        Assert.DoesNotContain(
+            Validate(userPolicy),
+            v => v.MemberNames.Contains("AuthenticationProviderId") || v.MemberNames.Contains("PasswordResetProviderId"));
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("")]
+    [InlineData("Provider+NestedType")]
+    [InlineData("Provider±Unicode")]
+    public void UpdateUserPolicy_WhenProviderIdsInvalid_ReturnsValidationErrors(string providerId)
+    {
+        var userPolicy = new UserPolicy
+        {
+            AuthenticationProviderId = providerId,
+            PasswordResetProviderId = providerId
+        };
+
+        var results = Validate(userPolicy);
+        Assert.Contains(results, v => v.MemberNames.Contains("AuthenticationProviderId"));
+        Assert.Contains(results, v => v.MemberNames.Contains("PasswordResetProviderId"));
     }
 
     private List<ValidationResult> Validate(object model)
