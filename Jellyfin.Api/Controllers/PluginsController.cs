@@ -87,10 +87,12 @@ public class PluginsController : BaseJellyfinApiController
     /// <param name="pluginId">Plugin id.</param>
     /// <param name="version">Plugin version.</param>
     /// <response code="204">Plugin disabled.</response>
+    /// <response code="400">Plugin is built-in and cannot be disabled.</response>
     /// <response code="404">Plugin not found.</response>
-    /// <returns>An <see cref="NoContentResult"/> on success, or a <see cref="NotFoundResult"/> if the plugin could not be found.</returns>
+    /// <returns>An <see cref="NoContentResult"/> on success, a <see cref="BadRequestObjectResult"/> if the plugin is built-in, or a <see cref="NotFoundResult"/> if the plugin could not be found.</returns>
     [HttpPost("{pluginId}/{version}/Disable")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public ActionResult DisablePlugin([FromRoute, Required] Guid pluginId, [FromRoute, Required] Version version)
     {
@@ -98,6 +100,11 @@ public class PluginsController : BaseJellyfinApiController
         if (plugin is null)
         {
             return NotFound();
+        }
+
+        if (plugin.Instance?.CanUninstall == false)
+        {
+            return BadRequest("Built-in plugins cannot be disabled.");
         }
 
         _pluginManager.DisablePlugin(plugin);
