@@ -91,13 +91,17 @@ public partial class TtmlLyricParser : ILyricParser
         var duration = body is null ? null : ParseTime(GetAttributeValue(body, "dur"));
 
         var artists = ParseArtists(document, StrictValidation);
-        var translations = ParseITunesTextMap(document, "translation", StrictValidation);
+        var translationsByLanguage = ParseITunesTranslations(document, StrictValidation);
         var transliterations = ParseITunesTransliterations(document, StrictValidation);
 
         var mainLines = new List<LyricLine>();
         var translationLines = new Dictionary<string, List<LyricLine>>(StringComparer.OrdinalIgnoreCase);
         var phoneticLines = new Dictionary<string, List<LyricLine>>(StringComparer.OrdinalIgnoreCase);
         var backgroundLines = new List<LyricLine>();
+        var paragraphRecords = new List<ParsedParagraph>();
+        var allVocalSlots = new List<VocalSlot>();
+        var mainVocalSlots = new List<VocalSlot>();
+        var bodyKeys = new HashSet<string>(StringComparer.Ordinal);
 
         // Metadata can contain timed paragraphs too; only body paragraphs are vocals.
         var lyricScope = body ?? root.Elements().FirstOrDefault(i => i.Name.LocalName == "body") ?? root;
@@ -113,62 +117,95 @@ public partial class TtmlLyricParser : ILyricParser
             var key = GetAttributeValue(p, "key");
             var sourceKey = key ?? $"ttml-line-{paragraphIndex++}";
             var syllables = ParseSyllablesFromChildren(p, StrictValidation);
+            if (!start.HasValue && syllables.Count > 0)
+            {
+                start = syllables[0].Start;
+            }
+
+            if (!end.HasValue && syllables.Count > 0)
+            {
+                end = syllables[^1].End;
+            }
+
+            if (start.HasValue && end < start)
+            {
+                start = null;
+                end = null;
+            }
+
             var text = syllables.Count > 0
                 ? string.Concat(syllables.Select(i => i.Text))
                 : NormalizeXmlTextContent(p, ExtractLineText(p, StrictValidation));
 
+            LyricLine? mainLine = null;
             if (text.Length > 0)
             {
-                if (key is not null && transliterations.TryGetValue(key, out var phonetics) && phonetics.Count == syllables.Count)
+                if (key is not null)
                 {
-                    for (var i = 0; i < syllables.Count; i++)
+                    bodyKeys.Add(key);
+                }
+
+                if (key is not null && transliterations.TryGetValue(key, out var phonetics))
+                {
+                    if (phonetics.Count == syllables.Count)
                     {
-                        syllables[i].Phonetic = phonetics[i];
+                        for (var i = 0; i < syllables.Count; i++)
+                        {
+                            syllables[i].Phonetic = phonetics[i];
+                        }
+                    }
+                    else if (!StrictValidation && !FindRoleSpans(p, "x-roman", StrictValidation).Any())
+                    {
+                        var joinedPhonetic = string.Join(' ', phonetics);
+                        if (joinedPhonetic.Length > 0)
+                        {
+                            AddTrackLine(phoneticLines, string.Empty, new LyricLine(joinedPhonetic, start)
+                            {
+                                End = end,
+                                ArtistIds = artistIds,
+                                SourceKey = sourceKey
+                            });
+                        }
                     }
                 }
 
-                mainLines.Add(new LyricLine(text, start)
+                mainLine = new LyricLine(text, start)
                 {
                     End = end,
                     ArtistIds = artistIds,
                     Syllables = syllables,
                     SourceKey = sourceKey
-                });
+                };
+                mainLines.Add(mainLine);
+
+                var mainSlot = new VocalSlot(sourceKey, null, start, end, artistIds);
+                allVocalSlots.Add(mainSlot);
+                mainVocalSlots.Add(mainSlot);
 
                 AddInlineTrackLine(p, "x-translation", translationLines, start, end, artistIds, StrictValidation, sourceKey);
-                if (key is not null && translations.TryGetValue(key, out var externalTranslations))
-                {
-                    foreach (var externalTranslation in externalTranslations)
-                    {
-                        foreach (var translationText in externalTranslation.Value)
-                        {
-                            var mainCaption = NormalizeXmlTextContent(translationText, ExtractLineText(translationText, StrictValidation));
-                            if (mainCaption.Length > 0)
-                            {
-                                AddTrackLine(translationLines, externalTranslation.Key, new LyricLine(mainCaption, start)
-                                {
-                                    End = end,
-                                    ArtistIds = artistIds,
-                                    SourceKey = sourceKey
-                                });
-                            }
-                        }
-                    }
-                }
-
                 AddInlineTrackLine(p, "x-roman", phoneticLines, start, end, artistIds, StrictValidation, sourceKey);
             }
 
             var backgroundSpans = FindRoleSpans(p, "x-bg", StrictValidation).ToArray();
+            var parsedBackgrounds = new List<ParsedBackground>();
             for (var backgroundIndex = 0; backgroundIndex < backgroundSpans.Length; backgroundIndex++)
             {
                 var backgroundSpan = backgroundSpans[backgroundIndex];
                 var suppliedBackgroundKey = GetAttributeValue(backgroundSpan, "key");
                 var backgroundKey = suppliedBackgroundKey is not null && suppliedBackgroundKey != sourceKey ? suppliedBackgroundKey : $"{sourceKey}/bg/{backgroundIndex}";
-                ReadInheritedTiming(backgroundSpan, p, start, end, out var backgroundStart, out var backgroundEnd);
                 var backgroundArtistIds = GetLineArtistIds(backgroundSpan, StrictValidation);
                 var backgroundSyllables = ParseSyllablesFromChildren(backgroundSpan, StrictValidation);
                 StripBackgroundMarkers(backgroundSyllables);
+
+                ReadInheritedTiming(backgroundSpan, p, null, null, out var explicitBgStart, out var explicitBgEnd);
+                var backgroundStart = explicitBgStart ?? (backgroundSyllables.Count > 0 ? backgroundSyllables[0].Start : start);
+                var backgroundEnd = explicitBgEnd ?? (backgroundSyllables.Count > 0 ? backgroundSyllables[^1].End : end);
+                if (backgroundStart.HasValue && backgroundEnd < backgroundStart)
+                {
+                    backgroundStart = null;
+                    backgroundEnd = null;
+                }
+
                 var backgroundText = backgroundSyllables.Count > 0
                     ? string.Concat(backgroundSyllables.Select(i => i.Text))
                     : StripBackgroundMarkers(NormalizeXmlTextContent(backgroundSpan, ExtractLineText(backgroundSpan, StrictValidation)));
@@ -177,54 +214,46 @@ public partial class TtmlLyricParser : ILyricParser
                     continue;
                 }
 
-                backgroundLines.Add(new LyricLine(backgroundText, backgroundStart)
+                if (suppliedBackgroundKey is not null)
+                {
+                    bodyKeys.Add(suppliedBackgroundKey);
+                }
+
+                bodyKeys.Add(backgroundKey);
+
+                var bgLine = new LyricLine(backgroundText, backgroundStart)
                 {
                     End = backgroundEnd,
                     ArtistIds = backgroundArtistIds,
                     Syllables = backgroundSyllables,
                     SourceKey = backgroundKey,
                     ParentKey = sourceKey
-                });
+                };
+                backgroundLines.Add(bgLine);
+                allVocalSlots.Add(new VocalSlot(backgroundKey, sourceKey, backgroundStart, backgroundEnd, backgroundArtistIds));
+                parsedBackgrounds.Add(new ParsedBackground(bgLine, backgroundKey, backgroundIndex, backgroundStart, backgroundEnd, backgroundArtistIds));
 
                 AddInlineTrackLine(backgroundSpan, "x-translation", translationLines, backgroundStart, backgroundEnd, backgroundArtistIds, StrictValidation, backgroundKey, sourceKey);
                 AddInlineTrackLine(backgroundSpan, "x-roman", phoneticLines, backgroundStart, backgroundEnd, backgroundArtistIds, StrictValidation, backgroundKey, sourceKey);
-                // Metadata x-bg captions are separate from the main text, even when both clocks coincide.
-                var hasOwnMetadata = translations.TryGetValue(backgroundKey, out var backgroundTranslations);
-                if (!hasOwnMetadata && key is not null)
-                {
-                    translations.TryGetValue(key, out backgroundTranslations);
-                }
+            }
 
-                if (backgroundTranslations is not null)
-                {
-                    foreach (var (language, captions) in backgroundTranslations)
-                    {
-                        foreach (var caption in captions)
-                        {
-                            var candidates = hasOwnMetadata
-                                ? new[] { caption }
-                                : FindRoleSpans(caption, "x-bg", StrictValidation).ToArray();
-                            var selected = hasOwnMetadata ? candidates : candidates.Where((candidate, index) =>
-                                GetAttributeValue(candidate, "for") is string target ? target == backgroundKey : index == backgroundIndex);
-                            foreach (var candidate in selected)
-                            {
-                                var captionText = StripBackgroundMarkers(NormalizeXmlTextContent(candidate, ExtractLineText(candidate, StrictValidation)));
-                                if (captionText.Length > 0)
-                                {
-                                    AddTrackLine(translationLines, language, new LyricLine(captionText, backgroundStart)
-                                    {
-                                        End = backgroundEnd,
-                                        ArtistIds = backgroundArtistIds,
-                                        SourceKey = backgroundKey,
-                                        ParentKey = sourceKey
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
+            if (mainLine is not null || parsedBackgrounds.Count > 0)
+            {
+                bool? backgroundLeading = backgroundSpans.Length == 1 && mainLine is not null
+                    ? GetBackgroundEdgePosition(p, backgroundSpans[0], StrictValidation)
+                    : null;
+                paragraphRecords.Add(new ParsedParagraph(key, sourceKey, mainLine, start, end, artistIds, parsedBackgrounds, backgroundLeading));
             }
         }
+
+        ApplyExternalTranslations(
+            translationsByLanguage,
+            paragraphRecords,
+            allVocalSlots,
+            mainVocalSlots,
+            bodyKeys,
+            translationLines,
+            StrictValidation);
 
         if (mainLines.Count == 0 && backgroundLines.Count == 0)
         {
@@ -546,18 +575,18 @@ public partial class TtmlLyricParser : ILyricParser
                 {
                     Id = id,
                     Type = GetAttributeValue(agent, "type") ?? string.Empty,
-                    Name = agent.Value.Trim()
+                    Name = WhitespaceCollapseRegex().Replace(agent.Value, " ").Trim()
                 };
             })
             .ToArray();
     }
 
-    private static Dictionary<string, Dictionary<string, List<XElement>>> ParseITunesTextMap(XDocument document, string containerName, bool strictValidation)
+    private static Dictionary<string, List<(string Key, XElement Element)>> ParseITunesTranslations(XDocument document, bool strictValidation)
     {
-        var result = new Dictionary<string, Dictionary<string, List<XElement>>>(StringComparer.Ordinal);
+        var result = new Dictionary<string, List<(string Key, XElement Element)>>(StringComparer.OrdinalIgnoreCase);
         foreach (var container in document.Descendants().Where(i => strictValidation
-            ? i.Name == _itunesNamespace + containerName
-            : i.Name.LocalName.Equals(containerName, StringComparison.OrdinalIgnoreCase)))
+            ? i.Name == _itunesNamespace + "translation"
+            : i.Name.LocalName.Equals("translation", StringComparison.OrdinalIgnoreCase)))
         {
             foreach (var text in container.Descendants().Where(i => strictValidation
                 ? i.Name == _itunesNamespace + "text"
@@ -566,29 +595,345 @@ public partial class TtmlLyricParser : ILyricParser
                 var key = GetAttributeValue(text, "for");
                 if (key is not null && !string.IsNullOrWhiteSpace(text.Value))
                 {
-                    if (!result.TryGetValue(key, out var translationsByLanguage))
-                    {
-                        translationsByLanguage = new Dictionary<string, List<XElement>>(StringComparer.OrdinalIgnoreCase);
-                        result[key] = translationsByLanguage;
-                    }
-
                     var language = GetInheritedLanguage(text);
-                    if (!translationsByLanguage.TryGetValue(language, out var translationTexts))
+                    if (!result.TryGetValue(language, out var entries))
                     {
-                        translationTexts = [];
-                        translationsByLanguage[language] = translationTexts;
+                        entries = [];
+                        result[language] = entries;
                     }
 
-                    if (!translationTexts.Any(existing => XNode.DeepEquals(existing, text)))
+                    if (!entries.Any(existing => existing.Key == key && XNode.DeepEquals(existing.Element, text)))
                     {
                         // Conflicting duplicate references must not silently overwrite text.
-                        translationTexts.Add(text);
+                        entries.Add((key, text));
                     }
                 }
             }
         }
 
         return result;
+    }
+
+    private static void ApplyExternalTranslations(
+        Dictionary<string, List<(string Key, XElement Element)>> translationsByLanguage,
+        List<ParsedParagraph> paragraphRecords,
+        List<VocalSlot> allVocalSlots,
+        List<VocalSlot> mainVocalSlots,
+        HashSet<string> bodyKeys,
+        Dictionary<string, List<LyricLine>> translationLines,
+        bool strictValidation)
+    {
+        foreach (var (language, entries) in translationsByLanguage)
+        {
+            var matchedKeyCount = entries.Count(e => bodyKeys.Contains(e.Key));
+            if (!strictValidation && matchedKeyCount == 0)
+            {
+                // Some TTML files preserve original external key IDs (e.g. L83274..)
+                // after body lines were renumbered (L1..Ln). Only align sequentially
+                // when zero explicit keys match and counts match exactly.
+                List<VocalSlot>? sequentialSlots = entries.Count == allVocalSlots.Count
+                    ? allVocalSlots
+                    : entries.Count == mainVocalSlots.Count
+                        ? mainVocalSlots
+                        : null;
+                if (sequentialSlots is not null)
+                {
+                    for (var i = 0; i < entries.Count; i++)
+                    {
+                        var slot = sequentialSlots[i];
+                        var rawText = NormalizeXmlTextContent(entries[i].Element, ExtractLineText(entries[i].Element, strictValidation));
+                        if (slot.ParentKey is not null)
+                        {
+                            rawText = StripBackgroundMarkers(rawText);
+                        }
+
+                        if (rawText.Length > 0)
+                        {
+                            AddTrackLine(translationLines, language, new LyricLine(rawText, slot.Start)
+                            {
+                                End = slot.End,
+                                ArtistIds = slot.ArtistIds,
+                                SourceKey = slot.SourceKey,
+                                ParentKey = slot.ParentKey
+                            });
+                        }
+                    }
+                }
+
+                continue;
+            }
+
+            if (!strictValidation && matchedKeyCount > 0)
+            {
+                var unmatchedCount = entries.Count - matchedKeyCount;
+                if (unmatchedCount >= 3
+                    && unmatchedCount * 4 >= entries.Count
+                    && HasOutOfRangeLineNumbers(entries.Select(e => e.Key), bodyKeys))
+                {
+                    // Skip metadata translations whose key numbering clearly comes from
+                    // a different line-splitting version than the body paragraphs.
+                    continue;
+                }
+            }
+
+            var byKey = new Dictionary<string, List<XElement>>(StringComparer.Ordinal);
+            foreach (var (entryKey, element) in entries)
+            {
+                if (!byKey.TryGetValue(entryKey, out var list))
+                {
+                    list = [];
+                    byKey[entryKey] = list;
+                }
+
+                list.Add(element);
+            }
+
+            foreach (var paragraph in paragraphRecords)
+            {
+                List<XElement>? mainElements = null;
+                if (paragraph.BodyKey is not null)
+                {
+                    byKey.TryGetValue(paragraph.BodyKey, out mainElements);
+                }
+
+                var extractedParenthesizedBg = new List<string>();
+                var canSplitParenthesizedBg = !strictValidation
+                    && paragraph.MainLine is not null
+                    && paragraph.Backgrounds.Count == 1
+                    && paragraph.BackgroundLeading.HasValue
+                    && !byKey.ContainsKey(paragraph.Backgrounds[0].SourceKey);
+
+                if (paragraph.MainLine is not null && mainElements is not null)
+                {
+                    foreach (var translationText in mainElements)
+                    {
+                        var mainCaption = NormalizeXmlTextContent(translationText, ExtractLineText(translationText, strictValidation));
+                        if (canSplitParenthesizedBg
+                            && !FindRoleSpans(translationText, "x-bg", strictValidation).Any()
+                            && TrySplitEdgeParenthesizedBackground(mainCaption, paragraph.BackgroundLeading!.Value, out var strippedMain, out var bgPart))
+                        {
+                            mainCaption = strippedMain;
+                            extractedParenthesizedBg.Add(bgPart);
+                        }
+
+                        if (mainCaption.Length > 0)
+                        {
+                            AddTrackLine(translationLines, language, new LyricLine(mainCaption, paragraph.Start)
+                            {
+                                End = paragraph.End,
+                                ArtistIds = paragraph.ArtistIds,
+                                SourceKey = paragraph.SourceKey
+                            });
+                        }
+                    }
+                }
+
+                foreach (var bg in paragraph.Backgrounds)
+                {
+                    var hasOwnMetadata = byKey.TryGetValue(bg.SourceKey, out var bgElements);
+                    if (!hasOwnMetadata && mainElements is not null)
+                    {
+                        bgElements = mainElements;
+                    }
+
+                    var addedExplicit = false;
+                    if (bgElements is not null)
+                    {
+                        foreach (var caption in bgElements)
+                        {
+                            var candidates = hasOwnMetadata
+                                ? new[] { caption }
+                                : FindRoleSpans(caption, "x-bg", strictValidation).ToArray();
+                            var selected = hasOwnMetadata ? candidates : candidates.Where((candidate, index) =>
+                                GetAttributeValue(candidate, "for") is string target ? target == bg.SourceKey : index == bg.SpanIndex);
+                            foreach (var candidate in selected)
+                            {
+                                var captionText = StripBackgroundMarkers(NormalizeXmlTextContent(candidate, ExtractLineText(candidate, strictValidation)));
+                                if (captionText.Length > 0)
+                                {
+                                    addedExplicit = true;
+                                    AddTrackLine(translationLines, language, new LyricLine(captionText, bg.Start)
+                                    {
+                                        End = bg.End,
+                                        ArtistIds = bg.ArtistIds,
+                                        SourceKey = bg.SourceKey,
+                                        ParentKey = paragraph.SourceKey
+                                    });
+                                }
+                            }
+                        }
+                    }
+
+                    if (!addedExplicit && extractedParenthesizedBg.Count > 0)
+                    {
+                        foreach (var bgCaption in extractedParenthesizedBg)
+                        {
+                            AddTrackLine(translationLines, language, new LyricLine(bgCaption, bg.Start)
+                            {
+                                End = bg.End,
+                                ArtistIds = bg.ArtistIds,
+                                SourceKey = bg.SourceKey,
+                                ParentKey = paragraph.SourceKey
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool HasOutOfRangeLineNumbers(IEnumerable<string> metadataKeys, HashSet<string> bodyKeys)
+    {
+        static int? ParseLineNumber(string key)
+            => key.Length >= 2 && key[0] == 'L' && int.TryParse(key.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+
+        var bodyNumbers = bodyKeys.Select(ParseLineNumber).Where(n => n.HasValue).Select(n => n!.Value).ToArray();
+        if (bodyNumbers.Length == 0)
+        {
+            return false;
+        }
+
+        var maxBody = bodyNumbers.Max();
+        var metaNumbers = metadataKeys.Select(ParseLineNumber).Where(n => n.HasValue).Select(n => n!.Value).ToArray();
+        return metaNumbers.Length > 0 && metaNumbers.Max() > maxBody;
+    }
+
+    private static bool? GetBackgroundEdgePosition(XElement paragraph, XElement backgroundSpan, bool strictValidation)
+    {
+        var seenMainBefore = false;
+        var seenMainAfter = false;
+        var seenBg = false;
+        var pending = new Stack<XNode>(paragraph.Nodes().Reverse());
+        while (pending.TryPop(out var node))
+        {
+            if (ReferenceEquals(node, backgroundSpan))
+            {
+                seenBg = true;
+                continue;
+            }
+
+            if (node is XText xText)
+            {
+                if (!string.IsNullOrWhiteSpace(xText.Value))
+                {
+                    if (seenBg)
+                    {
+                        seenMainAfter = true;
+                    }
+                    else
+                    {
+                        seenMainBefore = true;
+                    }
+                }
+
+                continue;
+            }
+
+            if (node is XElement child && IsSpan(child, strictValidation) && !HasAnyRole(child, "x-translation", "x-bg", "x-roman"))
+            {
+                foreach (var childNode in child.Nodes().Reverse())
+                {
+                    pending.Push(childNode);
+                }
+            }
+        }
+
+        if (!seenBg)
+        {
+            return null;
+        }
+
+        if (!seenMainBefore && seenMainAfter)
+        {
+            return true;
+        }
+
+        if (seenMainBefore && !seenMainAfter)
+        {
+            return false;
+        }
+
+        return null;
+    }
+
+    internal static bool TrySplitEdgeParenthesizedBackground(string text, bool leading, out string mainText, out string backgroundText)
+    {
+        mainText = string.Empty;
+        backgroundText = string.Empty;
+        var trimmed = text.Trim();
+        if (trimmed.Length < 4)
+        {
+            return false;
+        }
+
+        if (leading)
+        {
+            if (trimmed[0] is not ('(' or '（'))
+            {
+                return false;
+            }
+
+            var depth = 0;
+            for (var i = 0; i < trimmed.Length; i++)
+            {
+                if (trimmed[i] is '(' or '（')
+                {
+                    depth++;
+                }
+                else if (trimmed[i] is ')' or '）')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        var bg = StripBackgroundMarkers(trimmed[1..i]).Trim();
+                        var main = trimmed[(i + 1)..].Trim();
+                        if (bg.Length > 0 && main.Length > 0)
+                        {
+                            mainText = main;
+                            backgroundText = bg;
+                            return true;
+                        }
+
+                        return false;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        if (trimmed[^1] is not (')' or '）'))
+        {
+            return false;
+        }
+
+        var reverseDepth = 0;
+        for (var i = trimmed.Length - 1; i >= 0; i--)
+        {
+            if (trimmed[i] is ')' or '）')
+            {
+                reverseDepth++;
+            }
+            else if (trimmed[i] is '(' or '（')
+            {
+                reverseDepth--;
+                if (reverseDepth == 0)
+                {
+                    var bg = StripBackgroundMarkers(trimmed[(i + 1)..^1]).Trim();
+                    var main = trimmed[..i].Trim();
+                    if (bg.Length > 0 && main.Length > 0)
+                    {
+                        mainText = main;
+                        backgroundText = bg;
+                        return true;
+                    }
+
+                    return false;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static Dictionary<string, IReadOnlyList<string>> ParseITunesTransliterations(XDocument document, bool strictValidation)
@@ -731,6 +1076,8 @@ public partial class TtmlLyricParser : ILyricParser
                 syllable.Text = content.ToString();
             }
         }
+
+        syllables.RemoveAll(syllable => syllable.Text.Length == 0);
     }
 
     private static List<LyricSyllable> ParseSyllablesFromChildren(XElement parent, bool strictValidation)
@@ -1143,4 +1490,18 @@ public partial class TtmlLyricParser : ILyricParser
 
     [GeneratedRegex(@"[ \t\r\n]+")]
     private static partial Regex WhitespaceCollapseRegex();
+
+    private sealed record VocalSlot(string SourceKey, string? ParentKey, long? Start, long? End, IReadOnlyList<string> ArtistIds);
+
+    private sealed record ParsedBackground(LyricLine Line, string SourceKey, int SpanIndex, long? Start, long? End, IReadOnlyList<string> ArtistIds);
+
+    private sealed record ParsedParagraph(
+        string? BodyKey,
+        string SourceKey,
+        LyricLine? MainLine,
+        long? Start,
+        long? End,
+        IReadOnlyList<string> ArtistIds,
+        List<ParsedBackground> Backgrounds,
+        bool? BackgroundLeading);
 }
