@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Jellyfin.Api.Constants;
 using MediaBrowser.Controller.Configuration;
+using MediaBrowser.Controller.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -45,6 +47,60 @@ public static class ExceptionMiddlewareTests
         await middleware.Invoke(context);
 
         Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public static async Task ParentalControlException_SetsErrorCodeHeader()
+    {
+        var context = CreateContext();
+        var middleware = CreateMiddleware(_ => throw new ParentalControlException("User is not allowed access at this time."));
+
+        await middleware.Invoke(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        Assert.Equal(
+            ApplicationErrorCodes.ParentalControl,
+            context.Response.Headers[ApplicationErrorCodes.HeaderName].ToString());
+    }
+
+    [Fact]
+    public static async Task WrappedParentalControlException_SetsErrorCodeHeader()
+    {
+        // UserController rethrows a plain SecurityException to add the remote IP
+        var inner = new ParentalControlException("User is not allowed access at this time.");
+        var context = CreateContext();
+        var middleware = CreateMiddleware(_ => throw new SecurityException("[127.0.0.1] User is not allowed access at this time.", inner));
+
+        await middleware.Invoke(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        Assert.Equal(
+            ApplicationErrorCodes.ParentalControl,
+            context.Response.Headers[ApplicationErrorCodes.HeaderName].ToString());
+    }
+
+    [Fact]
+    public static async Task PlainSecurityException_DoesNotSetErrorCodeHeader()
+    {
+        var context = CreateContext();
+        var middleware = CreateMiddleware(_ => throw new SecurityException("Forbidden."));
+
+        await middleware.Invoke(context);
+
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        Assert.False(context.Response.Headers.ContainsKey(ApplicationErrorCodes.HeaderName));
+    }
+
+    [Fact]
+    public static async Task UnrelatedException_DoesNotSetErrorCodeHeader()
+    {
+        var context = CreateContext();
+        var middleware = CreateMiddleware(_ => throw new ArgumentException("bad argument"));
+
+        await middleware.Invoke(context);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        Assert.False(context.Response.Headers.ContainsKey(ApplicationErrorCodes.HeaderName));
     }
 
     private static DefaultHttpContext CreateContext()
