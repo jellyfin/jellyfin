@@ -549,26 +549,26 @@ namespace MediaBrowser.MediaEncoding.Encoder
             {
                 StartProcess(processWrapper);
                 using var reader = process.StandardOutput;
-                await reader.BaseStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
-                memoryStream.Seek(0, SeekOrigin.Begin);
                 InternalMediaInfoResult result;
                 try
                 {
+                    await reader.BaseStream.CopyToAsync(memoryStream, cancellationToken).ConfigureAwait(false);
+                    memoryStream.Seek(0, SeekOrigin.Begin);
                     result = await JsonSerializer.DeserializeAsync<InternalMediaInfoResult>(
                                         memoryStream,
                                         _jsonSerializerOptions,
                                         cancellationToken).ConfigureAwait(false);
+                    if (result is null || (result.Streams is null && result.Format is null))
+                    {
+                        throw new FfmpegException("ffprobe failed - streams and format are both null.");
+                    }
                 }
                 catch
                 {
+                    // Cancellation while copying stdout must stop the probe before the wrapper unregisters it.
                     StopProcess(processWrapper, 100);
 
                     throw;
-                }
-
-                if (result is null || (result.Streams is null && result.Format is null))
-                {
-                    throw new FfmpegException("ffprobe failed - streams and format are both null.");
                 }
 
                 if (result.Streams is not null)
@@ -711,7 +711,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 // fsbs crop width in half,set the display aspect,crop out any black bars we may have made
                 Video3DFormat.FullSideBySide => @"crop=iw/2:ih:0:0,setdar=dar=a,crop=min(iw\,ih*dar):min(ih\,iw/dar):(iw-min(iw\,iw*sar))/2:(ih - min (ih\,ih/sar))/2,setsar=sar=1",
                 // htab crop height in half,scale to correct size, set the display aspect,crop out any black bars we may have made
-                Video3DFormat.HalfTopAndBottom => @"crop=iw:ih/2:0:0,scale=(iw*2):ih),setdar=dar=a,crop=min(iw\,ih*dar):min(ih\,iw/dar):(iw-min(iw\,iw*sar))/2:(ih - min (ih\,ih/sar))/2,setsar=sar=1",
+                Video3DFormat.HalfTopAndBottom => @"crop=iw:ih/2:0:0,scale=iw:(ih*2),setdar=dar=a,crop=min(iw\,ih*dar):min(ih\,iw/dar):(iw-min(iw\,iw*sar))/2:(ih - min (ih\,ih/sar))/2,setsar=sar=1",
                 // ftab crop height in half, set the display aspect,crop out any black bars we may have made
                 Video3DFormat.FullTopAndBottom => @"crop=iw:ih/2:0:0,setdar=dar=a,crop=min(iw\,ih*dar):min(ih\,iw/dar):(iw-min(iw\,iw*sar))/2:(ih - min (ih\,ih/sar))/2,setsar=sar=1",
                 _ => "scale=round(iw*sar/2)*2:round(ih/2)*2"
@@ -749,7 +749,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
             var mapArg = imageStreamIndex.HasValue ? (" -map 0:" + imageStreamIndex.Value.ToString(CultureInfo.InvariantCulture)) : string.Empty;
             var args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-i {0}{1} -threads {2} -v quiet -vframes 1 -vf {3}{4}{5} -f image2 \"{6}\"",
+                "-i {0}{1} -threads {2} -v quiet -vframes 1 -vf \"{3}\"{4}{5} -f image2 \"{6}\"",
                 inputPath,
                 mapArg,
                 _threads,
@@ -878,7 +878,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             if (imageStream.Width is not null && imageStream.Height is not null && !string.IsNullOrEmpty(imageStream.AspectRatio))
             {
-                // For hardware trickplay encoders, we need to re-calculate the size because they used fixed scale dimensions
+                // For hardware trick play encoders, we need to re-calculate the size because they used fixed scale dimensions
                 var darParts = imageStream.AspectRatio.Split(':');
                 var (wa, ha) = (double.Parse(darParts[0], CultureInfo.InvariantCulture), double.Parse(darParts[1], CultureInfo.InvariantCulture));
                 // When dimension / DAR does not equal to 1:1, then the frames are most likely stored stretched.
@@ -918,9 +918,18 @@ namespace MediaBrowser.MediaEncoding.Encoder
 
             if (options.HardwareAccelerationType == HardwareAccelerationType.videotoolbox && _isLowPriorityHwDecodeSupported)
             {
-                // VideoToolbox supports low priority decoding, which is useful for trickplay
+                // VideoToolbox supports low priority decoding, which is useful for trick play
                 inputArg = "-hwaccel_flags +low_priority " + inputArg;
             }
+
+            // Force the video stream, otherwise ffmpeg may pick a cover image.
+            var streamIndex = EncodingHelper.FindIndex(mediaSource.MediaStreams, imageStream);
+            if (streamIndex < 0)
+            {
+                throw new InvalidOperationException($"Unable to locate requested stream {imageStream.Title}");
+            }
+
+            inputArg += " -map 0:" + streamIndex;
 
             var filterParam = encodingHelper.GetVideoProcessingFilterParam(jobState, options, vidEncoder).Trim();
             if (string.IsNullOrWhiteSpace(filterParam))
@@ -935,7 +944,8 @@ namespace MediaBrowser.MediaEncoding.Encoder
                 if (fpsFilterIndex >= 0)
                 {
                     var inputFrameRate = (imageStream.ReferenceFrameRate.HasValue && imageStream.ReferenceFrameRate > 0)
-                        ? imageStream.ReferenceFrameRate.Value : 30;
+                        ? imageStream.ReferenceFrameRate.Value
+                        : 30;
 
                     var setPtsFilter = string.Create(CultureInfo.InvariantCulture, $"setpts=N/{inputFrameRate:F3}/TB,");
 
@@ -965,7 +975,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                     throw;
                 }
 
-                _logger.LogWarning(ex, "I-frame trickplay extraction failed, will attempt standard way. Input: {InputFile}", inputFile);
+                _logger.LogWarning(ex, "I-frame trick play extraction failed, will attempt standard way. Input: {InputFile}", inputFile);
             }
 
             return await ExtractVideoImagesOnIntervalInternal(inputArg, filterParam, vidEncoder, threads, qualityScale, priority, cancellationToken).ConfigureAwait(false);
@@ -1105,7 +1115,7 @@ namespace MediaBrowser.MediaEncoding.Encoder
                             _logger.LogInformation("Trickplay process unresponsive.");
                         }
 
-                        _logger.LogInformation("Stopping trickplay extraction.");
+                        _logger.LogInformation("Stopping trick play extraction.");
                         StopProcess(processWrapper, 1000);
                     }
                 }

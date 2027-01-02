@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Library;
+using Jellyfin.Extensions;
 using Jellyfin.Extensions.Json;
 using Jellyfin.Extensions.Json.Converters;
 using MediaBrowser.Common.Extensions;
@@ -328,7 +329,7 @@ namespace Emby.Server.Implementations.Plugins
 
             if (ChangePluginState(plugin, PluginStatus.Active))
             {
-                // See if there is another version, and if so, supercede it.
+                // See if there is another version, and if so, supersede it.
                 ProcessAlternative(plugin);
             }
         }
@@ -415,7 +416,7 @@ namespace Emby.Server.Implementations.Plugins
                 TargetAbi = versionInfo.TargetAbi ?? string.Empty,
                 Timestamp = string.IsNullOrEmpty(versionInfo.Timestamp) ? DateTime.MinValue : DateTime.Parse(versionInfo.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
                 Version = versionInfo.Version,
-                Status = status == PluginStatus.Disabled ? PluginStatus.Disabled : PluginStatus.Active, // Keep disabled state.
+                Status = status is PluginStatus.Disabled or PluginStatus.Superseded ? status : PluginStatus.Active, // Keep disabled and superseded states.
                 AutoUpdate = true,
                 ImagePath = imagePath
             };
@@ -758,17 +759,18 @@ namespace Emby.Server.Implementations.Plugins
 
             // No metafile, so lets see if the folder is versioned.
             // TODO: Phase this support out in future versions.
-            metafile = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)[^1];
-            int versionIndex = dir.LastIndexOf('_');
+            var folderName = dir.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)[^1];
+            int versionIndex = folderName.LastIndexOf('_', StringComparison.Ordinal);
             if (versionIndex != -1)
             {
                 // Get the version number from the filename if possible.
-                metafile = Path.GetFileName(dir[..versionIndex]);
-                version = Version.TryParse(dir.AsSpan()[(versionIndex + 1)..], out Version? parsedVersion) ? parsedVersion : _appVersion;
+                metafile = folderName[..versionIndex];
+                version = Version.TryParse(folderName.AsSpan()[(versionIndex + 1)..], out Version? parsedVersion) ? parsedVersion : _appVersion;
             }
             else
             {
                 // Un-versioned folder - Add it under the path name and version it suitable for this instance.
+                metafile = folderName;
                 version = _appVersion;
             }
 
@@ -806,16 +808,16 @@ namespace Emby.Server.Implementations.Plugins
                 versions.Add(LoadManifest(dir));
             }
 
-            string lastName = string.Empty;
+            Guid lastId = Guid.Empty;
             versions.Sort(LocalPlugin.Compare);
             // Traverse backwards through the list.
             // The first item will be the latest version.
             for (int x = versions.Count - 1; x >= 0; x--)
             {
                 var entry = versions[x];
-                if (!string.Equals(lastName, entry.Name, StringComparison.OrdinalIgnoreCase))
+                if (entry.Id.IsEmpty() || !lastId.Equals(entry.Id))
                 {
-                    lastName = string.Empty;
+                    lastId = Guid.Empty;
 
                     if (!TryGetPluginDlls(entry, out var allowedDlls))
                     {
@@ -829,15 +831,9 @@ namespace Emby.Server.Implementations.Plugins
                     // Only clean up older versions when this version will actually be loaded.
                     if (entry.IsEnabledAndSupported)
                     {
-                        lastName = entry.Name;
+                        lastId = entry.Id;
                     }
 
-                    continue;
-                }
-
-                if (string.IsNullOrEmpty(lastName))
-                {
-                    // Unnamed plugin, so there is nothing to match older versions against.
                     continue;
                 }
 

@@ -73,7 +73,17 @@ public class ExceptionMiddleware
                 || ex is AuthenticationException
                 || ex is FileNotFoundException;
 
-            if (ignoreStackTrace)
+            if (ex is BadHttpRequestException)
+            {
+                // A client that drops the connection or sends a malformed request
+                // is expected traffic, not a server error.
+                _logger.LogDebug(
+                    "Bad request: {ExceptionMessage}. URL {Method} {Url}.",
+                    ex.Message.TrimEnd('.'),
+                    context.Request.Method,
+                    context.Request.Path);
+            }
+            else if (ignoreStackTrace)
             {
                 _logger.LogError(
                     "Error processing request: {ExceptionMessage}. URL {Method} {Url}.",
@@ -146,6 +156,7 @@ public class ExceptionMiddleware
         return ex switch
         {
             ArgumentException => StatusCodes.Status400BadRequest,
+            BadHttpRequestException badRequest => badRequest.StatusCode,
             AuthenticationException => StatusCodes.Status401Unauthorized,
             SecurityException => StatusCodes.Status403Forbidden,
             DirectoryNotFoundException => StatusCodes.Status404NotFound,

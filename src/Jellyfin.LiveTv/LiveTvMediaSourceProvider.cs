@@ -86,7 +86,7 @@ namespace Jellyfin.LiveTv
             }
             catch (NotImplementedException)
             {
-                sources = _mediaSourceManager.GetStaticMediaSources(item, false);
+                sources = _mediaSourceManager.GetStaticMediaSources(item);
 
                 forceRequireOpening = true;
             }
@@ -295,6 +295,8 @@ namespace Jellyfin.LiveTv
                 var endTime = DateTime.UtcNow;
                 _logger.LogInformation("Live stream opened after {0}ms", (endTime - startTime).TotalMilliseconds);
             }
+
+            liveStream.ChannelId = channel.Id;
 
             info.RequiresClosing = true;
 

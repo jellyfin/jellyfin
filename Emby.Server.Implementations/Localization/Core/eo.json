@@ -33,7 +33,7 @@
     "Shows": "Serioj",
     "HeaderFavoriteShows": "Favorataj Serioj",
     "TvShows": "TV-serioj",
-    "Favorites": "Favorataj",
+    "Favorites": "Legosignoj",
     "TaskCleanLogs": "Purigi Ĵurnalan Katalogon",
     "TaskRefreshLibrary": "Skani Plurmeditekon",
     "TaskOptimizeDatabase": "Optimumigi datenbazon",
@@ -51,7 +51,7 @@
     "HomeVideos": "Hejmaj Videoj",
     "HeaderNextUp": "Sekva Plue",
     "HeaderFavoriteEpisodes": "Favorataj Epizodoj",
-    "Forced": "Forcita",
+    "Forced": "Devigita",
     "NotificationOptionVideoPlayback": "La videoludado lanĉis",
     "NotificationOptionServerRestartRequired": "Servila relanĉigo bezonata",
     "TaskOptimizeDatabaseDescription": "Kompaktigas datenbazon kaj trunkas liberan lokon. Lanĉi ĉi tiun taskon post la plurmediteka skanado aŭ fari aliajn ŝanĝojn, kiuj implicas datenbazajn modifojn, povus plibonigi rendimenton.",
@@ -101,5 +101,6 @@
     "NameExtraDeletedScene": "Forigita sceno",
     "NameExtraScene": "Sceno",
     "NameExtraThemeSong": "Tema Kanto",
-    "Original": "Originala"
+    "Original": "Originala",
+    "NameExtraNumbered": "{0} {1}"
 }

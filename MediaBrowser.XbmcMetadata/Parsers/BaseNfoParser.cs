@@ -166,7 +166,7 @@ namespace MediaBrowser.XbmcMetadata.Parsers
             // If closing tag exists, move to end of Tag
             if (index != -1)
             {
-                index = xml.IndexOf('>', index);
+                index = xml.IndexOf('>', index, StringComparison.Ordinal);
             }
 
             if (index != -1)
@@ -277,6 +277,9 @@ namespace MediaBrowser.XbmcMetadata.Parsers
                     break;
                 case "originaltitle":
                     item.OriginalTitle = reader.ReadNormalizedString();
+                    break;
+                case "originallanguage":
+                    item.OriginalLanguage = reader.ReadNormalizedString();
                     break;
                 case "name":
                 case "title":

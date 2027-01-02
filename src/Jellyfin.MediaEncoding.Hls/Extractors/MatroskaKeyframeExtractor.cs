@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using Jellyfin.MediaEncoding.Keyframes;
 using Microsoft.Extensions.Logging;
 using Extractor = Jellyfin.MediaEncoding.Keyframes.Matroska.MatroskaKeyframeExtractor;
@@ -26,7 +27,9 @@ public class MatroskaKeyframeExtractor : IKeyframeExtractor
     /// <inheritdoc />
     public bool TryExtractKeyframes(Guid itemId, string filePath, [NotNullWhen(true)] out KeyframeData? keyframeData)
     {
-        if (!filePath.AsSpan().EndsWith(".mkv", StringComparison.OrdinalIgnoreCase))
+        // Only local files are supported, remote URLs (e.g. .strm items) can't be opened as files.
+        if (!filePath.AsSpan().EndsWith(".mkv", StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(filePath))
         {
             keyframeData = null;
             return false;

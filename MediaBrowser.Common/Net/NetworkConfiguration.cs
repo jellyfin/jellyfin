@@ -26,7 +26,11 @@ public class NetworkConfiguration
     /// </summary>
     public string BaseUrl
     {
-        get => _baseUrl;
+        get
+        {
+            return _baseUrl;
+        }
+
         set
         {
             // Normalize the start of the string
@@ -121,7 +125,7 @@ public class NetworkConfiguration
     /// <summary>
     /// Gets or sets a value indicating whether IPv6 is enabled.
     /// </summary>
-    public bool EnableIPv6 { get; set; }
+    public bool EnableIPv6 { get; set; } = true;
 
     /// <summary>
     /// Gets or sets a value indicating whether access from outside of the LAN is permitted.

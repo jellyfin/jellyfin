@@ -121,7 +121,14 @@ public sealed partial class BaseItemRepository
 
         if (filter.CollapseBoxSetItems == true)
         {
-            dbQuery = ApplyBoxSetCollapsing(context, dbQuery, filter.CollapseBoxSetItemTypes);
+            // The collections library lists every BoxSet, nested ones included, so collapsing
+            // (and the nested roll-up it performs) only applies when the query is grouping
+            // non-BoxSet items into collections. When BoxSets are the requested type we leave
+            // the query untouched so all of them are returned.
+            if (!filter.IncludeItemTypes.Contains(BaseItemKind.BoxSet))
+            {
+                dbQuery = ApplyBoxSetCollapsing(context, dbQuery, filter.CollapseBoxSetItemTypes);
+            }
 
             // Name filters run after collapse so BoxSets match by their own name, not a child's.
             dbQuery = ApplyNameFilters(dbQuery, filter);
@@ -190,8 +197,20 @@ public sealed partial class BaseItemRepository
             .Select(x => x.ParentId)
             .Distinct();
 
-        var collapsedIds = nonCollapsibleIds.Union(collapsibleNotInBoxSet).Union(boxSetIds);
-        return context.BaseItems.AsNoTracking().Where(e => collapsedIds.Contains(e.Id));
+        // Roll surfaced BoxSets up to their outermost ancestor so nested collections are
+        // represented by their root and are not surfaced separately at the top level.
+        var nestingLinks = GetBoxSetNestingLinks(context, boxSetTypeName);
+        if (nestingLinks.Count == 0)
+        {
+            var collapsedIds = nonCollapsibleIds.Union(collapsibleNotInBoxSet).Union(boxSetIds);
+            return context.BaseItems.AsNoTracking().Where(e => collapsedIds.Contains(e.Id));
+        }
+
+        var keepIds = nonCollapsibleIds.Union(collapsibleNotInBoxSet);
+        var rootBoxSetIds = RollUpToRootBoxSets(boxSetIds.ToList(), nestingLinks);
+        var keepItems = context.BaseItems.AsNoTracking().Where(e => keepIds.Contains(e.Id));
+        var rootBoxSetItems = context.BaseItems.AsNoTracking().WhereOneOrMany(rootBoxSetIds, e => e.Id);
+        return keepItems.Union(rootBoxSetItems);
     }
 
     private static IQueryable<BaseItemEntity> ApplyBoxSetCollapsingAll(
@@ -219,28 +238,107 @@ public sealed partial class BaseItemRepository
             .Select(e => e.Id)
             .Where(id => !childrenInBoxSet.Contains(id));
 
-        var collapsedIds = notInBoxSet.Union(boxSetIds);
-        return context.BaseItems.AsNoTracking().Where(e => collapsedIds.Contains(e.Id));
+        // Roll surfaced BoxSets up to their outermost ancestor so nested collections are
+        // represented by their root and are not surfaced separately at the top level.
+        var nestingLinks = GetBoxSetNestingLinks(context, boxSetTypeName);
+        if (nestingLinks.Count == 0)
+        {
+            var collapsedIds = notInBoxSet.Union(boxSetIds);
+            return context.BaseItems.AsNoTracking().Where(e => collapsedIds.Contains(e.Id));
+        }
+
+        var rootBoxSetIds = RollUpToRootBoxSets(boxSetIds.ToList(), nestingLinks);
+        var notInBoxSetItems = context.BaseItems.AsNoTracking().Where(e => notInBoxSet.Contains(e.Id));
+        var rootBoxSetItems = context.BaseItems.AsNoTracking().WhereOneOrMany(rootBoxSetIds, e => e.Id);
+        return notInBoxSetItems.Union(rootBoxSetItems);
+    }
+
+    /// <summary>
+    /// Returns every manual link where a BoxSet is nested inside another BoxSet, as (child, parent) pairs.
+    /// </summary>
+    private static List<(Guid Child, Guid Parent)> GetBoxSetNestingLinks(JellyfinDbContext context, string boxSetTypeName)
+    {
+        var boxSetIds = context.BaseItems
+            .Where(bi => bi.Type == boxSetTypeName)
+            .Select(bi => bi.Id);
+
+        return context.LinkedChildren
+            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual
+                && boxSetIds.Contains(lc.ParentId)
+                && boxSetIds.Contains(lc.ChildId))
+            .Select(lc => new { lc.ChildId, lc.ParentId })
+            .AsEnumerable()
+            .Select(x => (x.ChildId, x.ParentId))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Walks the BoxSet nesting graph upwards and returns the outermost (root) BoxSets for the supplied ids.
+    /// </summary>
+    private static List<Guid> RollUpToRootBoxSets(
+        IEnumerable<Guid> boxSetIds,
+        IReadOnlyList<(Guid Child, Guid Parent)> nestingLinks)
+    {
+        var parentsByChild = nestingLinks
+            .GroupBy(l => l.Child)
+            .ToDictionary(g => g.Key, g => g.Select(l => l.Parent).ToArray());
+
+        var roots = new HashSet<Guid>();
+        var visited = new HashSet<Guid>();
+        var stack = new Stack<Guid>();
+
+        foreach (var id in boxSetIds)
+        {
+            visited.Clear();
+            stack.Push(id);
+
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                if (!visited.Add(current))
+                {
+                    continue;
+                }
+
+                if (parentsByChild.TryGetValue(current, out var parents))
+                {
+                    foreach (var parent in parents)
+                    {
+                        stack.Push(parent);
+                    }
+                }
+                else
+                {
+                    // No parent BoxSet: this is an outermost collection.
+                    roots.Add(current);
+                }
+            }
+        }
+
+        return roots.ToList();
     }
 
     private static IQueryable<BaseItemEntity> ApplyNameFilters(IQueryable<BaseItemEntity> dbQuery, InternalItemsQuery filter)
     {
         if (!string.IsNullOrWhiteSpace(filter.NameStartsWith))
         {
-            var nameStartsWithLower = filter.NameStartsWith.ToLowerInvariant();
-            dbQuery = dbQuery.Where(e => e.SortName!.ToLower().StartsWith(nameStartsWithLower));
+            var paddedPrefix = BaseItem.NormalizeSortNameFilter(filter.NameStartsWith).ToLowerInvariant();
+            var rawPrefix = filter.NameStartsWith.ToLowerInvariant();
+            dbQuery = dbQuery.Where(e =>
+                e.SortName!.ToLower().StartsWith(paddedPrefix)
+                || e.SortName!.ToLower().TrimStart('0').StartsWith(rawPrefix));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.NameStartsWithOrGreater))
         {
-            var startsOrGreaterLower = filter.NameStartsWithOrGreater.ToLowerInvariant();
-            dbQuery = dbQuery.Where(e => e.SortName!.ToLower().CompareTo(startsOrGreaterLower) >= 0);
+            var paddedValue = BaseItem.NormalizeSortNameFilter(filter.NameStartsWithOrGreater).ToLowerInvariant();
+            dbQuery = dbQuery.Where(e => e.SortName!.ToLower().CompareTo(paddedValue) >= 0);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.NameLessThan))
         {
-            var lessThanLower = filter.NameLessThan.ToLowerInvariant();
-            dbQuery = dbQuery.Where(e => e.SortName!.ToLower().CompareTo(lessThanLower) < 0);
+            var paddedValue = BaseItem.NormalizeSortNameFilter(filter.NameLessThan).ToLowerInvariant();
+            dbQuery = dbQuery.Where(e => e.SortName!.ToLower().CompareTo(paddedValue) < 0);
         }
 
         return dbQuery;
@@ -271,7 +369,7 @@ public sealed partial class BaseItemRepository
 
         if (filter.DtoOptions.EnableImages)
         {
-            dbQuery = dbQuery.Include(e => e.Images);
+            dbQuery = dbQuery.Include(e => e.Images!.OrderBy(i => i.Id));
         }
 
         // Include LinkedChildEntities for container types and videos that use them (BoxSet, Playlist,
@@ -291,7 +389,7 @@ public sealed partial class BaseItemRepository
         };
         if (filter.IncludeItemTypes.Length == 0 || filter.IncludeItemTypes.Any(linkedChildTypes.Contains))
         {
-            dbQuery = dbQuery.Include(e => e.LinkedChildEntities);
+            dbQuery = dbQuery.Include(e => e.LinkedChildEntities!.OrderBy(l => l.SortOrder));
         }
 
         if (filter.IncludeExtras)
@@ -410,7 +508,7 @@ public sealed partial class BaseItemRepository
             seriesMaxDates,
             e => e.PresentationUniqueKey,
             s => s.SeriesKey,
-            (e, s) => new { Item = e, MaxDate = s != null ? s.MaxDate : (DateTime?)null });
+            (e, s) => new { Item = e, MaxDate = s != null ? s.MaxDate : null });
 
         var seriesSort = orderBy.First(o => o.OrderBy == ItemSortBy.SeriesDatePlayed);
 
@@ -465,15 +563,22 @@ public sealed partial class BaseItemRepository
 
         baseQuery = ApplyParentalRestrictions(context, baseQuery, filter);
 
-        // Exclude alternate versions (have PrimaryVersionId set) and owned non-extra items.
-        // Extras (trailers, etc.) have OwnerId set but also have ExtraType set — keep those.
+        // Hide alternate versions behind the primary of their library, and exclude owned non-extra
+        // items. Extras (trailers, etc.) have OwnerId set but also have ExtraType set — keep those.
         if (!filter.IncludeOwnedItems)
         {
-            baseQuery = baseQuery.Where(e => e.PrimaryVersionId == null && (e.OwnerId == null || e.ExtraType != null));
+            baseQuery = ApplyAlternateVersionFiltering(context, baseQuery)
+                .Where(e => e.OwnerId == null || e.ExtraType != null);
         }
 
         return baseQuery;
     }
+
+    private static IQueryable<BaseItemEntity> ApplyAlternateVersionFiltering(
+        JellyfinDbContext context,
+        IQueryable<BaseItemEntity> baseQuery)
+        => baseQuery.Where(e => e.PrimaryVersionId == null
+            || !context.BaseItems.Any(p => p.Id == e.PrimaryVersionId && p.TopParentId == e.TopParentId));
 
     /// <summary>
     /// Restricts a query to the libraries the user may open, exempting requested by-name items.
@@ -605,11 +710,12 @@ public sealed partial class BaseItemRepository
             var blockedTagItemIds = context.ItemValuesMap
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && excludedTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
+            var blockedByAncestor = ItemsBelowTaggedAncestor(context, blockedTagItemIds);
 
             baseQuery = baseQuery.Where(e =>
                 !blockedTagItemIds.Contains(e.Id)
                 && !(e.SeriesId.HasValue && blockedTagItemIds.Contains(e.SeriesId.Value))
-                && !e.Parents!.Any(p => blockedTagItemIds.Contains(p.ParentItemId))
+                && !blockedByAncestor.Contains(e.Id)
                 && !(e.TopParentId.HasValue && blockedTagItemIds.Contains(e.TopParentId.Value)));
         }
 
@@ -622,10 +728,12 @@ public sealed partial class BaseItemRepository
                 .Where(f => f.ItemValue.Type == ItemValueType.Tags && includeTags.Contains(f.ItemValue.CleanValue))
                 .Select(f => f.ItemId);
 
+            var allowedByAncestor = ItemsBelowTaggedAncestor(context, allowedTagItemIds);
+
             baseQuery = baseQuery.Where(e =>
                 allowedTagItemIds.Contains(e.Id)
                 || (e.SeriesId.HasValue && allowedTagItemIds.Contains(e.SeriesId.Value))
-                || e.Parents!.Any(p => allowedTagItemIds.Contains(p.ParentItemId))
+                || allowedByAncestor.Contains(e.Id)
                 || (e.TopParentId.HasValue && allowedTagItemIds.Contains(e.TopParentId.Value))
 
                 // People don't carry the tags of the media they appear in and would never match
@@ -634,6 +742,17 @@ public sealed partial class BaseItemRepository
 
         return baseQuery;
     }
+
+    /// <summary>
+    /// Reads back the items that carry one of the tagged items as an ancestor.
+    /// </summary>
+    /// <param name="context">The database context.</param>
+    /// <param name="taggedItemIds">The ids of the items carrying the tag.</param>
+    /// <returns>The ids of the items below one of them.</returns>
+    private static IQueryable<Guid> ItemsBelowTaggedAncestor(JellyfinDbContext context, IQueryable<Guid> taggedItemIds)
+        => context.AncestorIds
+            .Where(a => taggedItemIds.Contains(a.ParentItemId))
+            .Select(a => a.ItemId);
 
     /// <summary>
     /// Builds a filter expression for max parental rating that handles both rated items
@@ -645,24 +764,26 @@ public sealed partial class BaseItemRepository
     {
         var maxScore = maxRating.Score;
         var maxSubScore = maxRating.SubScore ?? 0;
-        var linkedChildren = context.LinkedChildren;
+
+        // Only a manual link makes an item a container of other items.
+        var members = context.LinkedChildren
+            .Where(lc => lc.ChildType == Database.Implementations.Entities.LinkedChildType.Manual);
 
         return e =>
-            // Item has a rating: check against limit
-            (e.InheritedParentalRatingValue != null
-                && (e.InheritedParentalRatingValue < maxScore
-                    || (e.InheritedParentalRatingValue == maxScore && (e.InheritedParentalRatingSubValue ?? 0) <= maxSubScore)))
-            // Item has no rating
-            || (e.InheritedParentalRatingValue == null
-                && (
-                    // No linked children (not a BoxSet/Playlist): pass as unrated
-                    !linkedChildren.Any(lc => lc.ParentId == e.Id)
-                    // Has linked children: at least one child must be within limits
-                    || linkedChildren.Any(lc => lc.ParentId == e.Id
-                        && (lc.Child!.InheritedParentalRatingValue == null
-                            || lc.Child.InheritedParentalRatingValue < maxScore
-                            || (lc.Child.InheritedParentalRatingValue == maxScore
-                                && (lc.Child.InheritedParentalRatingSubValue ?? 0) <= maxSubScore)))));
+            // The item's own rating, where it has one, has to be within the limit. An unrated item
+            // passes here; blocking those is what BlockUnratedItems does.
+            (e.InheritedParentalRatingValue == null
+                || e.InheritedParentalRatingValue < maxScore
+                || (e.InheritedParentalRatingValue == maxScore && (e.InheritedParentalRatingSubValue ?? 0) <= maxSubScore))
+            // A container is only as visible as its members: a BoxSet or Playlist with nothing left
+            // in it for this user is hidden whatever rating it carries itself. BoxSet.IsVisible
+            // applies the same rule in memory, and a count has to agree with the listing it counts.
+            && (!members.Any(lc => lc.ParentId == e.Id)
+                || members.Any(lc => lc.ParentId == e.Id
+                    && (lc.Child!.InheritedParentalRatingValue == null
+                        || lc.Child.InheritedParentalRatingValue < maxScore
+                        || (lc.Child.InheritedParentalRatingValue == maxScore
+                            && (lc.Child.InheritedParentalRatingSubValue ?? 0) <= maxSubScore))));
     }
 
     /// <inheritdoc />
