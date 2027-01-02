@@ -80,11 +80,18 @@ namespace Emby.Naming.TV
             {
                 FillAdditional(path, result);
 
+                if (!string.IsNullOrEmpty(result.SeriesName)
+                    && (string.Equals(result.SeriesName, "Season", StringComparison.OrdinalIgnoreCase)
+                        || SeasonPathParser.Parse(result.SeriesName, null, true, true).Success))
+                {
+                    result.SeriesName = SeriesPathParser.GetSeriesNameFromSeasonFolder(path);
+                }
+
                 if (!string.IsNullOrEmpty(result.SeriesName))
                 {
                     result.SeriesName = result.SeriesName
                         .Trim()
-                        .Trim('_', '.', '-')
+                        .Trim('_', '.', '-', ',')
                         .Trim();
                 }
             }

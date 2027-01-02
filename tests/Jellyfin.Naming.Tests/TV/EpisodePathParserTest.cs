@@ -40,13 +40,24 @@ namespace Jellyfin.Naming.Tests.TV
         [InlineData("/Season 1/Elementary - S01E23-E24-E26 - The Woman.mp4", false, "Elementary", 1, 23)]
         [InlineData("/The Wonder Years/The.Wonder.Years.S04.PDTV.x264-JCH/The Wonder Years s04e07 Christmas Party NTSC PDTV.avi", false, "The Wonder Years", 4, 7)]
         [InlineData("/The.Sopranos/Season 3/The Sopranos Season 3 Episode 09 - The Telltale Moozadell.avi", false, "The Sopranos", 3, 9)]
+        [InlineData("/media/tv/Season 05, Episode 01 One.mkv", false, null, 5, 1)]
+        [InlineData("/media/tv/Season 05, Episode 02 Two.mkv", false, null, 5, 2)]
+        [InlineData("/Demo Show/Season 05/Season 05, Episode 01 One.mkv", false, "Demo Show", 5, 1)]
+        [InlineData("/Demo Show/Season 05/Season 05, Episode 02 Two.mkv", false, "Demo Show", 5, 2)]
+        [InlineData("/media/tv/Season 05 Episode 03 Three.mkv", false, null, 5, 3)]
+        [InlineData("/media/tv/Season 01, Episode 10.mkv", false, null, 1, 10)]
+        [InlineData("/media/tv/Season 12 Episode 05.mkv", false, null, 12, 5)]
+        [InlineData("/Demo Show, Season 5, Episode 2.mkv", false, "Demo Show", 5, 2)]
+        [InlineData("/Demo Show, Season 5, Episode 1.mkv", false, "Demo Show", 5, 1)]
+        [InlineData("/Demo Show Season 5 Episode 2.mkv", false, "Demo Show", 5, 2)]
+        [InlineData("/Demo, Show, Season 5, Episode 2.mkv", false, "Demo, Show", 5, 2)]
         // TODO: [InlineData("/Castle Rock 2x01 Que el rio siga su curso [WEB-DL HULU 1080p h264 Dual DD5.1 Subs].mkv", "Castle Rock", 2, 1)]
         // TODO: [InlineData("/After Life 1x06 Episodio 6 [WEB-DL NF 1080p h264 Dual DD 5.1 Sub].mkv", "After Life", 1, 6)]
         // TODO: [InlineData("/Season 4/Uchuu.Senkan.Yamato.2199.E03.avi", "Uchuu Senkan Yamoto 2199", 4, 3)]
         // TODO: [InlineData("The Daily Show/The Daily Show 25x22 - [WEBDL-720p][AAC 2.0][x264] Noah Baumbach-TBS.mkv", "The Daily Show", 25, 22)]
         // TODO: [InlineData("Watchmen (2019)/Watchmen 1x03 [WEBDL-720p][EAC3 5.1][h264][-TBS] - She Was Killed by Space Junk.mkv", "Watchmen (2019)", 1, 3)]
         // TODO: [InlineData("/The.Legend.of.Condor.Heroes.2017.V2.web-dl.1080p.h264.aac-hdctv/The.Legend.of.Condor.Heroes.2017.E07.V2.web-dl.1080p.h264.aac-hdctv.mkv", "The Legend of Condor Heroes 2017", 1, 7)]
-        public void ParseEpisodesCorrectly(string path, bool isDirectory, string name, int season, int episode)
+        public void ParseEpisodesCorrectly(string path, bool isDirectory, string? name, int season, int episode)
         {
             EpisodePathParser p = new EpisodePathParser(_namingOptions);
             var res = p.Parse(path, isDirectory);

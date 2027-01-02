@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using Emby.Naming.Common;
 
 namespace Emby.Naming.TV
@@ -40,11 +42,45 @@ namespace Emby.Naming.TV
             {
                 if (!string.IsNullOrEmpty(result.SeriesName))
                 {
-                    result.SeriesName = result.SeriesName.Trim(' ', '_', '.', '-');
+                    result.SeriesName = result.SeriesName.Trim(' ', '_', '.', '-', ',');
+                    if (IsSeasonName(result.SeriesName))
+                    {
+                        var seriesName = GetSeriesNameFromSeasonFolder(path);
+                        if (!string.IsNullOrEmpty(seriesName))
+                        {
+                            return new SeriesPathParserResult
+                            {
+                                SeriesName = seriesName.Trim(' ', '_', '.', '-', ','),
+                                Success = true
+                            };
+                        }
+
+                        return new SeriesPathParserResult();
+                    }
                 }
             }
 
             return result ?? new SeriesPathParserResult();
+        }
+
+        internal static string? GetSeriesNameFromSeasonFolder(string path)
+        {
+            var seasonPath = Path.GetDirectoryName(path);
+            var seriesPath = seasonPath is null ? null : Path.GetDirectoryName(seasonPath);
+            if (string.IsNullOrEmpty(seasonPath)
+                || string.IsNullOrEmpty(seriesPath)
+                || !SeasonPathParser.Parse(seasonPath, seriesPath, true, true).Success)
+            {
+                return null;
+            }
+
+            return Path.GetFileName(seriesPath);
+        }
+
+        private static bool IsSeasonName(string name)
+        {
+            return string.Equals(name, "Season", StringComparison.OrdinalIgnoreCase)
+                || SeasonPathParser.Parse(name, null, true, true).Success;
         }
 
         private static SeriesPathParserResult Parse(string name, EpisodeExpression expression)
