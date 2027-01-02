@@ -834,6 +834,12 @@
         "TwoLetterISORegionName": "YE"
     },
     {
+        "DisplayName": "Zambia",
+        "Name": "ZM",
+        "ThreeLetterISORegionName": "ZMB",
+        "TwoLetterISORegionName": "ZM"
+    },
+    {
         "DisplayName": "Zimbabwe",
         "Name": "ZW",
         "ThreeLetterISORegionName": "ZWE",
