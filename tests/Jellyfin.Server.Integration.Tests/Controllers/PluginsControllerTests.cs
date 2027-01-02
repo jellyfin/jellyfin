@@ -1,4 +1,6 @@
+using System;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Mime;
 using System.Text;
@@ -41,5 +43,27 @@ public sealed class PluginsControllerTests : IClassFixture<JellyfinApplicationFa
         Assert.Equal(MediaTypeNames.Application.Json, response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(Encoding.UTF8.BodyName, response.Content.Headers.ContentType?.CharSet);
         _ = await response.Content.ReadFromJsonAsync<PluginInfo[]>(JsonDefaults.Options, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task DisablePlugin_BuiltInPlugin_ReturnsBadRequestAndStaysActive()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.AddAuthHeader(_accessToken ??= await AuthHelper.CompleteStartupAsync(client));
+
+        var plugin = await GetMusicBrainzPlugin(client);
+        Assert.False(plugin.CanUninstall);
+        Assert.Equal(PluginStatus.Active, plugin.Status);
+
+        using var response = await client.PostAsync($"/Plugins/{plugin.Id}/{plugin.Version}/Disable", null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(PluginStatus.Active, (await GetMusicBrainzPlugin(client)).Status);
+    }
+
+    private static async Task<PluginInfo> GetMusicBrainzPlugin(HttpClient client)
+    {
+        var plugins = await client.GetFromJsonAsync<PluginInfo[]>("/Plugins", JsonDefaults.Options, TestContext.Current.CancellationToken);
+        return Assert.Single(plugins!, p => string.Equals(p.Name, "MusicBrainz", StringComparison.Ordinal));
     }
 }
