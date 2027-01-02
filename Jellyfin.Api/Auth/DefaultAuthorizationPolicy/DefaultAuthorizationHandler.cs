@@ -95,7 +95,7 @@ namespace Jellyfin.Api.Auth.DefaultAuthorizationPolicy
                 _logger.LogInformation(
                     "Request from {UserName} for {Path} is not allowed at this time due to parental restrictions",
                     user.Username,
-                    _httpContextAccessor.HttpContext?.Request.Path.ToString() ?? "unknown");
+                    _httpContextAccessor.HttpContext?.Request.Path.ToString().ReplaceLineEndings(string.Empty) ?? "unknown");
 
                 context.Fail();
                 return Task.CompletedTask;
